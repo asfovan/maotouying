@@ -1,0 +1,269 @@
+import { useCallback, useEffect, useRef } from "react"
+import { MessageSquare, Plus, Trash2 } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { deleteFile, readFile } from "@/commands/fs"
+import { ChatInput } from "./chat-input"
+import { ChatMessage, StreamingMessage } from "./chat-message"
+import { useChatStore, chatMessagesToLLM } from "@/stores/chat-store"
+import { useAppStore } from "@/stores/app-store"
+import { streamChat, type ChatMessage as LLMMessage } from "@/lib/llm-client"
+import { getFileName, normalizePath } from "@/lib/path-utils"
+
+function ConversationSidebar() {
+  const conversations = useChatStore((s) => s.conversations)
+  const activeConversationId = useChatStore((s) => s.activeConversationId)
+  const createConversation = useChatStore((s) => s.createConversation)
+  const deleteConversation = useChatStore((s) => s.deleteConversation)
+  const setActiveConversation = useChatStore((s) => s.setActiveConversation)
+  const workspace = useAppStore((s) => s.workspace)
+
+  const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)
+
+  const handleDeleteConversation = useCallback(
+    async (conversationId: string) => {
+      deleteConversation(conversationId)
+      if (!workspace) return
+      const root = normalizePath(workspace.path)
+      await deleteFile(`${root}/.zhenguo/chats/${conversationId}.json`).catch(() => {})
+    },
+    [deleteConversation, workspace]
+  )
+
+  return (
+    <div className="flex h-full w-52 shrink-0 flex-col border-r bg-muted/20">
+      <div className="border-b p-2">
+        <Button
+          variant="outline"
+          size="sm"
+          className="w-full gap-2"
+          onClick={() => createConversation()}
+        >
+          <Plus className="h-3.5 w-3.5" />
+          新对话
+        </Button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto py-1">
+        {sorted.length === 0 ? (
+          <p className="px-3 py-4 text-center text-xs text-muted-foreground">
+            暂无对话
+          </p>
+        ) : (
+          sorted.map((conversation) => {
+            const isActive = conversation.id === activeConversationId
+            return (
+              <button
+                key={conversation.id}
+                onClick={() => setActiveConversation(conversation.id)}
+                className={`group mx-1 my-0.5 flex w-[calc(100%-0.5rem)] items-start justify-between rounded-md px-2 py-2 text-left text-xs transition-colors ${
+                  isActive
+                    ? "bg-primary/10 text-primary"
+                    : "text-foreground hover:bg-accent"
+                }`}
+              >
+                <span className="line-clamp-2 flex-1 leading-snug">
+                  {conversation.title}
+                </span>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    void handleDeleteConversation(conversation.id)
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") {
+                      event.preventDefault()
+                      event.stopPropagation()
+                      void handleDeleteConversation(conversation.id)
+                    }
+                  }}
+                  className="ml-2 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </span>
+              </button>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}
+
+export function ChatPanel() {
+  const workspace = useAppStore((s) => s.workspace)
+  const selectedFile = useAppStore((s) => s.selectedFile)
+  const llmConfig = useAppStore((s) => s.llmConfig)
+  const activeConversationId = useChatStore((s) => s.activeConversationId)
+  const allMessages = useChatStore((s) => s.messages)
+  const isStreaming = useChatStore((s) => s.isStreaming)
+  const streamingContent = useChatStore((s) => s.streamingContent)
+  const addMessage = useChatStore((s) => s.addMessage)
+  const setStreaming = useChatStore((s) => s.setStreaming)
+  const appendStreamToken = useChatStore((s) => s.appendStreamToken)
+  const finalizeStream = useChatStore((s) => s.finalizeStream)
+  const createConversation = useChatStore((s) => s.createConversation)
+  const removeLastAssistantMessage = useChatStore((s) => s.removeLastAssistantMessage)
+  const maxHistoryMessages = useChatStore((s) => s.maxHistoryMessages)
+  const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const abortRef = useRef<AbortController | null>(null)
+
+  const activeMessages = activeConversationId
+    ? allMessages.filter((message) => message.conversationId === activeConversationId)
+    : []
+
+  useEffect(() => {
+    const container = scrollContainerRef.current
+    if (container) {
+      container.scrollTop = container.scrollHeight
+    }
+  }, [activeMessages, streamingContent])
+
+  useEffect(() => {
+    return () => {
+      abortRef.current?.abort()
+    }
+  }, [])
+
+  const buildSystemMessages = useCallback(async (): Promise<LLMMessage[]> => {
+    const systemParts = [
+      "你是榛果桌面应用中的 AI 助手。",
+      "回答应清晰、谨慎、可执行。",
+      "如果上下文不足，要明确指出。",
+    ]
+
+    if (workspace) {
+      systemParts.push(`当前工作区：${workspace.name}`)
+    }
+
+    if (selectedFile) {
+      try {
+        const fileContent = await readFile(selectedFile)
+        const excerpt = fileContent.slice(0, Math.max(2048, llmConfig.maxContextSize / 8))
+        systemParts.push(
+          `当前选中文件：${getFileName(selectedFile)}`,
+          `文件路径：${selectedFile}`,
+          `文件内容节选：\n${excerpt}`
+        )
+      } catch {
+        systemParts.push(`当前选中文件：${getFileName(selectedFile)}`)
+      }
+    }
+
+    return [{ role: "system", content: systemParts.join("\n\n") }]
+  }, [llmConfig.maxContextSize, selectedFile, workspace])
+
+  const handleSend = useCallback(
+    async (text: string) => {
+      let conversationId = useChatStore.getState().activeConversationId
+      if (!conversationId) {
+        conversationId = createConversation()
+      }
+
+      addMessage("user", text)
+      setStreaming(true)
+      abortRef.current?.abort()
+      abortRef.current = new AbortController()
+
+      const history = useChatStore
+        .getState()
+        .getActiveMessages()
+        .slice(-maxHistoryMessages)
+      const messages = [
+        ...(await buildSystemMessages()),
+        ...chatMessagesToLLM(history),
+      ]
+
+      let finalContent = ""
+
+      await streamChat(
+        llmConfig,
+        messages,
+        {
+          onToken: (token) => {
+            finalContent += token
+            appendStreamToken(token)
+          },
+          onDone: () => {
+            finalizeStream(finalContent)
+          },
+          onError: (error) => {
+            console.error("Chat request failed:", error)
+            finalizeStream("")
+            addMessage("system", `请求失败：${error.message}`)
+          },
+        },
+        abortRef.current.signal
+      )
+    },
+    [
+      addMessage,
+      appendStreamToken,
+      buildSystemMessages,
+      createConversation,
+      finalizeStream,
+      llmConfig,
+      maxHistoryMessages,
+      setStreaming,
+    ]
+  )
+
+  const handleStop = useCallback(() => {
+    abortRef.current?.abort()
+  }, [])
+
+  const handleRegenerate = useCallback(async () => {
+    const lastUserMessage = [...activeMessages].reverse().find((message) => message.role === "user")
+    if (!lastUserMessage) return
+    removeLastAssistantMessage()
+    await handleSend(lastUserMessage.content)
+  }, [activeMessages, handleSend, removeLastAssistantMessage])
+
+  return (
+    <div className="flex h-full overflow-hidden">
+      <ConversationSidebar />
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div ref={scrollContainerRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
+          {activeMessages.length === 0 && !isStreaming ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-muted-foreground">
+              <MessageSquare className="h-8 w-8" />
+              <div className="space-y-1">
+                <p className="text-sm font-medium text-foreground">AI 助手已就绪</p>
+                <p className="text-xs">
+                  {selectedFile
+                    ? "当前会结合所选文件提供回答。"
+                    : "你可以直接提问，也可以先从左侧选择文件。"}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <>
+              {activeMessages.map((message, index) => (
+                <ChatMessage
+                  key={message.id}
+                  message={message}
+                  isLastAssistant={
+                    message.role === "assistant" &&
+                    index === activeMessages.map((item) => item.role).lastIndexOf("assistant")
+                  }
+                  onRegenerate={handleRegenerate}
+                />
+              ))}
+              {isStreaming && <StreamingMessage content={streamingContent} />}
+            </>
+          )}
+        </div>
+
+        <ChatInput
+          onSend={(text) => {
+            void handleSend(text)
+          }}
+          onStop={handleStop}
+          isStreaming={isStreaming}
+          placeholder="输入消息..."
+        />
+      </div>
+    </div>
+  )
+}

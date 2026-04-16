@@ -1,0 +1,11 @@
+# 源参考仓库
+source/
+docs/
+
+resume.md
+.codex
+
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+

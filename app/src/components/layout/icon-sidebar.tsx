@@ -1,0 +1,76 @@
+import {
+  FolderOpen, Settings, ArrowLeftRight,
+} from "lucide-react"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { useAppStore } from "@/stores/app-store"
+import logoImg from "@/assets/logo.jpg"
+import type { ActiveView } from "@/stores/app-store"
+
+const NAV_ITEMS: { view: ActiveView; icon: typeof FolderOpen; label: string }[] = [
+  { view: "files", icon: FolderOpen, label: "文件" },
+]
+
+interface IconSidebarProps {
+  onSwitchProject: () => void
+}
+
+export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
+  const activeView = useAppStore((s) => s.activeView)
+  const setActiveView = useAppStore((s) => s.setActiveView)
+
+  return (
+    <TooltipProvider delayDuration={300}>
+      <div className="flex h-full w-12 flex-col items-center border-r bg-muted/50 py-2">
+        <div className="mb-2 flex items-center justify-center">
+          {/* TODO: replace placeholder logo asset with the 榛果 brand mark. */}
+          <img
+            src={logoImg}
+            alt="榛果"
+            className="h-8 w-8 rounded-[22%]"
+          />
+        </div>
+        <div className="flex flex-1 flex-col items-center gap-1">
+          {NAV_ITEMS.map(({ view, icon: Icon, label }) => (
+            <Tooltip key={view}>
+              <TooltipTrigger
+                onClick={() => setActiveView(view)}
+                className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+                  activeView === view
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                }`}
+              >
+                <Icon className="h-5 w-5" />
+              </TooltipTrigger>
+              <TooltipContent side="right">{label}</TooltipContent>
+            </Tooltip>
+          ))}
+        </div>
+        <div className="flex flex-col items-center gap-1 pb-1">
+          <Tooltip>
+            <TooltipTrigger
+              onClick={() => setActiveView("settings")}
+              className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+                activeView === "settings"
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+              }`}
+            >
+              <Settings className="h-5 w-5" />
+            </TooltipTrigger>
+            <TooltipContent side="right">设置</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              onClick={onSwitchProject}
+              className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground"
+            >
+              <ArrowLeftRight className="h-5 w-5" />
+            </TooltipTrigger>
+            <TooltipContent side="right">切换工作区</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+    </TooltipProvider>
+  )
+}

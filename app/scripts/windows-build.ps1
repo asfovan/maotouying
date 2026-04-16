@@ -1,0 +1,78 @@
+param(
+  [Parameter(Position = 0)]
+  [string]$Action = "help",
+
+  [Parameter(ValueFromRemainingArguments = $true)]
+  [string[]]$ExtraArgs
+)
+
+$ErrorActionPreference = "Stop"
+
+$ProjectRoot = Split-Path -Parent $PSScriptRoot
+$CargoExe = "C:\Users\Administrator\.cargo\bin\cargo.exe"
+$CargoBin = Split-Path -Parent $CargoExe
+$CargoManifest = Join-Path $ProjectRoot "src-tauri\Cargo.toml"
+$WindowsCliPackage = Join-Path $ProjectRoot "node_modules\@tauri-apps\cli-win32-x64-msvc"
+
+function Invoke-Step {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$FilePath,
+
+    [Parameter()]
+    [string[]]$Arguments = @()
+  )
+
+  & $FilePath @Arguments
+  if ($LASTEXITCODE -ne 0) {
+    exit $LASTEXITCODE
+  }
+}
+
+function Ensure-Cargo {
+  if (-not (Test-Path $CargoExe)) {
+    throw "未找到 Windows Rust 工具链：$CargoExe"
+  }
+
+  $env:CARGO = $CargoExe
+  if (-not ($env:Path.Split(";") -contains $CargoBin)) {
+    $env:Path = "$CargoBin;$env:Path"
+  }
+}
+
+function Ensure-WindowsNodeModules {
+  if (-not (Test-Path $WindowsCliPackage)) {
+    Write-Host "Windows 侧 Tauri CLI 缺失，正在执行 Windows npm install ..."
+    Invoke-Step -FilePath "npm.cmd" -Arguments @("install")
+  }
+}
+
+Set-Location $ProjectRoot
+Ensure-Cargo
+
+switch ($Action) {
+  "install" {
+    Invoke-Step -FilePath "npm.cmd" -Arguments @("install")
+  }
+  "cargo-check" {
+    $CargoArgs = @("check", "--manifest-path", $CargoManifest) + $ExtraArgs
+    Invoke-Step -FilePath $CargoExe -Arguments $CargoArgs
+  }
+  "tauri-dev" {
+    Ensure-WindowsNodeModules
+    $TauriDevArgs = @("exec", "tauri", "--", "dev") + $ExtraArgs
+    Invoke-Step -FilePath "npm.cmd" -Arguments $TauriDevArgs
+  }
+  "tauri-build" {
+    Ensure-WindowsNodeModules
+    $TauriBuildArgs = @("exec", "tauri", "--", "build") + $ExtraArgs
+    Invoke-Step -FilePath "npm.cmd" -Arguments $TauriBuildArgs
+  }
+  default {
+    Write-Host "用法:"
+    Write-Host "  npm run bridge:windows:install"
+    Write-Host "  npm run bridge:windows:cargo:check"
+    Write-Host "  npm run bridge:windows:tauri:dev"
+    Write-Host "  npm run bridge:windows:tauri:build"
+  }
+}

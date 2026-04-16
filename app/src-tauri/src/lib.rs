@@ -1,0 +1,65 @@
+mod commands;
+mod types;
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    tauri::Builder::default()
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .invoke_handler(tauri::generate_handler![
+            commands::fs::read_file,
+            commands::fs::write_file,
+            commands::fs::list_directory,
+            commands::fs::copy_file,
+            commands::fs::copy_directory,
+            commands::fs::preprocess_file,
+            commands::fs::delete_file,
+            commands::fs::create_directory,
+        ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                #[cfg(target_os = "macos")]
+                {
+                    let _ = window.hide();
+                    api.prevent_close();
+                }
+
+                #[cfg(not(target_os = "macos"))]
+                {
+                    use tauri::Manager;
+                    api.prevent_close();
+                    let win = window.clone();
+                    let app = window.app_handle().clone();
+                    tauri::async_runtime::spawn(async move {
+                        use tauri_plugin_dialog::DialogExt;
+                        let confirmed = app
+                            .dialog()
+                            .message("确定退出榛果？")
+                            .title("退出确认")
+                            .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                            .blocking_show();
+
+                        if confirmed {
+                            let _ = win.destroy();
+                        }
+                    });
+                }
+            }
+        })
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { has_visible_windows, .. } = event {
+                if !has_visible_windows {
+                    use tauri::Manager;
+                    if let Some(window) = app.get_webview_window("main") {
+                        let _ = window.show();
+                        let _ = window.set_focus();
+                    }
+                }
+            }
+            let _ = (app, event); // suppress unused warnings on non-macOS
+        });
+}

@@ -1,0 +1,128 @@
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useAppStore } from "@/stores/app-store"
+import { listDirectory } from "@/commands/fs"
+import { normalizePath } from "@/lib/path-utils"
+import { IconSidebar } from "./icon-sidebar"
+import { SidebarPanel } from "./sidebar-panel"
+import { ContentArea } from "./content-area"
+import { PreviewPanel } from "./preview-panel"
+import { ChatBar } from "./chat-bar"
+import { ErrorBoundary } from "@/components/error-boundary"
+
+interface AppLayoutProps {
+  onSwitchProject: () => void
+}
+
+export function AppLayout({ onSwitchProject }: AppLayoutProps) {
+  const workspace = useAppStore((s) => s.workspace)
+  const selectedFile = useAppStore((s) => s.selectedFile)
+  const setFileTree = useAppStore((s) => s.setFileTree)
+  const [leftWidth, setLeftWidth] = useState(220)
+  const [rightWidth, setRightWidth] = useState(400)
+  const isDraggingLeft = useRef(false)
+  const isDraggingRight = useRef(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  const loadFileTree = useCallback(async () => {
+    if (!workspace) return
+    try {
+      const tree = await listDirectory(normalizePath(workspace.path))
+      setFileTree(tree)
+    } catch (err) {
+      console.error("Failed to load file tree:", err)
+    }
+  }, [workspace, setFileTree])
+
+  useEffect(() => {
+    loadFileTree()
+  }, [loadFileTree])
+
+  const startDrag = useCallback(
+    (side: "left" | "right") => (e: React.MouseEvent) => {
+      e.preventDefault()
+      if (side === "left") isDraggingLeft.current = true
+      else isDraggingRight.current = true
+      document.body.style.cursor = "col-resize"
+      document.body.style.userSelect = "none"
+      document.body.dataset.panelResizing = "true"
+
+      const handleMouseMove = (e: MouseEvent) => {
+        if (!containerRef.current) return
+        const rect = containerRef.current.getBoundingClientRect()
+
+        if (isDraggingLeft.current) {
+          const newWidth = e.clientX - rect.left
+          // Hard cap: 150 to 400px
+          setLeftWidth(Math.max(150, Math.min(400, newWidth)))
+        }
+        if (isDraggingRight.current) {
+          const newWidth = rect.right - e.clientX
+          // Hard cap: 250 to 50% of container
+          setRightWidth(Math.max(250, Math.min(rect.width * 0.5, newWidth)))
+        }
+      }
+
+      const handleMouseUp = () => {
+        isDraggingLeft.current = false
+        isDraggingRight.current = false
+        document.body.style.cursor = ""
+        document.body.style.userSelect = ""
+        delete document.body.dataset.panelResizing
+        document.removeEventListener("mousemove", handleMouseMove)
+        document.removeEventListener("mouseup", handleMouseUp)
+      }
+
+      document.addEventListener("mousemove", handleMouseMove)
+      document.addEventListener("mouseup", handleMouseUp)
+    },
+    []
+  )
+
+  const hasRightPanel = !!selectedFile
+
+  return (
+    <div className="flex h-screen bg-background text-foreground">
+      <IconSidebar onSwitchProject={onSwitchProject} />
+      <div ref={containerRef} className="flex min-w-0 flex-1 overflow-hidden">
+        <div
+          className="flex shrink-0 flex-col overflow-hidden border-r"
+          style={{ width: leftWidth }}
+        >
+          <SidebarPanel />
+        </div>
+        <div
+          className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+          onMouseDown={startDrag("left")}
+        />
+
+        <div className="min-w-0 flex-1 overflow-hidden">
+          <ErrorBoundary>
+            <div className="flex h-full flex-col overflow-hidden">
+              <div className="min-h-0 flex-1 overflow-hidden">
+                <ContentArea />
+              </div>
+              <ChatBar />
+            </div>
+          </ErrorBoundary>
+        </div>
+
+        {hasRightPanel && (
+          <>
+            <div
+              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+              onMouseDown={startDrag("right")}
+            />
+            <div
+              className="flex shrink-0 flex-col overflow-hidden border-l"
+              style={{ width: rightWidth }}
+            >
+              <ErrorBoundary>
+                <PreviewPanel />
+              </ErrorBoundary>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

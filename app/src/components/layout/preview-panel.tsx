@@ -1,0 +1,66 @@
+import { useEffect } from "react"
+import { X } from "lucide-react"
+import { useAppStore } from "@/stores/app-store"
+import { readFile } from "@/commands/fs"
+import { getFileCategory, isBinary } from "@/lib/file-types"
+import { FilePreview } from "@/components/editor/file-preview"
+import { getFileName } from "@/lib/path-utils"
+
+export function PreviewPanel() {
+  const selectedFile = useAppStore((s) => s.selectedFile)
+  const fileContent = useAppStore((s) => s.fileContent)
+  const setFileContent = useAppStore((s) => s.setFileContent)
+  const setSelectedFile = useAppStore((s) => s.setSelectedFile)
+
+  useEffect(() => {
+    if (!selectedFile) {
+      setFileContent("")
+      return
+    }
+
+    const category = getFileCategory(selectedFile)
+
+    if (isBinary(category)) {
+      setFileContent("")
+      return
+    }
+
+    readFile(selectedFile)
+      .then(setFileContent)
+      .catch((err) => setFileContent(`加载文件失败：${String(err)}`))
+  }, [selectedFile, setFileContent])
+
+  if (!selectedFile) {
+    return (
+      <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+        选择文件以预览
+      </div>
+    )
+  }
+
+  const category = getFileCategory(selectedFile)
+  const fileName = getFileName(selectedFile)
+
+  return (
+    <div className="flex h-full flex-col">
+      <div className="flex items-center justify-between border-b px-3 py-1.5">
+        <span className="truncate text-xs text-muted-foreground" title={selectedFile}>
+          {fileName}
+        </span>
+        <button
+          onClick={() => setSelectedFile(null)}
+          className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div className="flex-1 min-w-0 overflow-auto">
+        <FilePreview
+          key={selectedFile}
+          filePath={selectedFile}
+          textContent={fileContent}
+        />
+      </div>
+    </div>
+  )
+}
