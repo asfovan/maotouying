@@ -93,9 +93,13 @@ function ConversationSidebar() {
 
 interface ChatPanelProps {
   compact?: boolean
+  showConversationSidebar?: boolean
 }
 
-export function ChatPanel({ compact = false }: ChatPanelProps) {
+export function ChatPanel({
+  compact = false,
+  showConversationSidebar,
+}: ChatPanelProps) {
   const currentCase = useAppStore((s) => s.currentCase)
   const selectedFile = useAppStore((s) => s.selectedFile)
   const llmConfig = useAppStore((s) => s.llmConfig)
@@ -230,9 +234,11 @@ export function ChatPanel({ compact = false }: ChatPanelProps) {
     await handleSend(lastUserMessage.content)
   }, [activeMessages, handleSend, removeLastAssistantMessage])
 
+  const shouldShowConversationSidebar = showConversationSidebar ?? !compact
+
   return (
     <div className="flex h-full overflow-hidden">
-      {!compact && <ConversationSidebar />}
+      {shouldShowConversationSidebar && <ConversationSidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
         <div ref={scrollContainerRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {activeMessages.length === 0 && !isStreaming ? (

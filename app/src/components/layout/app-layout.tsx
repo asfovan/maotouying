@@ -17,7 +17,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   const activeView = useAppStore((s) => s.activeView)
   const setFileTree = useAppStore((s) => s.setFileTree)
   const [leftWidth, setLeftWidth] = useState(220)
-  const [rightWidth, setRightWidth] = useState(400)
+  const [rightWidth, setRightWidth] = useState(520)
   const isDraggingLeft = useRef(false)
   const isDraggingRight = useRef(false)
   const containerRef = useRef<HTMLDivElement>(null)
@@ -77,7 +77,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     []
   )
 
-  const showLeftPanel = activeView !== "assistant" && activeView !== "settings"
+  const showLeftPanel = activeView !== "assistant"
   const showRightPanel = activeView !== "assistant" && activeView !== "settings"
 
   return (

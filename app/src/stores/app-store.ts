@@ -2,15 +2,15 @@ import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
 
 interface LlmConfig {
-  provider: "openai" | "anthropic" | "google" | "ollama" | "custom" | "minimax"
+  provider: "custom" | "minimax"
   apiKey: string
   model: string
-  ollamaUrl: string
   customEndpoint: string
   maxContextSize: number // max context window in characters
 }
 
 type ActiveView = "overview" | "materials" | "assistant" | "commands" | "settings"
+type SettingsSection = "llm"
 
 interface AppState {
   currentCase: Case | null
@@ -19,6 +19,7 @@ interface AppState {
   fileContent: string
   rightPanelCollapsed: boolean
   activeView: ActiveView
+  settingsSection: SettingsSection
   llmConfig: LlmConfig
   dataVersion: number
 
@@ -28,8 +29,17 @@ interface AppState {
   setFileContent: (content: string) => void
   setRightPanelCollapsed: (collapsed: boolean) => void
   setActiveView: (view: ActiveView) => void
+  setSettingsSection: (section: SettingsSection) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
+}
+
+const DEFAULT_LLM_CONFIG: LlmConfig = {
+  provider: "minimax",
+  apiKey: "",
+  maxContextSize: 204800,
+  model: "MiniMax-M2.7",
+  customEndpoint: "",
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -39,14 +49,8 @@ export const useAppStore = create<AppState>((set) => ({
   fileContent: "",
   rightPanelCollapsed: false,
   activeView: "overview",
-  llmConfig: {
-    provider: "openai",
-    apiKey: "",
-    maxContextSize: 204800,
-    model: "",
-    ollamaUrl: "http://localhost:11434",
-    customEndpoint: "",
-  },
+  settingsSection: "llm",
+  llmConfig: DEFAULT_LLM_CONFIG,
 
   dataVersion: 0,
 
@@ -56,8 +60,10 @@ export const useAppStore = create<AppState>((set) => ({
   setFileContent: (fileContent) => set({ fileContent }),
   setRightPanelCollapsed: (rightPanelCollapsed) => set({ rightPanelCollapsed }),
   setActiveView: (activeView) => set({ activeView }),
+  setSettingsSection: (settingsSection) => set({ settingsSection }),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
 }))
 
-export type { AppState, ActiveView, LlmConfig }
+export { DEFAULT_LLM_CONFIG }
+export type { AppState, ActiveView, LlmConfig, SettingsSection }

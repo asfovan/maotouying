@@ -1,5 +1,6 @@
 import { useAppStore } from "@/stores/app-store"
 import { CommandsTreeNav } from "@/components/commands/commands-tree-nav"
+import { SettingsNav } from "@/components/settings/settings-nav"
 import { FileTree } from "./file-tree"
 
 export function SidebarPanel() {
@@ -21,6 +22,10 @@ export function SidebarPanel() {
 
   if (activeView === "commands") {
     return <CommandsTreeNav />
+  }
+
+  if (activeView === "settings") {
+    return <SettingsNav />
   }
 
   return (

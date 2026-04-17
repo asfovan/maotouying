@@ -53,10 +53,10 @@ export function ChatMessage({
           )}
         </div>
 
-        {isAssistant && hovered && (
+        {isAssistant && (
           <div className="flex items-center gap-1">
             <CopyButton content={message.content} />
-            {isLastAssistant && onRegenerate && (
+            {hovered && isLastAssistant && onRegenerate && (
               <button
                 type="button"
                 onClick={onRegenerate}

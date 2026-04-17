@@ -6,11 +6,7 @@ import { useState, useEffect } from "react"
 import { saveLlmConfig } from "@/lib/project-store"
 
 const PROVIDERS = [
-  { value: "openai" as const, label: "OpenAI", models: ["gpt-4o", "gpt-4.1", "gpt-4o-mini"] },
-  { value: "anthropic" as const, label: "Anthropic", models: ["claude-sonnet-4-5-20250514", "claude-opus-4-5-20250514", "claude-haiku-4-5-20251001"] },
-  { value: "google" as const, label: "Google", models: ["gemini-2.5-pro", "gemini-2.5-flash"] },
   { value: "minimax" as const, label: "MiniMax", models: ["MiniMax-M2.7", "MiniMax-M2.7-highspeed"] },
-  { value: "ollama" as const, label: "Ollama (Local)", models: [] },
   { value: "custom" as const, label: "Custom", models: [] },
 ]
 
@@ -21,7 +17,6 @@ export function SettingsView() {
   const [provider, setProvider] = useState(llmConfig.provider)
   const [apiKey, setApiKey] = useState(llmConfig.apiKey)
   const [model, setModel] = useState(llmConfig.model)
-  const [ollamaUrl, setOllamaUrl] = useState(llmConfig.ollamaUrl)
   const [customEndpoint, setCustomEndpoint] = useState(llmConfig.customEndpoint)
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
   const [saved, setSaved] = useState(false)
@@ -30,7 +25,6 @@ export function SettingsView() {
     setProvider(llmConfig.provider)
     setApiKey(llmConfig.apiKey)
     setModel(llmConfig.model)
-    setOllamaUrl(llmConfig.ollamaUrl)
     setCustomEndpoint(llmConfig.customEndpoint)
     setMaxContextSize(llmConfig.maxContextSize ?? 204800)
   }, [llmConfig])
@@ -38,7 +32,7 @@ export function SettingsView() {
   const currentProvider = PROVIDERS.find((p) => p.value === provider)
 
   async function handleSave() {
-    const newConfig = { provider, apiKey, model, ollamaUrl, customEndpoint, maxContextSize }
+    const newConfig = { provider, apiKey, model, customEndpoint, maxContextSize }
     setLlmConfig(newConfig)
     await saveLlmConfig(newConfig)
     setSaved(true)
@@ -48,7 +42,10 @@ export function SettingsView() {
   return (
     <div className="h-full overflow-auto p-8">
       <div className="mx-auto max-w-xl">
-        <h2 className="mb-6 text-2xl font-bold">设置</h2>
+        <h2 className="mb-2 text-2xl font-bold">LLM 设置</h2>
+        <p className="mb-6 text-sm text-muted-foreground">
+          配置当前工作台使用的模型提供商、模型名称和上下文预算。
+        </p>
 
         <div className="space-y-6">
           <div className="space-y-4 rounded-lg border p-4">
@@ -91,34 +88,20 @@ export function SettingsView() {
               </div>
             )}
 
-            {provider === "ollama" && (
-              <div className="space-y-2">
-                <Label htmlFor="ollamaUrl">Ollama 地址</Label>
-                <Input
-                  id="ollamaUrl"
-                  value={ollamaUrl}
-                  onChange={(e) => setOllamaUrl(e.target.value)}
-                  placeholder="http://localhost:11434"
-                />
-              </div>
-            )}
-
-            {provider !== "ollama" && (
-              <div className="space-y-2">
-                <Label htmlFor="apiKey">API 密钥</Label>
-                <Input
-                  id="apiKey"
-                  type="password"
-                  value={apiKey}
-                  onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={
-                    provider === "custom"
-                      ? "如接口需要，请填写 API 密钥"
-                      : `${currentProvider?.label ?? "LLM"} API 密钥`
-                  }
-                />
-              </div>
-            )}
+            <div className="space-y-2">
+              <Label htmlFor="apiKey">API 密钥</Label>
+              <Input
+                id="apiKey"
+                type="password"
+                value={apiKey}
+                onChange={(e) => setApiKey(e.target.value)}
+                placeholder={
+                  provider === "custom"
+                    ? "如接口需要，请填写 API 密钥"
+                    : `${currentProvider?.label ?? "LLM"} API 密钥`
+                }
+              />
+            </div>
 
             <div className="space-y-2">
               <Label htmlFor="model">模型</Label>

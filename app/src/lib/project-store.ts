@@ -1,6 +1,6 @@
 import { load } from "@tauri-apps/plugin-store"
 import type { Case } from "@/types/case"
-import type { LlmConfig } from "@/stores/app-store"
+import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
 
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
@@ -56,9 +56,36 @@ export async function saveLlmConfig(config: LlmConfig): Promise<void> {
   await store.set(LLM_CONFIG_KEY, config)
 }
 
+function normalizeLlmConfig(raw: unknown): LlmConfig | null {
+  if (!raw || typeof raw !== "object") return null
+
+  const candidate = raw as Partial<Record<keyof LlmConfig | "provider", unknown>>
+  const provider =
+    candidate.provider === "custom" || candidate.provider === "minimax"
+      ? candidate.provider
+      : DEFAULT_LLM_CONFIG.provider
+
+  return {
+    provider,
+    apiKey: typeof candidate.apiKey === "string" ? candidate.apiKey : "",
+    model:
+      typeof candidate.model === "string" && candidate.model.trim()
+        ? candidate.model
+        : provider === "custom"
+          ? ""
+          : DEFAULT_LLM_CONFIG.model,
+    customEndpoint:
+      typeof candidate.customEndpoint === "string" ? candidate.customEndpoint : "",
+    maxContextSize:
+      typeof candidate.maxContextSize === "number" && Number.isFinite(candidate.maxContextSize)
+        ? candidate.maxContextSize
+        : DEFAULT_LLM_CONFIG.maxContextSize,
+  }
+}
+
 export async function loadLlmConfig(): Promise<LlmConfig | null> {
   const store = await getStore()
-  return (await store.get<LlmConfig>(LLM_CONFIG_KEY)) ?? null
+  return normalizeLlmConfig(await store.get(LLM_CONFIG_KEY))
 }
 
 export async function removeFromRecentCases(

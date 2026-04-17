@@ -1,13 +1,12 @@
 import { describe, it, expect } from "vitest"
 
 // Inline minimal types to avoid store/zustand dependencies in unit tests
-type Provider = "openai" | "anthropic" | "google" | "ollama" | "custom" | "minimax"
+type Provider = "custom" | "minimax"
 
 interface LlmConfig {
   provider: Provider
   apiKey: string
   model: string
-  ollamaUrl: string
   customEndpoint: string
   maxContextSize: number
 }
@@ -35,7 +34,6 @@ const makeConfig = (overrides: Partial<LlmConfig> = {}): LlmConfig => ({
   provider: "minimax",
   apiKey: "test-key",
   model: "MiniMax-M2.7",
-  ollamaUrl: "http://localhost:11434",
   customEndpoint: "",
   maxContextSize: 204800,
   ...overrides,

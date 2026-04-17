@@ -8,6 +8,7 @@ import { SettingsView } from "@/components/settings/settings-view"
 export function ContentArea() {
   const activeView = useAppStore((s) => s.activeView)
   const selectedFile = useAppStore((s) => s.selectedFile)
+  const settingsSection = useAppStore((s) => s.settingsSection)
 
   switch (activeView) {
     case "overview":
@@ -30,7 +31,12 @@ export function ContentArea() {
     case "commands":
       return <CommandsPlaceholder />
     case "settings":
-      return <SettingsView />
+      switch (settingsSection) {
+        case "llm":
+          return <SettingsView />
+        default:
+          return null
+      }
     default:
       return null
   }

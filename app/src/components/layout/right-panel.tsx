@@ -1,5 +1,5 @@
 import type { MouseEvent } from "react"
-import { useCallback } from "react"
+import { useCallback, useState } from "react"
 import { ChatPanel } from "@/components/chat/chat-panel"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { saveRightPanelCollapsed } from "@/lib/project-store"
@@ -15,6 +15,7 @@ interface RightPanelProps {
 export function RightPanel({ width, onResizeStart }: RightPanelProps) {
   const rightPanelCollapsed = useAppStore((s) => s.rightPanelCollapsed)
   const setRightPanelCollapsed = useAppStore((s) => s.setRightPanelCollapsed)
+  const [showConversationSidebar, setShowConversationSidebar] = useState(true)
 
   const handleToggle = useCallback(() => {
     const nextCollapsed = !rightPanelCollapsed
@@ -42,9 +43,24 @@ export function RightPanel({ width, onResizeStart }: RightPanelProps) {
 
       {!rightPanelCollapsed && (
         <div className="flex shrink-0 flex-col overflow-hidden bg-background" style={{ width }}>
-          <ErrorBoundary>
-            <ChatPanel compact />
-          </ErrorBoundary>
+          <div className="flex items-center justify-between border-b px-3 py-2">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-foreground">AI 办案助手</p>
+              <p className="text-xs text-muted-foreground">右侧面板与助手主视图共用同一对话。</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowConversationSidebar((value) => !value)}
+              className="shrink-0 rounded-md border px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              {showConversationSidebar ? "隐藏历史" : "显示历史"}
+            </button>
+          </div>
+          <div className="min-h-0 flex-1">
+            <ErrorBoundary>
+              <ChatPanel compact showConversationSidebar={showConversationSidebar} />
+            </ErrorBoundary>
+          </div>
         </div>
       )}
     </div>
