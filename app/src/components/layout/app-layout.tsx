@@ -5,17 +5,16 @@ import { normalizePath } from "@/lib/path-utils"
 import { IconSidebar } from "./icon-sidebar"
 import { SidebarPanel } from "./sidebar-panel"
 import { ContentArea } from "./content-area"
-import { PreviewPanel } from "./preview-panel"
-import { ChatBar } from "./chat-bar"
+import { RightPanel } from "./right-panel"
 import { ErrorBoundary } from "@/components/error-boundary"
 
 interface AppLayoutProps {
-  onSwitchProject: () => void
+  onSwitchCase: () => void
 }
 
-export function AppLayout({ onSwitchProject }: AppLayoutProps) {
-  const workspace = useAppStore((s) => s.workspace)
-  const selectedFile = useAppStore((s) => s.selectedFile)
+export function AppLayout({ onSwitchCase }: AppLayoutProps) {
+  const currentCase = useAppStore((s) => s.currentCase)
+  const activeView = useAppStore((s) => s.activeView)
   const setFileTree = useAppStore((s) => s.setFileTree)
   const [leftWidth, setLeftWidth] = useState(220)
   const [rightWidth, setRightWidth] = useState(400)
@@ -24,14 +23,14 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
   const containerRef = useRef<HTMLDivElement>(null)
 
   const loadFileTree = useCallback(async () => {
-    if (!workspace) return
+    if (!currentCase) return
     try {
-      const tree = await listDirectory(normalizePath(workspace.path))
+      const tree = await listDirectory(normalizePath(currentCase.path))
       setFileTree(tree)
     } catch (err) {
       console.error("Failed to load file tree:", err)
     }
-  }, [workspace, setFileTree])
+  }, [currentCase, setFileTree])
 
   useEffect(() => {
     loadFileTree()
@@ -78,50 +77,35 @@ export function AppLayout({ onSwitchProject }: AppLayoutProps) {
     []
   )
 
-  const hasRightPanel = !!selectedFile
+  const showLeftPanel = activeView !== "assistant" && activeView !== "settings"
+  const showRightPanel = activeView !== "assistant" && activeView !== "settings"
 
   return (
     <div className="flex h-screen bg-background text-foreground">
-      <IconSidebar onSwitchProject={onSwitchProject} />
+      <IconSidebar onSwitchCase={onSwitchCase} />
       <div ref={containerRef} className="flex min-w-0 flex-1 overflow-hidden">
-        <div
-          className="flex shrink-0 flex-col overflow-hidden border-r"
-          style={{ width: leftWidth }}
-        >
-          <SidebarPanel />
-        </div>
-        <div
-          className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
-          onMouseDown={startDrag("left")}
-        />
+        {showLeftPanel && (
+          <>
+            <div
+              className="flex shrink-0 flex-col overflow-hidden border-r"
+              style={{ width: leftWidth }}
+            >
+              <SidebarPanel />
+            </div>
+            <div
+              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+              onMouseDown={startDrag("left")}
+            />
+          </>
+        )}
 
         <div className="min-w-0 flex-1 overflow-hidden">
           <ErrorBoundary>
-            <div className="flex h-full flex-col overflow-hidden">
-              <div className="min-h-0 flex-1 overflow-hidden">
-                <ContentArea />
-              </div>
-              <ChatBar />
-            </div>
+            <ContentArea />
           </ErrorBoundary>
         </div>
 
-        {hasRightPanel && (
-          <>
-            <div
-              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
-              onMouseDown={startDrag("right")}
-            />
-            <div
-              className="flex shrink-0 flex-col overflow-hidden border-l"
-              style={{ width: rightWidth }}
-            >
-              <ErrorBoundary>
-                <PreviewPanel />
-              </ErrorBoundary>
-            </div>
-          </>
-        )}
+        {showRightPanel && <RightPanel width={rightWidth} onResizeStart={startDrag("right")} />}
       </div>
     </div>
   )

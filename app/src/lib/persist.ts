@@ -2,9 +2,9 @@ import { writeFile, readFile, createDirectory } from "@/commands/fs"
 import type { DisplayMessage, Conversation } from "@/stores/chat-store"
 import { normalizePath } from "@/lib/path-utils"
 
-async function ensureDir(workspacePath: string): Promise<void> {
-  await createDirectory(`${workspacePath}/.zhenguo`).catch(() => {})
-  await createDirectory(`${workspacePath}/.zhenguo/chats`).catch(() => {})
+async function ensureDir(casePath: string): Promise<void> {
+  await createDirectory(`${casePath}/.zhenguo`).catch(() => {})
+  await createDirectory(`${casePath}/.zhenguo/chats`).catch(() => {})
 }
 
 interface PersistedChatData {
@@ -13,11 +13,11 @@ interface PersistedChatData {
 }
 
 export async function saveChatHistory(
-  workspacePath: string,
+  casePath: string,
   conversations: Conversation[],
   messages: DisplayMessage[]
 ): Promise<void> {
-  const pp = normalizePath(workspacePath)
+  const pp = normalizePath(casePath)
   await ensureDir(pp)
 
   // Save conversation list
@@ -44,8 +44,8 @@ export async function saveChatHistory(
   }
 }
 
-export async function loadChatHistory(workspacePath: string): Promise<PersistedChatData> {
-  const pp = normalizePath(workspacePath)
+export async function loadChatHistory(casePath: string): Promise<PersistedChatData> {
+  const pp = normalizePath(casePath)
   try {
     const convContent = await readFile(`${pp}/.zhenguo/conversations.json`)
     const conversations = JSON.parse(convContent) as Conversation[]

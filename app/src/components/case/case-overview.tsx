@@ -1,0 +1,114 @@
+import { useEffect, useState } from "react"
+import { FolderOpen, MessageSquare, Scale } from "lucide-react"
+import { listDirectory } from "@/commands/fs"
+import { Button } from "@/components/ui/button"
+import { useAppStore } from "@/stores/app-store"
+
+interface StatCard {
+  key: "materials" | "drafts" | "notes" | "exports"
+  label: string
+  count: number
+}
+
+const INITIAL_STATS: StatCard[] = [
+  { key: "materials", label: "材料", count: 0 },
+  { key: "drafts", label: "草稿", count: 0 },
+  { key: "notes", label: "笔记", count: 0 },
+  { key: "exports", label: "导出", count: 0 },
+]
+
+function formatCreatedAt(createdAt: string) {
+  const date = new Date(createdAt)
+  if (Number.isNaN(date.getTime())) {
+    return createdAt
+  }
+  return date.toLocaleDateString("zh-CN")
+}
+
+export function CaseOverview() {
+  const currentCase = useAppStore((s) => s.currentCase)
+  const setActiveView = useAppStore((s) => s.setActiveView)
+  const [stats, setStats] = useState(INITIAL_STATS)
+
+  useEffect(() => {
+    if (!currentCase) {
+      setStats(INITIAL_STATS)
+      return
+    }
+
+    let cancelled = false
+
+    async function loadStats() {
+      const nextStats = await Promise.all(
+        INITIAL_STATS.map(async (item) => {
+          try {
+            const entries = await listDirectory(`${currentCase.path}/${item.key}`)
+            return {
+              ...item,
+              count: entries.filter((entry) => !entry.is_dir).length,
+            }
+          } catch {
+            return item
+          }
+        }),
+      )
+
+      if (!cancelled) {
+        setStats(nextStats)
+      }
+    }
+
+    void loadStats()
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentCase])
+
+  if (!currentCase) {
+    return null
+  }
+
+  return (
+    <div className="flex h-full overflow-y-auto p-8">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
+        <div className="rounded-2xl border bg-card p-6 shadow-sm">
+          <div className="flex items-start gap-4">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+              <Scale className="h-6 w-6" />
+            </div>
+            <div className="min-w-0 flex-1 space-y-2">
+              <h1 className="text-3xl font-semibold tracking-tight">{currentCase.name}</h1>
+              <div className="space-y-1 text-sm text-muted-foreground">
+                {currentCase.caseNumber && <p>案号：{currentCase.caseNumber}</p>}
+                {currentCase.caseType && <p>案由：{currentCase.caseType}</p>}
+                <p>创建时间：{formatCreatedAt(currentCase.createdAt)}</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {stats.map((item) => (
+            <div key={item.key} className="rounded-2xl border bg-card p-5 shadow-sm">
+              <div className="text-sm text-muted-foreground">{item.label}</div>
+              <div className="mt-3 text-3xl font-semibold">{item.count}</div>
+              <div className="mt-1 text-sm text-muted-foreground">个文件</div>
+            </div>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap gap-3">
+          <Button onClick={() => setActiveView("materials")}>
+            <FolderOpen className="mr-2 h-4 w-4" />
+            打开材料
+          </Button>
+          <Button variant="outline" onClick={() => setActiveView("assistant")}>
+            <MessageSquare className="mr-2 h-4 w-4" />
+            进入 AI 助手
+          </Button>
+        </div>
+      </div>
+    </div>
+  )
+}

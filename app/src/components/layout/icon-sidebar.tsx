@@ -1,20 +1,32 @@
 import {
-  FolderOpen, Settings, ArrowLeftRight,
+  ArrowLeftRight,
+  FolderOpen,
+  LayoutDashboard,
+  MessageSquare,
+  Settings,
+  Terminal,
 } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAppStore } from "@/stores/app-store"
 import logoImg from "@/assets/logo.jpg"
 import type { ActiveView } from "@/stores/app-store"
 
-const NAV_ITEMS: { view: ActiveView; icon: typeof FolderOpen; label: string }[] = [
-  { view: "files", icon: FolderOpen, label: "文件" },
+const NAV_ITEMS: {
+  view: Exclude<ActiveView, "settings">
+  icon: typeof FolderOpen
+  label: string
+}[] = [
+  { view: "overview", icon: LayoutDashboard, label: "案件总览" },
+  { view: "materials", icon: FolderOpen, label: "材料" },
+  { view: "assistant", icon: MessageSquare, label: "AI 助手" },
+  { view: "commands", icon: Terminal, label: "命令" },
 ]
 
 interface IconSidebarProps {
-  onSwitchProject: () => void
+  onSwitchCase: () => void
 }
 
-export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
+export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
   const activeView = useAppStore((s) => s.activeView)
   const setActiveView = useAppStore((s) => s.setActiveView)
 
@@ -62,12 +74,12 @@ export function IconSidebar({ onSwitchProject }: IconSidebarProps) {
           </Tooltip>
           <Tooltip>
             <TooltipTrigger
-              onClick={onSwitchProject}
+              onClick={onSwitchCase}
               className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground"
             >
               <ArrowLeftRight className="h-5 w-5" />
             </TooltipTrigger>
-            <TooltipContent side="right">切换工作区</TooltipContent>
+            <TooltipContent side="right">切换案件</TooltipContent>
           </Tooltip>
         </div>
       </div>

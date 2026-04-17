@@ -2,18 +2,23 @@ import { useState, useEffect } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
-import { listDirectory, openWorkspace } from "@/commands/fs"
-import { getLastWorkspace, saveLastWorkspace, loadLlmConfig } from "@/lib/project-store"
+import { listDirectory, openCase } from "@/commands/fs"
+import {
+  getLastCase,
+  loadLlmConfig,
+  loadRightPanelCollapsed,
+  saveLastCase,
+} from "@/lib/project-store"
 import { loadChatHistory } from "@/lib/persist"
 import { setupAutoSave } from "@/lib/auto-save"
 import { AppLayout } from "@/components/layout/app-layout"
-import { WelcomeScreen } from "@/components/project/welcome-screen"
-import { CreateProjectDialog } from "@/components/project/create-project-dialog"
-import type { Workspace } from "@/types/workspace"
+import { WelcomeScreen } from "@/components/case/welcome-screen"
+import { CreateCaseDialog } from "@/components/case/create-case-dialog"
+import type { Case } from "@/types/case"
 
 function App() {
-  const workspace = useAppStore((s) => s.workspace)
-  const setWorkspace = useAppStore((s) => s.setWorkspace)
+  const currentCase = useAppStore((s) => s.currentCase)
+  const setCurrentCase = useAppStore((s) => s.setCurrentCase)
   const setFileTree = useAppStore((s) => s.setFileTree)
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
@@ -32,13 +37,17 @@ function App() {
         if (savedConfig) {
           useAppStore.getState().setLlmConfig(savedConfig)
         }
-        const lastWorkspace = await getLastWorkspace()
-        if (lastWorkspace) {
+        const savedRightPanelCollapsed = await loadRightPanelCollapsed()
+        if (savedRightPanelCollapsed !== null) {
+          useAppStore.getState().setRightPanelCollapsed(savedRightPanelCollapsed)
+        }
+        const lastCase = await getLastCase()
+        if (lastCase) {
           try {
-            const nextWorkspace = await openWorkspace(lastWorkspace.path)
-            await handleWorkspaceOpened(nextWorkspace)
+            const nextCase = await openCase(lastCase.path)
+            await handleCaseOpened(nextCase)
           } catch {
-            // Ignore missing workspace.
+            // Ignore missing case.
           }
         }
       } catch {
@@ -50,22 +59,22 @@ function App() {
     init()
   }, [])
 
-  async function handleWorkspaceOpened(nextWorkspace: Workspace) {
-    setWorkspace(nextWorkspace)
+  async function handleCaseOpened(nextCase: Case) {
+    setCurrentCase(nextCase)
     setSelectedFile(null)
     setFileContent("")
-    setActiveView("files")
-    await saveLastWorkspace(nextWorkspace)
+    setActiveView("overview")
+    await saveLastCase(nextCase)
 
     try {
-      const tree = await listDirectory(nextWorkspace.path)
+      const tree = await listDirectory(nextCase.path)
       setFileTree(tree)
     } catch (err) {
       console.error("Failed to load file tree:", err)
     }
 
     try {
-      const savedChat = await loadChatHistory(nextWorkspace.path)
+      const savedChat = await loadChatHistory(nextCase.path)
       useChatStore.getState().reset()
       useChatStore.getState().setConversations(savedChat.conversations)
       useChatStore.getState().setMessages(savedChat.messages)
@@ -80,35 +89,36 @@ function App() {
     }
   }
 
-  async function handleSelectRecent(nextWorkspace: Workspace) {
+  async function handleSelectRecent(targetCase: Case) {
     try {
-      const validated = await openWorkspace(nextWorkspace.path)
-      await handleWorkspaceOpened(validated)
+      const validated = await openCase(targetCase.path)
+      await handleCaseOpened(validated)
     } catch (err) {
-      window.alert(`打开工作区失败：${String(err)}`)
+      window.alert(`打开案件失败：${String(err)}`)
     }
   }
 
-  async function handleOpenWorkspace() {
+  async function handleOpenCase() {
     const selected = await open({
       directory: true,
       multiple: false,
-      title: "打开工作区",
+      title: "打开案件",
     })
     if (!selected) return
     try {
-      const nextWorkspace = await openWorkspace(selected)
-      await handleWorkspaceOpened(nextWorkspace)
+      const nextCase = await openCase(selected)
+      await handleCaseOpened(nextCase)
     } catch (err) {
-      window.alert(`打开工作区失败：${String(err)}`)
+      window.alert(`打开案件失败：${String(err)}`)
     }
   }
 
-  function handleSwitchWorkspace() {
-    setWorkspace(null)
+  function handleSwitchCase() {
+    setCurrentCase(null)
     setFileTree([])
     setSelectedFile(null)
     setFileContent("")
+    setActiveView("overview")
     useChatStore.getState().reset()
   }
 
@@ -120,18 +130,18 @@ function App() {
     )
   }
 
-  if (!workspace) {
+  if (!currentCase) {
     return (
       <>
         <WelcomeScreen
-          onCreateProject={() => setShowCreateDialog(true)}
-          onOpenProject={handleOpenWorkspace}
-          onSelectProject={handleSelectRecent}
+          onCreateCase={() => setShowCreateDialog(true)}
+          onOpenCase={handleOpenCase}
+          onSelectCase={handleSelectRecent}
         />
-        <CreateProjectDialog
+        <CreateCaseDialog
           open={showCreateDialog}
           onOpenChange={setShowCreateDialog}
-          onCreated={handleWorkspaceOpened}
+          onCreated={handleCaseOpened}
         />
       </>
     )
@@ -139,11 +149,11 @@ function App() {
 
   return (
     <>
-      <AppLayout onSwitchProject={handleSwitchWorkspace} />
-      <CreateProjectDialog
+      <AppLayout onSwitchCase={handleSwitchCase} />
+      <CreateCaseDialog
         open={showCreateDialog}
         onOpenChange={setShowCreateDialog}
-        onCreated={handleWorkspaceOpened}
+        onCreated={handleCaseOpened}
       />
     </>
   )

@@ -2,7 +2,7 @@ import { useState } from "react"
 import { ChevronRight, ChevronDown, File, Folder } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useAppStore } from "@/stores/app-store"
-import type { FileNode } from "@/types/workspace"
+import type { FileNode } from "@/types/case"
 
 function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
   const [expanded, setExpanded] = useState(depth < 1)
@@ -53,12 +53,12 @@ function TreeNode({ node, depth }: { node: FileNode; depth: number }) {
 
 export function FileTree() {
   const fileTree = useAppStore((s) => s.fileTree)
-  const workspace = useAppStore((s) => s.workspace)
+  const currentCase = useAppStore((s) => s.currentCase)
 
-  if (!workspace) {
+  if (!currentCase) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
-        未打开工作区
+        未打开案件
       </div>
     )
   }
@@ -67,7 +67,7 @@ export function FileTree() {
     <ScrollArea className="h-full min-w-0 overflow-hidden">
       <div className="p-2">
         <div className="mb-2 px-2 text-xs font-semibold uppercase text-muted-foreground">
-          {workspace.name}
+          {currentCase.name}
         </div>
         {fileTree.map((node) => (
           <TreeNode key={node.path} node={node} depth={0} />

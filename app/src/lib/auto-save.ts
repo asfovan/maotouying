@@ -9,9 +9,9 @@ export function setupAutoSave(): void {
     if (state.isStreaming) return
     if (chatTimer) clearTimeout(chatTimer)
     chatTimer = setTimeout(() => {
-      const workspace = useAppStore.getState().workspace
-      if (workspace) {
-        saveChatHistory(workspace.path, state.conversations, state.messages).catch(() => {})
+      const currentCase = useAppStore.getState().currentCase
+      if (currentCase) {
+        saveChatHistory(currentCase.path, state.conversations, state.messages).catch(() => {})
       }
     }, 2000)
   })

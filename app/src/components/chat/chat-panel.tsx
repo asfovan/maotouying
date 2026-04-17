@@ -15,18 +15,18 @@ function ConversationSidebar() {
   const createConversation = useChatStore((s) => s.createConversation)
   const deleteConversation = useChatStore((s) => s.deleteConversation)
   const setActiveConversation = useChatStore((s) => s.setActiveConversation)
-  const workspace = useAppStore((s) => s.workspace)
+  const currentCase = useAppStore((s) => s.currentCase)
 
   const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)
 
   const handleDeleteConversation = useCallback(
     async (conversationId: string) => {
       deleteConversation(conversationId)
-      if (!workspace) return
-      const root = normalizePath(workspace.path)
+      if (!currentCase) return
+      const root = normalizePath(currentCase.path)
       await deleteFile(`${root}/.zhenguo/chats/${conversationId}.json`).catch(() => {})
     },
-    [deleteConversation, workspace]
+    [currentCase, deleteConversation]
   )
 
   return (
@@ -91,8 +91,12 @@ function ConversationSidebar() {
   )
 }
 
-export function ChatPanel() {
-  const workspace = useAppStore((s) => s.workspace)
+interface ChatPanelProps {
+  compact?: boolean
+}
+
+export function ChatPanel({ compact = false }: ChatPanelProps) {
+  const currentCase = useAppStore((s) => s.currentCase)
   const selectedFile = useAppStore((s) => s.selectedFile)
   const llmConfig = useAppStore((s) => s.llmConfig)
   const activeConversationId = useChatStore((s) => s.activeConversationId)
@@ -128,13 +132,19 @@ export function ChatPanel() {
 
   const buildSystemMessages = useCallback(async (): Promise<LLMMessage[]> => {
     const systemParts = [
-      "你是榛果桌面应用中的 AI 助手。",
+      "你是榛果 AI 办案助手。",
       "回答应清晰、谨慎、可执行。",
       "如果上下文不足，要明确指出。",
     ]
 
-    if (workspace) {
-      systemParts.push(`当前工作区：${workspace.name}`)
+    if (currentCase) {
+      systemParts.push(`当前案件：${currentCase.name}`)
+      if (currentCase.caseNumber) {
+        systemParts.push(`案号：${currentCase.caseNumber}`)
+      }
+      if (currentCase.caseType) {
+        systemParts.push(`案由：${currentCase.caseType}`)
+      }
     }
 
     if (selectedFile) {
@@ -152,7 +162,7 @@ export function ChatPanel() {
     }
 
     return [{ role: "system", content: systemParts.join("\n\n") }]
-  }, [llmConfig.maxContextSize, selectedFile, workspace])
+  }, [currentCase, llmConfig.maxContextSize, selectedFile])
 
   const handleSend = useCallback(
     async (text: string) => {
@@ -222,18 +232,18 @@ export function ChatPanel() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      <ConversationSidebar />
+      {!compact && <ConversationSidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
         <div ref={scrollContainerRef} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
           {activeMessages.length === 0 && !isStreaming ? (
             <div className="flex h-full flex-col items-center justify-center gap-3 text-center text-muted-foreground">
               <MessageSquare className="h-8 w-8" />
               <div className="space-y-1">
-                <p className="text-sm font-medium text-foreground">AI 助手已就绪</p>
+                <p className="text-sm font-medium text-foreground">AI 办案助手已就绪</p>
                 <p className="text-xs">
                   {selectedFile
-                    ? "当前会结合所选文件提供回答。"
-                    : "你可以直接提问，也可以先从左侧选择文件。"}
+                    ? "当前会结合所选材料提供回答。"
+                    : "你可以就当前案件提问，也可以先从材料中选择文件。"}
                 </p>
               </div>
             </div>
@@ -261,7 +271,7 @@ export function ChatPanel() {
           }}
           onStop={handleStop}
           isStreaming={isStreaming}
-          placeholder="输入消息..."
+          placeholder="输入案件问题..."
         />
       </div>
     </div>
