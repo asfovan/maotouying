@@ -13,7 +13,9 @@
 - `drafts/` 与 `notes/` 下 `.md` / `.txt` 文件可编辑保存
 - LLM 设置（MiniMax 与自定义 OpenAI 兼容端点）
 - AI 办案助手面板（右侧可折叠 + 助手主视图）
-- 对话历史持久化
+- AI 工具调用：可按需 `read_file` / `list_directory` / `search_in_directory`（ripgrep 式全文检索，自动处理 PDF/DOCX）
+- 文件树右键「问 AI」同时支持文件与文件夹，目录级提问自动附带浅层清单
+- 对话历史持久化（含工具调用轨迹）
 - AI 回复可一键写回到 `drafts/` 或 `notes/`
 
 开发命令：
