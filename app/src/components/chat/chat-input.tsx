@@ -1,9 +1,11 @@
 import { useRef, useState, useCallback } from "react"
-import { Send, Square } from "lucide-react"
+import { Send, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { useAppStore } from "@/stores/app-store"
+import type { MessageReference } from "@/stores/chat-store"
 
 interface ChatInputProps {
-  onSend: (text: string) => void
+  onSend: (text: string, mentionedFiles?: MessageReference[]) => void
   onStop: () => void
   isStreaming: boolean
   placeholder?: string
@@ -12,6 +14,9 @@ interface ChatInputProps {
 export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInputProps) {
   const [value, setValue] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const pendingChatMentions = useAppStore((s) => s.pendingChatMentions)
+  const removePendingChatMention = useAppStore((s) => s.removePendingChatMention)
+  const clearPendingChatMentions = useAppStore((s) => s.clearPendingChatMentions)
 
   const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setValue(e.target.value)
@@ -23,12 +28,17 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
   const handleSend = useCallback(() => {
     const trimmed = value.trim()
     if (!trimmed || isStreaming) return
-    onSend(trimmed)
+
+    const mentionPrefix = pendingChatMentions.map((item) => `\`@${item.title}\``).join(" ")
+    const composed = mentionPrefix ? `${mentionPrefix}\n${trimmed}` : trimmed
+
+    onSend(composed, pendingChatMentions)
     setValue("")
+    clearPendingChatMentions()
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto"
     }
-  }, [value, isStreaming, onSend])
+  }, [clearPendingChatMentions, isStreaming, onSend, pendingChatMentions, value])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -42,17 +52,39 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
 
   return (
     <div className="flex items-end gap-2 border-t p-3">
-      <textarea
-        ref={textareaRef}
-        value={value}
-        onChange={handleInput}
-        onKeyDown={handleKeyDown}
-        placeholder={placeholder ?? "输入消息..."}
-        disabled={isStreaming}
-        rows={1}
-        className="flex-1 resize-none rounded-md border bg-background px-3 py-2 text-sm placeholder:text-muted-foreground focus:outline-none focus:ring-1 focus:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
-        style={{ maxHeight: "120px", overflowY: "auto" }}
-      />
+      <div className="flex-1 rounded-md border bg-background px-3 py-2">
+        {pendingChatMentions.length > 0 && (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {pendingChatMentions.map((mention) => (
+              <span
+                key={mention.path}
+                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300"
+              >
+                {`\`@${mention.title}\``}
+                <button
+                  type="button"
+                  onClick={() => removePendingChatMention(mention.path)}
+                  className="rounded p-0.5 opacity-70 hover:bg-background hover:opacity-100"
+                  aria-label={`移除 ${mention.title}`}
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={textareaRef}
+          value={value}
+          onChange={handleInput}
+          onKeyDown={handleKeyDown}
+          placeholder={placeholder ?? "输入消息..."}
+          disabled={isStreaming}
+          rows={1}
+          className="w-full resize-none bg-transparent text-sm placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          style={{ maxHeight: "120px", overflowY: "auto" }}
+        />
+      </div>
       {isStreaming ? (
         <Button
           variant="destructive"

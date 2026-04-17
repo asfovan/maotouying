@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
+import type { MessageReference } from "@/stores/chat-store"
 
 interface LlmConfig {
   provider: "custom" | "minimax"
@@ -17,6 +18,7 @@ interface AppState {
   fileTree: FileNode[]
   selectedFile: string | null
   fileContent: string
+  pendingChatMentions: MessageReference[]
   rightPanelCollapsed: boolean
   activeView: ActiveView
   settingsSection: SettingsSection
@@ -27,6 +29,9 @@ interface AppState {
   setFileTree: (tree: FileNode[]) => void
   setSelectedFile: (path: string | null) => void
   setFileContent: (content: string) => void
+  addPendingChatMention: (mention: MessageReference) => void
+  removePendingChatMention: (path: string) => void
+  clearPendingChatMentions: () => void
   setRightPanelCollapsed: (collapsed: boolean) => void
   setActiveView: (view: ActiveView) => void
   setSettingsSection: (section: SettingsSection) => void
@@ -47,6 +52,7 @@ export const useAppStore = create<AppState>((set) => ({
   fileTree: [],
   selectedFile: null,
   fileContent: "",
+  pendingChatMentions: [],
   rightPanelCollapsed: false,
   activeView: "overview",
   settingsSection: "llm",
@@ -58,6 +64,17 @@ export const useAppStore = create<AppState>((set) => ({
   setFileTree: (fileTree) => set({ fileTree }),
   setSelectedFile: (selectedFile) => set({ selectedFile }),
   setFileContent: (fileContent) => set({ fileContent }),
+  addPendingChatMention: (mention) =>
+    set((state) => ({
+      pendingChatMentions: state.pendingChatMentions.some((item) => item.path === mention.path)
+        ? state.pendingChatMentions
+        : [...state.pendingChatMentions, mention],
+    })),
+  removePendingChatMention: (path) =>
+    set((state) => ({
+      pendingChatMentions: state.pendingChatMentions.filter((item) => item.path !== path),
+    })),
+  clearPendingChatMentions: () => set({ pendingChatMentions: [] }),
   setRightPanelCollapsed: (rightPanelCollapsed) => set({ rightPanelCollapsed }),
   setActiveView: (activeView) => set({ activeView }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),

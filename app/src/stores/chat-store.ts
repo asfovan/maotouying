@@ -20,6 +20,7 @@ export interface DisplayMessage {
   timestamp: number
   conversationId: string
   references?: MessageReference[]  // pages cited in this response, saved at creation time
+  mentionedFiles?: MessageReference[]
 }
 
 interface ChatState {
@@ -37,7 +38,11 @@ interface ChatState {
   renameConversation: (id: string, title: string) => void
 
   // Message management
-  addMessage: (role: DisplayMessage["role"], content: string) => void
+  addMessage: (
+    role: DisplayMessage["role"],
+    content: string,
+    options?: { mentionedFiles?: MessageReference[] }
+  ) => void
   setMessages: (messages: DisplayMessage[]) => void
   setConversations: (conversations: Conversation[]) => void
   setStreaming: (streaming: boolean) => void
@@ -110,7 +115,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       ),
     })),
 
-  addMessage: (role, content) =>
+  addMessage: (role, content, options) =>
     set((state) => {
       const { activeConversationId, conversations } = state
       if (!activeConversationId) return state
@@ -121,6 +126,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         content,
         timestamp: Date.now(),
         conversationId: activeConversationId,
+        mentionedFiles: options?.mentionedFiles,
       }
 
       // Auto-set title from first user message (first 50 chars)

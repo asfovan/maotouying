@@ -6,6 +6,7 @@ import {
   ChevronDown,
   File,
   Folder,
+  MessageSquarePlus,
   Printer,
   RefreshCw,
   Save as SaveIcon,
@@ -173,6 +174,8 @@ async function printFile(node: FileNode) {
 export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
   const fileTree = useAppStore((s) => s.fileTree)
   const currentCase = useAppStore((s) => s.currentCase)
+  const addPendingChatMention = useAppStore((s) => s.addPendingChatMention)
+  const setRightPanelCollapsed = useAppStore((s) => s.setRightPanelCollapsed)
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
 
   function openBlankMenu(event: React.MouseEvent) {
@@ -250,6 +253,21 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
             </button>
             {menu.target === "file" && menu.node && (
               <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenu(null)
+                    addPendingChatMention({
+                      title: getFileName(menu.node.path),
+                      path: menu.node.path,
+                    })
+                    setRightPanelCollapsed(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                >
+                  <MessageSquarePlus className="h-4 w-4" />
+                  问 AI
+                </button>
                 <button
                   type="button"
                   onClick={async () => {

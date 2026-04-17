@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef } from "react"
 import { MessageSquare, Plus, Trash2 } from "lucide-react"
 import { streamChat, type ChatMessage as LLMMessage } from "@/lib/llm-client"
-import { getFileName, normalizePath } from "@/lib/path-utils"
+import { normalizePath } from "@/lib/path-utils"
 import { deleteFile, listDirectory, readFile } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import { useAppStore } from "@/stores/app-store"
-import { useChatStore, chatMessagesToLLM } from "@/stores/chat-store"
+import { useChatStore, type DisplayMessage, type MessageReference } from "@/stores/chat-store"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"
 
@@ -101,7 +101,6 @@ export function ChatPanel({
   showConversationSidebar,
 }: ChatPanelProps) {
   const currentCase = useAppStore((s) => s.currentCase)
-  const selectedFile = useAppStore((s) => s.selectedFile)
   const llmConfig = useAppStore((s) => s.llmConfig)
   const setFileTree = useAppStore((s) => s.setFileTree)
   const activeConversationId = useChatStore((s) => s.activeConversationId)
@@ -152,31 +151,47 @@ export function ChatPanel({
       }
     }
 
-    if (selectedFile) {
-      try {
-        const fileContent = await readFile(selectedFile)
-        const excerpt = fileContent.slice(0, Math.max(2048, llmConfig.maxContextSize / 8))
-        systemParts.push(
-          `当前选中文件：${getFileName(selectedFile)}`,
-          `文件路径：${selectedFile}`,
-          `文件内容节选：\n${excerpt}`
-        )
-      } catch {
-        systemParts.push(`当前选中文件：${getFileName(selectedFile)}`)
-      }
-    }
-
     return [{ role: "system", content: systemParts.join("\n\n") }]
-  }, [currentCase, llmConfig.maxContextSize, selectedFile])
+  }, [currentCase])
+
+  const augmentMessageWithMentions = useCallback(
+    async (message: DisplayMessage): Promise<LLMMessage> => {
+      if (message.role !== "user" || !message.mentionedFiles || message.mentionedFiles.length === 0) {
+        return { role: message.role, content: message.content }
+      }
+
+      const sections = await Promise.all(
+        message.mentionedFiles.map(async (file): Promise<string> => {
+          try {
+            const fileContent = await readFile(file.path)
+            const excerpt = fileContent.slice(0, Math.max(2048, llmConfig.maxContextSize / 8))
+            return [
+              `引用文件：${file.title}`,
+              `文件路径：${file.path}`,
+              `文件内容节选：\n${excerpt}`,
+            ].join("\n")
+          } catch {
+            return [`引用文件：${file.title}`, `文件路径：${file.path}`].join("\n")
+          }
+        }),
+      )
+
+      return {
+        role: message.role,
+        content: `${message.content}\n\n${sections.join("\n\n")}`,
+      }
+    },
+    [llmConfig.maxContextSize],
+  )
 
   const handleSend = useCallback(
-    async (text: string) => {
+    async (text: string, mentionedFiles?: MessageReference[]) => {
       let conversationId = useChatStore.getState().activeConversationId
       if (!conversationId) {
         conversationId = createConversation()
       }
 
-      addMessage("user", text)
+      addMessage("user", text, { mentionedFiles })
       setStreaming(true)
       abortRef.current?.abort()
       abortRef.current = new AbortController()
@@ -185,9 +200,12 @@ export function ChatPanel({
         .getState()
         .getActiveMessages()
         .slice(-maxHistoryMessages)
+      const llmHistory = await Promise.all(
+        history.map((message) => augmentMessageWithMentions(message)),
+      )
       const messages = [
         ...(await buildSystemMessages()),
-        ...chatMessagesToLLM(history),
+        ...llmHistory,
       ]
 
       let finalContent = ""
@@ -215,6 +233,7 @@ export function ChatPanel({
     [
       addMessage,
       appendStreamToken,
+      augmentMessageWithMentions,
       buildSystemMessages,
       createConversation,
       finalizeStream,
@@ -232,7 +251,7 @@ export function ChatPanel({
     const lastUserMessage = [...activeMessages].reverse().find((message) => message.role === "user")
     if (!lastUserMessage) return
     removeLastAssistantMessage()
-    await handleSend(lastUserMessage.content)
+    await handleSend(lastUserMessage.content, lastUserMessage.mentionedFiles)
   }, [activeMessages, handleSend, removeLastAssistantMessage])
 
   const shouldShowConversationSidebar = showConversationSidebar ?? !compact
@@ -257,9 +276,7 @@ export function ChatPanel({
               <div className="space-y-1">
                 <p className="text-sm font-medium text-foreground">AI 办案助手已就绪</p>
                 <p className="text-xs">
-                  {selectedFile
-                    ? "当前会结合所选材料提供回答。"
-                    : "你可以就当前案件提问，也可以先从材料中选择文件。"}
+                  你可以就当前案件提问，也可以从文件树右键选择“问 AI”引用材料。
                 </p>
               </div>
             </div>
@@ -285,8 +302,8 @@ export function ChatPanel({
         </div>
 
         <ChatInput
-          onSend={(text) => {
-            void handleSend(text)
+          onSend={(text, mentionedFiles) => {
+            void handleSend(text, mentionedFiles)
           }}
           onStop={handleStop}
           isStreaming={isStreaming}
