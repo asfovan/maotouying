@@ -1,23 +1,33 @@
 import { useCallback, useState } from "react"
+import { Bot, User, Copy, Check, RefreshCw, NotebookPen, FilePenLine } from "lucide-react"
+import type { DisplayMessage } from "@/stores/chat-store"
+import { useAppStore } from "@/stores/app-store"
+import { useChatStore } from "@/stores/chat-store"
+import { SaveAssistantMessageDialog } from "@/components/chat/save-assistant-message-dialog"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
-import { Bot, User, Copy, Check, RefreshCw } from "lucide-react"
-import type { DisplayMessage } from "@/stores/chat-store"
 
 interface ChatMessageProps {
   message: DisplayMessage
   isLastAssistant?: boolean
   onRegenerate?: () => void
+  onSaved?: (savedPath: string) => void
 }
 
 export function ChatMessage({
   message,
   isLastAssistant = false,
   onRegenerate,
+  onSaved,
 }: ChatMessageProps) {
   const isUser = message.role === "user"
   const isAssistant = message.role === "assistant"
   const [hovered, setHovered] = useState(false)
+  const [saveTarget, setSaveTarget] = useState<"drafts" | "notes" | null>(null)
+  const currentCase = useAppStore((s) => s.currentCase)
+  const conversationTitle = useChatStore((s) =>
+    s.conversations.find((conversation) => conversation.id === message.conversationId)?.title,
+  )
 
   return (
     <div
@@ -56,6 +66,28 @@ export function ChatMessage({
         {isAssistant && (
           <div className="flex items-center gap-1">
             <CopyButton content={message.content} />
+            {currentCase && message.content.trim() && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSaveTarget("drafts")}
+                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                  title="保存到草稿"
+                >
+                  <FilePenLine className="h-3 w-3" />
+                  保存到草稿
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSaveTarget("notes")}
+                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                  title="保存到笔记"
+                >
+                  <NotebookPen className="h-3 w-3" />
+                  保存到笔记
+                </button>
+              </>
+            )}
             {hovered && isLastAssistant && onRegenerate && (
               <button
                 type="button"
@@ -70,6 +102,22 @@ export function ChatMessage({
           </div>
         )}
       </div>
+
+      {currentCase && saveTarget && (
+        <SaveAssistantMessageDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) {
+              setSaveTarget(null)
+            }
+          }}
+          content={message.content}
+          target={saveTarget}
+          conversationTitle={conversationTitle}
+          casePath={currentCase.path}
+          onSaved={onSaved}
+        />
+      )}
     </div>
   )
 }

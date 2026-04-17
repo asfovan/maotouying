@@ -1,6 +1,8 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Case, CaseMetadata, FileNode } from "@/types/case"
-import { basename, normalizePath } from "@/lib/path-utils"
+import type { MaterialCategory } from "@/types/case"
+import { MATERIAL_CATEGORY_DIRECTORIES } from "@/lib/case-folders"
+import { basename, dirname, joinPath, normalizePath } from "@/lib/path-utils"
 
 export async function readFile(path: string): Promise<string> {
   return invoke<string>("read_file", { path })
@@ -12,6 +14,15 @@ export async function writeFile(path: string, contents: string): Promise<void> {
 
 export async function listDirectory(path: string): Promise<FileNode[]> {
   return invoke<FileNode[]>("list_directory", { path })
+}
+
+export async function fileExists(path: string): Promise<boolean> {
+  try {
+    const entries = await listDirectory(dirname(path))
+    return entries.some((entry) => !entry.is_dir && entry.name === basename(path))
+  } catch {
+    return false
+  }
 }
 
 export async function copyFile(
@@ -40,6 +51,16 @@ export async function createDirectory(path: string): Promise<void> {
   return invoke<void>("create_directory", { path })
 }
 
+export async function ensureCaseSubdirs(casePath: string): Promise<void> {
+  const normalizedCasePath = normalizePath(casePath).replace(/\/+$/, "")
+
+  await Promise.all(
+    MATERIAL_CATEGORY_DIRECTORIES.map((category) =>
+      createDirectory(`${normalizedCasePath}/materials/${category}`),
+    ),
+  )
+}
+
 export async function createCase(
   parentDir: string,
   name: string,
@@ -50,6 +71,7 @@ export async function createCase(
 
   await createDirectory(casePath)
   await createDirectory(`${casePath}/materials`)
+  await ensureCaseSubdirs(casePath)
   await createDirectory(`${casePath}/drafts`)
   await createDirectory(`${casePath}/notes`)
   await createDirectory(`${casePath}/exports`)
@@ -100,4 +122,25 @@ export async function openCase(path: string): Promise<Case> {
       createdAt: new Date().toISOString(),
     }
   }
+}
+
+export async function importMaterial(
+  casePath: string,
+  sourceFile: string,
+  category: MaterialCategory,
+): Promise<string> {
+  const destination = joinPath(casePath, "materials", category, basename(sourceFile))
+  await copyFile(sourceFile, destination)
+  return destination
+}
+
+export async function saveAssistantContent(
+  casePath: string,
+  target: "drafts" | "notes",
+  filename: string,
+  content: string,
+): Promise<string> {
+  const destination = joinPath(casePath, target, filename)
+  await writeFile(destination, content)
+  return destination
 }

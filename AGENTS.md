@@ -18,7 +18,7 @@
 | 状态管理 | Zustand |
 | 持久化 | Tauri Store（配置）；本地文件系统（案件数据） |
 | 文档解析 | pdf-extract、docx-rs、calamine（Rust crate） |
-| LLM | 多 Provider 流式调用（OpenAI / Anthropic / Google / Ollama / 自定义） |
+| LLM | MiniMax + 自定义 OpenAI 兼容端点（流式调用） |
 
 ## 仓库结构
 
@@ -49,6 +49,15 @@ zhenguo/
 - 仓库级、长期有效、默认必须遵守的规则：写在本文件（根 `AGENTS.md`）
 - 跨目录但不属于根级默认规则的细则：写在 `rules/`
 - 仅对某个目录、工具包或局部流程生效的说明：写回对应目录内说明文件
+
+## Git 原则
+
+- **角色分工**
+  - 请参考 `### AI 工具角色分工`
+- **Codex** 
+  - 接到新的开发任务时，自动创建分支，然后再按计划进行开发
+- **Claude Code** 
+  - 当审核完 `PHASE-{N}-PLAN.md` 后，自动合并分支，然后提交修改
 
 ## 核心开发规则
 

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useRef } from "react"
 import { MessageSquare, Plus, Trash2 } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { deleteFile, readFile } from "@/commands/fs"
-import { ChatInput } from "./chat-input"
-import { ChatMessage, StreamingMessage } from "./chat-message"
-import { useChatStore, chatMessagesToLLM } from "@/stores/chat-store"
-import { useAppStore } from "@/stores/app-store"
 import { streamChat, type ChatMessage as LLMMessage } from "@/lib/llm-client"
 import { getFileName, normalizePath } from "@/lib/path-utils"
+import { deleteFile, listDirectory, readFile } from "@/commands/fs"
+import { Button } from "@/components/ui/button"
+import { useAppStore } from "@/stores/app-store"
+import { useChatStore, chatMessagesToLLM } from "@/stores/chat-store"
+import { ChatInput } from "./chat-input"
+import { ChatMessage, StreamingMessage } from "./chat-message"
 
 function ConversationSidebar() {
   const conversations = useChatStore((s) => s.conversations)
@@ -103,6 +103,7 @@ export function ChatPanel({
   const currentCase = useAppStore((s) => s.currentCase)
   const selectedFile = useAppStore((s) => s.selectedFile)
   const llmConfig = useAppStore((s) => s.llmConfig)
+  const setFileTree = useAppStore((s) => s.setFileTree)
   const activeConversationId = useChatStore((s) => s.activeConversationId)
   const allMessages = useChatStore((s) => s.messages)
   const isStreaming = useChatStore((s) => s.isStreaming)
@@ -236,6 +237,15 @@ export function ChatPanel({
 
   const shouldShowConversationSidebar = showConversationSidebar ?? !compact
 
+  const refreshFileTree = useCallback(async () => {
+    if (!currentCase) {
+      return
+    }
+
+    const tree = await listDirectory(currentCase.path)
+    setFileTree(tree)
+  }, [currentCase, setFileTree])
+
   return (
     <div className="flex h-full overflow-hidden">
       {shouldShowConversationSidebar && <ConversationSidebar />}
@@ -264,6 +274,9 @@ export function ChatPanel({
                     index === activeMessages.map((item) => item.role).lastIndexOf("assistant")
                   }
                   onRegenerate={handleRegenerate}
+                  onSaved={() => {
+                    void refreshFileTree()
+                  }}
                 />
               ))}
               {isStreaming && <StreamingMessage content={streamingContent} />}

@@ -31,6 +31,8 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
       return <AudioPreview filePath={filePath} fileName={fileName} />
     case "pdf":
       return <TextPreview filePath={filePath} content={textContent} label="PDF 提取文本" />
+    case "markdown":
+      return <TextPreview filePath={filePath} content={textContent} label="Markdown" />
     case "code":
       return <CodePreview filePath={filePath} content={textContent} />
     case "data":
@@ -110,16 +112,91 @@ function CodePreview({ filePath, content }: { filePath: string; content: string 
 }
 
 function TextPreview({ filePath, content, label }: { filePath: string; content: string; label: string }) {
+  const isMarkdown = label === "Markdown"
+
   return (
     <div className="h-full overflow-auto p-6">
       <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
         <span>{filePath}</span>
         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{label}</span>
       </div>
-      <div className="prose prose-sm max-w-none dark:prose-invert">
+      <div className="max-w-none space-y-4 text-sm leading-7 text-foreground">
         <ReactMarkdown
           remarkPlugins={[remarkGfm]}
           components={{
+            h1: ({ children, ...props }) => (
+              <h1 className="mt-6 border-b pb-2 text-3xl font-semibold tracking-tight first:mt-0" {...props}>
+                {children}
+              </h1>
+            ),
+            h2: ({ children, ...props }) => (
+              <h2 className="mt-6 border-b pb-2 text-2xl font-semibold tracking-tight first:mt-0" {...props}>
+                {children}
+              </h2>
+            ),
+            h3: ({ children, ...props }) => (
+              <h3 className="mt-5 text-xl font-semibold tracking-tight first:mt-0" {...props}>
+                {children}
+              </h3>
+            ),
+            p: ({ children, ...props }) => (
+              <p className="whitespace-pre-wrap break-words" {...props}>
+                {children}
+              </p>
+            ),
+            ul: ({ children, ...props }) => (
+              <ul className="list-disc space-y-1 pl-6" {...props}>
+                {children}
+              </ul>
+            ),
+            ol: ({ children, ...props }) => (
+              <ol className="list-decimal space-y-1 pl-6" {...props}>
+                {children}
+              </ol>
+            ),
+            li: ({ children, ...props }) => (
+              <li className="pl-1" {...props}>
+                {children}
+              </li>
+            ),
+            blockquote: ({ children, ...props }) => (
+              <blockquote
+                className="border-l-4 border-border bg-muted/30 py-1 pl-4 italic text-muted-foreground"
+                {...props}
+              >
+                {children}
+              </blockquote>
+            ),
+            a: ({ children, ...props }) => (
+              <a className="text-primary underline underline-offset-4" {...props}>
+                {children}
+              </a>
+            ),
+            hr: (props) => <hr className="border-border" {...props} />,
+            pre: ({ children, ...props }) => (
+              <pre className="overflow-x-auto rounded-lg bg-muted/60 p-4 font-mono text-sm leading-6" {...props}>
+                {children}
+              </pre>
+            ),
+            code: ({ children, className, ...props }) => {
+              const isInline = !className
+              if (isInline) {
+                return (
+                  <code
+                    className="rounded bg-muted px-1.5 py-0.5 font-mono text-[0.9em]"
+                    {...props}
+                  >
+                    {children}
+                  </code>
+                )
+              }
+
+              return (
+                <code className={className} {...props}>
+                  {children}
+                </code>
+              )
+            },
             table: ({ children, ...props }) => (
               <div className="my-2 overflow-x-auto rounded border border-border">
                 <table className="w-full border-collapse text-xs" {...props}>{children}</table>
@@ -136,7 +213,7 @@ function TextPreview({ filePath, content, label }: { filePath: string; content: 
             ),
           }}
         >
-          {content}
+          {isMarkdown ? content : content.replace(/\n/g, "  \n")}
         </ReactMarkdown>
       </div>
     </div>
