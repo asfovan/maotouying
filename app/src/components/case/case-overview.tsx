@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react"
 import { FolderOpen, MessageSquare, Scale } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
+import { CaseFolderGuide } from "@/components/case/case-folder-guide"
 import { Button } from "@/components/ui/button"
 import { useAppStore } from "@/stores/app-store"
+import type { FileNode } from "@/types/case"
 
 interface StatCard {
   key: "materials" | "drafts" | "notes" | "exports"
@@ -16,6 +18,16 @@ const INITIAL_STATS: StatCard[] = [
   { key: "notes", label: "笔记", count: 0 },
   { key: "exports", label: "导出", count: 0 },
 ]
+
+function countFiles(entries: FileNode[]): number {
+  return entries.reduce((sum, entry) => {
+    if (!entry.is_dir) {
+      return sum + 1
+    }
+
+    return sum + countFiles(entry.children ?? [])
+  }, 0)
+}
 
 function formatCreatedAt(createdAt: string) {
   const date = new Date(createdAt)
@@ -45,7 +57,7 @@ export function CaseOverview() {
             const entries = await listDirectory(`${currentCase.path}/${item.key}`)
             return {
               ...item,
-              count: entries.filter((entry) => !entry.is_dir).length,
+              count: countFiles(entries),
             }
           } catch {
             return item
@@ -108,6 +120,8 @@ export function CaseOverview() {
             进入 AI 助手
           </Button>
         </div>
+
+        <CaseFolderGuide />
       </div>
     </div>
   )

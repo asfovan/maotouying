@@ -2,7 +2,7 @@ import { useState, useEffect } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
-import { listDirectory, openCase } from "@/commands/fs"
+import { ensureCaseSubdirs, listDirectory, openCase } from "@/commands/fs"
 import {
   getLastCase,
   loadLlmConfig,
@@ -14,6 +14,8 @@ import { setupAutoSave } from "@/lib/auto-save"
 import { AppLayout } from "@/components/layout/app-layout"
 import { WelcomeScreen } from "@/components/case/welcome-screen"
 import { CreateCaseDialog } from "@/components/case/create-case-dialog"
+import { ToastRegion } from "@/components/ui/toast-region"
+import { showToast } from "@/stores/toast-store"
 import type { Case } from "@/types/case"
 
 function App() {
@@ -67,6 +69,7 @@ function App() {
     await saveLastCase(nextCase)
 
     try {
+      await ensureCaseSubdirs(nextCase.path)
       const tree = await listDirectory(nextCase.path)
       setFileTree(tree)
     } catch (err) {
@@ -94,7 +97,7 @@ function App() {
       const validated = await openCase(targetCase.path)
       await handleCaseOpened(validated)
     } catch (err) {
-      window.alert(`打开案件失败：${String(err)}`)
+      showToast(`打开案件失败：${String(err)}`, "error")
     }
   }
 
@@ -109,7 +112,7 @@ function App() {
       const nextCase = await openCase(selected)
       await handleCaseOpened(nextCase)
     } catch (err) {
-      window.alert(`打开案件失败：${String(err)}`)
+      showToast(`打开案件失败：${String(err)}`, "error")
     }
   }
 
@@ -133,6 +136,7 @@ function App() {
   if (!currentCase) {
     return (
       <>
+        <ToastRegion />
         <WelcomeScreen
           onCreateCase={() => setShowCreateDialog(true)}
           onOpenCase={handleOpenCase}
@@ -149,6 +153,7 @@ function App() {
 
   return (
     <>
+      <ToastRegion />
       <AppLayout onSwitchCase={handleSwitchCase} />
       <CreateCaseDialog
         open={showCreateDialog}

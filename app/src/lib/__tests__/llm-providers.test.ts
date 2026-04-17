@@ -1,98 +1,98 @@
-import { describe, it, expect } from "vitest"
+import { describe, expect, it } from "vitest"
+import { getProviderConfig, parseToolCallsFromResponse, type ToolDefinition } from "@/lib/llm-providers"
 
-// Inline minimal types to avoid store/zustand dependencies in unit tests
-type Provider = "custom" | "minimax"
-
-interface LlmConfig {
-  provider: Provider
-  apiKey: string
-  model: string
-  customEndpoint: string
-  maxContextSize: number
-}
-
-// Re-implement the minimax case logic inline so we can unit-test it
-// without a browser environment or Tauri runtime.
-function buildMiniMaxProviderConfig(config: LlmConfig) {
-  const { apiKey, model } = config
-  return {
-    url: "https://api.minimax.io/v1/chat/completions",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    buildBody: (messages: Array<{ role: string; content: string }>) => ({
-      messages,
-      stream: true,
-      model,
-      temperature: 1.0,
-    }),
-  }
-}
-
-const makeConfig = (overrides: Partial<LlmConfig> = {}): LlmConfig => ({
-  provider: "minimax",
+const makeConfig = () => ({
+  provider: "minimax" as const,
   apiKey: "test-key",
   model: "MiniMax-M2.7",
   customEndpoint: "",
   maxContextSize: 204800,
-  ...overrides,
 })
 
-describe("MiniMax Provider", () => {
+const testTool: ToolDefinition = {
+  type: "function",
+  function: {
+    name: "read_file",
+    description: "read a file",
+    parameters: {
+      type: "object",
+      properties: {
+        path: { type: "string" },
+      },
+      required: ["path"],
+    },
+  },
+}
+
+describe("MiniMax provider", () => {
   it("uses the correct base URL", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig())
+    const cfg = getProviderConfig(makeConfig())
     expect(cfg.url).toBe("https://api.minimax.io/v1/chat/completions")
   })
 
-  it("sets Authorization header with Bearer token", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig({ apiKey: "my-key" }))
-    expect(cfg.headers.Authorization).toBe("Bearer my-key")
+  it("includes tools and tool_choice in the request body", () => {
+    const cfg = getProviderConfig(makeConfig())
+    const body = cfg.buildBody(
+      [{ role: "user", content: "read @contract.pdf" }],
+      { tools: [testTool], toolChoice: "none" },
+    ) as Record<string, unknown>
+
+    expect(body.tools).toEqual([testTool])
+    expect(body.tool_choice).toBe("none")
+    expect(body.temperature).toBe(1)
   })
 
-  it("sets Content-Type to application/json", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig())
-    expect(cfg.headers["Content-Type"]).toBe("application/json")
+  it("parses content deltas", () => {
+    const cfg = getProviderConfig(makeConfig())
+    const event = cfg.parseStream(`data: {"choices":[{"delta":{"content":"hello"}}]}`)
+
+    expect(event).toEqual({ type: "content", delta: "hello" })
   })
 
-  it("includes temperature 1.0 in request body (MiniMax requires temperature > 0)", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig())
-    const body = cfg.buildBody([{ role: "user", content: "hello" }]) as Record<string, unknown>
-    expect(body.temperature).toBe(1.0)
+  it("parses tool call deltas", () => {
+    const cfg = getProviderConfig(makeConfig())
+    const event = cfg.parseStream(
+      `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"read_file","arguments":"{\\"path\\""}}]}}]}`,
+    )
+
+    expect(event).toEqual({
+      type: "tool_call",
+      index: 0,
+      id: "call_abc",
+      name: "read_file",
+      argumentsDelta: "{\"path\"",
+    })
   })
 
-  it("enables streaming", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig())
-    const body = cfg.buildBody([]) as Record<string, unknown>
-    expect(body.stream).toBe(true)
-  })
-
-  it("uses MiniMax-M2.7 model", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig({ model: "MiniMax-M2.7" }))
-    const body = cfg.buildBody([]) as Record<string, unknown>
-    expect(body.model).toBe("MiniMax-M2.7")
-  })
-
-  it("uses MiniMax-M2.7-highspeed model", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig({ model: "MiniMax-M2.7-highspeed" }))
-    const body = cfg.buildBody([]) as Record<string, unknown>
-    expect(body.model).toBe("MiniMax-M2.7-highspeed")
-  })
-
-  it("passes messages in request body", () => {
-    const cfg = buildMiniMaxProviderConfig(makeConfig())
-    const messages = [
-      { role: "user", content: "Hello" },
-      { role: "assistant", content: "Hi there" },
-    ]
-    const body = cfg.buildBody(messages) as Record<string, unknown>
-    expect(body.messages).toEqual(messages)
-  })
-})
-
-describe("MiniMax provider registration", () => {
-  it("minimax is a valid provider value in the type union", () => {
-    const provider: Provider = "minimax"
-    expect(provider).toBe("minimax")
+  it("parses tool calls from a non-stream response", () => {
+    expect(
+      parseToolCallsFromResponse({
+        choices: [
+          {
+            message: {
+              tool_calls: [
+                {
+                  id: "call_123",
+                  type: "function",
+                  function: {
+                    name: "search_in_directory",
+                    arguments: "{\"path\":\"/case/materials\",\"query\":\"张三\"}",
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        id: "call_123",
+        type: "function",
+        function: {
+          name: "search_in_directory",
+          arguments: "{\"path\":\"/case/materials\",\"query\":\"张三\"}",
+        },
+      },
+    ])
   })
 })

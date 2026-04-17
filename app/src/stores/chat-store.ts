@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import type { ChatMessage } from "@/lib/llm-client"
+import type { ChatMessage, ToolCallRequest } from "@/lib/llm-client"
 
 export interface Conversation {
   id: string
@@ -11,6 +11,17 @@ export interface Conversation {
 export interface MessageReference {
   title: string
   path: string
+  kind: "file" | "directory"
+}
+
+export interface ToolCallRecord {
+  id: string
+  name: string
+  arguments: Record<string, unknown>
+  result?: string
+  error?: string
+  startedAt: number
+  endedAt?: number
 }
 
 export interface DisplayMessage {
@@ -19,7 +30,15 @@ export interface DisplayMessage {
   content: string
   timestamp: number
   conversationId: string
-  references?: MessageReference[]  // pages cited in this response, saved at creation time
+  references?: MessageReference[]
+  mentionedFiles?: MessageReference[]
+  toolCalls?: ToolCallRecord[]
+}
+
+interface AddMessageOptions {
+  mentionedFiles?: MessageReference[]
+  references?: MessageReference[]
+  toolCalls?: ToolCallRecord[]
 }
 
 interface ChatState {
@@ -30,25 +49,31 @@ interface ChatState {
   streamingContent: string
   maxHistoryMessages: number
 
-  // Conversation management
   createConversation: () => string
   deleteConversation: (id: string) => void
   setActiveConversation: (id: string | null) => void
   renameConversation: (id: string, title: string) => void
 
-  // Message management
-  addMessage: (role: DisplayMessage["role"], content: string) => void
+  addMessage: (
+    role: DisplayMessage["role"],
+    content: string,
+    options?: AddMessageOptions,
+  ) => string | null
   setMessages: (messages: DisplayMessage[]) => void
   setConversations: (conversations: Conversation[]) => void
   setStreaming: (streaming: boolean) => void
   appendStreamToken: (token: string) => void
-  finalizeStream: (content: string, references?: MessageReference[]) => void
+  clearStreamingContent: () => void
+  finalizeStream: (content: string, options?: AddMessageOptions) => void
+  updateMessageToolCall: (
+    messageId: string,
+    toolCallId: string,
+    patch: Partial<ToolCallRecord>,
+  ) => void
   clearMessages: () => void
   setMaxHistoryMessages: (n: number) => void
-  removeLastAssistantMessage: () => void  // for regenerate: remove last assistant reply
+  removeLastAssistantMessage: () => void
   reset: () => void
-
-  // Helpers
   getActiveMessages: () => DisplayMessage[]
 }
 
@@ -61,6 +86,24 @@ function nextId(): string {
 
 function generateConversationId(): string {
   return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+function createDisplayMessage(
+  conversationId: string,
+  role: DisplayMessage["role"],
+  content: string,
+  options?: AddMessageOptions,
+): DisplayMessage {
+  return {
+    id: nextId(),
+    role,
+    content,
+    timestamp: Date.now(),
+    conversationId,
+    references: options?.references,
+    mentionedFiles: options?.mentionedFiles,
+    toolCalls: options?.toolCalls,
+  }
 }
 
 export const useChatStore = create<ChatState>((set, get) => ({
@@ -89,14 +132,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   deleteConversation: (id) =>
     set((state) => {
-      const remaining = state.conversations.filter((c) => c.id !== id)
+      const remaining = state.conversations.filter((conversation) => conversation.id !== id)
       const newActiveId =
         state.activeConversationId === id
           ? (remaining[0]?.id ?? null)
           : state.activeConversationId
       return {
         conversations: remaining,
-        messages: state.messages.filter((m) => m.conversationId !== id),
+        messages: state.messages.filter((message) => message.conversationId !== id),
         activeConversationId: newActiveId,
       }
     }),
@@ -105,46 +148,48 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   renameConversation: (id, title) =>
     set((state) => ({
-      conversations: state.conversations.map((c) =>
-        c.id === id ? { ...c, title, updatedAt: Date.now() } : c
+      conversations: state.conversations.map((conversation) =>
+        conversation.id === id
+          ? { ...conversation, title, updatedAt: Date.now() }
+          : conversation,
       ),
     })),
 
-  addMessage: (role, content) =>
+  addMessage: (role, content, options) => {
+    const { activeConversationId } = get()
+    if (!activeConversationId) return null
+
+    const newMessage = createDisplayMessage(activeConversationId, role, content, options)
+
     set((state) => {
-      const { activeConversationId, conversations } = state
-      if (!activeConversationId) return state
-
-      const newMessage: DisplayMessage = {
-        id: nextId(),
-        role,
-        content,
-        timestamp: Date.now(),
-        conversationId: activeConversationId,
-      }
-
-      // Auto-set title from first user message (first 50 chars)
       const convMessages = state.messages.filter(
-        (m) => m.conversationId === activeConversationId && m.role === "user"
+        (message) => message.conversationId === activeConversationId && message.role === "user",
       )
       const updatedConversations =
         role === "user" && convMessages.length === 0
-          ? conversations.map((c) =>
-              c.id === activeConversationId
-                ? { ...c, title: content.slice(0, 50), updatedAt: Date.now() }
-                : c
+          ? state.conversations.map((conversation) =>
+              conversation.id === activeConversationId
+                ? {
+                    ...conversation,
+                    title: content.slice(0, 50),
+                    updatedAt: Date.now(),
+                  }
+                : conversation,
             )
-          : conversations.map((c) =>
-              c.id === activeConversationId
-                ? { ...c, updatedAt: Date.now() }
-                : c
+          : state.conversations.map((conversation) =>
+              conversation.id === activeConversationId
+                ? { ...conversation, updatedAt: Date.now() }
+                : conversation,
             )
 
       return {
         messages: [...state.messages, newMessage],
         conversations: updatedConversations,
       }
-    }),
+    })
+
+    return newMessage.id
+  },
 
   setMessages: (messages) => set({ messages }),
 
@@ -157,7 +202,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingContent: state.streamingContent + token,
     })),
 
-  finalizeStream: (content, references) =>
+  clearStreamingContent: () => set({ streamingContent: "" }),
+
+  finalizeStream: (content, options) =>
     set((state) => {
       const { activeConversationId, conversations } = state
       if (!activeConversationId) {
@@ -174,31 +221,42 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       }
 
-      const newMessage: DisplayMessage = {
-        id: nextId(),
-        role: "assistant" as const,
-        content,
-        timestamp: Date.now(),
-        conversationId: activeConversationId,
-        references,
-      }
+      const newMessage = createDisplayMessage(activeConversationId, "assistant", content, options)
 
       return {
         isStreaming: false,
         streamingContent: "",
         messages: [...state.messages, newMessage],
-        conversations: conversations.map((c) =>
-          c.id === activeConversationId
-            ? { ...c, updatedAt: Date.now() }
-            : c
+        conversations: conversations.map((conversation) =>
+          conversation.id === activeConversationId
+            ? { ...conversation, updatedAt: Date.now() }
+            : conversation,
         ),
       }
     }),
 
+  updateMessageToolCall: (messageId, toolCallId, patch) =>
+    set((state) => ({
+      messages: state.messages.map((message) => {
+        if (message.id !== messageId || !message.toolCalls?.length) {
+          return message
+        }
+
+        return {
+          ...message,
+          toolCalls: message.toolCalls.map((toolCall) =>
+            toolCall.id === toolCallId
+              ? { ...toolCall, ...patch }
+              : toolCall,
+          ),
+        }
+      }),
+    })),
+
   clearMessages: () =>
     set((state) => ({
       messages: state.messages.filter(
-        (m) => m.conversationId !== state.activeConversationId
+        (message) => message.conversationId !== state.activeConversationId,
       ),
     })),
 
@@ -206,15 +264,26 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   removeLastAssistantMessage: () =>
     set((state) => {
-      const activeId = state.activeConversationId
-      if (!activeId) return state
-      const activeMessages = state.messages.filter((m) => m.conversationId === activeId)
-      // Find last assistant message
-      const lastAssistantIdx = [...activeMessages].reverse().findIndex((m) => m.role === "assistant")
-      if (lastAssistantIdx === -1) return state
-      const msgToRemove = activeMessages[activeMessages.length - 1 - lastAssistantIdx]
+      const activeConversationId = state.activeConversationId
+      if (!activeConversationId) return state
+
+      const activeMessages = state.messages.filter(
+        (message) => message.conversationId === activeConversationId,
+      )
+      const lastUserIndex = activeMessages.map((message) => message.role).lastIndexOf("user")
+      if (lastUserIndex === -1) return state
+
+      const trailingMessages = activeMessages.slice(lastUserIndex + 1)
+      const trailingAssistantIds = trailingMessages
+        .filter((message) => message.role === "assistant")
+        .map((message) => message.id)
+
+      if (trailingAssistantIds.length === 0) {
+        return state
+      }
+
       return {
-        messages: state.messages.filter((m) => m.id !== msgToRemove.id),
+        messages: state.messages.filter((message) => !trailingAssistantIds.includes(message.id)),
       }
     }),
 
@@ -230,13 +299,58 @@ export const useChatStore = create<ChatState>((set, get) => ({
   getActiveMessages: () => {
     const { messages, activeConversationId } = get()
     if (!activeConversationId) return []
-    return messages.filter((m) => m.conversationId === activeConversationId)
+    return messages.filter((message) => message.conversationId === activeConversationId)
   },
 }))
 
-export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
-  return messages.map((m) => ({
-    role: m.role,
-    content: m.content,
+function toAssistantToolCalls(toolCalls?: ToolCallRecord[]): ToolCallRequest[] | undefined {
+  if (!toolCalls?.length) {
+    return undefined
+  }
+
+  return toolCalls.map((toolCall) => ({
+    id: toolCall.id,
+    type: "function",
+    function: {
+      name: toolCall.name,
+      arguments: JSON.stringify(toolCall.arguments),
+    },
   }))
+}
+
+export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
+  const llmMessages: ChatMessage[] = []
+
+  for (const message of messages) {
+    if (message.role === "assistant") {
+      llmMessages.push({
+        role: "assistant",
+        content: message.content,
+        tool_calls: toAssistantToolCalls(message.toolCalls),
+      })
+
+      for (const toolCall of message.toolCalls ?? []) {
+        if (!toolCall.endedAt || (!toolCall.result && !toolCall.error)) {
+          continue
+        }
+
+        llmMessages.push({
+          role: "tool",
+          tool_call_id: toolCall.id,
+          content: toolCall.error
+            ? JSON.stringify({ error: toolCall.error })
+            : toolCall.result ?? "",
+        })
+      }
+
+      continue
+    }
+
+    llmMessages.push({
+      role: message.role,
+      content: message.content,
+    })
+  }
+
+  return llmMessages
 }

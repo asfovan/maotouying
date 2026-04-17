@@ -2,15 +2,21 @@
 
 榛果是一个面向法律从业者的本地优先 AI 工作台桌面应用。
 
-当前 `app/` 目录是 Phase 0 的落地产物，目标是从 `source/llm_wiki-main` 裁剪出一个干净、可运行、可继续建设的 Tauri v2 + React 19 骨架。
+当前 `app/` 目录是 Phase 0 起的产品源码落点，从 `source/llm_wiki-main` 裁剪为 Tauri v2 + React 19 骨架后，按阶段逐步叠加案件工作台能力。
 
 当前保留能力：
 
-- 工作区打开与最近记录
-- 本地文件树浏览
+- 案件工作区打开与最近记录（`.zhenguo/case.json` 元信息 + 目录骨架）
+- 本地文件树浏览（案件材料视图 + 预置目录说明）
+- 材料导入到 `materials/contracts|evidence|correspondence|other`
 - PDF / DOCX / XLSX 等文档解析后的预览
-- 多 Provider LLM 设置
-- 基础聊天面板与对话持久化
+- `drafts/` 与 `notes/` 下 `.md` / `.txt` 文件可编辑保存
+- LLM 设置（MiniMax 与自定义 OpenAI 兼容端点）
+- AI 办案助手面板（右侧可折叠 + 助手主视图）
+- AI 工具调用：可按需 `read_file` / `list_directory` / `search_in_directory`（ripgrep 式全文检索，自动处理 PDF/DOCX）
+- 文件树右键「问 AI」同时支持文件与文件夹，目录级提问自动附带浅层清单
+- 对话历史持久化（含工具调用轨迹）
+- AI 回复可一键写回到 `drafts/` 或 `notes/`
 
 开发命令：
 
@@ -42,5 +48,5 @@ C:\Users\Administrator\.cargo\bin\cargo.exe
 说明：
 
 - `source/llm_wiki-main/` 保持不动，作为基座参考
-- Phase 0 只做骨架裁剪，不进入法律业务功能开发
+- 开发路线见 `docs/development/OUTLINE.md` 与 `docs/development/PHASE-{N}-PLAN.md`
 - `README.md` 是 `app/` 的唯一说明入口

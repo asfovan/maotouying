@@ -15,7 +15,7 @@ interface RightPanelProps {
 export function RightPanel({ width, onResizeStart }: RightPanelProps) {
   const rightPanelCollapsed = useAppStore((s) => s.rightPanelCollapsed)
   const setRightPanelCollapsed = useAppStore((s) => s.setRightPanelCollapsed)
-  const [showConversationSidebar, setShowConversationSidebar] = useState(true)
+  const [showConversationSidebar, setShowConversationSidebar] = useState(false)
 
   const handleToggle = useCallback(() => {
     const nextCollapsed = !rightPanelCollapsed

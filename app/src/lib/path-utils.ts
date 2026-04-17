@@ -6,6 +6,49 @@ export function normalizePath(p: string): string {
   return p.replace(/\\/g, "/")
 }
 
+export function resolvePath(p: string): string {
+  const normalized = normalizePath(p)
+  const match = normalized.match(/^([A-Za-z]:)?(\/?)(.*)$/)
+
+  if (!match) {
+    return normalized
+  }
+
+  const [, drive = "", leadingSlash = "", rest = ""] = match
+  const absolute = leadingSlash === "/"
+  const resolved: string[] = []
+
+  for (const segment of rest.split("/")) {
+    if (!segment || segment === ".") {
+      continue
+    }
+
+    if (segment === "..") {
+      if (resolved.length > 0) {
+        resolved.pop()
+      }
+      continue
+    }
+
+    resolved.push(segment)
+  }
+
+  const joined = resolved.join("/")
+
+  if (drive) {
+    if (!joined && absolute) {
+      return `${drive}/`
+    }
+    return `${drive}${absolute ? "/" : ""}${joined}` || drive
+  }
+
+  if (absolute) {
+    return joined ? `/${joined}` : "/"
+  }
+
+  return joined
+}
+
 /**
  * Join path segments with forward slashes.
  */
@@ -29,6 +72,17 @@ export function basename(p: string): string {
   return getFileName(normalized)
 }
 
+export function dirname(p: string): string {
+  const normalized = normalizePath(p).replace(/\/+$/, "")
+  const segments = normalized.split("/")
+
+  if (segments.length <= 1) {
+    return normalized
+  }
+
+  return segments.slice(0, -1).join("/") || "/"
+}
+
 /**
  * Get the file stem (filename without extension).
  */
@@ -42,10 +96,20 @@ export function getFileStem(p: string): string {
  * Get relative path from base.
  */
 export function getRelativePath(fullPath: string, basePath: string): string {
-  const normalFull = normalizePath(fullPath)
-  const normalBase = normalizePath(basePath).replace(/\/$/, "")
-  if (normalFull.startsWith(normalBase + "/")) {
-    return normalFull.slice(normalBase.length + 1)
+  return relativePath(basePath, fullPath) ?? normalizePath(fullPath)
+}
+
+export function relativePath(rootPath: string, targetPath: string): string | null {
+  const normalizedRoot = resolvePath(rootPath).replace(/\/+$/, "")
+  const normalizedTarget = resolvePath(targetPath).replace(/\/+$/, "")
+
+  if (normalizedTarget === normalizedRoot) {
+    return ""
   }
-  return normalFull
+
+  if (normalizedTarget.startsWith(`${normalizedRoot}/`)) {
+    return normalizedTarget.slice(normalizedRoot.length + 1)
+  }
+
+  return null
 }

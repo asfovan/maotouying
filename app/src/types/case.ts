@@ -15,9 +15,24 @@ export interface CaseMetadata {
   version: number
 }
 
+export type MaterialCategory =
+  | "contracts"
+  | "evidence"
+  | "correspondence"
+  | "other"
+
+export interface CaseFolderInfo {
+  relativePath: string
+  name: string
+  description: string
+  editable: boolean
+  creatable: boolean
+}
+
 export interface FileNode {
   name: string
   path: string
   is_dir: boolean
+  size?: number
   children?: FileNode[]
 }
