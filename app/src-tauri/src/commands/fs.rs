@@ -3,6 +3,7 @@ use std::io::Read as IoRead;
 use std::path::Path;
 
 use calamine::{Reader, open_workbook_auto, Data};
+use encoding_rs::{GBK, UTF_16BE, UTF_16LE};
 
 use crate::types::FileNode;
 
@@ -20,6 +21,12 @@ const LEGACY_DOC_EXTS: &[&str] = &["doc", "xls", "ppt", "pages", "numbers", "key
 #[tauri::command]
 pub fn read_file(path: String) -> Result<String, String> {
     let p = Path::new(&path);
+    if !p.exists() {
+        return Err(format!("Path does not exist: '{}'", path));
+    }
+    if !p.is_file() {
+        return Err(format!("Path is not a file: '{}'", path));
+    }
     let ext = p
         .extension()
         .and_then(|e| e.to_str())
@@ -47,8 +54,7 @@ pub fn read_file(path: String) -> Result<String, String> {
                 p.file_name().unwrap_or_default().to_string_lossy(), e))
         }
         _ => {
-            // Try reading as text; if it fails (binary), return a friendly message
-            match fs::read_to_string(&path) {
+            match decode_text_file(&path) {
                 Ok(content) => Ok(content),
                 Err(_) => {
                     let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -58,6 +64,54 @@ pub fn read_file(path: String) -> Result<String, String> {
             }
         }
     }
+}
+
+fn decode_text_file(path: &str) -> Result<String, String> {
+    let bytes = fs::read(path).map_err(|e| format!("Failed to read file '{}': {}", path, e))?;
+
+    if bytes.is_empty() {
+        return Ok(String::new());
+    }
+
+    if let Ok(content) = String::from_utf8(bytes.clone()) {
+        return Ok(content);
+    }
+
+    if let Some(content) = decode_utf16_with_bom(&bytes) {
+        return Ok(content);
+    }
+
+    if bytes.iter().take(1024).any(|byte| *byte == 0) {
+        return Err("binary file".to_string());
+    }
+
+    if let Some(content) = GBK.decode_without_bom_handling_and_without_replacement(&bytes) {
+        return Ok(content.into_owned());
+    }
+
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+fn decode_utf16_with_bom(bytes: &[u8]) -> Option<String> {
+    if bytes.len() < 2 {
+        return None;
+    }
+
+    if bytes.starts_with(&[0xFF, 0xFE]) {
+        let (decoded, _, had_errors) = UTF_16LE.decode(&bytes[2..]);
+        if !had_errors {
+            return Some(decoded.into_owned());
+        }
+    }
+
+    if bytes.starts_with(&[0xFE, 0xFF]) {
+        let (decoded, _, had_errors) = UTF_16BE.decode(&bytes[2..]);
+        if !had_errors {
+            return Some(decoded.into_owned());
+        }
+    }
+
+    None
 }
 
 /// Pre-process a file and cache the extracted text.
@@ -78,6 +132,37 @@ pub fn preprocess_file(path: String) -> Result<String, String> {
 
     write_cache(p, &text)?;
     Ok(text)
+}
+
+#[tauri::command]
+pub fn canonicalize_path(path: String) -> Result<String, String> {
+    fs::canonicalize(&path)
+        .map(|resolved| normalize_canonical_path(&resolved))
+        .map_err(|e| format!("Failed to canonicalize '{}': {}", path, e))
+}
+
+fn normalize_canonical_path(path: &Path) -> String {
+    let raw = path.to_string_lossy();
+
+    #[cfg(windows)]
+    {
+        let normalized = raw.replace('\\', "/");
+
+        if let Some(stripped) = normalized.strip_prefix("//?/UNC/") {
+            return format!("//{}", stripped);
+        }
+
+        if let Some(stripped) = normalized.strip_prefix("//?/") {
+            return stripped.to_string();
+        }
+
+        return normalized;
+    }
+
+    #[cfg(not(windows))]
+    {
+        raw.replace('\\', "/")
+    }
 }
 
 fn cache_path_for(original: &Path) -> std::path::PathBuf {
@@ -670,6 +755,11 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
             .to_string();
         let path_str = entry_path.to_string_lossy().to_string();
         let is_dir = entry_path.is_dir();
+        let size = if is_dir {
+            None
+        } else {
+            entry.metadata().ok().map(|metadata| metadata.len())
+        };
 
         let children = if is_dir {
             let kids = build_tree(&entry_path, depth + 1, max_depth)?;
@@ -686,6 +776,7 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
             name,
             path: path_str,
             is_dir,
+            size,
             children,
         });
     }

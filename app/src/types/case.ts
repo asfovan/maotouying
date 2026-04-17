@@ -33,5 +33,6 @@ export interface FileNode {
   name: string
   path: string
   is_dir: boolean
+  size?: number
   children?: FileNode[]
 }

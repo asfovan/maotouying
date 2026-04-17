@@ -14,8 +14,10 @@ pub fn run() {
             commands::fs::copy_file,
             commands::fs::copy_directory,
             commands::fs::preprocess_file,
+            commands::fs::canonicalize_path,
             commands::fs::delete_file,
             commands::fs::create_directory,
+            commands::search::search_in_directory,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

@@ -6,6 +6,49 @@ export function normalizePath(p: string): string {
   return p.replace(/\\/g, "/")
 }
 
+export function resolvePath(p: string): string {
+  const normalized = normalizePath(p)
+  const match = normalized.match(/^([A-Za-z]:)?(\/?)(.*)$/)
+
+  if (!match) {
+    return normalized
+  }
+
+  const [, drive = "", leadingSlash = "", rest = ""] = match
+  const absolute = leadingSlash === "/"
+  const resolved: string[] = []
+
+  for (const segment of rest.split("/")) {
+    if (!segment || segment === ".") {
+      continue
+    }
+
+    if (segment === "..") {
+      if (resolved.length > 0) {
+        resolved.pop()
+      }
+      continue
+    }
+
+    resolved.push(segment)
+  }
+
+  const joined = resolved.join("/")
+
+  if (drive) {
+    if (!joined && absolute) {
+      return `${drive}/`
+    }
+    return `${drive}${absolute ? "/" : ""}${joined}` || drive
+  }
+
+  if (absolute) {
+    return joined ? `/${joined}` : "/"
+  }
+
+  return joined
+}
+
 /**
  * Join path segments with forward slashes.
  */
@@ -57,8 +100,8 @@ export function getRelativePath(fullPath: string, basePath: string): string {
 }
 
 export function relativePath(rootPath: string, targetPath: string): string | null {
-  const normalizedRoot = normalizePath(rootPath).replace(/\/+$/, "")
-  const normalizedTarget = normalizePath(targetPath).replace(/\/+$/, "")
+  const normalizedRoot = resolvePath(rootPath).replace(/\/+$/, "")
+  const normalizedTarget = resolvePath(targetPath).replace(/\/+$/, "")
 
   if (normalizedTarget === normalizedRoot) {
     return ""

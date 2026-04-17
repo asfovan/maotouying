@@ -4,6 +4,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import {
   ChevronRight,
   ChevronDown,
+  Copy,
   File,
   Folder,
   MessageSquarePlus,
@@ -260,6 +261,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                     addPendingChatMention({
                       title: getFileName(menu.node.path),
                       path: menu.node.path,
+                      kind: "file",
                     })
                     setRightPanelCollapsed(false)
                   }}
@@ -267,6 +269,22 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                 >
                   <MessageSquarePlus className="h-4 w-4" />
                   问 AI
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setMenu(null)
+                    try {
+                      await navigator.clipboard.writeText(menu.node.path)
+                      showToast(`已复制路径：${menu.node.path}`, "success")
+                    } catch (error) {
+                      showToast(`复制路径失败：${String(error)}`, "error")
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                >
+                  <Copy className="h-4 w-4" />
+                  复制路径
                 </button>
                 <button
                   type="button"
@@ -305,6 +323,42 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                 >
                   <Printer className="h-4 w-4" />
                   打印
+                </button>
+              </>
+            )}
+            {menu.target === "dir" && menu.node && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenu(null)
+                    addPendingChatMention({
+                      title: getFileName(menu.node.path),
+                      path: menu.node.path,
+                      kind: "directory",
+                    })
+                    setRightPanelCollapsed(false)
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                >
+                  <MessageSquarePlus className="h-4 w-4" />
+                  问 AI
+                </button>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setMenu(null)
+                    try {
+                      await navigator.clipboard.writeText(menu.node.path)
+                      showToast(`已复制路径：${menu.node.path}`, "success")
+                    } catch (error) {
+                      showToast(`复制路径失败：${String(error)}`, "error")
+                    }
+                  }}
+                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                >
+                  <Copy className="h-4 w-4" />
+                  复制路径
                 </button>
               </>
             )}

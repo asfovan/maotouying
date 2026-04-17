@@ -1,5 +1,10 @@
 import { writeFile, readFile, createDirectory } from "@/commands/fs"
-import type { DisplayMessage, Conversation } from "@/stores/chat-store"
+import type {
+  DisplayMessage,
+  Conversation,
+  MessageReference,
+  ToolCallRecord,
+} from "@/stores/chat-store"
 import { normalizePath } from "@/lib/path-utils"
 
 async function ensureDir(casePath: string): Promise<void> {
@@ -10,6 +15,33 @@ async function ensureDir(casePath: string): Promise<void> {
 interface PersistedChatData {
   conversations: Conversation[]
   messages: DisplayMessage[]
+}
+
+function normalizeReference(reference: MessageReference): MessageReference {
+  return {
+    ...reference,
+    kind: reference.kind === "directory" ? "directory" : "file",
+    path: normalizePath(reference.path),
+  }
+}
+
+function normalizeToolCall(toolCall: ToolCallRecord): ToolCallRecord {
+  return {
+    ...toolCall,
+    arguments:
+      toolCall.arguments && typeof toolCall.arguments === "object" && !Array.isArray(toolCall.arguments)
+        ? toolCall.arguments
+        : {},
+  }
+}
+
+function normalizeMessage(message: DisplayMessage): DisplayMessage {
+  return {
+    ...message,
+    references: message.references?.map(normalizeReference),
+    mentionedFiles: message.mentionedFiles?.map(normalizeReference),
+    toolCalls: message.toolCalls?.map(normalizeToolCall),
+  }
 }
 
 export async function saveChatHistory(
@@ -55,7 +87,7 @@ export async function loadChatHistory(casePath: string): Promise<PersistedChatDa
       try {
         const msgContent = await readFile(`${pp}/.zhenguo/chats/${conv.id}.json`)
         const msgs = JSON.parse(msgContent) as DisplayMessage[]
-        allMessages.push(...msgs)
+        allMessages.push(...msgs.map(normalizeMessage))
       } catch {
         // Ignore missing conversation files.
       }

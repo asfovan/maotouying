@@ -4,6 +4,7 @@ import type { DisplayMessage } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
 import { SaveAssistantMessageDialog } from "@/components/chat/save-assistant-message-dialog"
+import { ToolCallCard } from "@/components/chat/tool-call-card"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 
@@ -45,23 +46,47 @@ export function ChatMessage({
         {isUser ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
       </div>
       <div className="max-w-[85%] space-y-2">
-        <div
-          className={`rounded-lg px-3 py-2 text-sm ${
-            isUser
-              ? "bg-primary text-primary-foreground"
-              : "bg-muted text-foreground"
-          }`}
-        >
-          {isUser ? (
-            <p className="whitespace-pre-wrap break-words">{message.content}</p>
-          ) : (
-            <div className="prose prose-sm max-w-none dark:prose-invert">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                {message.content}
-              </ReactMarkdown>
-            </div>
-          )}
-        </div>
+        {isUser && message.mentionedFiles?.length ? (
+          <div className={`flex flex-wrap gap-2 ${isUser ? "justify-end" : "justify-start"}`}>
+            {message.mentionedFiles.map((mention) => (
+              <span
+                key={mention.path}
+                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground"
+              >
+                <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
+                <span>{mention.kind === "directory" ? `@${mention.title}/` : `@${mention.title}`}</span>
+              </span>
+            ))}
+          </div>
+        ) : null}
+
+        {isAssistant && message.toolCalls?.length ? (
+          <div className="space-y-2">
+            {message.toolCalls.map((call) => (
+              <ToolCallCard key={call.id} call={call} />
+            ))}
+          </div>
+        ) : null}
+
+        {(isUser || message.content.trim()) && (
+          <div
+            className={`rounded-lg px-3 py-2 text-sm ${
+              isUser
+                ? "bg-primary text-primary-foreground"
+                : "bg-muted text-foreground"
+            }`}
+          >
+            {isUser ? (
+              <p className="whitespace-pre-wrap break-words">{message.content}</p>
+            ) : (
+              <div className="prose prose-sm max-w-none dark:prose-invert">
+                <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                  {message.content}
+                </ReactMarkdown>
+              </div>
+            )}
+          </div>
+        )}
 
         {isAssistant && (
           <div className="flex items-center gap-1">

@@ -16,6 +16,43 @@ export async function listDirectory(path: string): Promise<FileNode[]> {
   return invoke<FileNode[]>("list_directory", { path })
 }
 
+export async function canonicalizePath(path: string): Promise<string> {
+  return invoke<string>("canonicalize_path", { path })
+}
+
+export interface SearchMatch {
+  file: string
+  line: number
+  text: string
+}
+
+export interface SkippedFile {
+  path: string
+  reason: string
+}
+
+export interface SearchDirectoryResult {
+  matches: SearchMatch[]
+  truncated: boolean
+  total: number
+  scanned_files: number
+  skipped_files: SkippedFile[]
+}
+
+export async function searchInDirectory(
+  path: string,
+  query: string,
+  caseSensitive = false,
+  maxResults = 50,
+): Promise<SearchDirectoryResult> {
+  return invoke<SearchDirectoryResult>("search_in_directory", {
+    path,
+    query,
+    case_sensitive: caseSensitive,
+    max_results: maxResults,
+  })
+}
+
 export async function fileExists(path: string): Promise<boolean> {
   try {
     const entries = await listDirectory(dirname(path))

@@ -37,8 +37,8 @@ export function SaveAssistantMessageDialog({
   onSaved,
 }: SaveAssistantMessageDialogProps) {
   const defaultFilename = useMemo(
-    () => generateDefaultFilename(content, conversationTitle),
-    [content, conversationTitle],
+    () => generateDefaultFilename(content, conversationTitle, target),
+    [content, conversationTitle, target],
   )
   const [filename, setFilename] = useState(defaultFilename)
   const [saving, setSaving] = useState(false)

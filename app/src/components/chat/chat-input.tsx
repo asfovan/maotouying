@@ -29,7 +29,9 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
     const trimmed = value.trim()
     if (!trimmed || isStreaming) return
 
-    const mentionPrefix = pendingChatMentions.map((item) => `\`@${item.title}\``).join(" ")
+    const mentionPrefix = pendingChatMentions
+      .map((item) => item.kind === "directory" ? `\`@${item.title}/\`` : `\`@${item.title}\``)
+      .join(" ")
     const composed = mentionPrefix ? `${mentionPrefix}\n${trimmed}` : trimmed
 
     onSend(composed, pendingChatMentions)
@@ -60,7 +62,8 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
                 key={mention.path}
                 className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300"
               >
-                {`\`@${mention.title}\``}
+                <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
+                <span>{mention.kind === "directory" ? `\`@${mention.title}/\`` : `\`@${mention.title}\``}</span>
                 <button
                   type="button"
                   onClick={() => removePendingChatMention(mention.path)}

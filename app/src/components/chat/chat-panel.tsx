@@ -1,21 +1,24 @@
 import { useCallback, useEffect, useRef } from "react"
 import { MessageSquare, Plus, Trash2 } from "lucide-react"
-import { streamChat, type ChatMessage as LLMMessage } from "@/lib/llm-client"
 import { normalizePath } from "@/lib/path-utils"
-import { deleteFile, listDirectory, readFile } from "@/commands/fs"
+import { deleteFile, listDirectory } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import { useAppStore } from "@/stores/app-store"
-import { useChatStore, type DisplayMessage, type MessageReference } from "@/stores/chat-store"
+import { useChatStore, chatMessagesToLLM, type MessageReference } from "@/stores/chat-store"
+import { showToast } from "@/stores/toast-store"
+import { buildMentionContext, createToolCallRecords, executeToolCall, TOOL_DEFINITIONS } from "@/lib/ai-tools"
+import { runConversation } from "@/lib/ai-tool-runner"
+import type { ChatMessage as LLMMessage } from "@/lib/llm-client"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"
 
 function ConversationSidebar() {
-  const conversations = useChatStore((s) => s.conversations)
-  const activeConversationId = useChatStore((s) => s.activeConversationId)
-  const createConversation = useChatStore((s) => s.createConversation)
-  const deleteConversation = useChatStore((s) => s.deleteConversation)
-  const setActiveConversation = useChatStore((s) => s.setActiveConversation)
-  const currentCase = useAppStore((s) => s.currentCase)
+  const conversations = useChatStore((state) => state.conversations)
+  const activeConversationId = useChatStore((state) => state.activeConversationId)
+  const createConversation = useChatStore((state) => state.createConversation)
+  const deleteConversation = useChatStore((state) => state.deleteConversation)
+  const setActiveConversation = useChatStore((state) => state.setActiveConversation)
+  const currentCase = useAppStore((state) => state.currentCase)
 
   const sorted = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)
 
@@ -26,7 +29,7 @@ function ConversationSidebar() {
       const root = normalizePath(currentCase.path)
       await deleteFile(`${root}/.zhenguo/chats/${conversationId}.json`).catch(() => {})
     },
-    [currentCase, deleteConversation]
+    [currentCase, deleteConversation],
   )
 
   return (
@@ -100,20 +103,22 @@ export function ChatPanel({
   compact = false,
   showConversationSidebar,
 }: ChatPanelProps) {
-  const currentCase = useAppStore((s) => s.currentCase)
-  const llmConfig = useAppStore((s) => s.llmConfig)
-  const setFileTree = useAppStore((s) => s.setFileTree)
-  const activeConversationId = useChatStore((s) => s.activeConversationId)
-  const allMessages = useChatStore((s) => s.messages)
-  const isStreaming = useChatStore((s) => s.isStreaming)
-  const streamingContent = useChatStore((s) => s.streamingContent)
-  const addMessage = useChatStore((s) => s.addMessage)
-  const setStreaming = useChatStore((s) => s.setStreaming)
-  const appendStreamToken = useChatStore((s) => s.appendStreamToken)
-  const finalizeStream = useChatStore((s) => s.finalizeStream)
-  const createConversation = useChatStore((s) => s.createConversation)
-  const removeLastAssistantMessage = useChatStore((s) => s.removeLastAssistantMessage)
-  const maxHistoryMessages = useChatStore((s) => s.maxHistoryMessages)
+  const currentCase = useAppStore((state) => state.currentCase)
+  const llmConfig = useAppStore((state) => state.llmConfig)
+  const setFileTree = useAppStore((state) => state.setFileTree)
+  const activeConversationId = useChatStore((state) => state.activeConversationId)
+  const allMessages = useChatStore((state) => state.messages)
+  const isStreaming = useChatStore((state) => state.isStreaming)
+  const streamingContent = useChatStore((state) => state.streamingContent)
+  const addMessage = useChatStore((state) => state.addMessage)
+  const setStreaming = useChatStore((state) => state.setStreaming)
+  const appendStreamToken = useChatStore((state) => state.appendStreamToken)
+  const clearStreamingContent = useChatStore((state) => state.clearStreamingContent)
+  const finalizeStream = useChatStore((state) => state.finalizeStream)
+  const updateMessageToolCall = useChatStore((state) => state.updateMessageToolCall)
+  const createConversation = useChatStore((state) => state.createConversation)
+  const removeLastAssistantMessage = useChatStore((state) => state.removeLastAssistantMessage)
+  const maxHistoryMessages = useChatStore((state) => state.maxHistoryMessages)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const abortRef = useRef<AbortController | null>(null)
 
@@ -134,64 +139,59 @@ export function ChatPanel({
     }
   }, [])
 
-  const buildSystemMessages = useCallback(async (): Promise<LLMMessage[]> => {
-    const systemParts = [
-      "你是榛果 AI 办案助手。",
-      "回答应清晰、谨慎、可执行。",
-      "如果上下文不足，要明确指出。",
-    ]
+  const buildSystemMessages = useCallback(
+    async (mentions: MessageReference[] = []): Promise<LLMMessage[]> => {
+      const systemParts = ["你是榛果 AI 办案助手。", "回答应清晰、谨慎、可执行。", "如果上下文不足，要明确指出。"]
 
-    if (currentCase) {
-      systemParts.push(`当前案件：${currentCase.name}`)
-      if (currentCase.caseNumber) {
-        systemParts.push(`案号：${currentCase.caseNumber}`)
-      }
-      if (currentCase.caseType) {
-        systemParts.push(`案由：${currentCase.caseType}`)
-      }
-    }
-
-    return [{ role: "system", content: systemParts.join("\n\n") }]
-  }, [currentCase])
-
-  const augmentMessageWithMentions = useCallback(
-    async (message: DisplayMessage): Promise<LLMMessage> => {
-      if (message.role !== "user" || !message.mentionedFiles || message.mentionedFiles.length === 0) {
-        return { role: message.role, content: message.content }
+      if (currentCase) {
+        systemParts.push(`当前案件：${currentCase.name}`)
+        if (currentCase.caseNumber) {
+          systemParts.push(`案号：${currentCase.caseNumber}`)
+        }
+        if (currentCase.caseType) {
+          systemParts.push(`案由：${currentCase.caseType}`)
+        }
       }
 
-      const sections = await Promise.all(
-        message.mentionedFiles.map(async (file): Promise<string> => {
-          try {
-            const fileContent = await readFile(file.path)
-            const excerpt = fileContent.slice(0, Math.max(2048, llmConfig.maxContextSize / 8))
-            return [
-              `引用文件：${file.title}`,
-              `文件路径：${file.path}`,
-              `文件内容节选：\n${excerpt}`,
-            ].join("\n")
-          } catch {
-            return [`引用文件：${file.title}`, `文件路径：${file.path}`].join("\n")
-          }
-        }),
+      systemParts.push(
+        "你可以调用以下工具读取案件目录内的文件：",
+        "- read_file(path, offset?, limit?)：读取文件文本内容",
+        "- list_directory(path, recursive?, max_entries?)：列出目录项",
+        "- search_in_directory(path, query, case_sensitive?, max_results?)：在目录内搜索关键词",
+        "调用原则：",
+        "1. 如果用户指向具体文件（@file），先 read_file 读该文件再回答",
+        "2. 如果用户指向文件夹（@folder/）且问题是“有没有/哪些/检索类”，优先 search_in_directory",
+        "3. 文件夹问题是“总览/概括类”，先 list_directory 再挑关键文件 read_file",
+        "4. 工具最多可调用 5 轮，请规划好每一轮的目标",
       )
 
-      return {
-        role: message.role,
-        content: `${message.content}\n\n${sections.join("\n\n")}`,
+      const messages: LLMMessage[] = [{ role: "system", content: systemParts.join("\n\n") }]
+
+      if (mentions.length > 0 && currentCase) {
+        const mentionContext = await buildMentionContext(mentions, currentCase.path)
+        if (mentionContext) {
+          messages.push({ role: "system", content: mentionContext })
+        }
       }
+
+      return messages
     },
-    [llmConfig.maxContextSize],
+    [currentCase],
   )
 
   const handleSend = useCallback(
-    async (text: string, mentionedFiles?: MessageReference[]) => {
-      let conversationId = useChatStore.getState().activeConversationId
-      if (!conversationId) {
-        conversationId = createConversation()
+    async (text: string, mentionedFiles: MessageReference[] = []) => {
+      if (!currentCase) {
+        addMessage("system", "请先打开案件后再使用问 AI。")
+        return
+      }
+
+      if (!useChatStore.getState().activeConversationId) {
+        createConversation()
       }
 
       addMessage("user", text, { mentionedFiles })
+      clearStreamingContent()
       setStreaming(true)
       abortRef.current?.abort()
       abortRef.current = new AbortController()
@@ -200,47 +200,102 @@ export function ChatPanel({
         .getState()
         .getActiveMessages()
         .slice(-maxHistoryMessages)
-      const llmHistory = await Promise.all(
-        history.map((message) => augmentMessageWithMentions(message)),
-      )
-      const messages = [
-        ...(await buildSystemMessages()),
-        ...llmHistory,
+
+      const llmMessages = [
+        ...(await buildSystemMessages(mentionedFiles)),
+        ...chatMessagesToLLM(history),
       ]
 
+      const toolCallMessageIds = new Map<string, string>()
       let finalContent = ""
+      let toolLimitExceeded = false
 
-      await streamChat(
-        llmConfig,
-        messages,
-        {
-          onToken: (token) => {
+      try {
+        await runConversation({
+          config: llmConfig,
+          messages: llmMessages,
+          tools: TOOL_DEFINITIONS,
+          signal: abortRef.current.signal,
+          executeToolCall: (call) => executeToolCall(call, currentCase.path),
+          onAssistantContent: (token) => {
             finalContent += token
             appendStreamToken(token)
           },
-          onDone: () => {
+          onAssistantToolCalls: (calls, content) => {
+            clearStreamingContent()
+            finalContent = ""
+
+            const toolCalls = createToolCallRecords(calls)
+            const messageId = addMessage("assistant", content, { toolCalls })
+            if (!messageId) {
+              return
+            }
+
+            for (const call of calls) {
+              toolCallMessageIds.set(call.id, messageId)
+            }
+          },
+          onToolResult: (call, result) => {
+            const messageId = toolCallMessageIds.get(call.id)
+            if (!messageId) return
+            updateMessageToolCall(messageId, call.id, {
+              result,
+              endedAt: Date.now(),
+            })
+          },
+          onToolError: (call, error) => {
+            const messageId = toolCallMessageIds.get(call.id)
+            if (!messageId) return
+            updateMessageToolCall(messageId, call.id, {
+              error,
+              endedAt: Date.now(),
+            })
+          },
+          onToolCallLimitExceeded: () => {
+            toolLimitExceeded = true
+            showToast("工具调用超过上限，已强制结束工具链路", "error")
+          },
+        })
+
+        if (abortRef.current.signal.aborted) {
+          if (finalContent.trim()) {
             finalizeStream(finalContent)
-          },
-          onError: (error) => {
-            console.error("Chat request failed:", error)
-            finalizeStream("")
-            addMessage("system", `请求失败：${error.message}`)
-          },
-        },
-        abortRef.current.signal
-      )
+          } else {
+            clearStreamingContent()
+            setStreaming(false)
+          }
+          return
+        }
+
+        if (finalContent.trim()) {
+          finalizeStream(finalContent)
+        } else {
+          clearStreamingContent()
+          setStreaming(false)
+          if (toolLimitExceeded) {
+            addMessage("system", "工具调用超过上限，模型未返回最终文本。")
+          }
+        }
+      } catch (error) {
+        console.error("Chat request failed:", error)
+        clearStreamingContent()
+        setStreaming(false)
+        addMessage("system", `请求失败：${error instanceof Error ? error.message : String(error)}`)
+      }
     },
     [
       addMessage,
       appendStreamToken,
-      augmentMessageWithMentions,
       buildSystemMessages,
+      clearStreamingContent,
       createConversation,
+      currentCase,
       finalizeStream,
       llmConfig,
       maxHistoryMessages,
       setStreaming,
-    ]
+      updateMessageToolCall,
+    ],
   )
 
   const handleStop = useCallback(() => {
@@ -264,6 +319,11 @@ export function ChatPanel({
     const tree = await listDirectory(currentCase.path)
     setFileTree(tree)
   }, [currentCase, setFileTree])
+
+  const hasPendingToolCall = [...activeMessages]
+    .reverse()
+    .some((message) => message.role === "assistant" && message.toolCalls?.some((call) => !call.endedAt))
+  const showStreamingMessage = isStreaming && (Boolean(streamingContent.trim()) || !hasPendingToolCall)
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -296,7 +356,7 @@ export function ChatPanel({
                   }}
                 />
               ))}
-              {isStreaming && <StreamingMessage content={streamingContent} />}
+              {showStreamingMessage && <StreamingMessage content={streamingContent} />}
             </>
           )}
         </div>
