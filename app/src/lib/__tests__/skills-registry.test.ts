@@ -76,6 +76,18 @@ describe("skills-registry", () => {
     }
   })
 
+  it("keeps extract timeline date regex patterns single-escaped", () => {
+    const prompt = getSkill("extract_timeline")?.userPromptTemplate
+
+    expect(prompt).toContain("\\d{4}年\\d{1,2}月\\d{1,2}日")
+    expect(prompt).toContain("\\d{4}-\\d{1,2}-\\d{1,2}")
+    expect(prompt).toContain("\\d{4}/\\d{1,2}/\\d{1,2}")
+
+    expect(prompt).not.toContain("\\\\d{4}年\\\\d{1,2}月\\\\d{1,2}日")
+    expect(prompt).not.toContain("\\\\d{4}-\\\\d{1,2}-\\\\d{1,2}")
+    expect(prompt).not.toContain("\\\\d{4}/\\\\d{1,2}/\\\\d{1,2}")
+  })
+
   it("keeps unknown placeholders as literals during template rendering", () => {
     const rendered = renderTemplate("标题：{basename} / {unknown_token}", {
       currentCase: {
