@@ -18,6 +18,9 @@ pub fn run() {
             commands::fs::delete_file,
             commands::fs::create_directory,
             commands::search::search_in_directory,
+            commands::system::get_user_home,
+            commands::llm::start_llm_stream,
+            commands::llm::cancel_llm_stream,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

@@ -1,10 +1,13 @@
 import { useCallback, useState } from "react"
-import { Bot, User, Copy, Check, RefreshCw, NotebookPen, FilePenLine } from "lucide-react"
+import { Bot, User, Copy, Check, RefreshCw, NotebookPen, FilePenLine, Database, Timer } from "lucide-react"
 import type { DisplayMessage } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
 import { getSkill } from "@/lib/skills-registry"
 import { SaveAssistantMessageDialog } from "@/components/chat/save-assistant-message-dialog"
+import { SaveToEvidenceDialog } from "@/components/evidence/save-to-evidence-dialog"
+import { SaveToTimelineDialog } from "@/components/timeline/save-to-timeline-dialog"
+import { CommitToMemoryButton } from "@/components/memory/commit-to-memory-button"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 
 interface ChatMessageProps {
@@ -25,7 +28,10 @@ export function ChatMessage({
   const isToolProgressMessage = isAssistant && Boolean(message.toolCalls?.length)
   const [hovered, setHovered] = useState(false)
   const [saveTarget, setSaveTarget] = useState<"drafts" | "notes" | null>(null)
+  const [saveEvidenceOpen, setSaveEvidenceOpen] = useState(false)
+  const [saveTimelineOpen, setSaveTimelineOpen] = useState(false)
   const currentCase = useAppStore((s) => s.currentCase)
+  const bumpDataVersion = useAppStore((s) => s.bumpDataVersion)
   const conversationTitle = useChatStore((s) =>
     s.conversations.find((conversation) => conversation.id === message.conversationId)?.title,
   )
@@ -128,6 +134,31 @@ export function ChatMessage({
                 </>
               )
             )}
+            {currentCase && message.skillMeta?.skillId === "build_evidence_index" && message.content.trim() && (
+              <button
+                type="button"
+                onClick={() => setSaveEvidenceOpen(true)}
+                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                title="保存到证据库"
+              >
+                <Database className="h-3 w-3" />
+                保存到证据库
+              </button>
+            )}
+            {currentCase && message.skillMeta?.skillId === "extract_timeline" && message.content.trim() && (
+              <button
+                type="button"
+                onClick={() => setSaveTimelineOpen(true)}
+                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                title="保存到时间线"
+              >
+                <Timer className="h-3 w-3" />
+                保存到时间线
+              </button>
+            )}
+            {currentCase && message.content.trim() && (
+              <CommitToMemoryButton casePath={currentCase.path} content={message.content} />
+            )}
             {hovered && isLastAssistant && onRegenerate && (
               <button
                 type="button"
@@ -158,6 +189,24 @@ export function ChatMessage({
           conversationTitle={conversationTitle}
           casePath={currentCase.path}
           onSaved={onSaved}
+        />
+      )}
+      {currentCase && saveEvidenceOpen && (
+        <SaveToEvidenceDialog
+          open
+          onOpenChange={setSaveEvidenceOpen}
+          casePath={currentCase.path}
+          markdown={message.content}
+          onSaved={bumpDataVersion}
+        />
+      )}
+      {currentCase && saveTimelineOpen && (
+        <SaveToTimelineDialog
+          open
+          onOpenChange={setSaveTimelineOpen}
+          casePath={currentCase.path}
+          markdown={message.content}
+          onSaved={bumpDataVersion}
         />
       )}
     </div>

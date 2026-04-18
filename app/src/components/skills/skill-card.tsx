@@ -21,12 +21,21 @@ export function SkillCard({
   return (
     <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
       <div className="space-y-3 px-4 py-4">
-        <div className="flex items-start gap-3">
+        <div className="flex items-start justify-between gap-3">
           <div className="rounded-xl bg-primary/10 p-2 text-primary">
             <Icon className="h-5 w-5" />
           </div>
-          <div className="space-y-1">
-            <h3 className="text-base font-semibold text-foreground">{skill.name}</h3>
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex items-center justify-between gap-3">
+              <h3 className="text-base font-semibold text-foreground">{skill.name}</h3>
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+                {skill.source === "built-in"
+                  ? "内置"
+                  : skill.source === "user"
+                    ? "用户"
+                    : "案件"}
+              </span>
+            </div>
             <p className="text-sm text-muted-foreground">{skill.description}</p>
           </div>
         </div>

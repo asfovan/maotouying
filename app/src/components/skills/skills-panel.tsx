@@ -1,10 +1,12 @@
 import { useEffect, useRef } from "react"
+import { RefreshCw } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SkillCard } from "@/components/skills/skill-card"
 import { getSkillGroups, type SkillGroupLabel } from "@/lib/skills-registry"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
+import { Button } from "@/components/ui/button"
 
 function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
   for (const node of nodes) {
@@ -28,6 +30,8 @@ export function SkillsPanel() {
   const selectedFile = useAppStore((state) => state.selectedFile)
   const fileTree = useAppStore((state) => state.fileTree)
   const activeSkillGroup = useAppStore((state) => state.activeSkillGroup)
+  const reloadSkills = useAppStore((state) => state.reloadSkills)
+  const skillsVersion = useAppStore((state) => state.skillsVersion)
   const { runSkill } = useRunSkill()
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const sectionRefs = useRef(new Map<SkillGroupLabel, HTMLElement>())
@@ -54,17 +58,23 @@ export function SkillsPanel() {
       top: Math.max(0, top),
       behavior: "smooth",
     })
-  }, [activeSkillGroup])
+  }, [activeSkillGroup, skillsVersion])
 
   return (
     <div ref={scrollAreaRef} className="h-full">
       <ScrollArea className="h-full">
         <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 p-8">
-          <div className="space-y-2">
-            <h2 className="text-3xl font-semibold tracking-tight">技能中心</h2>
-            <p className="text-sm text-muted-foreground">
-              从已选文件或文件夹启动律师技能，直接生成可复核的结构化结果。
-            </p>
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-2">
+              <h2 className="text-3xl font-semibold tracking-tight">技能中心</h2>
+              <p className="text-sm text-muted-foreground">
+                从已选文件或文件夹启动律师技能，直接生成可复核的结构化结果。
+              </p>
+            </div>
+            <Button type="button" variant="outline" onClick={reloadSkills}>
+              <RefreshCw className="mr-2 h-4 w-4" />
+              重新加载技能
+            </Button>
           </div>
 
           {skillGroups.map((group) => (

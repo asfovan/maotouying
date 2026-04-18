@@ -4,10 +4,12 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useState, useEffect } from "react"
 import { saveLlmConfig } from "@/lib/project-store"
+import type { LlmConfig } from "@/stores/app-store"
 
 const PROVIDERS = [
   { value: "minimax" as const, label: "MiniMax", models: ["MiniMax-M2.7", "MiniMax-M2.7-highspeed"] },
   { value: "custom" as const, label: "Custom", models: [] },
+  { value: "zhenguoai" as const, label: "榛果AI", models: [] },
 ]
 
 export function SettingsView() {
@@ -17,22 +19,43 @@ export function SettingsView() {
   const [provider, setProvider] = useState(llmConfig.provider)
   const [apiKey, setApiKey] = useState(llmConfig.apiKey)
   const [model, setModel] = useState(llmConfig.model)
+  const [customModel, setCustomModel] = useState(
+    llmConfig.provider === "custom" ? llmConfig.model : "",
+  )
   const [customEndpoint, setCustomEndpoint] = useState(llmConfig.customEndpoint)
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
+  const [zhenguoClaudeApiKey, setZhenguoClaudeApiKey] = useState(llmConfig.zhenguoClaudeApiKey)
+  const [zhenguoOpenaiApiKey, setZhenguoOpenaiApiKey] = useState(llmConfig.zhenguoOpenaiApiKey)
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
     setProvider(llmConfig.provider)
     setApiKey(llmConfig.apiKey)
     setModel(llmConfig.model)
+    if (llmConfig.provider === "custom") {
+      setCustomModel(llmConfig.model)
+    }
     setCustomEndpoint(llmConfig.customEndpoint)
     setMaxContextSize(llmConfig.maxContextSize ?? 204800)
+    setZhenguoClaudeApiKey(llmConfig.zhenguoClaudeApiKey)
+    setZhenguoOpenaiApiKey(llmConfig.zhenguoOpenaiApiKey)
   }, [llmConfig])
 
   const currentProvider = PROVIDERS.find((p) => p.value === provider)
 
   async function handleSave() {
-    const newConfig = { provider, apiKey, model, customEndpoint, maxContextSize }
+    const newConfig: LlmConfig = {
+      provider,
+      apiKey,
+      model: provider === "custom" ? customModel : model,
+      customEndpoint,
+      maxContextSize,
+      zhenguoClaudeApiKey,
+      zhenguoOpenaiApiKey,
+      zhenguoChannel: llmConfig.zhenguoChannel,
+      zhenguoModel: llmConfig.zhenguoModel,
+      zhenguoReasoningEffort: llmConfig.zhenguoReasoningEffort,
+    }
     setLlmConfig(newConfig)
     await saveLlmConfig(newConfig)
     setSaved(true)
@@ -59,7 +82,9 @@ export function SettingsView() {
                     key={p.value}
                     onClick={() => {
                       setProvider(p.value)
-                      setModel(p.models[0] || "")
+                      if (p.models.length > 0) {
+                        setModel(p.models[0] || "")
+                      }
                     }}
                     className={`rounded-md border px-3 py-1.5 text-sm transition-colors ${
                       provider === p.value
@@ -72,6 +97,43 @@ export function SettingsView() {
                 ))}
               </div>
             </div>
+
+            {provider === "zhenguoai" && (
+              <>
+                <div className="space-y-2">
+                  <Label>Endpoint</Label>
+                  <div className="rounded-md border bg-muted px-3 py-2 text-sm text-muted-foreground">
+                    https://api.zhenguo.ai（硬编码，不可修改）
+                  </div>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="zhenguoClaudeApiKey">Claude API Key（CLAUDE GROUP）</Label>
+                  <Input
+                    id="zhenguoClaudeApiKey"
+                    type="password"
+                    value={zhenguoClaudeApiKey}
+                    onChange={(e) => setZhenguoClaudeApiKey(e.target.value)}
+                    placeholder="sk-..."
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="zhenguoOpenaiApiKey">OpenAI API Key（GPT GROUP）</Label>
+                  <Input
+                    id="zhenguoOpenaiApiKey"
+                    type="password"
+                    value={zhenguoOpenaiApiKey}
+                    onChange={(e) => setZhenguoOpenaiApiKey(e.target.value)}
+                    placeholder="sk-..."
+                  />
+                </div>
+
+                <p className="text-xs text-muted-foreground">
+                  两把 Key 分别绑定中转站的 CLAUDE / GPT group。聊天界面可随时在两条通道之间切换，无需回到中转站换 group。
+                </p>
+              </>
+            )}
 
             {provider === "custom" && (
               <div className="space-y-2">
@@ -88,55 +150,65 @@ export function SettingsView() {
               </div>
             )}
 
-            <div className="space-y-2">
-              <Label htmlFor="apiKey">API 密钥</Label>
-              <Input
-                id="apiKey"
-                type="password"
-                value={apiKey}
-                onChange={(e) => setApiKey(e.target.value)}
-                placeholder={
-                  provider === "custom"
-                    ? "如接口需要，请填写 API 密钥"
-                    : `${currentProvider?.label ?? "LLM"} API 密钥`
-                }
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="model">模型</Label>
-              {currentProvider && currentProvider.models.length > 0 ? (
-                <div className="space-y-2">
-                  <div className="flex flex-wrap gap-2">
-                    {currentProvider.models.map((m) => (
-                      <button
-                        key={m}
-                        onClick={() => setModel(m)}
-                        className={`rounded-md border px-3 py-1.5 text-sm transition-colors ${
-                          model === m
-                            ? "border-primary bg-primary text-primary-foreground"
-                            : "border-border hover:bg-accent"
-                        }`}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                  <Input
-                    value={model}
-                    onChange={(e) => setModel(e.target.value)}
-                    placeholder="也可以手动填写自定义模型名"
-                  />
-                </div>
-              ) : (
+            {provider !== "zhenguoai" && (
+              <div className="space-y-2">
+                <Label htmlFor="apiKey">API 密钥</Label>
                 <Input
-                  id="model"
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  placeholder="输入模型名称"
+                  id="apiKey"
+                  type="password"
+                  value={apiKey}
+                  onChange={(e) => setApiKey(e.target.value)}
+                  placeholder={
+                    provider === "custom"
+                      ? "如接口需要，请填写 API 密钥"
+                      : `${currentProvider?.label ?? "LLM"} API 密钥`
+                  }
                 />
-              )}
-            </div>
+              </div>
+            )}
+
+            {provider !== "zhenguoai" && (
+              <div className="space-y-2">
+                <Label htmlFor="model">模型</Label>
+                {currentProvider && currentProvider.models.length > 0 ? (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap gap-2">
+                      {currentProvider.models.map((m) => (
+                        <button
+                          key={m}
+                          onClick={() => setModel(m)}
+                          className={`rounded-md border px-3 py-1.5 text-sm transition-colors ${
+                            model === m
+                              ? "border-primary bg-primary text-primary-foreground"
+                              : "border-border hover:bg-accent"
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                    <Input
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      placeholder="也可以手动填写自定义模型名"
+                    />
+                  </div>
+                ) : (
+                  <Input
+                    id="model"
+                    value={provider === "custom" ? customModel : model}
+                    onChange={(e) => {
+                      if (provider === "custom") {
+                        setCustomModel(e.target.value)
+                        return
+                      }
+                      setModel(e.target.value)
+                    }}
+                    placeholder="输入模型名称"
+                  />
+                )}
+              </div>
+            )}
 
             <div className="space-y-2">
               <Label htmlFor="maxContextSize">上下文字符预算</Label>

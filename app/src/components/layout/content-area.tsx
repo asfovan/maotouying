@@ -6,6 +6,9 @@ import { ChatPanel } from "@/components/chat/chat-panel"
 import { CaseOverview } from "@/components/case/case-overview"
 import { SkillsPanel } from "@/components/skills/skills-panel"
 import { PreviewPanel } from "@/components/layout/preview-panel"
+import { EvidencePanel } from "@/components/evidence/evidence-panel"
+import { TimelinePanel } from "@/components/timeline/timeline-panel"
+import { TemplatesPanel } from "@/components/templates/templates-panel"
 import { SettingsView } from "@/components/settings/settings-view"
 import type { FileNode } from "@/types/case"
 
@@ -77,6 +80,12 @@ export function ContentArea() {
       return <ChatPanel />
     case "commands":
       return <SkillsPanel />
+    case "evidence":
+      return <EvidencePanel />
+    case "timeline":
+      return <TimelinePanel />
+    case "templates":
+      return <TemplatesPanel />
     case "settings":
       switch (settingsSection) {
         case "llm":

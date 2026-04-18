@@ -2,6 +2,8 @@ import { useCallback } from "react"
 import { listDirectory } from "@/commands/fs"
 import { buildMentionContext, createToolCallRecords, executeToolCall, TOOL_DEFINITIONS } from "@/lib/ai-tools"
 import { runConversation } from "@/lib/ai-tool-runner"
+import { validateChatLlmConfig } from "@/lib/llm-config"
+import { getMemoryForPrompt } from "@/lib/memory-store"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
 import type { ChatMessage as LLMMessage } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
@@ -44,6 +46,11 @@ async function buildSystemMessages(params: {
     }
     if (params.currentCase.caseType) {
       systemParts.push(`案由：${params.currentCase.caseType}`)
+    }
+
+    const memoryPrompt = await getMemoryForPrompt(params.currentCase.path)
+    if (memoryPrompt) {
+      systemParts.push(memoryPrompt)
     }
   }
 
@@ -99,20 +106,26 @@ export function useChatSend() {
         return
       }
 
-      if (!useChatStore.getState().activeConversationId) {
-        createConversation()
+      const configError = validateChatLlmConfig(llmConfig)
+      if (configError) {
+        if (!useChatStore.getState().activeConversationId) {
+          createConversation()
+        }
+        addMessage("system", configError)
+        return
       }
 
-      const conversationId = useChatStore.getState().activeConversationId
+      const conversationId = useChatStore.getState().activeConversationId ?? createConversation()
 
       addMessage("user", text, {
         displayContent: options.displayContent,
         mentionedFiles: mentions,
         skillMeta: options.skillMeta,
       })
-      clearStreamingStatusText()
       clearStreamingContent()
+      clearStreamingStatusText()
       setStreaming(true, conversationId)
+      setStreamingStatusText("思考中...")
       activeAbortController?.abort()
       const controller = new AbortController()
       activeAbortController = controller

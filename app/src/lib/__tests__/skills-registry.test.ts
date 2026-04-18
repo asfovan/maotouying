@@ -1,16 +1,23 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 import { renderTemplate } from "@/lib/skill-runner"
 import {
   BUILT_IN_SKILLS,
+  getAllSkills,
   getSkill,
   getSkillGroups,
   getSkillsForKind,
+  resetExternalSkills,
   resolveSkillIcon,
+  setExternalSkills,
 } from "@/lib/skills-registry"
 
 describe("skills-registry", () => {
-  it("registers all four built-in skills", () => {
-    expect(BUILT_IN_SKILLS).toHaveLength(4)
+  beforeEach(() => {
+    resetExternalSkills()
+  })
+
+  it("registers all five built-in skills", () => {
+    expect(BUILT_IN_SKILLS).toHaveLength(5)
     expect(BUILT_IN_SKILLS.every((skill) => skill.iconComponent)).toBe(true)
     expect(getSkill("summarize_file")?.name).toBe("总结当前文件")
     expect(getSkill("build_evidence_index")?.name).toBe("生成证据目录")
@@ -19,7 +26,7 @@ describe("skills-registry", () => {
   it("groups skills in the planned order", () => {
     const groups = getSkillGroups()
 
-    expect(groups.map((group) => group.label)).toEqual(["文档摘要", "事实整理", "证据处理"])
+    expect(groups.map((group) => group.label)).toEqual(["文档摘要", "事实整理", "证据处理", "文书起草"])
     expect(groups[0]?.skills.map((skill) => skill.id)).toEqual([
       "summarize_file",
       "summarize_folder",
@@ -27,11 +34,15 @@ describe("skills-registry", () => {
   })
 
   it("filters skills by file or directory context", () => {
-    expect(getSkillsForKind("file").map((skill) => skill.id)).toEqual(["summarize_file"])
+    expect(getSkillsForKind("file").map((skill) => skill.id)).toEqual([
+      "summarize_file",
+      "draft_from_template",
+    ])
     expect(getSkillsForKind("directory").map((skill) => skill.id)).toEqual([
       "summarize_folder",
       "extract_timeline",
       "build_evidence_index",
+      "draft_from_template",
     ])
   })
 
@@ -66,11 +77,29 @@ describe("skills-registry", () => {
     for (const skill of BUILT_IN_SKILLS) {
       const rendered = renderTemplate(
         skill.userPromptTemplate,
-        skill.contextType === "file" ? fileContext : folderContext,
+        skill.contextType === "file"
+          ? fileContext
+          : skill.contextType === "folder"
+            ? folderContext
+            : {
+                currentCase: {
+                  name: "示例案件",
+                  path: "/cases/demo",
+                  caseNumber: "（2026）示例001号",
+                  createdAt: "2026-04-18",
+                },
+              },
+        skill.id === "draft_from_template" ? { templateName: "起诉状模板" } : undefined,
       )
 
-      expect(rendered).toContain(skill.contextType === "file" ? "@contract.pdf" : "@evidence/")
-      expect(rendered).toContain("一、")
+      if (skill.contextType === "file") {
+        expect(rendered).toContain("@contract.pdf")
+      } else if (skill.contextType === "folder") {
+        expect(rendered).toContain("@evidence/")
+      }
+      if (skill.id !== "draft_from_template") {
+        expect(rendered).toContain("一、")
+      }
       expect(rendered).toContain("风险提示")
       expect(rendered).toContain("需律师复核")
     }
@@ -101,5 +130,25 @@ describe("skills-registry", () => {
 
     expect(rendered).toContain("contract.pdf")
     expect(rendered).toContain("{unknown_token}")
+  })
+
+  it("merges external skills with case > user > built-in priority", async () => {
+    await setExternalSkills("user", [
+      {
+        ...BUILT_IN_SKILLS[0]!,
+        name: "用户版总结",
+        source: "user",
+      },
+    ])
+    await setExternalSkills("case", [
+      {
+        ...BUILT_IN_SKILLS[0]!,
+        name: "案件版总结",
+        source: "case",
+      },
+    ])
+
+    expect(getSkill("summarize_file")?.name).toBe("案件版总结")
+    expect(getAllSkills().some((skill) => skill.source === "case")).toBe(true)
   })
 })

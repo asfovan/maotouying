@@ -14,10 +14,15 @@
 - LLM 设置（MiniMax 与自定义 OpenAI 兼容端点）
 - AI 办案助手面板（右侧可折叠 + 助手主视图）
 - AI 工具调用：可按需 `read_file` / `list_directory` / `search_in_directory`（ripgrep 式全文检索，自动处理 PDF/DOCX）
-- 律师技能（Skills）：总结当前文件 / 总结当前文件夹 / 生成事实时间线 / 生成证据目录；Phase 3 内置，Phase 4 开放用户自定义
+- 律师技能（Skills）：总结当前文件 / 总结当前文件夹 / 生成事实时间线 / 生成证据目录 / 按模板起草
+- 技能注册表支持三层合并：`built-in < user < case`，可手动“重新加载技能”
 - 文件树右键「问 AI」同时支持文件与文件夹，目录级提问自动附带浅层清单
 - 对话历史持久化（含工具调用轨迹）
 - AI 回复可一键写回到 `drafts/` 或 `notes/`
+- 结构化证据库：`.zhenguo/evidence.json` 持久化、独立面板维护、可从“生成证据目录”结果一键导入
+- 结构化时间线：`.zhenguo/timeline.json` 持久化、exact/approx/unknown 三档展示、可从“生成事实时间线”结果一键导入
+- 模板中心：扫描用户级与案件级 Markdown 模板，可复制到案件 `drafts/`，也可用于“按模板起草”技能
+- 案件记忆：`.zhenguo/memory.json` 持久化、独立面板维护，并在每次 AI 对话前注入 system prompt
 
 开发命令：
 
@@ -51,3 +56,4 @@ C:\Users\Administrator\.cargo\bin\cargo.exe
 - `source/llm_wiki-main/` 保持不动，作为基座参考
 - 开发路线见 `docs/development/OUTLINE.md` 与 `docs/development/PHASE-{N}-PLAN.md`
 - `README.md` 是 `app/` 的唯一说明入口
+- `KnowledgeItem` 仍按计划延后，本次 Phase 4 实装先覆盖证据 / 时间线 / 模板 / 记忆四层

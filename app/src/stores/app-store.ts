@@ -4,14 +4,28 @@ import type { MessageReference } from "@/stores/chat-store"
 import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
 
 interface LlmConfig {
-  provider: "custom" | "minimax"
+  provider: "custom" | "minimax" | "zhenguoai"
   apiKey: string
   model: string
   customEndpoint: string
   maxContextSize: number // max context window in characters
+  zhenguoClaudeApiKey: string
+  zhenguoOpenaiApiKey: string
+  zhenguoChannel: "claude" | "openai"
+  zhenguoModel: string
+  zhenguoReasoningEffort: "low" | "medium" | "high"
 }
 
-type ActiveView = "overview" | "materials" | "assistant" | "commands" | "settings"
+type ActiveView =
+  | "overview"
+  | "materials"
+  | "assistant"
+  | "commands"
+  | "evidence"
+  | "timeline"
+  | "templates"
+  | "knowledge"
+  | "settings"
 type SettingsSection = "llm"
 
 interface AppState {
@@ -26,6 +40,8 @@ interface AppState {
   settingsSection: SettingsSection
   llmConfig: LlmConfig
   dataVersion: number
+  skillsVersion: number
+  skillReloadToken: number
 
   setCurrentCase: (targetCase: Case | null) => void
   setFileTree: (tree: FileNode[]) => void
@@ -40,6 +56,8 @@ interface AppState {
   setSettingsSection: (section: SettingsSection) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
+  notifySkillsChanged: () => void
+  reloadSkills: () => void
 }
 
 const DEFAULT_LLM_CONFIG: LlmConfig = {
@@ -48,6 +66,11 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   maxContextSize: 204800,
   model: "MiniMax-M2.7",
   customEndpoint: "",
+  zhenguoClaudeApiKey: "",
+  zhenguoOpenaiApiKey: "",
+  zhenguoChannel: "claude",
+  zhenguoModel: "claude-opus-4-7",
+  zhenguoReasoningEffort: "high",
 }
 
 export const useAppStore = create<AppState>((set) => ({
@@ -63,6 +86,8 @@ export const useAppStore = create<AppState>((set) => ({
   llmConfig: DEFAULT_LLM_CONFIG,
 
   dataVersion: 0,
+  skillsVersion: 0,
+  skillReloadToken: 0,
 
   setCurrentCase: (currentCase) => set({ currentCase }),
   setFileTree: (fileTree) => set({ fileTree }),
@@ -85,6 +110,8 @@ export const useAppStore = create<AppState>((set) => ({
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
+  notifySkillsChanged: () => set((state) => ({ skillsVersion: state.skillsVersion + 1 })),
+  reloadSkills: () => set((state) => ({ skillReloadToken: state.skillReloadToken + 1 })),
 }))
 
 export { DEFAULT_LLM_CONFIG }

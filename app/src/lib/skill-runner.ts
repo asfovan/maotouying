@@ -37,6 +37,10 @@ function getTemplateValues(context: SkillContext): Record<string, string | undef
 
   return {
     basename,
+    caseName: context.currentCase.name,
+    caseNumber: context.currentCase.caseNumber,
+    caseType: context.currentCase.caseType,
+    clientName: undefined,
     filestem: kind === "file" && selectedPath ? getFileStem(selectedPath) : undefined,
     foldername: kind === "directory" && basename ? basename : undefined,
     relative_path: relPath,
@@ -44,15 +48,26 @@ function getTemplateValues(context: SkillContext): Record<string, string | undef
   }
 }
 
-export function renderTemplate(template: string, context: SkillContext): string {
-  const values = getTemplateValues(context)
+export function renderTemplate(
+  template: string,
+  context: SkillContext,
+  extraValues?: Record<string, string | undefined>,
+): string {
+  const values = {
+    ...getTemplateValues(context),
+    ...extraValues,
+  }
 
-  return template.replace(/\{([a-z_]+)\}/g, (match, key: string) => values[key] ?? match)
+  return template.replace(/\{([a-zA-Z_]+)\}/g, (match, key: string) => values[key] ?? match)
 }
 
 export async function runSkill(params: {
   skill: Skill
   context: SkillContext
+  runtimeConversationTitle?: string
+  runtimeUserMessage?: string
+  runtimeDisplayContent?: string
+  runtimeSkillMeta?: Partial<SkillExecutionMeta>
   sendMessage: (
     text: string,
     options: {
@@ -72,10 +87,20 @@ export async function runSkill(params: {
     setSelectedFile: (path: string | null) => void
   }
 }): Promise<void> {
-  const { skill, context, sendMessage, chatActions, appActions } = params
+  const {
+    skill,
+    context,
+    runtimeConversationTitle,
+    runtimeDisplayContent,
+    runtimeSkillMeta,
+    runtimeUserMessage,
+    sendMessage,
+    chatActions,
+    appActions,
+  } = params
   const selectedPath = context.selectedPath ? normalizePath(context.selectedPath) : undefined
-  const conversationTitle = renderTemplate(skill.conversationTitle, context)
-  const userMessage = renderTemplate(skill.userPromptTemplate, context)
+  const conversationTitle = runtimeConversationTitle ?? renderTemplate(skill.conversationTitle, context)
+  const userMessage = runtimeUserMessage ?? renderTemplate(skill.userPromptTemplate, context)
   const mentionedFiles: MessageReference[] =
     selectedPath && context.selectedKind
       ? [
@@ -88,8 +113,8 @@ export async function runSkill(params: {
       : []
   const skillMeta: SkillExecutionMeta = {
     skillId: skill.id,
-    defaultFilename: renderTemplate(skill.defaultFilename, context),
-    defaultTarget: skill.defaultSaveTarget,
+    defaultFilename: runtimeSkillMeta?.defaultFilename ?? renderTemplate(skill.defaultFilename, context),
+    defaultTarget: runtimeSkillMeta?.defaultTarget ?? skill.defaultSaveTarget,
   }
 
   const conversationId = chatActions.createConversation()
@@ -98,7 +123,7 @@ export async function runSkill(params: {
   appActions.setSelectedFile(selectedPath ?? null)
 
   await sendMessage(userMessage, {
-    displayContent: `已应用技能：${skill.name}`,
+    displayContent: runtimeDisplayContent ?? `已应用技能：${skill.name}`,
     mentionedFiles,
     skillMeta,
     systemAddon: skill.systemAddon,
