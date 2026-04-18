@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
+import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
 
 interface LlmConfig {
   provider: "custom" | "minimax"
@@ -21,6 +22,7 @@ interface AppState {
   pendingChatMentions: MessageReference[]
   rightPanelCollapsed: boolean
   activeView: ActiveView
+  activeSkillGroup: SkillGroupLabel
   settingsSection: SettingsSection
   llmConfig: LlmConfig
   dataVersion: number
@@ -34,6 +36,7 @@ interface AppState {
   clearPendingChatMentions: () => void
   setRightPanelCollapsed: (collapsed: boolean) => void
   setActiveView: (view: ActiveView) => void
+  setActiveSkillGroup: (group: SkillGroupLabel) => void
   setSettingsSection: (section: SettingsSection) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
@@ -55,6 +58,7 @@ export const useAppStore = create<AppState>((set) => ({
   pendingChatMentions: [],
   rightPanelCollapsed: false,
   activeView: "overview",
+  activeSkillGroup: getDefaultSkillGroup(),
   settingsSection: "llm",
   llmConfig: DEFAULT_LLM_CONFIG,
 
@@ -77,6 +81,7 @@ export const useAppStore = create<AppState>((set) => ({
   clearPendingChatMentions: () => set({ pendingChatMentions: [] }),
   setRightPanelCollapsed: (rightPanelCollapsed) => set({ rightPanelCollapsed }),
   setActiveView: (activeView) => set({ activeView }),
+  setActiveSkillGroup: (activeSkillGroup) => set({ activeSkillGroup }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),

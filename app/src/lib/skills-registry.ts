@@ -25,11 +25,12 @@ export interface Skill extends SkillFrontmatter {
 }
 
 export interface SkillGroup {
-  label: string
+  label: SkillGroupLabel
   skills: Skill[]
 }
 
-const GROUP_ORDER = ["文档摘要", "事实整理", "证据处理"] as const
+export const SKILL_GROUP_ORDER = ["文档摘要", "事实整理", "证据处理"] as const
+export type SkillGroupLabel = (typeof SKILL_GROUP_ORDER)[number]
 
 export const SKILL_ICON_MAP: Record<string, LucideIcon> = {
   Calendar,
@@ -57,12 +58,16 @@ export function getSkillsForKind(kind: "file" | "directory"): Skill[] {
 }
 
 export function getSkillGroups(): SkillGroup[] {
-  return GROUP_ORDER
+  return SKILL_GROUP_ORDER
     .map((label) => ({
       label,
       skills: BUILT_IN_SKILLS.filter((skill) => skill.group === label),
     }))
     .filter((group) => group.skills.length > 0)
+}
+
+export function getDefaultSkillGroup(): SkillGroupLabel {
+  return SKILL_GROUP_ORDER[0]
 }
 
 export function getSkillLoadErrors() {
