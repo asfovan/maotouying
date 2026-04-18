@@ -24,21 +24,31 @@ export interface ToolCallRecord {
   endedAt?: number
 }
 
+export interface SkillExecutionMeta {
+  skillId: string
+  defaultFilename: string
+  defaultTarget: "drafts" | "notes"
+}
+
 export interface DisplayMessage {
   id: string
   role: "user" | "assistant" | "system"
   content: string
+  displayContent?: string
   timestamp: number
   conversationId: string
   references?: MessageReference[]
   mentionedFiles?: MessageReference[]
   toolCalls?: ToolCallRecord[]
+  skillMeta?: SkillExecutionMeta
 }
 
-interface AddMessageOptions {
+export interface AddMessageOptions {
+  displayContent?: string
   mentionedFiles?: MessageReference[]
   references?: MessageReference[]
   toolCalls?: ToolCallRecord[]
+  skillMeta?: SkillExecutionMeta
 }
 
 interface ChatState {
@@ -46,7 +56,9 @@ interface ChatState {
   activeConversationId: string | null
   messages: DisplayMessage[]
   isStreaming: boolean
+  streamingConversationId: string | null
   streamingContent: string
+  streamingStatusText: string
   maxHistoryMessages: number
 
   createConversation: () => string
@@ -61,15 +73,22 @@ interface ChatState {
   ) => string | null
   setMessages: (messages: DisplayMessage[]) => void
   setConversations: (conversations: Conversation[]) => void
-  setStreaming: (streaming: boolean) => void
+  setStreaming: (streaming: boolean, conversationId?: string | null) => void
+  setStreamingStatusText: (status: string) => void
+  clearStreamingStatusText: () => void
   appendStreamToken: (token: string) => void
   clearStreamingContent: () => void
-  finalizeStream: (content: string, options?: AddMessageOptions) => void
+  finalizeStream: (
+    content: string,
+    options?: AddMessageOptions,
+    conversationId?: string | null,
+  ) => void
   updateMessageToolCall: (
     messageId: string,
     toolCallId: string,
     patch: Partial<ToolCallRecord>,
   ) => void
+  failPendingToolCallsInConversation: (conversationId: string | null, error: string) => void
   clearMessages: () => void
   setMaxHistoryMessages: (n: number) => void
   removeLastAssistantMessage: () => void
@@ -98,11 +117,13 @@ function createDisplayMessage(
     id: nextId(),
     role,
     content,
+    displayContent: options?.displayContent,
     timestamp: Date.now(),
     conversationId,
     references: options?.references,
     mentionedFiles: options?.mentionedFiles,
     toolCalls: options?.toolCalls,
+    skillMeta: options?.skillMeta,
   }
 }
 
@@ -111,7 +132,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
   activeConversationId: null,
   messages: [],
   isStreaming: false,
+  streamingConversationId: null,
   streamingContent: "",
+  streamingStatusText: "",
   maxHistoryMessages: 10,
 
   createConversation: () => {
@@ -165,8 +188,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
       const convMessages = state.messages.filter(
         (message) => message.conversationId === activeConversationId && message.role === "user",
       )
+      const activeConversation = state.conversations.find(
+        (conversation) => conversation.id === activeConversationId,
+      )
       const updatedConversations =
-        role === "user" && convMessages.length === 0
+        role === "user" &&
+        convMessages.length === 0 &&
+        activeConversation?.title === "新对话"
           ? state.conversations.map((conversation) =>
               conversation.id === activeConversationId
                 ? {
@@ -195,7 +223,16 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   setConversations: (conversations) => set({ conversations }),
 
-  setStreaming: (isStreaming) => set({ isStreaming }),
+  setStreaming: (isStreaming, conversationId = null) =>
+    set({
+      isStreaming,
+      streamingConversationId: isStreaming ? conversationId : null,
+      streamingStatusText: isStreaming ? get().streamingStatusText : "",
+    }),
+
+  setStreamingStatusText: (streamingStatusText) => set({ streamingStatusText }),
+
+  clearStreamingStatusText: () => set({ streamingStatusText: "" }),
 
   appendStreamToken: (token) =>
     set((state) => ({
@@ -204,31 +241,38 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   clearStreamingContent: () => set({ streamingContent: "" }),
 
-  finalizeStream: (content, options) =>
+  finalizeStream: (content, options, conversationId) =>
     set((state) => {
-      const { activeConversationId, conversations } = state
-      if (!activeConversationId) {
+      const targetConversationId = conversationId ?? state.streamingConversationId ?? state.activeConversationId
+      const { conversations } = state
+      if (!targetConversationId) {
         return {
           isStreaming: false,
+          streamingConversationId: null,
           streamingContent: "",
+          streamingStatusText: "",
         }
       }
 
       if (!content.trim()) {
         return {
           isStreaming: false,
+          streamingConversationId: null,
           streamingContent: "",
+          streamingStatusText: "",
         }
       }
 
-      const newMessage = createDisplayMessage(activeConversationId, "assistant", content, options)
+      const newMessage = createDisplayMessage(targetConversationId, "assistant", content, options)
 
       return {
         isStreaming: false,
+        streamingConversationId: null,
         streamingContent: "",
+        streamingStatusText: "",
         messages: [...state.messages, newMessage],
         conversations: conversations.map((conversation) =>
-          conversation.id === activeConversationId
+          conversation.id === targetConversationId
             ? { ...conversation, updatedAt: Date.now() }
             : conversation,
         ),
@@ -252,6 +296,37 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       }),
     })),
+
+  failPendingToolCallsInConversation: (conversationId, error) =>
+    set((state) => {
+      if (!conversationId) {
+        return state
+      }
+
+      return {
+        messages: state.messages.map((message) => {
+          if (
+            message.conversationId !== conversationId ||
+            !message.toolCalls?.some((toolCall) => !toolCall.endedAt)
+          ) {
+            return message
+          }
+
+          return {
+            ...message,
+            toolCalls: message.toolCalls.map((toolCall) =>
+              toolCall.endedAt
+                ? toolCall
+                : {
+                    ...toolCall,
+                    error,
+                    endedAt: Date.now(),
+                  },
+            ),
+          }
+        }),
+      }
+    }),
 
   clearMessages: () =>
     set((state) => ({
@@ -293,7 +368,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       activeConversationId: null,
       messages: [],
       isStreaming: false,
+      streamingConversationId: null,
       streamingContent: "",
+      streamingStatusText: "",
     }),
 
   getActiveMessages: () => {

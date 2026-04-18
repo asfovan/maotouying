@@ -17,6 +17,7 @@ import {
 } from "@/lib/path-utils"
 import type { MessageReference, ToolCallRecord } from "@/stores/chat-store"
 import type { ToolDefinition, ToolCallRequest } from "@/lib/llm-client"
+import { MATERIAL_CATEGORY_DIRECTORIES } from "@/lib/case-folders"
 
 const READ_FILE_DEFAULT_LIMIT = 8192
 const READ_FILE_MAX_LIMIT = 65536
@@ -110,15 +111,123 @@ interface DirectoryListingEntry {
   ext?: string
 }
 
+async function tryCanonicalize(path: string): Promise<string | null> {
+  try {
+    return await canonicalizePath(path)
+  } catch {
+    return null
+  }
+}
+
+function buildFallbackRelativePaths(normalizedInputPath: string): string[] {
+  if (!normalizedInputPath || isAbsolutePath(normalizedInputPath)) {
+    return []
+  }
+
+  const cleaned = normalizedInputPath.replace(/^\/+/, "")
+  const candidates = new Set<string>([cleaned])
+
+  if (!cleaned.startsWith("materials/")) {
+    candidates.add(`materials/${cleaned}`)
+
+    const firstSegment = cleaned.split("/")[0] ?? ""
+    if (MATERIAL_CATEGORY_DIRECTORIES.includes(firstSegment as (typeof MATERIAL_CATEGORY_DIRECTORIES)[number])) {
+      candidates.add(`materials/${cleaned}`)
+    }
+  }
+
+  if (!cleaned.startsWith("notes/")) {
+    candidates.add(`notes/${cleaned}`)
+  }
+
+  if (!cleaned.startsWith("drafts/")) {
+    candidates.add(`drafts/${cleaned}`)
+  }
+
+  if (!cleaned.startsWith("exports/")) {
+    candidates.add(`exports/${cleaned}`)
+  }
+
+  return Array.from(candidates)
+}
+
+function flattenNodes(
+  nodes: FileNode[],
+  entries: Array<{ path: string; is_dir: boolean }> = [],
+): Array<{ path: string; is_dir: boolean }> {
+  for (const node of nodes) {
+    entries.push({
+      path: normalizePath(node.path),
+      is_dir: node.is_dir,
+    })
+
+    if (node.children?.length) {
+      flattenNodes(node.children, entries)
+    }
+  }
+
+  return entries
+}
+
+async function findCasePathFallback(
+  normalizedInputPath: string,
+  casePath: string,
+): Promise<string | null> {
+  if (!normalizedInputPath || isAbsolutePath(normalizedInputPath)) {
+    return null
+  }
+
+  try {
+    const normalizedCasePath = normalizePath(casePath).replace(/\/+$/, "")
+    const cleaned = normalizedInputPath.replace(/^\/+/, "")
+    const tree = await listDirectory(casePath)
+    const entries = flattenNodes(tree)
+      .map((entry) => ({
+        ...entry,
+        relative: relativePath(normalizedCasePath, entry.path) ?? entry.path,
+      }))
+      .sort((a, b) => a.relative.length - b.relative.length)
+
+    const directMatch = entries.find((entry) => entry.relative === cleaned)
+    if (directMatch) {
+      return directMatch.path
+    }
+
+    const suffixMatch = entries.find(
+      (entry) => entry.relative.endsWith(`/${cleaned}`) || getFileName(entry.relative) === cleaned,
+    )
+    return suffixMatch?.path ?? null
+  } catch {
+    return null
+  }
+}
+
 export async function assertWithinCase(path: string, casePath: string): Promise<string> {
   const normalizedInputPath = normalizeToolPathInput(path, casePath)
-  const targetPath = isAbsolutePath(normalizedInputPath)
-    ? normalizedInputPath
-    : joinPath(casePath, normalizedInputPath)
-  const [resolvedCasePathRaw, resolvedTargetPathRaw] = await Promise.all([
-    canonicalizePath(casePath),
-    canonicalizePath(targetPath),
-  ])
+  const targetCandidates = isAbsolutePath(normalizedInputPath)
+    ? [normalizedInputPath]
+    : buildFallbackRelativePaths(normalizedInputPath).map((candidate) => joinPath(casePath, candidate))
+  const resolvedCasePathRaw = await canonicalizePath(casePath)
+  let resolvedTargetPathRaw: string | null = null
+
+  for (const candidate of targetCandidates) {
+    resolvedTargetPathRaw = await tryCanonicalize(candidate)
+    if (resolvedTargetPathRaw) {
+      break
+    }
+  }
+
+  if (!resolvedTargetPathRaw) {
+    const fallbackPath = await findCasePathFallback(normalizedInputPath, casePath)
+    if (fallbackPath) {
+      resolvedTargetPathRaw = await tryCanonicalize(fallbackPath)
+    }
+  }
+
+  if (!resolvedTargetPathRaw) {
+    throw new Error(`路径不存在：${normalizedInputPath}`)
+  }
+
   const resolvedCasePath = resolvePath(normalizePath(resolvedCasePathRaw)).replace(/\/+$/, "")
   const resolvedTargetPath = resolvePath(normalizePath(resolvedTargetPathRaw)).replace(/\/+$/, "")
 

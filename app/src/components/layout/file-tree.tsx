@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import {
@@ -11,11 +11,14 @@ import {
   Printer,
   RefreshCw,
   Save as SaveIcon,
+  Sparkles,
 } from "lucide-react"
 import { copyFile, preprocessFile, readFile } from "@/commands/fs"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { getFileCategory } from "@/lib/file-types"
 import { getFileName } from "@/lib/path-utils"
+import { useRunSkill } from "@/hooks/use-run-skill"
+import { getSkillsForKind } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 import type { FileNode } from "@/types/case"
@@ -26,6 +29,8 @@ interface ContextMenuState {
   target: "blank" | "file" | "dir"
   node?: FileNode
 }
+
+const SUBMENU_OFFSET = 4
 
 function TreeNode({
   node,
@@ -49,9 +54,16 @@ function TreeNode({
     return (
       <div>
         <button
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => {
+            setExpanded(!expanded)
+            setSelectedFile(node.path)
+          }}
           onContextMenu={(event) => onOpenMenu(event, "dir", node)}
-          className="flex w-full items-center gap-1 py-1 text-sm text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+          className={`flex w-full items-center gap-1 py-1 text-sm ${
+            isSelected
+              ? "bg-accent text-accent-foreground"
+              : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+          }`}
           style={{ paddingLeft }}
         >
           {expanded ? (
@@ -177,11 +189,25 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
   const currentCase = useAppStore((s) => s.currentCase)
   const addPendingChatMention = useAppStore((s) => s.addPendingChatMention)
   const setRightPanelCollapsed = useAppStore((s) => s.setRightPanelCollapsed)
+  const setSelectedFile = useAppStore((s) => s.setSelectedFile)
+  const { runSkill } = useRunSkill()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
+  const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
+  const [menuWidth, setMenuWidth] = useState(0)
+  const menuRef = useRef<HTMLDivElement | null>(null)
+
+  function closeSkillMenu() {
+    setSkillSubmenuTop(null)
+  }
+
+  function openSkillMenu(event: React.MouseEvent<HTMLButtonElement> | React.FocusEvent<HTMLButtonElement>) {
+    setSkillSubmenuTop(event.currentTarget.getBoundingClientRect().top)
+  }
 
   function openBlankMenu(event: React.MouseEvent) {
     event.preventDefault()
     setMenu({ x: event.clientX, y: event.clientY, target: "blank" })
+    closeSkillMenu()
   }
 
   useEffect(() => {
@@ -198,6 +224,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
       window.removeEventListener("blur", closeMenu)
     }
   }, [menu])
+
+  useLayoutEffect(() => {
+    setMenuWidth(menuRef.current?.getBoundingClientRect().width ?? 0)
+  }, [menu, skillSubmenuTop])
 
   if (!currentCase) {
     return (
@@ -233,136 +263,209 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                 target,
                 node: targetNode,
               })
+              closeSkillMenu()
             }}
           />
         ))}
         {menu && (
-          <div
-            className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
-            style={{ top: menu.y, left: menu.x }}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMenu(null)
-                onRefresh?.()
-              }}
-              className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+          <>
+            <div
+              ref={menuRef}
+              className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
+              style={{ top: menu.y, left: menu.x }}
             >
-              <RefreshCw className="h-4 w-4" />
-              刷新
-            </button>
-            {menu.target === "file" && menu.node && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenu(null)
-                    addPendingChatMention({
-                      title: getFileName(menu.node.path),
-                      path: menu.node.path,
-                      kind: "file",
-                    })
-                    setRightPanelCollapsed(false)
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                >
-                  <MessageSquarePlus className="h-4 w-4" />
-                  问 AI
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setMenu(null)
-                    try {
-                      await navigator.clipboard.writeText(menu.node.path)
-                      showToast(`已复制路径：${menu.node.path}`, "success")
-                    } catch (error) {
-                      showToast(`复制路径失败：${String(error)}`, "error")
-                    }
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                >
-                  <Copy className="h-4 w-4" />
-                  复制路径
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setMenu(null)
-                    try {
-                      const destination = await saveDialog({
-                        defaultPath: menu.node.path,
-                        title: "另存为",
+              <button
+                type="button"
+                onMouseEnter={closeSkillMenu}
+                onFocus={closeSkillMenu}
+                onClick={() => {
+                  setMenu(null)
+                  onRefresh?.()
+                }}
+                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+              >
+                <RefreshCw className="h-4 w-4" />
+                刷新
+              </button>
+              {menu.target === "file" && menu.node && (
+                <>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={() => {
+                      setMenu(null)
+                      addPendingChatMention({
+                        title: getFileName(menu.node.path),
+                        path: menu.node.path,
+                        kind: "file",
                       })
-                      if (!destination) {
+                      setRightPanelCollapsed(false)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <MessageSquarePlus className="h-4 w-4" />
+                    问 AI
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openSkillMenu}
+                    onMouseEnter={openSkillMenu}
+                    onFocus={openSkillMenu}
+                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm ${
+                      skillSubmenuTop !== null ? "bg-accent" : "hover:bg-accent"
+                    }`}
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    应用技能 ▸
+                  </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={async () => {
+                      setMenu(null)
+                      try {
+                        await navigator.clipboard.writeText(menu.node.path)
+                        showToast(`已复制路径：${menu.node.path}`, "success")
+                      } catch (error) {
+                        showToast(`复制路径失败：${String(error)}`, "error")
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <Copy className="h-4 w-4" />
+                    复制路径
+                  </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={async () => {
+                      setMenu(null)
+                      try {
+                        const destination = await saveDialog({
+                          defaultPath: menu.node.path,
+                          title: "另存为",
+                        })
+                        if (!destination) {
+                          return
+                        }
+                        await copyFile(menu.node.path, destination)
+                        showToast(`已另存为 ${destination}`, "success")
+                      } catch (error) {
+                        showToast(`另存为失败：${String(error)}`, "error")
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <SaveIcon className="h-4 w-4" />
+                    另存为
+                  </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={async () => {
+                      setMenu(null)
+                      try {
+                        await printFile(menu.node)
+                      } catch (error) {
+                        showToast(`打印失败：${String(error)}`, "error")
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <Printer className="h-4 w-4" />
+                    打印
+                  </button>
+                </>
+              )}
+              {menu.target === "dir" && menu.node && (
+                <>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={() => {
+                      setMenu(null)
+                      addPendingChatMention({
+                        title: getFileName(menu.node.path),
+                        path: menu.node.path,
+                        kind: "directory",
+                      })
+                      setRightPanelCollapsed(false)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <MessageSquarePlus className="h-4 w-4" />
+                    问 AI
+                  </button>
+                  <button
+                    type="button"
+                    onClick={openSkillMenu}
+                    onMouseEnter={openSkillMenu}
+                    onFocus={openSkillMenu}
+                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm ${
+                      skillSubmenuTop !== null ? "bg-accent" : "hover:bg-accent"
+                    }`}
+                  >
+                    <Sparkles className="h-4 w-4" />
+                    应用技能 ▸
+                  </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={async () => {
+                      setMenu(null)
+                      try {
+                        await navigator.clipboard.writeText(menu.node.path)
+                        showToast(`已复制路径：${menu.node.path}`, "success")
+                      } catch (error) {
+                        showToast(`复制路径失败：${String(error)}`, "error")
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <Copy className="h-4 w-4" />
+                    复制路径
+                  </button>
+                </>
+              )}
+            </div>
+            {skillSubmenuTop !== null && menu.node && menu.target !== "blank" && (
+              <div
+                className="fixed z-[91] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
+                style={{
+                  top: skillSubmenuTop,
+                  left: menu.x + menuWidth + SUBMENU_OFFSET,
+                }}
+              >
+                {getSkillsForKind(menu.target === "file" ? "file" : "directory").map((skill) => (
+                  <button
+                    key={skill.id}
+                    type="button"
+                    onClick={() => {
+                      const targetPath = menu.node?.path
+                      setMenu(null)
+                      closeSkillMenu()
+                      if (!targetPath) {
                         return
                       }
-                      await copyFile(menu.node.path, destination)
-                      showToast(`已另存为 ${destination}`, "success")
-                    } catch (error) {
-                      showToast(`另存为失败：${String(error)}`, "error")
-                    }
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                >
-                  <SaveIcon className="h-4 w-4" />
-                  另存为
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setMenu(null)
-                    try {
-                      await printFile(menu.node)
-                    } catch (error) {
-                      showToast(`打印失败：${String(error)}`, "error")
-                    }
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                >
-                  <Printer className="h-4 w-4" />
-                  打印
-                </button>
-              </>
+                      setSelectedFile(targetPath)
+                      setRightPanelCollapsed(false)
+                      void runSkill(skill.id)
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <skill.iconComponent className="h-4 w-4" />
+                    {skill.name}
+                  </button>
+                ))}
+              </div>
             )}
-            {menu.target === "dir" && menu.node && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenu(null)
-                    addPendingChatMention({
-                      title: getFileName(menu.node.path),
-                      path: menu.node.path,
-                      kind: "directory",
-                    })
-                    setRightPanelCollapsed(false)
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                >
-                  <MessageSquarePlus className="h-4 w-4" />
-                  问 AI
-                </button>
-                <button
-                  type="button"
-                  onClick={async () => {
-                    setMenu(null)
-                    try {
-                      await navigator.clipboard.writeText(menu.node.path)
-                      showToast(`已复制路径：${menu.node.path}`, "success")
-                    } catch (error) {
-                      showToast(`复制路径失败：${String(error)}`, "error")
-                    }
-                  }}
-                  className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                >
-                  <Copy className="h-4 w-4" />
-                  复制路径
-                </button>
-              </>
-            )}
-          </div>
+          </>
         )}
       </div>
     </ScrollArea>

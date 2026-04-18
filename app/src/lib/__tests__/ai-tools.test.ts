@@ -94,6 +94,73 @@ describe("ai-tools", () => {
     expect(mocks.readFile).toHaveBeenCalledWith("/cases/demo/notes/sample.md")
   })
 
+  it("falls back to materials category paths when the model omits the materials prefix", async () => {
+    mocks.canonicalizePath.mockImplementation(async (path: string) => {
+      if (path === "/cases/demo") return path
+      if (path === "/cases/demo/materials/evidence/sample.md") return path
+      throw new Error("not found")
+    })
+    mocks.readFile.mockResolvedValue("hello")
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "evidence/sample.md" }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).resolves.toBe("hello")
+
+    expect(mocks.readFile).toHaveBeenCalledWith("/cases/demo/materials/evidence/sample.md")
+  })
+
+  it("falls back to searching the case tree when the model only passes a basename", async () => {
+    mocks.canonicalizePath.mockImplementation(async (path: string) => {
+      if (path === "/cases/demo") return path
+      if (path === "/cases/demo/materials/evidence/sample.md") return path
+      throw new Error("not found")
+    })
+    mocks.listDirectory.mockResolvedValue([
+      {
+        name: "materials",
+        path: "/cases/demo/materials",
+        is_dir: true,
+        children: [
+          {
+            name: "evidence",
+            path: "/cases/demo/materials/evidence",
+            is_dir: true,
+            children: [
+              {
+                name: "sample.md",
+                path: "/cases/demo/materials/evidence/sample.md",
+                is_dir: false,
+              },
+            ],
+          },
+        ],
+      },
+    ])
+    mocks.readFile.mockResolvedValue("hello")
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "sample.md" }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).resolves.toBe("hello")
+
+    expect(mocks.readFile).toHaveBeenCalledWith("/cases/demo/materials/evidence/sample.md")
+  })
+
   it("truncates list_directory results by max_entries", async () => {
     mocks.listDirectory.mockResolvedValue([
       { name: "a.md", path: "/cases/demo/a.md", is_dir: false, size: 10 },

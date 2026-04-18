@@ -19,7 +19,7 @@ const NAV_ITEMS: {
   { view: "overview", icon: LayoutDashboard, label: "案件总览" },
   { view: "materials", icon: FolderOpen, label: "材料" },
   { view: "assistant", icon: MessageSquare, label: "AI 助手" },
-  { view: "commands", icon: Terminal, label: "命令" },
+  { view: "commands", icon: Terminal, label: "技能" },
 ]
 
 interface IconSidebarProps {

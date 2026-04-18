@@ -3,6 +3,7 @@ import type {
   DisplayMessage,
   Conversation,
   MessageReference,
+  SkillExecutionMeta,
   ToolCallRecord,
 } from "@/stores/chat-store"
 import { normalizePath } from "@/lib/path-utils"
@@ -35,12 +36,30 @@ function normalizeToolCall(toolCall: ToolCallRecord): ToolCallRecord {
   }
 }
 
+function normalizeSkillMeta(skillMeta?: SkillExecutionMeta): SkillExecutionMeta | undefined {
+  if (!skillMeta || typeof skillMeta !== "object") {
+    return undefined
+  }
+
+  if (
+    typeof skillMeta.skillId !== "string" ||
+    typeof skillMeta.defaultFilename !== "string" ||
+    (skillMeta.defaultTarget !== "drafts" && skillMeta.defaultTarget !== "notes")
+  ) {
+    return undefined
+  }
+
+  return skillMeta
+}
+
 function normalizeMessage(message: DisplayMessage): DisplayMessage {
   return {
     ...message,
+    displayContent: typeof message.displayContent === "string" ? message.displayContent : undefined,
     references: message.references?.map(normalizeReference),
     mentionedFiles: message.mentionedFiles?.map(normalizeReference),
     toolCalls: message.toolCalls?.map(normalizeToolCall),
+    skillMeta: normalizeSkillMeta(message.skillMeta),
   }
 }
 

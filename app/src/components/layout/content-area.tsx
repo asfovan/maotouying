@@ -4,21 +4,43 @@ import { MarkdownEditor } from "@/components/editor/markdown-editor"
 import { useAppStore } from "@/stores/app-store"
 import { ChatPanel } from "@/components/chat/chat-panel"
 import { CaseOverview } from "@/components/case/case-overview"
-import { CommandsPlaceholder } from "@/components/commands/commands-placeholder"
+import { SkillsPanel } from "@/components/skills/skills-panel"
 import { PreviewPanel } from "@/components/layout/preview-panel"
 import { SettingsView } from "@/components/settings/settings-view"
+import type { FileNode } from "@/types/case"
+
+function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
+  for (const node of nodes) {
+    if (node.path === targetPath) {
+      return node
+    }
+
+    if (node.children?.length) {
+      const nested = findNodeByPath(node.children, targetPath)
+      if (nested) {
+        return nested
+      }
+    }
+  }
+
+  return null
+}
 
 export function ContentArea() {
   const activeView = useAppStore((s) => s.activeView)
   const currentCase = useAppStore((s) => s.currentCase)
   const selectedFile = useAppStore((s) => s.selectedFile)
+  const fileTree = useAppStore((s) => s.fileTree)
   const settingsSection = useAppStore((s) => s.settingsSection)
 
   const relativeSelectedPath =
     currentCase && selectedFile ? relativePath(currentCase.path, selectedFile) : null
   const matchedFolder = matchCaseFolderInfo(relativeSelectedPath)
+  const selectedNode = selectedFile ? findNodeByPath(fileTree, selectedFile) : null
+  const selectedDirectory = Boolean(selectedNode?.is_dir)
   const isEditableTextFile =
     Boolean(relativeSelectedPath) &&
+    !selectedDirectory &&
     Boolean(matchedFolder?.editable) &&
     /\.(md|txt)$/i.test(selectedFile ?? "")
 
@@ -27,7 +49,20 @@ export function ContentArea() {
       return <CaseOverview />
     case "materials":
       return selectedFile ? (
-        isEditableTextFile ? <MarkdownEditor filePath={selectedFile} /> : <PreviewPanel />
+        selectedDirectory ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <div className="max-w-md space-y-3 text-center">
+              <h2 className="text-xl font-semibold">已选文件夹</h2>
+              <p className="text-sm text-muted-foreground">
+                当前选中的是文件夹，请切换到技能视图运行目录技能，或选择具体文件进行预览。
+              </p>
+            </div>
+          </div>
+        ) : isEditableTextFile ? (
+          <MarkdownEditor filePath={selectedFile} />
+        ) : (
+          <PreviewPanel />
+        )
       ) : (
         <div className="flex h-full items-center justify-center p-8">
           <div className="max-w-md space-y-3 text-center">
@@ -41,7 +76,7 @@ export function ContentArea() {
     case "assistant":
       return <ChatPanel />
     case "commands":
-      return <CommandsPlaceholder />
+      return <SkillsPanel />
     case "settings":
       switch (settingsSection) {
         case "llm":

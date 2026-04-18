@@ -11,11 +11,13 @@ import {
 } from "@/lib/project-store"
 import { loadChatHistory } from "@/lib/persist"
 import { setupAutoSave } from "@/lib/auto-save"
+import { getSkillLoadErrors } from "@/lib/skills-registry"
 import { AppLayout } from "@/components/layout/app-layout"
 import { WelcomeScreen } from "@/components/case/welcome-screen"
 import { CreateCaseDialog } from "@/components/case/create-case-dialog"
 import { ToastRegion } from "@/components/ui/toast-region"
 import { showToast } from "@/stores/toast-store"
+import { useRunSkill } from "@/hooks/use-run-skill"
 import type { Case } from "@/types/case"
 
 function App() {
@@ -25,11 +27,30 @@ function App() {
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const { runSkill } = useRunSkill()
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     setupAutoSave()
+  }, [])
+
+  useEffect(() => {
+    const appWindow = window as Window & {
+      __runSkill?: (skillId: string) => Promise<void>
+    }
+
+    appWindow.__runSkill = runSkill
+
+    return () => {
+      delete appWindow.__runSkill
+    }
+  }, [runSkill])
+
+  useEffect(() => {
+    for (const error of getSkillLoadErrors()) {
+      showToast(`技能加载失败：${error.message}`, "error")
+    }
   }, [])
 
   useEffect(() => {

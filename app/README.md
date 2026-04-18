@@ -14,6 +14,7 @@
 - LLM 设置（MiniMax 与自定义 OpenAI 兼容端点）
 - AI 办案助手面板（右侧可折叠 + 助手主视图）
 - AI 工具调用：可按需 `read_file` / `list_directory` / `search_in_directory`（ripgrep 式全文检索，自动处理 PDF/DOCX）
+- 律师技能（Skills）：总结当前文件 / 总结当前文件夹 / 生成事实时间线 / 生成证据目录；Phase 3 内置，Phase 4 开放用户自定义
 - 文件树右键「问 AI」同时支持文件与文件夹，目录级提问自动附带浅层清单
 - 对话历史持久化（含工具调用轨迹）
 - AI 回复可一键写回到 `drafts/` 或 `notes/`

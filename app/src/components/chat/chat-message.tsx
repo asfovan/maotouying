@@ -3,10 +3,9 @@ import { Bot, User, Copy, Check, RefreshCw, NotebookPen, FilePenLine } from "luc
 import type { DisplayMessage } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
+import { getSkill } from "@/lib/skills-registry"
 import { SaveAssistantMessageDialog } from "@/components/chat/save-assistant-message-dialog"
-import { ToolCallCard } from "@/components/chat/tool-call-card"
-import ReactMarkdown from "react-markdown"
-import remarkGfm from "remark-gfm"
+import { MarkdownContent } from "@/components/markdown/markdown-content"
 
 interface ChatMessageProps {
   message: DisplayMessage
@@ -23,12 +22,24 @@ export function ChatMessage({
 }: ChatMessageProps) {
   const isUser = message.role === "user"
   const isAssistant = message.role === "assistant"
+  const isToolProgressMessage = isAssistant && Boolean(message.toolCalls?.length)
   const [hovered, setHovered] = useState(false)
   const [saveTarget, setSaveTarget] = useState<"drafts" | "notes" | null>(null)
   const currentCase = useAppStore((s) => s.currentCase)
   const conversationTitle = useChatStore((s) =>
     s.conversations.find((conversation) => conversation.id === message.conversationId)?.title,
   )
+  const skillSaveTarget = message.skillMeta?.defaultTarget
+  const fallbackSkillLabel = message.skillMeta
+    ? `已应用技能：${getSkill(message.skillMeta.skillId)?.name ?? "技能"}`
+    : undefined
+  const displayUserContent = isUser
+    ? (message.displayContent ?? fallbackSkillLabel ?? message.content)
+    : message.content
+
+  if (isToolProgressMessage) {
+    return null
+  }
 
   return (
     <div
@@ -60,14 +71,6 @@ export function ChatMessage({
           </div>
         ) : null}
 
-        {isAssistant && message.toolCalls?.length ? (
-          <div className="space-y-2">
-            {message.toolCalls.map((call) => (
-              <ToolCallCard key={call.id} call={call} />
-            ))}
-          </div>
-        ) : null}
-
         {(isUser || message.content.trim()) && (
           <div
             className={`rounded-lg px-3 py-2 text-sm ${
@@ -77,13 +80,9 @@ export function ChatMessage({
             }`}
           >
             {isUser ? (
-              <p className="whitespace-pre-wrap break-words">{message.content}</p>
+              <p className="whitespace-pre-wrap break-words">{displayUserContent}</p>
             ) : (
-              <div className="prose prose-sm max-w-none dark:prose-invert">
-                <ReactMarkdown remarkPlugins={[remarkGfm]}>
-                  {message.content}
-                </ReactMarkdown>
-              </div>
+              <MarkdownContent content={message.content} />
             )}
           </div>
         )}
@@ -92,26 +91,42 @@ export function ChatMessage({
           <div className="flex items-center gap-1">
             <CopyButton content={message.content} />
             {currentCase && message.content.trim() && (
-              <>
+              skillSaveTarget ? (
                 <button
                   type="button"
-                  onClick={() => setSaveTarget("drafts")}
+                  onClick={() => setSaveTarget(skillSaveTarget)}
                   className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                  title="保存到草稿"
+                  title={skillSaveTarget === "drafts" ? "保存到草稿" : "保存到笔记"}
                 >
-                  <FilePenLine className="h-3 w-3" />
-                  保存到草稿
+                  {skillSaveTarget === "drafts" ? (
+                    <FilePenLine className="h-3 w-3" />
+                  ) : (
+                    <NotebookPen className="h-3 w-3" />
+                  )}
+                  {skillSaveTarget === "drafts" ? "保存到草稿" : "保存到笔记"}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setSaveTarget("notes")}
-                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                  title="保存到笔记"
-                >
-                  <NotebookPen className="h-3 w-3" />
-                  保存到笔记
-                </button>
-              </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setSaveTarget("drafts")}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                    title="保存到草稿"
+                  >
+                    <FilePenLine className="h-3 w-3" />
+                    保存到草稿
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSaveTarget("notes")}
+                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+                    title="保存到笔记"
+                  >
+                    <NotebookPen className="h-3 w-3" />
+                    保存到笔记
+                  </button>
+                </>
+              )
             )}
             {hovered && isLastAssistant && onRegenerate && (
               <button
@@ -138,6 +153,8 @@ export function ChatMessage({
           }}
           content={message.content}
           target={saveTarget}
+          defaultFilename={message.skillMeta?.defaultFilename}
+          defaultTarget={message.skillMeta?.defaultTarget}
           conversationTitle={conversationTitle}
           casePath={currentCase.path}
           onSaved={onSaved}
@@ -154,11 +171,7 @@ export function StreamingMessage({ content }: { content: string }) {
         <Bot className="h-4 w-4" />
       </div>
       <div className="max-w-[85%] rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
-        <div className="prose prose-sm max-w-none dark:prose-invert">
-          <ReactMarkdown remarkPlugins={[remarkGfm]}>
-            {content || "思考中..."}
-          </ReactMarkdown>
-        </div>
+        <MarkdownContent content={content || "思考中..."} />
       </div>
     </div>
   )

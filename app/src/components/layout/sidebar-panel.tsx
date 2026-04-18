@@ -5,7 +5,7 @@ import { useAppStore } from "@/stores/app-store"
 import { Button } from "@/components/ui/button"
 import { ImportMaterialsDialog } from "@/components/case/import-materials-dialog"
 import { showToast } from "@/stores/toast-store"
-import { CommandsTreeNav } from "@/components/commands/commands-tree-nav"
+import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
 import { SettingsNav } from "@/components/settings/settings-nav"
 import { FileTree } from "./file-tree"
 
@@ -82,7 +82,7 @@ export function SidebarPanel() {
   }
 
   if (activeView === "commands") {
-    return <CommandsTreeNav />
+    return <SkillsTreeNav />
   }
 
   if (activeView === "settings") {
