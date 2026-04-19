@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import {
   FileText,
@@ -6,11 +7,16 @@ import {
   Music,
   FileSpreadsheet,
   FileQuestion,
+  RefreshCw,
 } from "lucide-react"
 import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
 import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
+import { Button } from "@/components/ui/button"
+import { readDocumentAsMarkdown, type DocumentReadResult } from "@/commands/documents"
+import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
+import { showToast } from "@/stores/toast-store"
 
 interface FilePreviewProps {
   filePath: string
@@ -20,31 +26,102 @@ interface FilePreviewProps {
 export function FilePreview({ filePath, textContent }: FilePreviewProps) {
   const category = getFileCategory(filePath)
   const fileName = getFileName(filePath)
+  const [extracted, setExtracted] = useState<DocumentReadResult | null>(null)
+  const [extracting, setExtracting] = useState(false)
+  const [extractionError, setExtractionError] = useState<string | null>(null)
+  const supportsExtraction = isExtractionSupported(filePath)
 
-  switch (category) {
-    case "image":
-      return <ImagePreview filePath={filePath} fileName={fileName} />
-    case "video":
-      return <VideoPreview filePath={filePath} fileName={fileName} />
-    case "audio":
-      return <AudioPreview filePath={filePath} fileName={fileName} />
-    case "pdf":
-      return <TextPreview filePath={filePath} content={textContent} label="PDF 提取文本" />
-    case "markdown":
-      return <TextPreview filePath={filePath} content={textContent} label="Markdown" />
-    case "code":
-      return <CodePreview filePath={filePath} content={textContent} />
-    case "data":
-      return <CodePreview filePath={filePath} content={textContent} />
-    case "text":
-      return <TextPreview filePath={filePath} content={textContent} label="文本" />
-    case "document":
-      return textContent && !textContent.startsWith("[Document:")
-        ? <TextPreview filePath={filePath} content={textContent} label="文档提取文本" />
-        : <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
-    default:
-      return <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
+  async function handleExtract() {
+    setExtracting(true)
+    setExtractionError(null)
+
+    try {
+      const result = await readDocumentAsMarkdown(filePath, getLlmConfigForOcr())
+      if (!result.markdown.trim()) {
+        throw new Error("提取结果为空")
+      }
+      setExtracted(result)
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      setExtractionError(message)
+      showToast(message, "error")
+    } finally {
+      setExtracting(false)
+    }
   }
+
+  let previewContent: ReactNode
+
+  if (extracted) {
+    previewContent = (
+      <TextPreview
+        filePath={filePath}
+        content={extracted.markdown}
+        label="提取文本"
+        noteTag={extracted.usedOcr ? "已通过视觉模型提取" : undefined}
+        isMarkdownContent
+      />
+    )
+  } else {
+    switch (category) {
+      case "image":
+        previewContent = <ImagePreview filePath={filePath} fileName={fileName} />
+        break
+      case "video":
+        previewContent = <VideoPreview filePath={filePath} fileName={fileName} />
+        break
+      case "audio":
+        previewContent = <AudioPreview filePath={filePath} fileName={fileName} />
+        break
+      case "pdf":
+        previewContent = <TextPreview filePath={filePath} content={textContent} label="PDF 提取文本" />
+        break
+      case "markdown":
+        previewContent = <TextPreview filePath={filePath} content={textContent} label="Markdown" isMarkdownContent />
+        break
+      case "code":
+        previewContent = <CodePreview filePath={filePath} content={textContent} />
+        break
+      case "data":
+        previewContent = <CodePreview filePath={filePath} content={textContent} />
+        break
+      case "text":
+        previewContent = <TextPreview filePath={filePath} content={textContent} label="文本" />
+        break
+      case "document":
+        previewContent = textContent && !textContent.startsWith("[Document:")
+          ? <TextPreview filePath={filePath} content={textContent} label="文档提取文本" />
+          : <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
+        break
+      default:
+        previewContent = <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
+        break
+    }
+  }
+
+  return (
+    <div className="flex h-full flex-col">
+      {supportsExtraction && (
+        <div className="border-b px-6 py-3">
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              onClick={handleExtract}
+              variant="outline"
+              size="sm"
+              disabled={extracting}
+            >
+              <RefreshCw className={extracting ? "animate-spin" : ""} />
+              {extracting ? "提取中..." : extracted ? "重新提取文本" : "提取文本"}
+            </Button>
+            {extractionError && (
+              <span className="text-xs text-destructive">{extractionError}</span>
+            )}
+          </div>
+        </div>
+      )}
+      <div className="min-h-0 flex-1">{previewContent}</div>
+    </div>
+  )
 }
 
 function ImagePreview({ filePath, fileName }: { filePath: string; fileName: string }) {
@@ -110,16 +187,31 @@ function CodePreview({ filePath, content }: { filePath: string; content: string 
   )
 }
 
-function TextPreview({ filePath, content, label }: { filePath: string; content: string; label: string }) {
-  const isMarkdown = label === "Markdown"
-
+function TextPreview({
+  filePath,
+  content,
+  label,
+  noteTag,
+  isMarkdownContent = false,
+}: {
+  filePath: string
+  content: string
+  label: string
+  noteTag?: string
+  isMarkdownContent?: boolean
+}) {
   return (
     <div className="h-full overflow-auto p-6">
       <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
         <span>{filePath}</span>
         <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{label}</span>
+        {noteTag ? (
+          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
+            {noteTag}
+          </span>
+        ) : null}
       </div>
-      <MarkdownContent content={content} preserveSoftBreaks={!isMarkdown} />
+      <MarkdownContent content={content} preserveSoftBreaks={!isMarkdownContent} />
     </div>
   )
 }
@@ -153,4 +245,9 @@ function BinaryPlaceholder({
       </p>
     </div>
   )
+}
+
+function isExtractionSupported(filePath: string) {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
+  return ["pdf", "docx", "jpg", "jpeg", "png"].includes(ext)
 }

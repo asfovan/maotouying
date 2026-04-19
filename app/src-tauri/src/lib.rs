@@ -8,6 +8,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            commands::documents::read_document_as_markdown,
             commands::fs::read_file,
             commands::fs::write_file,
             commands::fs::list_directory,
