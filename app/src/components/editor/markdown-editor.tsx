@@ -4,6 +4,7 @@ import { readFile, writeFile } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import { FilePreview } from "@/components/editor/file-preview"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileName } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 
@@ -90,7 +91,13 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b px-4 py-2">
         <div className="min-w-0">
-          <div className="truncate text-sm font-medium">{getFileName(activeFilePath)}</div>
+          <TruncatedTextTooltip
+            text={getFileName(activeFilePath)}
+            tooltipText={activeFilePath}
+            className="text-sm font-medium"
+            tooltipClassName="max-w-md"
+            align="start"
+          />
           <div className="text-xs text-muted-foreground">
             {saving ? "保存中..." : saved ? "已保存" : dirty ? "未保存" : "就绪"}
           </div>

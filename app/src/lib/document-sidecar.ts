@@ -3,7 +3,7 @@ import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getFileName, normalizePath } from "@/lib/path-utils"
 import type { LlmConfig } from "@/stores/app-store"
 
-const DOCUMENT_REWRITE_TIMEOUT_MS = 90_000
+const DOCUMENT_REWRITE_TIMEOUT_MS = 150_000
 const DOCUMENT_REWRITE_MAX_CHUNK_CHARS = 14_000
 const DOCUMENT_REWRITE_MIN_CHUNK_CHARS = 8_000
 
@@ -20,8 +20,17 @@ const DOCUMENT_MARKDOWN_SYSTEM_PROMPT = [
 ].join("\n")
 
 export const DOCUMENT_MARKDOWN_DISCLAIMER = [
-  "> 免责声明：本文件由 AI 基于原始文档提取结果自动整理生成，可能存在识别误差、格式偏差或内容不准确之处，仅供辅助参考，请务必人工复核。",
+  "> 本文件由 AI 基于原始文档提取结果自动整理生成，可能存在识别误差、格式偏差或内容不准确之处，仅供辅助参考，请务必人工复核。",
 ].join("\n")
+
+export const DOCUMENT_MARKDOWN_RAW_HEADER =
+  '> 提取原文（待整理）：以下内容为文档原始提取结果，尚未经过 AI 整理，格式可能较乱。如需整理，请点击\u201c重新提取文本\u201d。'
+
+export function buildRawExtractionSidecar(markdown: string): string {
+  const trimmed = markdown.trim()
+  if (!trimmed) return DOCUMENT_MARKDOWN_RAW_HEADER
+  return `${DOCUMENT_MARKDOWN_RAW_HEADER}\n\n${trimmed}`
+}
 
 export function buildDocumentSidecarPath(filePath: string): string {
   const normalized = normalizePath(filePath)
@@ -250,7 +259,7 @@ export async function rewriteExtractedDocumentToMarkdown(params: {
   filePath: string
   extractedContent: string
   signal?: AbortSignal
-  onProgress?: (message: string) => void
+  onProgress?: (message: string, ratio: number) => void
 }): Promise<string> {
   const validationError = validateChatLlmConfig(params.config)
   if (validationError) {
@@ -271,6 +280,7 @@ export async function rewriteExtractedDocumentToMarkdown(params: {
       chunks.length > 1
         ? `整理中（第 ${index + 1}/${chunks.length} 段）...`
         : "整理中...",
+      index / chunks.length,
     )
 
     const markdown = await rewriteChunkToMarkdown({
@@ -284,7 +294,7 @@ export async function rewriteExtractedDocumentToMarkdown(params: {
     parts.push(markdown)
   }
 
-  params.onProgress?.("整理中，正在追加免责申明并写入文件...")
+  params.onProgress?.("整理中，正在追加免责申明并写入文件...", 0.95)
 
   return prependDocumentDisclaimer(parts.join("\n\n").trim())
 }

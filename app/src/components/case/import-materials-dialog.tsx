@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { MATERIAL_CATEGORIES } from "@/lib/case-folders"
 import { basename } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
@@ -115,13 +116,13 @@ export function ImportMaterialsDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl overflow-hidden">
         <DialogHeader>
           <DialogTitle>导入材料</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 py-2">
-          <div className="space-y-3">
+        <div className="min-w-0 space-y-4 py-2">
+          <div className="min-w-0 space-y-3">
             <div className="text-sm font-medium">目标分类</div>
             <div className="grid gap-2 sm:grid-cols-2">
               {MATERIAL_CATEGORIES.map((item) => {
@@ -155,15 +156,19 @@ export function ImportMaterialsDialog({
               </Button>
             </div>
 
-            <div className="rounded-xl border border-dashed bg-muted/20 p-4">
+            <div className="min-w-0 rounded-xl border border-dashed bg-muted/20 p-4">
               {files.length > 0 ? (
-                <div className="space-y-2">
+                <div className="min-w-0 space-y-2">
                   <div className="text-sm text-muted-foreground">已选择 {files.length} 个文件</div>
-                  <div className="max-h-36 space-y-1 overflow-y-auto">
+                  <div className="max-h-36 min-w-0 space-y-1 overflow-y-auto">
                     {files.map((file) => (
-                      <div key={file} className="truncate rounded-md bg-background px-2 py-1 text-sm">
-                        {basename(file)}
-                      </div>
+                      <TruncatedTextTooltip
+                        key={file}
+                        text={basename(file)}
+                        className="rounded-md bg-background px-2 py-1 text-sm"
+                        tooltipClassName="max-w-md"
+                        align="start"
+                      />
                     ))}
                   </div>
                 </div>
@@ -181,9 +186,11 @@ export function ImportMaterialsDialog({
           </div>
 
           {errors.length > 0 && (
-            <div className="space-y-1 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
+            <div className="min-w-0 space-y-1 rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
               {errors.map((error) => (
-                <p key={error}>{error}</p>
+                <p key={error} className="break-all">
+                  {error}
+                </p>
               ))}
             </div>
           )}

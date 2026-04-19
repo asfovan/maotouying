@@ -9,6 +9,7 @@ import {
   Terminal,
   Timer,
 } from "lucide-react"
+import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAppStore } from "@/stores/app-store"
 import logoImg from "@/assets/logo.jpg"
@@ -65,6 +66,7 @@ export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
           ))}
         </div>
         <div className="flex flex-col items-center gap-1 pb-1">
+          <BackgroundTasksIndicator />
           <Tooltip>
             <TooltipTrigger
               onClick={() => setActiveView("settings")}
