@@ -9,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { addMemoryItem, deleteMemoryItem, readMemory, updateMemoryItem } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
@@ -164,33 +165,37 @@ export function MemoryPanel() {
 
       <div className="grid gap-4 lg:grid-cols-2">
         {MEMORY_GROUPS.map((group) => (
-          <section key={group.key} className="space-y-3 rounded-xl border p-4">
+          <section key={group.key} className="flex min-h-0 flex-col rounded-xl border p-4">
             <h4 className="font-semibold">{group.label}</h4>
-            {grouped[group.key].map((item) => (
-              <article key={item.id} className="rounded-lg bg-muted/40 p-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="whitespace-pre-wrap text-sm">{item.content}</div>
-                  <div className="flex gap-2">
-                    <Button type="button" variant="outline" size="sm" onClick={() => {
-                      setEditing(item)
-                      setDialogOpen(true)
-                    }}>
-                      <Pencil className="mr-1 h-3.5 w-3.5" />
-                      编辑
-                    </Button>
-                    <Button type="button" variant="destructive" size="sm" onClick={() => void handleDelete(item.id)}>
-                      <Trash2 className="mr-1 h-3.5 w-3.5" />
-                      删除
-                    </Button>
+            <ScrollArea className="mt-3 max-h-[22rem] pr-3">
+              <div className="space-y-3">
+                {grouped[group.key].map((item) => (
+                  <article key={item.id} className="rounded-lg bg-muted/40 p-3">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="whitespace-pre-wrap text-sm">{item.content}</div>
+                      <div className="flex gap-2">
+                        <Button type="button" variant="outline" size="sm" onClick={() => {
+                          setEditing(item)
+                          setDialogOpen(true)
+                        }}>
+                          <Pencil className="mr-1 h-3.5 w-3.5" />
+                          编辑
+                        </Button>
+                        <Button type="button" variant="destructive" size="sm" onClick={() => void handleDelete(item.id)}>
+                          <Trash2 className="mr-1 h-3.5 w-3.5" />
+                          删除
+                        </Button>
+                      </div>
+                    </div>
+                  </article>
+                ))}
+                {grouped[group.key].length === 0 && (
+                  <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
+                    当前分组暂无内容。
                   </div>
-                </div>
-              </article>
-            ))}
-            {grouped[group.key].length === 0 && (
-              <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                当前分组暂无内容。
+                )}
               </div>
-            )}
+            </ScrollArea>
           </section>
         ))}
       </div>

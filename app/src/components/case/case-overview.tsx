@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react"
 import { FolderOpen, MessageSquare, Scale, BriefcaseBusiness, Timer } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
-import { CaseFolderGuide } from "@/components/case/case-folder-guide"
 import { MemoryPanel } from "@/components/memory/memory-panel"
 import { Button } from "@/components/ui/button"
 import { readEvidence } from "@/lib/evidence-store"
@@ -146,7 +145,6 @@ export function CaseOverview() {
         </div>
 
         <MemoryPanel />
-        <CaseFolderGuide />
       </div>
     </div>
   )

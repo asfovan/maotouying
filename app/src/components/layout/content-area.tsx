@@ -1,4 +1,5 @@
-import { matchCaseFolderInfo } from "@/lib/case-folders"
+import { CircleAlert } from "lucide-react"
+import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
 import { MarkdownEditor } from "@/components/editor/markdown-editor"
 import { useAppStore } from "@/stores/app-store"
@@ -39,6 +40,7 @@ export function ContentArea() {
   const relativeSelectedPath =
     currentCase && selectedFile ? relativePath(currentCase.path, selectedFile) : null
   const matchedFolder = matchCaseFolderInfo(relativeSelectedPath)
+  const selectedDirectoryMessage = getCaseFolderSelectionMessage(relativeSelectedPath)
   const selectedNode = selectedFile ? findNodeByPath(fileTree, selectedFile) : null
   const selectedDirectory = Boolean(selectedNode?.is_dir)
   const isEditableTextFile =
@@ -56,9 +58,23 @@ export function ContentArea() {
           <div className="flex h-full items-center justify-center p-8">
             <div className="max-w-md space-y-3 text-center">
               <h2 className="text-xl font-semibold">已选文件夹</h2>
-              <p className="text-sm text-muted-foreground">
-                当前选中的是文件夹，请切换到技能视图运行目录技能，或选择具体文件进行预览。
-              </p>
+              {selectedDirectoryMessage ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    {selectedDirectoryMessage.description}
+                  </p>
+                  {selectedDirectoryMessage.notice ? (
+                    <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-400">
+                      <CircleAlert className="h-4 w-4 shrink-0" />
+                      <span>{selectedDirectoryMessage.notice}</span>
+                    </div>
+                  ) : null}
+                </div>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  当前选中的是文件夹，请切换到技能视图运行目录技能，或选择具体文件进行预览。
+                </p>
+              )}
             </div>
           </div>
         ) : isEditableTextFile ? (
