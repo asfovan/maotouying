@@ -6,6 +6,9 @@ import type { LlmConfig } from "@/stores/app-store"
 const DOCUMENT_REWRITE_TIMEOUT_MS = 150_000
 const DOCUMENT_REWRITE_MAX_CHUNK_CHARS = 14_000
 const DOCUMENT_REWRITE_MIN_CHUNK_CHARS = 8_000
+const DOCUMENT_REWRITE_FALLBACK_MIN_CHUNK_CHARS = 3_000
+const DOCUMENT_REWRITE_MAX_DIRECT_RETRIES = 1
+const DOCUMENT_REWRITE_MAX_SPLIT_DEPTH = 2
 
 const DOCUMENT_MARKDOWN_SYSTEM_PROMPT = [
   "你是法律文档整理助手。",
@@ -178,12 +181,69 @@ function getRewriteChunkChars(config: LlmConfig): number {
   )
 }
 
+function getDocumentRewriteProgressLabel(chunkIndex: number, totalChunks: number): string {
+  return `${chunkIndex + 1}/${totalChunks}`
+}
+
+function getDocumentRewriteSubProgressLabel(
+  parentLabel: string,
+  subIndex: number,
+  totalSubChunks: number,
+): string {
+  return `${parentLabel}，拆分 ${subIndex + 1}/${totalSubChunks}`
+}
+
+function getErrorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function isRetryableDocumentRewriteError(error: unknown): boolean {
+  const message = getErrorMessage(error).toLowerCase()
+
+  return [
+    "failed to read streaming response",
+    "connection lost during streaming",
+    "request timed out or network error",
+    "load failed",
+    "timed out",
+    "timeout",
+    "deadline has elapsed",
+    "connection reset",
+    "broken pipe",
+    "unexpected eof",
+    "stream error",
+    "stream closed",
+    "http 502",
+    "http 503",
+    "http 504",
+    "upstream_error",
+  ].some((candidate) => message.includes(candidate))
+}
+
+function normalizeDocumentRewriteError(error: unknown, chunkIndex: number): Error {
+  if (error instanceof Error && !isRetryableDocumentRewriteError(error)) {
+    return error
+  }
+
+  const message = getErrorMessage(error)
+  if (isRetryableDocumentRewriteError(error)) {
+    return new Error(`整理第 ${chunkIndex + 1} 段内容时流式响应中断：${message}`)
+  }
+
+  return new Error(message)
+}
+
+function getFallbackChunkChars(maxChunkChars: number): number {
+  return Math.max(DOCUMENT_REWRITE_FALLBACK_MIN_CHUNK_CHARS, Math.floor(maxChunkChars / 2))
+}
+
 async function rewriteChunkToMarkdown(params: {
   config: LlmConfig
   filePath: string
   chunk: string
   chunkIndex: number
   totalChunks: number
+  promptLabel?: string
   signal?: AbortSignal
 }): Promise<string> {
   const messages: ChatMessage[] = [
@@ -195,7 +255,7 @@ async function rewriteChunkToMarkdown(params: {
       role: "user",
       content: [
         `源文件：${normalizePath(params.filePath)}`,
-        `当前整理分段：${params.chunkIndex + 1}/${params.totalChunks}`,
+        `当前整理分段：${params.promptLabel ?? getDocumentRewriteProgressLabel(params.chunkIndex, params.totalChunks)}`,
         "请只整理当前这一段原始内容，不要补写不存在的前后文，不要添加额外说明。",
         "请直接输出该段整理后的 Markdown。",
         params.chunk,
@@ -231,6 +291,8 @@ async function rewriteChunkToMarkdown(params: {
       {
         signal: controller.signal,
         toolChoice: "none",
+        // 文档整理已有分段级超时控制，这里禁用通用总超时，避免大文件在收尾阶段被额外截断。
+        timeoutMs: null,
       },
     )
   } finally {
@@ -254,6 +316,94 @@ async function rewriteChunkToMarkdown(params: {
   return markdown
 }
 
+async function rewriteChunkToMarkdownWithRecovery(params: {
+  config: LlmConfig
+  filePath: string
+  chunk: string
+  chunkIndex: number
+  totalChunks: number
+  maxChunkChars: number
+  signal?: AbortSignal
+  splitDepth?: number
+  progressLabel?: string
+  onProgress?: (message: string, ratio: number) => void
+}): Promise<string> {
+  const progressLabel = params.progressLabel ?? getDocumentRewriteProgressLabel(params.chunkIndex, params.totalChunks)
+  const splitDepth = params.splitDepth ?? 0
+  let lastError: unknown
+
+  for (let attempt = 0; attempt <= DOCUMENT_REWRITE_MAX_DIRECT_RETRIES; attempt += 1) {
+    params.onProgress?.(
+      attempt === 0
+        ? `整理中（第 ${progressLabel} 段）...`
+        : `整理中（第 ${progressLabel} 段，正在重试 ${attempt}/${DOCUMENT_REWRITE_MAX_DIRECT_RETRIES}）...`,
+      0,
+    )
+
+    try {
+      return await rewriteChunkToMarkdown({
+        config: params.config,
+        filePath: params.filePath,
+        chunk: params.chunk,
+        chunkIndex: params.chunkIndex,
+        totalChunks: params.totalChunks,
+        promptLabel: progressLabel,
+        signal: params.signal,
+      })
+    } catch (error) {
+      if (params.signal?.aborted) {
+        throw error
+      }
+      lastError = error
+      if (!isRetryableDocumentRewriteError(error) || attempt >= DOCUMENT_REWRITE_MAX_DIRECT_RETRIES) {
+        break
+      }
+    }
+  }
+
+  if (!isRetryableDocumentRewriteError(lastError) || splitDepth >= DOCUMENT_REWRITE_MAX_SPLIT_DEPTH) {
+    throw normalizeDocumentRewriteError(lastError, params.chunkIndex)
+  }
+
+  const fallbackChunkChars = getFallbackChunkChars(params.maxChunkChars)
+  if (fallbackChunkChars >= params.maxChunkChars || params.chunk.length <= fallbackChunkChars) {
+    throw normalizeDocumentRewriteError(lastError, params.chunkIndex)
+  }
+
+  const subChunks = splitDocumentForRewrite(params.chunk, fallbackChunkChars)
+  if (subChunks.length <= 1) {
+    throw normalizeDocumentRewriteError(lastError, params.chunkIndex)
+  }
+
+  const parts: string[] = []
+
+  for (const [subIndex, subChunk] of subChunks.entries()) {
+    const subProgressLabel = getDocumentRewriteSubProgressLabel(progressLabel, subIndex, subChunks.length)
+    params.onProgress?.(
+      `整理中（第 ${progressLabel} 段，已拆分为 ${subChunks.length} 段，当前 ${subIndex + 1}/${subChunks.length}）...`,
+      subIndex / subChunks.length,
+    )
+
+    const markdown = await rewriteChunkToMarkdownWithRecovery({
+      config: params.config,
+      filePath: params.filePath,
+      chunk: subChunk,
+      chunkIndex: params.chunkIndex,
+      totalChunks: params.totalChunks,
+      maxChunkChars: fallbackChunkChars,
+      signal: params.signal,
+      splitDepth: splitDepth + 1,
+      progressLabel: subProgressLabel,
+      onProgress: (message, ratio) => {
+        params.onProgress?.(message, (subIndex + ratio) / subChunks.length)
+      },
+    })
+    parts.push(markdown)
+  }
+
+  return parts.join("\n\n")
+}
+
 export async function rewriteExtractedDocumentToMarkdown(params: {
   config: LlmConfig
   filePath: string
@@ -268,7 +418,8 @@ export async function rewriteExtractedDocumentToMarkdown(params: {
 
   const rewriteConfig = getDocumentRewriteConfig(params.config)
   const preparedContent = prepareExtractedContentForRewrite(params.extractedContent)
-  const chunks = splitDocumentForRewrite(preparedContent, getRewriteChunkChars(rewriteConfig))
+  const rewriteChunkChars = getRewriteChunkChars(rewriteConfig)
+  const chunks = splitDocumentForRewrite(preparedContent, rewriteChunkChars)
 
   if (chunks.length === 0) {
     throw new Error("提取结果为空，无法整理。")
@@ -276,20 +427,18 @@ export async function rewriteExtractedDocumentToMarkdown(params: {
 
   const parts: string[] = []
   for (const [index, chunk] of chunks.entries()) {
-    params.onProgress?.(
-      chunks.length > 1
-        ? `整理中（第 ${index + 1}/${chunks.length} 段）...`
-        : "整理中...",
-      index / chunks.length,
-    )
-
-    const markdown = await rewriteChunkToMarkdown({
+    const markdown = await rewriteChunkToMarkdownWithRecovery({
       config: rewriteConfig,
       filePath: params.filePath,
       chunk,
       chunkIndex: index,
       totalChunks: chunks.length,
+      maxChunkChars: rewriteChunkChars,
       signal: params.signal,
+      progressLabel: chunks.length > 1 ? getDocumentRewriteProgressLabel(index, chunks.length) : "1/1",
+      onProgress: (message, ratio) => {
+        params.onProgress?.(message, (index + ratio) / chunks.length)
+      },
     })
     parts.push(markdown)
   }

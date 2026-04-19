@@ -1,14 +1,41 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+vi.mock("@/lib/llm-client", () => ({
+  streamChat: vi.fn(),
+}))
 
 import {
   buildDocumentSidecarPath,
   normalizeDocumentMarkdownResponse,
   prependDocumentDisclaimer,
   prepareExtractedContentForRewrite,
+  rewriteExtractedDocumentToMarkdown,
   splitDocumentForRewrite,
 } from "@/lib/document-sidecar"
+import { streamChat } from "@/lib/llm-client"
+
+const makeConfig = () => ({
+  provider: "minimax" as const,
+  apiKey: "test-key",
+  model: "MiniMax-M2.7",
+  customEndpoint: "",
+  maxContextSize: 204800,
+  zhenguoClaudeApiKey: "",
+  zhenguoOpenaiApiKey: "",
+  zhenguoChannel: "claude" as const,
+  zhenguoModel: "claude-opus-4-7",
+  zhenguoReasoningEffort: "high" as const,
+  ocrEngine: "disabled" as const,
+  ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
+  ocrApiKey: "",
+  ocrModel: "glm-ocr",
+})
 
 describe("document sidecar helpers", () => {
+  beforeEach(() => {
+    vi.mocked(streamChat).mockReset()
+  })
+
   it("builds a sidecar markdown path next to the source file", () => {
     expect(buildDocumentSidecarPath("E:\\cases\\demo\\contract.pdf")).toBe(
       "E:/cases/demo/整理 - contract.pdf.md",
@@ -28,7 +55,7 @@ describe("document sidecar helpers", () => {
   })
 
   it("prepends the disclaimer to generated markdown", () => {
-    expect(prependDocumentDisclaimer("# Title")).toContain("免责声明")
+    expect(prependDocumentDisclaimer("# Title")).toContain("本文件由 AI 基于原始文档提取结果自动整理生成")
     expect(prependDocumentDisclaimer("# Title")).toContain("# Title")
   })
 
@@ -45,5 +72,34 @@ describe("document sidecar helpers", () => {
       "BBBBBBBBBBBB",
       "CCCCCCCCCCCC",
     ])
+  })
+
+  it("retries a failed large chunk by splitting it into smaller subchunks", async () => {
+    const rewrittenSegments: string[] = []
+
+    vi.mocked(streamChat).mockImplementation(async (_config, messages, callbacks) => {
+      const prompt = messages[1]?.content ?? ""
+      const chunk = typeof prompt === "string" ? prompt.split("\n\n").at(-1) ?? "" : ""
+
+      if (chunk.length > 7000) {
+        callbacks.onError(new Error("Failed to read streaming response: connection reset by peer"))
+        return
+      }
+
+      rewrittenSegments.push(chunk)
+      callbacks.onToken(`## Segment ${rewrittenSegments.length}`)
+      callbacks.onDone()
+    })
+
+    const result = await rewriteExtractedDocumentToMarkdown({
+      config: makeConfig(),
+      filePath: "E:/cases/demo/large.pdf",
+      extractedContent: "A".repeat(9000),
+    })
+
+    expect(rewrittenSegments).toHaveLength(2)
+    expect(result).toContain("## Segment 1")
+    expect(result).toContain("## Segment 2")
+    expect(result).toContain("本文件由 AI 基于原始文档提取结果自动整理生成")
   })
 })

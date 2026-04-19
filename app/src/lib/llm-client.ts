@@ -19,6 +19,7 @@ export interface StreamCallbacks {
 }
 
 const DECODER = new TextDecoder()
+const DEFAULT_STREAM_TIMEOUT_MS = 15 * 60 * 1000
 
 function parseLines(chunk: Uint8Array, buffer: string): [string[], string] {
   const text = buffer + DECODER.decode(chunk, { stream: true })
@@ -102,12 +103,54 @@ interface TauriLlmStreamErrorPayload {
   message: string
 }
 
+interface StreamChatOptions extends BuildBodyOptions {
+  signal?: AbortSignal
+  timeoutMs?: number | null
+}
+
+function createStreamAbortSignal(
+  signal?: AbortSignal,
+  timeoutMs: number | null | undefined = DEFAULT_STREAM_TIMEOUT_MS,
+) {
+  if (!signal && timeoutMs == null) {
+    return {
+      signal: undefined,
+      cleanup: () => {},
+    }
+  }
+
+  const controller = new AbortController()
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+
+  const abortFromParent = () => controller.abort()
+
+  if (signal?.aborted) {
+    controller.abort()
+  } else if (signal) {
+    signal.addEventListener("abort", abortFromParent, { once: true })
+  }
+
+  if (typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timeoutId) {
+        clearTimeout(timeoutId)
+      }
+      signal?.removeEventListener("abort", abortFromParent)
+    },
+  }
+}
+
 async function streamChatViaTauri(
   config: LlmConfig,
   providerConfig: ReturnType<typeof getProviderConfig>,
   messages: ChatMessage[],
   callbacks: StreamCallbacks,
-  options: BuildBodyOptions & { signal?: AbortSignal } = {},
+  options: StreamChatOptions = {},
 ): Promise<void> {
   const { onToken, onToolCalls, onDone, onError } = callbacks
   const requestId = crypto.randomUUID()
@@ -283,6 +326,7 @@ async function streamChatViaTauri(
       url: providerConfig.url,
       headers: providerConfig.headers,
       body: requestBody,
+      timeoutMs: options.timeoutMs === undefined ? DEFAULT_STREAM_TIMEOUT_MS : options.timeoutMs,
     })
   } catch (err) {
     await finalizeError(err instanceof Error ? err.message : String(err))
@@ -295,7 +339,7 @@ export async function streamChat(
   config: LlmConfig,
   messages: ChatMessage[],
   callbacks: StreamCallbacks,
-  options: BuildBodyOptions & { signal?: AbortSignal } = {},
+  options: StreamChatOptions = {},
 ): Promise<void> {
   const { onToken, onToolCalls, onDone, onError } = callbacks
   const providerConfig = getProviderConfig(config)
@@ -305,23 +349,10 @@ export async function streamChat(
     return
   }
 
-  const timeoutMs = 15 * 60 * 1000
-  let combinedSignal = options.signal
-  let timeoutController: AbortController | undefined
-
-  if (typeof AbortSignal.timeout === "function") {
-    timeoutController = new AbortController()
-    const timeoutId = setTimeout(() => timeoutController?.abort(), timeoutMs)
-
-    if (options.signal) {
-      options.signal.addEventListener("abort", () => {
-        clearTimeout(timeoutId)
-        timeoutController?.abort()
-      })
-    }
-
-    combinedSignal = timeoutController.signal
-  }
+  const { signal: combinedSignal, cleanup: cleanupTimeout } = createStreamAbortSignal(
+    options.signal,
+    options.timeoutMs === undefined ? DEFAULT_STREAM_TIMEOUT_MS : options.timeoutMs,
+  )
 
   let response: Response
   try {
@@ -334,6 +365,7 @@ export async function streamChat(
       keepalive: false,
     })
   } catch (err) {
+    cleanupTimeout()
     if (err instanceof Error && (err.name === "AbortError" || err.message === "Load failed")) {
       if (options.signal?.aborted) {
         onDone()
@@ -347,6 +379,7 @@ export async function streamChat(
   }
 
   if (!response.ok) {
+    cleanupTimeout()
     let errorDetail = `HTTP ${response.status}: ${response.statusText}`
     try {
       const body = await response.text()
@@ -374,10 +407,13 @@ export async function streamChat(
     } catch (err) {
       onError(err instanceof Error ? err : new Error(String(err)))
       return
+    } finally {
+      cleanupTimeout()
     }
   }
 
   if (!response.body) {
+    cleanupTimeout()
     onError(new Error("Response body is null"))
     return
   }
@@ -434,6 +470,7 @@ export async function streamChat(
     }
     onError(err instanceof Error ? err : new Error(String(err)))
   } finally {
+    cleanupTimeout()
     reader.releaseLock()
   }
 }

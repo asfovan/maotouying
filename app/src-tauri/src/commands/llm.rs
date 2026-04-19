@@ -21,6 +21,8 @@ pub struct LlmStreamRequest {
     url: String,
     headers: HashMap<String, String>,
     body: serde_json::Value,
+    #[serde(default)]
+    timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -137,13 +139,19 @@ pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) 
     let request_id = request.request_id.clone();
     let request_id_for_task = request_id.clone();
     let request_body = request.body;
+    let request_timeout_ms = request.timeout_ms;
     let request_url = request.url;
     let window_for_task = window.clone();
 
     let handle = tauri::async_runtime::spawn(async move {
         let result: Result<(), String> = async {
-            let client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(15 * 60))
+            let mut client_builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(20));
+
+            if let Some(timeout_ms) = request_timeout_ms {
+                client_builder = client_builder.timeout(Duration::from_millis(timeout_ms));
+            }
+
+            let client = client_builder
                 .build()
                 .map_err(|error| format!("Failed to create HTTP client: {}", error))?;
             let mut response = client

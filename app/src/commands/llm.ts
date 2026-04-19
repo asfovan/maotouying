@@ -5,6 +5,7 @@ export interface LlmStreamRequest {
   url: string
   headers: Record<string, string>
   body: unknown
+  timeoutMs?: number | null
 }
 
 export async function startLlmStream(request: LlmStreamRequest): Promise<void> {
