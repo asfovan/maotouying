@@ -88,7 +88,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex items-center justify-between border-b px-4 py-2">
         <div className="min-w-0">
           <TruncatedTextTooltip
@@ -149,7 +149,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
         </div>
       </div>
 
-      <div className="flex-1 p-4">
+      <div className="flex min-h-0 flex-1 flex-col p-4">
         {isEditing ? (
           <textarea
             value={content}
@@ -163,11 +163,11 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
                 void handleSave()
               }
             }}
-            className="h-full w-full resize-none rounded-xl border bg-background p-4 font-mono text-sm leading-6 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
+            className="min-h-0 flex-1 w-full resize-none rounded-xl border bg-background p-4 font-mono text-sm leading-6 outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/30"
             spellCheck={false}
           />
         ) : (
-          <div className="h-full overflow-auto rounded-xl border bg-background">
+          <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-background">
             <FilePreview filePath={activeFilePath} textContent={content} />
           </div>
         )}

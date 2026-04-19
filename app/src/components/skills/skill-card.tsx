@@ -1,21 +1,10 @@
 import type { Skill } from "@/lib/skills-registry"
-import { SkillContextPicker } from "@/components/skills/skill-context-picker"
 
 interface SkillCardProps {
   skill: Skill
-  currentCase: boolean
-  selectedPath: string | null
-  selectedKind?: "file" | "directory"
-  onRun: (skillId: string) => void
 }
 
-export function SkillCard({
-  skill,
-  currentCase,
-  selectedPath,
-  selectedKind,
-  onRun,
-}: SkillCardProps) {
+export function SkillCard({ skill }: SkillCardProps) {
   const Icon = skill.iconComponent
 
   return (
@@ -40,14 +29,6 @@ export function SkillCard({
           </div>
         </div>
       </div>
-
-      <SkillContextPicker
-        skill={skill}
-        currentCase={currentCase}
-        selectedPath={selectedPath}
-        selectedKind={selectedKind}
-        onRun={() => onRun(skill.id)}
-      />
     </div>
   )
 }
