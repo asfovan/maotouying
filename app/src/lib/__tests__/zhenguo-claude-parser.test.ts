@@ -14,6 +14,10 @@ function makeClaudeConfig(): LlmConfig {
     zhenguoChannel: "claude",
     zhenguoModel: "claude-opus-4-7",
     zhenguoReasoningEffort: "high",
+    ocrEngine: "disabled",
+    ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
+    ocrApiKey: "",
+    ocrModel: "glm-ocr",
   }
 }
 

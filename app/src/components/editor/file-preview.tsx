@@ -15,7 +15,13 @@ import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { readDocumentAsMarkdown, type DocumentReadResult } from "@/commands/documents"
-import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
+import { listDirectory, writeFile } from "@/commands/fs"
+import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
+import {
+  buildDocumentSidecarPath,
+  rewriteExtractedDocumentToMarkdown,
+} from "@/lib/document-sidecar"
+import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 
 interface FilePreviewProps {
@@ -26,27 +32,88 @@ interface FilePreviewProps {
 export function FilePreview({ filePath, textContent }: FilePreviewProps) {
   const category = getFileCategory(filePath)
   const fileName = getFileName(filePath)
+  const currentCase = useAppStore((state) => state.currentCase)
+  const llmConfig = useAppStore((state) => state.llmConfig)
+  const setFileTree = useAppStore((state) => state.setFileTree)
+  const setSelectedFile = useAppStore((state) => state.setSelectedFile)
+  const setFileContent = useAppStore((state) => state.setFileContent)
   const [extracted, setExtracted] = useState<DocumentReadResult | null>(null)
   const [extracting, setExtracting] = useState(false)
+  const [operationPhase, setOperationPhase] = useState<"extracting" | "rewriting" | null>(null)
   const [extractionError, setExtractionError] = useState<string | null>(null)
+  const [extractionProgress, setExtractionProgress] = useState<string | null>(null)
+  const [sidecarPath, setSidecarPath] = useState<string | null>(null)
+  const [sidecarError, setSidecarError] = useState<string | null>(null)
   const supportsExtraction = isExtractionSupported(filePath)
+  const ocrAvailability = useOcrAvailability()
+  const extractionHint = supportsExtraction
+    ? getExtractionHint(filePath, ocrAvailability)
+    : null
+  const extractionWarning = extracted
+    ? getDocumentWarningText(extracted.warnings)
+    : null
+  const disableExtract = extracting || (category === "image" && !ocrAvailability.config)
 
   async function handleExtract() {
+    let extractedResult: DocumentReadResult | null = null
+
     setExtracting(true)
+    setOperationPhase("extracting")
     setExtractionError(null)
+    setExtractionProgress(null)
+    setSidecarPath(null)
+    setSidecarError(null)
 
     try {
-      const result = await readDocumentAsMarkdown(filePath, getLlmConfigForOcr())
+      const result = await readDocumentAsMarkdown(filePath, ocrAvailability.config, {
+        onProgress: (progress) => {
+          setExtractionProgress(progress.message)
+        },
+      })
       if (!result.markdown.trim()) {
         throw new Error("提取结果为空")
       }
+      extractedResult = result
       setExtracted(result)
+
+      const targetSidecarPath = buildDocumentSidecarPath(filePath)
+      setOperationPhase("rewriting")
+      const rewrittenMarkdown = await rewriteExtractedDocumentToMarkdown({
+        config: llmConfig,
+        filePath,
+        extractedContent: result.markdown,
+        onProgress: (message) => {
+          setExtractionProgress(message)
+        },
+      })
+      await writeFile(targetSidecarPath, rewrittenMarkdown)
+      setSidecarPath(targetSidecarPath)
+      setFileContent(rewrittenMarkdown)
+      setSelectedFile(targetSidecarPath)
+
+      if (currentCase) {
+        try {
+          const tree = await listDirectory(currentCase.path)
+          setFileTree(tree)
+        } catch (refreshError) {
+          console.error("Failed to refresh file tree after writing sidecar markdown:", refreshError)
+        }
+      }
+
+      showToast(`已自动更新 ${getFileName(targetSidecarPath)}`, "success")
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
-      setExtractionError(message)
-      showToast(message, "error")
+      if (extractedResult) {
+        setSidecarError(message)
+        showToast(`提取成功，但自动生成 MD 失败：${message}`, "error")
+      } else {
+        setExtractionError(message)
+        showToast(message, "error")
+      }
     } finally {
       setExtracting(false)
+      setOperationPhase(null)
+      setExtractionProgress(null)
     }
   }
 
@@ -58,7 +125,7 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
         filePath={filePath}
         content={extracted.markdown}
         label="提取文本"
-        noteTag={extracted.usedOcr ? "已通过视觉模型提取" : undefined}
+        noteTag={getExtractionNoteTag(extracted)}
         isMarkdownContent
       />
     )
@@ -108,15 +175,49 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
               onClick={handleExtract}
               variant="outline"
               size="sm"
-              disabled={extracting}
+              disabled={disableExtract}
             >
               <RefreshCw className={extracting ? "animate-spin" : ""} />
-              {extracting ? "提取中..." : extracted ? "重新提取文本" : "提取文本"}
+              {getExtractButtonLabel(filePath, operationPhase, Boolean(extracted))}
             </Button>
-            {extractionError && (
+            {extractionError ? (
               <span className="text-xs text-destructive">{extractionError}</span>
-            )}
+            ) : null}
           </div>
+          {extractionHint ? (
+            <p className="text-xs text-muted-foreground">{extractionHint}</p>
+          ) : null}
+          {extracting && extractionProgress ? (
+            <p className="text-xs text-muted-foreground">{extractionProgress}</p>
+          ) : null}
+          {extractionWarning ? (
+            <p className="text-xs text-amber-700 dark:text-amber-300">{extractionWarning}</p>
+          ) : null}
+          {sidecarPath ? (
+            <p className="text-xs text-emerald-700 dark:text-emerald-300">
+              已自动维护旁路 Markdown：{getFileName(sidecarPath)}
+            </p>
+          ) : null}
+          {sidecarError ? (
+            <p className="text-xs text-amber-700 dark:text-amber-300">
+              自动生成 MD 失败：{sidecarError}
+            </p>
+          ) : null}
+          {!extractionWarning && extracted?.usedOcr ? (
+            <p className="text-xs text-emerald-700 dark:text-emerald-300">
+              本次提取已通过 GLM-OCR 完成。
+            </p>
+          ) : null}
+          {!extractionWarning && extracted && !extracted.usedOcr && category === "pdf" ? (
+            <p className="text-xs text-muted-foreground">
+              本次 PDF 直接提取了文字层，未调用 OCR 引擎。
+            </p>
+          ) : null}
+          {!extractionWarning && extracted && !extracted.usedOcr && category === "document" ? (
+            <p className="text-xs text-muted-foreground">
+              本次 DOCX 继续走结构化解析，未调用 OCR 引擎。
+            </p>
+          ) : null}
         </div>
       )}
       <div className="min-h-0 flex-1">{previewContent}</div>
@@ -250,4 +351,79 @@ function BinaryPlaceholder({
 function isExtractionSupported(filePath: string) {
   const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
   return ["pdf", "docx", "jpg", "jpeg", "png"].includes(ext)
+}
+
+function getExtractButtonLabel(
+  filePath: string,
+  operationPhase: "extracting" | "rewriting" | null,
+  hasExtracted: boolean,
+) {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const action = ext === "jpg" || ext === "jpeg" || ext === "png" ? "OCR" : "提取文本"
+
+  if (operationPhase === "rewriting") {
+    return "整理中..."
+  }
+
+  if (operationPhase === "extracting") {
+    return action === "OCR" ? "OCR 中..." : "提取中..."
+  }
+
+  if (hasExtracted) {
+    return action === "OCR" ? "重新 OCR" : `重新${action}`
+  }
+
+  return action
+}
+
+function getExtractionHint(filePath: string, availability: OcrAvailability) {
+  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
+
+  if (ext === "jpg" || ext === "jpeg" || ext === "png") {
+    if (!availability.config) {
+      return availability.message ?? "当前未启用 OCR 引擎，图片无法 OCR。"
+    }
+    return joinHint("图片会直接调用 GLM-OCR API，随后自动整理并保存同目录 MD。", availability.message)
+  }
+
+  if (ext === "pdf") {
+    if (!availability.config) {
+      return joinHint("会先检查 PDF 文字层；若提取成功，会自动整理并保存同目录 MD。", availability.message)
+    }
+    return joinHint("会先检查 PDF 文字层；扫描 PDF 会自动切换到 GLM-OCR，并保存同目录 MD。", availability.message)
+  }
+
+  if (ext === "docx") {
+    return "DOCX 仅走结构化正文解析；提取成功后会自动整理并保存同目录 MD。"
+  }
+
+  return null
+}
+
+function getDocumentWarningText(warnings: string[]) {
+  if (warnings.includes("ocr_timeout")) {
+    return "OCR 请求超时，当前未返回结果。"
+  }
+
+  return null
+}
+
+function getExtractionNoteTag(result: DocumentReadResult) {
+  if (result.usedOcr) {
+    return "GLM-OCR"
+  }
+
+  if (result.warnings.includes("ocr_timeout")) {
+    return "OCR 超时"
+  }
+
+  return undefined
+}
+
+function joinHint(primary: string, detail?: string) {
+  if (!detail) {
+    return primary
+  }
+
+  return `${primary} ${detail}`
 }

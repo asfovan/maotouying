@@ -33,9 +33,10 @@ describe("ai-tools", () => {
     vi.clearAllMocks()
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
     mocks.getLlmConfigForOcr.mockReturnValue({
-      baseUrl: "https://api.example.com/v1",
+      engine: "glm",
+      apiUrl: "https://api.example.com/layout_parsing",
       apiKey: "test-key",
-      model: "gpt-5.4",
+      model: "glm-ocr",
     })
   })
 
@@ -51,6 +52,7 @@ describe("ai-tools", () => {
     mocks.readDocumentAsMarkdown.mockResolvedValue({
       markdown: "markdown result",
       usedOcr: false,
+      warnings: [],
     })
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
 
@@ -69,9 +71,10 @@ describe("ai-tools", () => {
     expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
       "/cases/demo/materials/contract.pdf",
       {
-        baseUrl: "https://api.example.com/v1",
+        engine: "glm",
+        apiUrl: "https://api.example.com/layout_parsing",
         apiKey: "test-key",
-        model: "gpt-5.4",
+        model: "glm-ocr",
       },
     )
     expect(mocks.preprocessFile).not.toHaveBeenCalled()

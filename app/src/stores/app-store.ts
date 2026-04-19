@@ -14,6 +14,10 @@ interface LlmConfig {
   zhenguoChannel: "claude" | "openai"
   zhenguoModel: string
   zhenguoReasoningEffort: "low" | "medium" | "high"
+  ocrEngine: "disabled" | "glm"
+  ocrApiUrl: string
+  ocrApiKey: string
+  ocrModel: string
 }
 
 type ActiveView =
@@ -71,6 +75,10 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   zhenguoChannel: "claude",
   zhenguoModel: "claude-opus-4-7",
   zhenguoReasoningEffort: "high",
+  ocrEngine: "disabled",
+  ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
+  ocrApiKey: "",
+  ocrModel: "glm-ocr",
 }
 
 export const useAppStore = create<AppState>((set) => ({

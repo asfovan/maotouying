@@ -14,6 +14,10 @@ function makeOpenAiConfig(): LlmConfig {
     zhenguoChannel: "openai",
     zhenguoModel: "gpt-5.4",
     zhenguoReasoningEffort: "high",
+    ocrEngine: "disabled",
+    ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
+    ocrApiKey: "",
+    ocrModel: "glm-ocr",
   }
 }
 

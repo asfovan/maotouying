@@ -27,6 +27,8 @@ IMAGE_OCR_PROMPT = (
 
 
 def main() -> int:
+    configure_stdio()
+
     parser = argparse.ArgumentParser(description="Convert a document to Markdown JSON.")
     parser.add_argument("--file", required=True, help="Absolute path to the input file")
     parser.add_argument("--base-url", help="OpenAI-compatible API base URL")
@@ -74,6 +76,14 @@ def main() -> int:
 
     print(json.dumps(payload, ensure_ascii=False))
     return 0
+
+
+def configure_stdio() -> None:
+    for stream_name in ("stdout", "stderr"):
+        stream = getattr(sys, stream_name, None)
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            reconfigure(encoding="utf-8", errors="replace")
 
 
 def convert_document(

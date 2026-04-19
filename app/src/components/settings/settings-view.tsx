@@ -26,6 +26,10 @@ export function SettingsView() {
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
   const [zhenguoClaudeApiKey, setZhenguoClaudeApiKey] = useState(llmConfig.zhenguoClaudeApiKey)
   const [zhenguoOpenaiApiKey, setZhenguoOpenaiApiKey] = useState(llmConfig.zhenguoOpenaiApiKey)
+  const [ocrEngine, setOcrEngine] = useState(llmConfig.ocrEngine)
+  const [ocrApiUrl, setOcrApiUrl] = useState(llmConfig.ocrApiUrl)
+  const [ocrApiKey, setOcrApiKey] = useState(llmConfig.ocrApiKey)
+  const [ocrModel, setOcrModel] = useState(llmConfig.ocrModel)
   const [saved, setSaved] = useState(false)
 
   useEffect(() => {
@@ -39,6 +43,10 @@ export function SettingsView() {
     setMaxContextSize(llmConfig.maxContextSize ?? 204800)
     setZhenguoClaudeApiKey(llmConfig.zhenguoClaudeApiKey)
     setZhenguoOpenaiApiKey(llmConfig.zhenguoOpenaiApiKey)
+    setOcrEngine(llmConfig.ocrEngine)
+    setOcrApiUrl(llmConfig.ocrApiUrl)
+    setOcrApiKey(llmConfig.ocrApiKey)
+    setOcrModel(llmConfig.ocrModel)
   }, [llmConfig])
 
   const currentProvider = PROVIDERS.find((p) => p.value === provider)
@@ -55,6 +63,10 @@ export function SettingsView() {
       zhenguoChannel: llmConfig.zhenguoChannel,
       zhenguoModel: llmConfig.zhenguoModel,
       zhenguoReasoningEffort: llmConfig.zhenguoReasoningEffort,
+      ocrEngine,
+      ocrApiUrl,
+      ocrApiKey,
+      ocrModel,
     }
     setLlmConfig(newConfig)
     await saveLlmConfig(newConfig)
@@ -224,6 +236,78 @@ export function SettingsView() {
                 控制单次发送给模型的最大上下文字符数。
               </p>
             </div>
+          </div>
+
+          <div className="space-y-4 rounded-lg border p-4">
+            <h3 className="font-semibold">文档 OCR</h3>
+            <p className="text-xs text-muted-foreground">
+              DOCX 和文字层 PDF 继续走结构化提取；只有扫描 PDF、JPG、PNG 会调用这里配置的 OCR 引擎。
+            </p>
+
+            <div className="space-y-2">
+              <Label>OCR 引擎</Label>
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { value: "disabled" as const, label: "关闭" },
+                  { value: "glm" as const, label: "GLM-OCR API" },
+                ].map((option) => (
+                  <button
+                    key={option.value}
+                    onClick={() => setOcrEngine(option.value)}
+                    className={`rounded-md border px-3 py-1.5 text-sm transition-colors ${
+                      ocrEngine === option.value
+                        ? "border-primary bg-primary text-primary-foreground"
+                        : "border-border hover:bg-accent"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {ocrEngine === "glm" ? (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="ocrApiUrl">OCR API 地址</Label>
+                  <Input
+                    id="ocrApiUrl"
+                    value={ocrApiUrl}
+                    onChange={(e) => setOcrApiUrl(e.target.value)}
+                    placeholder="https://api.z.ai/api/paas/v4/layout_parsing"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="ocrApiKey">OCR API Key</Label>
+                  <Input
+                    id="ocrApiKey"
+                    type="password"
+                    value={ocrApiKey}
+                    onChange={(e) => setOcrApiKey(e.target.value)}
+                    placeholder="填写 GLM-OCR API Key"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="ocrModel">OCR 模型</Label>
+                  <Input
+                    id="ocrModel"
+                    value={ocrModel}
+                    onChange={(e) => setOcrModel(e.target.value)}
+                    placeholder="glm-ocr"
+                  />
+                </div>
+
+                <p className="text-xs text-muted-foreground">
+                  当前实现使用独立的 GLM-OCR 接口；请求超时已限制为 180 秒，预览区会显示当前提取阶段。
+                </p>
+              </>
+            ) : (
+              <p className="text-xs text-muted-foreground">
+                关闭后，扫描 PDF 和图片不会 OCR；DOCX 与文字层 PDF 仍可继续结构化提取。
+              </p>
+            )}
           </div>
 
           <Button onClick={handleSave} className="w-full">

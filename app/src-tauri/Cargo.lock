@@ -6759,6 +6759,7 @@ dependencies = [
 name = "zhenguo"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "calamine",
  "chrono",
  "dirs 5.0.1",

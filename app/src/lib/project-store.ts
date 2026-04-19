@@ -77,6 +77,7 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
     typeof candidate.zhenguoModel === "string" && candidate.zhenguoModel.trim()
       ? candidate.zhenguoModel
       : defaultModelForChannel(zhenguoChannel)
+  const ocrEngine = candidate.ocrEngine === "glm" ? "glm" : "disabled"
 
   return {
     provider,
@@ -100,6 +101,16 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
     zhenguoChannel,
     zhenguoModel: normalizeZhenguoModel(zhenguoChannel, zhenguoModel),
     zhenguoReasoningEffort,
+    ocrEngine,
+    ocrApiUrl:
+      typeof candidate.ocrApiUrl === "string" && candidate.ocrApiUrl.trim()
+        ? candidate.ocrApiUrl
+        : DEFAULT_LLM_CONFIG.ocrApiUrl,
+    ocrApiKey: typeof candidate.ocrApiKey === "string" ? candidate.ocrApiKey : "",
+    ocrModel:
+      typeof candidate.ocrModel === "string" && candidate.ocrModel.trim()
+        ? candidate.ocrModel
+        : DEFAULT_LLM_CONFIG.ocrModel,
   }
 }
 

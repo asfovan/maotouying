@@ -1,62 +1,94 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
+import {
+  getLlmConfigForOcr,
+  getOcrAvailability,
+} from "@/hooks/use-llm-config-for-ocr"
 import { useAppStore } from "@/stores/app-store"
 
 const originalState = useAppStore.getState().llmConfig
 
-describe("getLlmConfigForOcr", () => {
-  afterEach(() => {
-    useAppStore.setState({ llmConfig: originalState })
-  })
+afterEach(() => {
+  useAppStore.setState({ llmConfig: originalState })
+})
 
-  it("maps minimax config to the OpenAI-compatible base URL", () => {
+describe("OCR config helpers", () => {
+  it("returns unavailable when OCR engine is disabled", () => {
     useAppStore.setState({
       llmConfig: {
-        provider: "minimax",
-        apiKey: "mini-key",
-        model: "MiniMax-M2.7",
-        customEndpoint: "",
-        maxContextSize: 204800,
-      },
-    })
-
-    expect(getLlmConfigForOcr()).toEqual({
-      baseUrl: "https://api.minimax.io/v1",
-      apiKey: "mini-key",
-      model: "MiniMax-M2.7",
-    })
-  })
-
-  it("uses the custom endpoint when provider is custom", () => {
-    useAppStore.setState({
-      llmConfig: {
-        provider: "custom",
-        apiKey: "custom-key",
-        model: "gpt-5.4",
-        customEndpoint: "https://api.example.com/v1",
-        maxContextSize: 204800,
-      },
-    })
-
-    expect(getLlmConfigForOcr()).toEqual({
-      baseUrl: "https://api.example.com/v1",
-      apiKey: "custom-key",
-      model: "gpt-5.4",
-    })
-  })
-
-  it("returns undefined when the custom endpoint is missing", () => {
-    useAppStore.setState({
-      llmConfig: {
-        provider: "custom",
-        apiKey: "custom-key",
-        model: "gpt-5.4",
-        customEndpoint: "  ",
-        maxContextSize: 204800,
+        ...originalState,
+        ocrEngine: "disabled",
       },
     })
 
     expect(getLlmConfigForOcr()).toBeUndefined()
+    expect(getOcrAvailability()).toEqual({
+      engine: "disabled",
+      message: "当前未启用 OCR 引擎。扫描 PDF 和图片不会调用 OCR。",
+    })
+  })
+
+  it("returns GLM OCR config when the engine is configured", () => {
+    useAppStore.setState({
+      llmConfig: {
+        ...originalState,
+        ocrEngine: "glm",
+        ocrApiUrl: "https://api.example.com/layout_parsing",
+        ocrApiKey: "glm-key",
+        ocrModel: "glm-ocr",
+      },
+    })
+
+    expect(getLlmConfigForOcr()).toEqual({
+      engine: "glm",
+      apiUrl: "https://api.example.com/layout_parsing",
+      apiKey: "glm-key",
+      model: "glm-ocr",
+    })
+    expect(getOcrAvailability()).toEqual({
+      engine: "glm",
+      config: {
+        engine: "glm",
+        apiUrl: "https://api.example.com/layout_parsing",
+        apiKey: "glm-key",
+        model: "glm-ocr",
+      },
+    })
+  })
+
+  it("requires API URL when GLM OCR is enabled", () => {
+    useAppStore.setState({
+      llmConfig: {
+        ...originalState,
+        ocrEngine: "glm",
+        ocrApiUrl: "  ",
+        ocrApiKey: "glm-key",
+        ocrModel: "glm-ocr",
+      },
+    })
+
+    expect(getLlmConfigForOcr()).toBeUndefined()
+    expect(getOcrAvailability()).toEqual({
+      engine: "glm",
+      message: "请先在设置中填写 GLM-OCR API 地址。",
+    })
+  })
+
+  it("requires API key when GLM OCR is enabled", () => {
+    useAppStore.setState({
+      llmConfig: {
+        ...originalState,
+        ocrEngine: "glm",
+        ocrApiUrl: "https://api.example.com/layout_parsing",
+        ocrApiKey: " ",
+        ocrModel: "glm-ocr",
+      },
+    })
+
+    expect(getLlmConfigForOcr()).toBeUndefined()
+    expect(getOcrAvailability()).toEqual({
+      engine: "glm",
+      message: "请先在设置中填写 GLM-OCR API Key。",
+    })
   })
 })
