@@ -66,6 +66,12 @@ interface ChatState {
   setActiveConversation: (id: string | null) => void
   renameConversation: (id: string, title: string) => void
 
+  addMessageToConversation: (
+    conversationId: string,
+    role: DisplayMessage["role"],
+    content: string,
+    options?: AddMessageOptions,
+  ) => string | null
   addMessage: (
     role: DisplayMessage["role"],
     content: string,
@@ -175,28 +181,27 @@ export const useChatStore = create<ChatState>((set, get) => ({
         conversation.id === id
           ? { ...conversation, title, updatedAt: Date.now() }
           : conversation,
-      ),
+        ),
     })),
 
-  addMessage: (role, content, options) => {
-    const { activeConversationId } = get()
-    if (!activeConversationId) return null
+  addMessageToConversation: (conversationId, role, content, options) => {
+    const targetConversation = get().conversations.find((conversation) => conversation.id === conversationId)
+    if (!targetConversation) {
+      return null
+    }
 
-    const newMessage = createDisplayMessage(activeConversationId, role, content, options)
+    const newMessage = createDisplayMessage(conversationId, role, content, options)
 
     set((state) => {
       const convMessages = state.messages.filter(
-        (message) => message.conversationId === activeConversationId && message.role === "user",
-      )
-      const activeConversation = state.conversations.find(
-        (conversation) => conversation.id === activeConversationId,
+        (message) => message.conversationId === conversationId && message.role === "user",
       )
       const updatedConversations =
         role === "user" &&
         convMessages.length === 0 &&
-        activeConversation?.title === "新对话"
+        targetConversation.title === "新对话"
           ? state.conversations.map((conversation) =>
-              conversation.id === activeConversationId
+              conversation.id === conversationId
                 ? {
                     ...conversation,
                     title: content.slice(0, 50),
@@ -205,7 +210,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 : conversation,
             )
           : state.conversations.map((conversation) =>
-              conversation.id === activeConversationId
+              conversation.id === conversationId
                 ? { ...conversation, updatedAt: Date.now() }
                 : conversation,
             )
@@ -217,6 +222,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
     })
 
     return newMessage.id
+  },
+
+  addMessage: (role, content, options) => {
+    const { activeConversationId } = get()
+    if (!activeConversationId) return null
+
+    return get().addMessageToConversation(activeConversationId, role, content, options)
   },
 
   setMessages: (messages) => set({ messages }),
