@@ -10,7 +10,7 @@
 - 本地文件树浏览（案件材料视图 + 预置目录说明）
 - 材料导入到 `materials/contracts|evidence|correspondence|other`
 - PDF / DOCX / XLSX 等文档解析后的预览
-- `drafts/` 与 `notes/` 下 `.md` / `.txt` 文件可编辑保存
+- `drafts/` 与 `notes/` 下 `.md` 文件支持 Milkdown 富编辑，`.txt` 文件保持纯文本编辑并可保存
 - LLM 设置（MiniMax 与自定义 OpenAI 兼容端点）
 - AI 办案助手面板（右侧可折叠 + 助手主视图）
 - AI 工具调用：可按需 `read_file` / `list_directory` / `search_in_directory`（ripgrep 式全文检索，自动处理 PDF/DOCX）

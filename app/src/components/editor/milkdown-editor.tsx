@@ -1,0 +1,269 @@
+import { useEffect, useRef } from "react"
+import { Loader2 } from "lucide-react"
+import { Crepe } from "@milkdown/crepe"
+import "@milkdown/crepe/theme/common/style.css"
+import "@milkdown/crepe/theme/frame.css"
+import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react"
+import "./milkdown-editor.css"
+
+export interface MilkdownEditorProps {
+  editorKey: string
+  initialValue: string
+  disabled?: boolean
+  onChange: (next: string) => void
+  onError?: (message: string) => void
+  onReady?: (handle: MilkdownEditorHandle | null) => void
+}
+
+export interface MilkdownEditorHandle {
+  getMarkdown: () => string
+}
+
+const TOP_BAR_ITEM_TITLES = [
+  "加粗",
+  "斜体",
+  "删除线",
+  "行内代码",
+  "无序列表",
+  "有序列表",
+  "任务列表",
+  "插入链接",
+  "插入表格",
+  "代码块",
+  "引用块",
+  "分隔线",
+] as const
+
+function MilkdownEditorInner({
+  editorKey,
+  initialValue,
+  disabled = false,
+  onChange,
+  onError,
+  onReady,
+}: MilkdownEditorProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const onChangeRef = useRef(onChange)
+  const onErrorRef = useRef(onError)
+  const onReadyRef = useRef(onReady)
+  const reportedErrorRef = useRef(false)
+  const crepeRef = useRef<Crepe | null>(null)
+
+  useEffect(() => {
+    onChangeRef.current = onChange
+  }, [onChange])
+
+  useEffect(() => {
+    onErrorRef.current = onError
+  }, [onError])
+
+  useEffect(() => {
+    onReadyRef.current = onReady
+  }, [onReady])
+
+  useEffect(() => {
+    reportedErrorRef.current = false
+  }, [editorKey])
+
+  const { get, loading } = useEditor(
+    (root) => {
+      const crepe = new Crepe({
+        root,
+        defaultValue: initialValue,
+        features: {
+          [Crepe.Feature.Cursor]: true,
+          [Crepe.Feature.ListItem]: true,
+          [Crepe.Feature.LinkTooltip]: true,
+          [Crepe.Feature.ImageBlock]: false,
+          [Crepe.Feature.BlockEdit]: true,
+          [Crepe.Feature.Toolbar]: false,
+          [Crepe.Feature.Placeholder]: true,
+          [Crepe.Feature.CodeMirror]: false,
+          [Crepe.Feature.Table]: true,
+          [Crepe.Feature.Latex]: false,
+          [Crepe.Feature.TopBar]: true,
+          [Crepe.Feature.AI]: false,
+        },
+        featureConfigs: {
+          [Crepe.Feature.Placeholder]: {
+            text: "输入正文，使用 / 插入标题、列表、表格等块",
+          },
+          [Crepe.Feature.BlockEdit]: {
+            textGroup: {
+              label: "文本",
+              text: {
+                label: "正文",
+              },
+              h1: {
+                label: "一级标题",
+              },
+              h2: {
+                label: "二级标题",
+              },
+              h3: {
+                label: "三级标题",
+              },
+              h4: {
+                label: "四级标题",
+              },
+              h5: {
+                label: "五级标题",
+              },
+              h6: {
+                label: "六级标题",
+              },
+              quote: {
+                label: "引用",
+              },
+              divider: {
+                label: "分隔线",
+              },
+            },
+            listGroup: {
+              label: "列表",
+              bulletList: {
+                label: "无序列表",
+              },
+              orderedList: {
+                label: "有序列表",
+              },
+              taskList: {
+                label: "任务列表",
+              },
+            },
+            advancedGroup: {
+              label: "高级",
+              image: null,
+              codeBlock: {
+                label: "代码块",
+              },
+              table: {
+                label: "表格",
+              },
+              math: null,
+            },
+          },
+          [Crepe.Feature.TopBar]: {
+            headingOptions: [
+              { label: "正文", level: null },
+              { label: "一级标题", level: 1 },
+              { label: "二级标题", level: 2 },
+              { label: "三级标题", level: 3 },
+              { label: "四级标题", level: 4 },
+              { label: "五级标题", level: 5 },
+              { label: "六级标题", level: 6 },
+            ],
+          },
+        },
+      })
+      crepeRef.current = crepe
+
+      crepe.on((listener) => {
+        listener.markdownUpdated((_, markdown) => {
+          onChangeRef.current(markdown)
+        })
+      })
+
+      return crepe.setReadonly(disabled)
+    },
+    [disabled, editorKey],
+  )
+
+  useEffect(() => {
+    const handle: MilkdownEditorHandle = {
+      getMarkdown: () => crepeRef.current?.getMarkdown() ?? initialValue,
+    }
+
+    onReadyRef.current?.(handle)
+
+    return () => {
+      onReadyRef.current?.(null)
+      crepeRef.current = null
+    }
+  }, [editorKey])
+
+  useEffect(() => {
+    if (loading || get()) {
+      return
+    }
+
+    if (reportedErrorRef.current) {
+      return
+    }
+
+    reportedErrorRef.current = true
+    onErrorRef.current?.("Milkdown 初始化失败，已回退为纯文本编辑。")
+  }, [get, loading])
+
+  useEffect(() => {
+    const root = containerRef.current
+    if (!root) {
+      return
+    }
+
+    function applyChineseTooltips() {
+      const headingButton = root.querySelector<HTMLButtonElement>(".top-bar-heading-button")
+      if (headingButton) {
+        headingButton.dataset.zhTooltip = "段落与标题"
+        headingButton.setAttribute("aria-label", "段落与标题")
+      }
+
+      root.querySelectorAll<HTMLButtonElement>(".top-bar-item").forEach((button, index) => {
+        const label = TOP_BAR_ITEM_TITLES[index]
+        if (!label) {
+          return
+        }
+
+        button.dataset.zhTooltip = label
+        button.setAttribute("aria-label", label)
+      })
+
+      root.querySelectorAll<HTMLButtonElement>(".top-bar-heading-option").forEach((button) => {
+        const label = button.textContent?.trim()
+        if (!label) {
+          return
+        }
+
+        button.dataset.zhTooltip = label
+        button.setAttribute("aria-label", label)
+      })
+    }
+
+    applyChineseTooltips()
+
+    const observer = new MutationObserver(() => {
+      applyChineseTooltips()
+    })
+
+    observer.observe(root, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["class"],
+    })
+
+    return () => {
+      observer.disconnect()
+    }
+  }, [editorKey, loading])
+
+  return (
+    <div ref={containerRef} className="zhenguo-milkdown-editor relative rounded-xl border bg-background">
+      {loading ? (
+        <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-background/85 text-sm text-muted-foreground backdrop-blur-[1px]">
+          <Loader2 className="h-4 w-4 animate-spin" />
+          <span>正在初始化编辑器...</span>
+        </div>
+      ) : null}
+      <Milkdown />
+    </div>
+  )
+}
+
+export function MilkdownEditor(props: MilkdownEditorProps) {
+  return (
+    <MilkdownProvider>
+      <MilkdownEditorInner {...props} />
+    </MilkdownProvider>
+  )
+}
