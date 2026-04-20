@@ -1,6 +1,7 @@
 import { load } from "@tauri-apps/plugin-store"
 import type { Case } from "@/types/case"
 import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
+import { defaultModelForChannel, normalizeZhenguoModel } from "@/lib/zhenguo-models"
 
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
@@ -61,9 +62,22 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
 
   const candidate = raw as Partial<Record<keyof LlmConfig | "provider", unknown>>
   const provider =
-    candidate.provider === "custom" || candidate.provider === "minimax"
+    candidate.provider === "custom" ||
+    candidate.provider === "minimax" ||
+    candidate.provider === "zhenguoai"
       ? candidate.provider
       : DEFAULT_LLM_CONFIG.provider
+  const zhenguoChannel = candidate.zhenguoChannel === "openai" ? "openai" : "claude"
+  const zhenguoReasoningEffort =
+    candidate.zhenguoReasoningEffort === "low" || candidate.zhenguoReasoningEffort === "medium"
+      ? candidate.zhenguoReasoningEffort
+      : "high"
+
+  const zhenguoModel =
+    typeof candidate.zhenguoModel === "string" && candidate.zhenguoModel.trim()
+      ? candidate.zhenguoModel
+      : defaultModelForChannel(zhenguoChannel)
+  const ocrEngine = candidate.ocrEngine === "glm" ? "glm" : "disabled"
 
   return {
     provider,
@@ -80,6 +94,23 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
       typeof candidate.maxContextSize === "number" && Number.isFinite(candidate.maxContextSize)
         ? candidate.maxContextSize
         : DEFAULT_LLM_CONFIG.maxContextSize,
+    zhenguoClaudeApiKey:
+      typeof candidate.zhenguoClaudeApiKey === "string" ? candidate.zhenguoClaudeApiKey : "",
+    zhenguoOpenaiApiKey:
+      typeof candidate.zhenguoOpenaiApiKey === "string" ? candidate.zhenguoOpenaiApiKey : "",
+    zhenguoChannel,
+    zhenguoModel: normalizeZhenguoModel(zhenguoChannel, zhenguoModel),
+    zhenguoReasoningEffort,
+    ocrEngine,
+    ocrApiUrl:
+      typeof candidate.ocrApiUrl === "string" && candidate.ocrApiUrl.trim()
+        ? candidate.ocrApiUrl
+        : DEFAULT_LLM_CONFIG.ocrApiUrl,
+    ocrApiKey: typeof candidate.ocrApiKey === "string" ? candidate.ocrApiKey : "",
+    ocrModel:
+      typeof candidate.ocrModel === "string" && candidate.ocrModel.trim()
+        ? candidate.ocrModel
+        : DEFAULT_LLM_CONFIG.ocrModel,
   }
 }
 

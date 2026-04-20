@@ -6,6 +6,8 @@ import {
   searchInDirectory,
   type SearchDirectoryResult,
 } from "@/commands/fs"
+import { readDocumentAsMarkdown } from "@/commands/documents"
+import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
 import type { FileNode } from "@/types/case"
 import {
   dirname,
@@ -26,7 +28,8 @@ const LIST_MAX_ENTRIES = 500
 const SEARCH_DEFAULT_MAX_RESULTS = 50
 const SEARCH_MAX_RESULTS = 200
 const DIRECTORY_PREVIEW_LIMIT = 20
-const PREPROCESS_EXTENSIONS = new Set(["pdf", "docx", "xlsx", "doc"])
+const DOCUMENT_MARKDOWN_EXTENSIONS = new Set(["pdf", "docx", "jpg", "jpeg", "png"])
+const PREPROCESS_EXTENSIONS = new Set(["xlsx", "doc"])
 const FILE_PATH_WITH_EXTENSION = /^(.*?\.[A-Za-z0-9]{1,8})(?:[\s\u3000].*)?$/
 
 const textEncoder = new TextEncoder()
@@ -37,7 +40,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     type: "function",
     function: {
       name: "read_file",
-      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / XLSX 会被自动转换为纯文本。大文件可通过 offset + limit 分段读取。",
+      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / JPG / PNG / XLSX 会按能力自动提取正文。大文件可通过 offset + limit 分段读取。",
       parameters: {
         type: "object",
         properties: {
@@ -358,9 +361,11 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   const offset = clampInteger(args.offset, 0, 0, Number.MAX_SAFE_INTEGER)
   const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
   const ext = getExtension(path).slice(1)
-  const content = PREPROCESS_EXTENSIONS.has(ext)
-    ? await preprocessFile(path)
-    : await readFile(path)
+  const content = DOCUMENT_MARKDOWN_EXTENSIONS.has(ext)
+    ? await readDocumentContent(path, ext)
+    : PREPROCESS_EXTENSIONS.has(ext)
+      ? await preprocessFile(path)
+      : await readFile(path)
   const sliced = sliceTextByBytes(content, offset, limit)
 
   if (sliced.nextOffset < sliced.totalBytes) {
@@ -368,6 +373,18 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   }
 
   return sliced.text
+}
+
+async function readDocumentContent(path: string, ext: string): Promise<string> {
+  try {
+    const result = await readDocumentAsMarkdown(path, getLlmConfigForOcr())
+    return result.markdown
+  } catch (error) {
+    if (ext === "pdf" || ext === "docx") {
+      return preprocessFile(path)
+    }
+    throw error
+  }
 }
 
 async function executeListDirectory(args: ListDirectoryArgs, casePath: string): Promise<string> {

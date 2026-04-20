@@ -4,6 +4,7 @@ import { useAppStore } from "@/stores/app-store"
 import { readFile } from "@/commands/fs"
 import { getFileCategory, isBinary } from "@/lib/file-types"
 import { FilePreview } from "@/components/editor/file-preview"
+import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileName } from "@/lib/path-utils"
 
 export function PreviewPanel() {
@@ -44,9 +45,13 @@ export function PreviewPanel() {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between border-b px-3 py-1.5">
-        <span className="truncate text-xs text-muted-foreground" title={selectedFile}>
-          {fileName}
-        </span>
+        <TruncatedTextTooltip
+          text={fileName}
+          tooltipText={selectedFile}
+          className="flex-1 text-xs text-muted-foreground"
+          tooltipClassName="max-w-md"
+          align="start"
+        />
         <button
           onClick={() => setSelectedFile(null)}
           className="shrink-0 rounded p-1 text-muted-foreground hover:bg-accent"

@@ -5,6 +5,7 @@ import summarizeFileDefinition from "./summarize-file"
 import summarizeFolderDefinition from "./summarize-folder"
 import extractTimelineDefinition from "./extract-timeline"
 import buildEvidenceIndexDefinition from "./build-evidence-index"
+import draftFromTemplateDefinition from "./draft-from-template"
 
 interface BuiltInSkillDefinition {
   raw: string
@@ -17,6 +18,7 @@ const DEFINITIONS: BuiltInSkillDefinition[] = [
   summarizeFolderDefinition,
   extractTimelineDefinition,
   buildEvidenceIndexDefinition,
+  draftFromTemplateDefinition,
 ]
 
 export const BUILT_IN_SKILL_LOAD_ERRORS: SkillParseError[] = []

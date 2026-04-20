@@ -131,7 +131,7 @@ export function isTextReadable(category: FileCategory): boolean {
 }
 
 export function isBinary(category: FileCategory): boolean {
-  return ["image", "video", "audio", "document", "unknown"].includes(category)
+  return ["image", "video", "audio", "pdf", "document", "unknown"].includes(category)
 }
 
 export function getCodeLanguage(filePath: string): string {

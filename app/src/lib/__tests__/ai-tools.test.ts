@@ -5,7 +5,9 @@ const mocks = vi.hoisted(() => ({
   listDirectory: vi.fn(),
   preprocessFile: vi.fn(),
   readFile: vi.fn(),
+  readDocumentAsMarkdown: vi.fn(),
   searchInDirectory: vi.fn(),
+  getLlmConfigForOcr: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -16,12 +18,26 @@ vi.mock("@/commands/fs", () => ({
   searchInDirectory: mocks.searchInDirectory,
 }))
 
+vi.mock("@/commands/documents", () => ({
+  readDocumentAsMarkdown: mocks.readDocumentAsMarkdown,
+}))
+
+vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
+  getLlmConfigForOcr: mocks.getLlmConfigForOcr,
+}))
+
 import { assertWithinCase, executeToolCall } from "@/lib/ai-tools"
 
 describe("ai-tools", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
+    mocks.getLlmConfigForOcr.mockReturnValue({
+      engine: "glm",
+      apiUrl: "https://api.example.com/layout_parsing",
+      apiKey: "test-key",
+      model: "glm-ocr",
+    })
   })
 
   it("rejects paths outside the current case", async () => {
@@ -32,8 +48,12 @@ describe("ai-tools", () => {
     await expect(assertWithinCase("/cases/demo/link.txt", "/cases/demo")).rejects.toThrow("路径越权")
   })
 
-  it("uses preprocess_file for office-like extensions", async () => {
-    mocks.preprocessFile.mockResolvedValue("preprocessed")
+  it("uses readDocumentAsMarkdown for OCR-capable document extensions", async () => {
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "markdown result",
+      usedOcr: false,
+      warnings: [],
+    })
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
 
     await expect(
@@ -46,10 +66,57 @@ describe("ai-tools", () => {
         },
         "/cases/demo",
       ),
-    ).resolves.toContain("preprocessed")
+    ).resolves.toContain("markdown result")
+
+    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/materials/contract.pdf",
+      {
+        engine: "glm",
+        apiUrl: "https://api.example.com/layout_parsing",
+        apiKey: "test-key",
+        model: "glm-ocr",
+      },
+    )
+    expect(mocks.preprocessFile).not.toHaveBeenCalled()
+    expect(mocks.readFile).not.toHaveBeenCalled()
+  })
+
+  it("falls back to preprocess_file when markdown extraction fails for pdf/docx", async () => {
+    mocks.readDocumentAsMarkdown.mockRejectedValue(new Error("wrapper failed"))
+    mocks.preprocessFile.mockResolvedValue("fallback result")
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "/cases/demo/materials/contract.pdf" }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).resolves.toContain("fallback result")
 
     expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/contract.pdf")
-    expect(mocks.readFile).not.toHaveBeenCalled()
+  })
+
+  it("still uses preprocess_file for legacy office-like extensions", async () => {
+    mocks.preprocessFile.mockResolvedValue("sheet result")
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "/cases/demo/materials/table.xlsx" }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).resolves.toContain("sheet result")
+
+    expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/table.xlsx")
+    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
   })
 
   it("resolves case-relative paths before reading files", async () => {

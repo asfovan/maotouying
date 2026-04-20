@@ -1,0 +1,57 @@
+import { create } from "zustand"
+
+export type BackgroundTaskStatus = "running" | "done" | "error"
+
+export interface BackgroundTask {
+  id: string
+  taskType: "polish" | "extract"
+  label: string
+  sourceFilePath: string
+  status: BackgroundTaskStatus
+  progress: string | null
+  progressRatio: number
+  error: string | null
+  abort: () => void
+}
+
+interface BackgroundTaskStore {
+  tasks: BackgroundTask[]
+  addTask: (task: Pick<BackgroundTask, "id" | "taskType" | "label" | "sourceFilePath" | "abort">) => void
+  updateTask: (
+    id: string,
+    patch: Partial<Pick<BackgroundTask, "status" | "progress" | "progressRatio" | "error">>,
+  ) => void
+  removeTask: (id: string) => void
+  getTaskForFile: (filePath: string) => BackgroundTask | undefined
+}
+
+export const useBackgroundTaskStore = create<BackgroundTaskStore>((set, get) => ({
+  tasks: [],
+  addTask: (task) =>
+    set((state) => ({
+      tasks: [
+        ...state.tasks,
+        { ...task, status: "running", progress: null, progressRatio: 0, error: null },
+      ],
+    })),
+  updateTask: (id, patch) =>
+    set((state) => ({
+      tasks: state.tasks.map((task) => (task.id === id ? { ...task, ...patch } : task)),
+    })),
+  removeTask: (id) =>
+    set((state) => ({
+      tasks: state.tasks.filter((task) => task.id !== id),
+    })),
+  getTaskForFile: (filePath) => {
+    const tasks = get().tasks
+
+    for (let index = tasks.length - 1; index >= 0; index -= 1) {
+      const task = tasks[index]
+      if (task?.sourceFilePath === filePath) {
+        return task
+      }
+    }
+
+    return undefined
+  },
+}))

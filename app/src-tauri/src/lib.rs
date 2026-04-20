@@ -8,6 +8,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
+            commands::documents::read_document_as_markdown,
             commands::fs::read_file,
             commands::fs::write_file,
             commands::fs::list_directory,
@@ -18,6 +19,9 @@ pub fn run() {
             commands::fs::delete_file,
             commands::fs::create_directory,
             commands::search::search_in_directory,
+            commands::system::get_user_home,
+            commands::llm::start_llm_stream,
+            commands::llm::cancel_llm_stream,
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

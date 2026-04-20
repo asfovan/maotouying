@@ -3,6 +3,36 @@ import { Send, Square, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { useAppStore } from "@/stores/app-store"
 import type { MessageReference } from "@/stores/chat-store"
+import {
+  defaultModelForChannel,
+  modelsForChannel,
+  normalizeZhenguoModel,
+  type ZhenguoChannel,
+} from "@/lib/zhenguo-models"
+import { saveLlmConfig } from "@/lib/project-store"
+
+interface ChannelButtonProps {
+  active: boolean
+  label: string
+  onClick: () => void
+}
+
+function ChannelButton({ active, label, onClick }: ChannelButtonProps) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={`rounded-md border px-2 py-1 transition-colors ${
+        active
+          ? "border-primary bg-primary text-primary-foreground"
+          : "border-border hover:bg-accent"
+      }`}
+    >
+      {active && <span className="mr-1 inline-block h-2 w-2 rounded-full bg-emerald-500" />}
+      {label}
+    </button>
+  )
+}
 
 interface ChatInputProps {
   onSend: (text: string, mentionedFiles?: MessageReference[]) => void
@@ -14,9 +44,39 @@ interface ChatInputProps {
 export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInputProps) {
   const [value, setValue] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const llmConfig = useAppStore((s) => s.llmConfig)
+  const setLlmConfig = useAppStore((s) => s.setLlmConfig)
   const pendingChatMentions = useAppStore((s) => s.pendingChatMentions)
   const removePendingChatMention = useAppStore((s) => s.removePendingChatMention)
   const clearPendingChatMentions = useAppStore((s) => s.clearPendingChatMentions)
+
+  const persistLlmConfig = useCallback(
+    (nextConfig: typeof llmConfig) => {
+      setLlmConfig(nextConfig)
+      void saveLlmConfig(nextConfig).catch((error) => {
+        console.error("Failed to persist LLM config:", error)
+      })
+    },
+    [setLlmConfig],
+  )
+
+  const switchChannel = useCallback(
+    (channel: ZhenguoChannel) => {
+      if (llmConfig.zhenguoChannel === channel) {
+        return
+      }
+
+      persistLlmConfig({
+        ...llmConfig,
+        zhenguoChannel: channel,
+        zhenguoModel: defaultModelForChannel(channel),
+      })
+    },
+    [llmConfig, persistLlmConfig],
+  )
+
+  const channelModels = modelsForChannel(llmConfig.zhenguoChannel)
+  const selectedZhenguoModel = normalizeZhenguoModel(llmConfig.zhenguoChannel, llmConfig.zhenguoModel)
 
   const handleInput = useCallback((e: React.ChangeEvent<HTMLTextAreaElement>) => {
     setValue(e.target.value)
@@ -87,6 +147,37 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
           className="w-full resize-none bg-transparent text-sm placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
           style={{ maxHeight: "120px", overflowY: "auto" }}
         />
+        {llmConfig.provider === "zhenguoai" && (
+          <div className="mt-2 flex items-center gap-2 border-t pt-2 text-xs">
+            <ChannelButton
+              active={llmConfig.zhenguoChannel === "claude"}
+              label="Claude"
+              onClick={() => switchChannel("claude")}
+            />
+            <ChannelButton
+              active={llmConfig.zhenguoChannel === "openai"}
+              label="OpenAI"
+              onClick={() => switchChannel("openai")}
+            />
+            <span className="ml-auto text-muted-foreground">Model:</span>
+            <select
+              value={selectedZhenguoModel}
+              onChange={(e) =>
+                persistLlmConfig({
+                  ...llmConfig,
+                  zhenguoModel: e.target.value,
+                })
+              }
+              className="rounded-md border bg-background px-2 py-1 text-xs focus:outline-none"
+            >
+              {channelModels.map((model) => (
+                <option key={model} value={model}>
+                  {model}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
       </div>
       {isStreaming ? (
         <Button

@@ -1,0 +1,67 @@
+import { invoke } from "@tauri-apps/api/core"
+import { listen } from "@tauri-apps/api/event"
+
+export interface OcrConfig {
+  engine: "glm"
+  apiUrl: string
+  apiKey: string
+  model: string
+}
+
+export interface DocumentReadResult {
+  markdown: string
+  usedOcr: boolean
+  warnings: string[]
+}
+
+export interface DocumentReadProgress {
+  requestId: string
+  stage: string
+  message: string
+}
+
+interface ReadDocumentOptions {
+  onProgress?: (progress: DocumentReadProgress) => void
+}
+
+function createRequestId() {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID()
+  }
+
+  return `document-read-${Date.now()}`
+}
+
+export async function readDocumentAsMarkdown(
+  path: string,
+  ocrConfig?: OcrConfig,
+  options: ReadDocumentOptions = {},
+): Promise<DocumentReadResult> {
+  const requestId = createRequestId()
+  const unlisten = await listen<DocumentReadProgress>("document-read-progress", (event) => {
+    if (event.payload.requestId !== requestId) {
+      return
+    }
+
+    options.onProgress?.(event.payload)
+  })
+
+  try {
+    return await invoke<DocumentReadResult>("read_document_as_markdown", {
+      path,
+      requestId,
+      ocrConfig: ocrConfig
+        ? {
+            engine: ocrConfig.engine,
+            api_url: ocrConfig.apiUrl,
+            api_key: ocrConfig.apiKey,
+            model: ocrConfig.model,
+          }
+        : null,
+    })
+  } finally {
+    unlisten()
+  }
+}
+
+export type LlmConfigForOcr = OcrConfig

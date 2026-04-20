@@ -1,40 +1,18 @@
 import { useEffect, useRef } from "react"
+import { RefreshCw } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { SkillCard } from "@/components/skills/skill-card"
 import { getSkillGroups, type SkillGroupLabel } from "@/lib/skills-registry"
-import { useRunSkill } from "@/hooks/use-run-skill"
 import { useAppStore } from "@/stores/app-store"
-import type { FileNode } from "@/types/case"
-
-function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
-  for (const node of nodes) {
-    if (node.path === targetPath) {
-      return node
-    }
-
-    if (node.children?.length) {
-      const nested = findNodeByPath(node.children, targetPath)
-      if (nested) {
-        return nested
-      }
-    }
-  }
-
-  return null
-}
+import { Button } from "@/components/ui/button"
 
 export function SkillsPanel() {
-  const currentCase = useAppStore((state) => state.currentCase)
-  const selectedFile = useAppStore((state) => state.selectedFile)
-  const fileTree = useAppStore((state) => state.fileTree)
   const activeSkillGroup = useAppStore((state) => state.activeSkillGroup)
-  const { runSkill } = useRunSkill()
+  const reloadSkills = useAppStore((state) => state.reloadSkills)
+  const skillsVersion = useAppStore((state) => state.skillsVersion)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const sectionRefs = useRef(new Map<SkillGroupLabel, HTMLElement>())
   const skillGroups = getSkillGroups()
-
-  const selectedNode = selectedFile ? findNodeByPath(fileTree, selectedFile) : null
-  const selectedKind = selectedNode ? (selectedNode.is_dir ? "directory" : "file") : undefined
 
   useEffect(() => {
     const viewport = scrollAreaRef.current?.querySelector<HTMLElement>(
@@ -54,17 +32,29 @@ export function SkillsPanel() {
       top: Math.max(0, top),
       behavior: "smooth",
     })
-  }, [activeSkillGroup])
+  }, [activeSkillGroup, skillsVersion])
 
   return (
     <div ref={scrollAreaRef} className="h-full">
       <ScrollArea className="h-full">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 p-8">
-          <div className="space-y-2">
-            <h2 className="text-3xl font-semibold tracking-tight">技能中心</h2>
-            <p className="text-sm text-muted-foreground">
-              从已选文件或文件夹启动律师技能，直接生成可复核的结构化结果。
-            </p>
+        <div className="flex w-full flex-col gap-8 p-8">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-2">
+              <h2 className="text-3xl font-semibold tracking-tight">技能中心</h2>
+              <p className="text-sm text-muted-foreground">
+                浏览技能能力与适用场景；运行入口请使用文件树右键菜单。
+              </p>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              onClick={reloadSkills}
+              aria-label="重新加载技能"
+              title="重新加载技能"
+            >
+              <RefreshCw className="h-4 w-4" />
+            </Button>
           </div>
 
           {skillGroups.map((group) => (
@@ -91,12 +81,6 @@ export function SkillsPanel() {
                   <SkillCard
                     key={skill.id}
                     skill={skill}
-                    currentCase={Boolean(currentCase)}
-                    selectedPath={selectedFile}
-                    selectedKind={selectedKind}
-                    onRun={(skillId) => {
-                      void runSkill(skillId)
-                    }}
                   />
                 ))}
               </div>

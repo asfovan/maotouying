@@ -1,4 +1,6 @@
 import type { LlmConfig } from "@/stores/app-store"
+import { listen } from "@tauri-apps/api/event"
+import { cancelLlmStream, startLlmStream } from "@/commands/llm"
 import {
   getProviderConfig,
   type BuildBodyOptions,
@@ -17,9 +19,17 @@ export interface StreamCallbacks {
 }
 
 const DECODER = new TextDecoder()
+const DEFAULT_STREAM_TIMEOUT_MS = 15 * 60 * 1000
 
 function parseLines(chunk: Uint8Array, buffer: string): [string[], string] {
   const text = buffer + DECODER.decode(chunk, { stream: true })
+  const lines = text.split("\n")
+  const remaining = lines.pop() ?? ""
+  return [lines, remaining]
+}
+
+function parseTextChunk(chunk: string, buffer: string): [string[], string] {
+  const text = buffer + chunk
   const lines = text.split("\n")
   const remaining = lines.pop() ?? ""
   return [lines, remaining]
@@ -74,32 +84,275 @@ function emitParsedEvent(
   }
 }
 
+interface TauriLlmStreamMetaPayload {
+  requestId: string
+  contentType: string
+}
+
+interface TauriLlmStreamChunkPayload {
+  requestId: string
+  bytes: number[]
+}
+
+interface TauriLlmStreamDonePayload {
+  requestId: string
+}
+
+interface TauriLlmStreamErrorPayload {
+  requestId: string
+  message: string
+}
+
+interface StreamChatOptions extends BuildBodyOptions {
+  signal?: AbortSignal
+  timeoutMs?: number | null
+}
+
+function createStreamAbortSignal(
+  signal?: AbortSignal,
+  timeoutMs: number | null | undefined = DEFAULT_STREAM_TIMEOUT_MS,
+) {
+  if (!signal && timeoutMs == null) {
+    return {
+      signal: undefined,
+      cleanup: () => {},
+    }
+  }
+
+  const controller = new AbortController()
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+
+  const abortFromParent = () => controller.abort()
+
+  if (signal?.aborted) {
+    controller.abort()
+  } else if (signal) {
+    signal.addEventListener("abort", abortFromParent, { once: true })
+  }
+
+  if (typeof timeoutMs === "number" && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+    timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+  }
+
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      if (timeoutId) {
+        clearTimeout(timeoutId)
+      }
+      signal?.removeEventListener("abort", abortFromParent)
+    },
+  }
+}
+
+async function streamChatViaTauri(
+  config: LlmConfig,
+  providerConfig: ReturnType<typeof getProviderConfig>,
+  messages: ChatMessage[],
+  callbacks: StreamCallbacks,
+  options: StreamChatOptions = {},
+): Promise<void> {
+  const { onToken, onToolCalls, onDone, onError } = callbacks
+  const requestId = crypto.randomUUID()
+  const pendingCalls = new Map<number, ToolCallRequest>()
+  const requestBody = providerConfig.buildBody(messages, options)
+  const decoder = new TextDecoder()
+  let lineBuffer = ""
+  let jsonBuffer = ""
+  let contentType = ""
+  let finishReason: "stop" | "tool_calls" | "length" | null = null
+  let settled = false
+  let resolveDone!: () => void
+  const donePromise = new Promise<void>((resolve) => {
+    resolveDone = resolve
+  })
+
+  const unlistenFns = await Promise.all([
+    listen<TauriLlmStreamMetaPayload>("llm-stream-meta", (event) => {
+      if (event.payload.requestId !== requestId || settled) {
+        return
+      }
+
+      contentType = event.payload.contentType
+    }),
+    listen<TauriLlmStreamChunkPayload>("llm-stream-chunk", (event) => {
+      if (event.payload.requestId !== requestId || settled) {
+        return
+      }
+
+      const chunk = Uint8Array.from(event.payload.bytes)
+
+      if (contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
+        jsonBuffer += decoder.decode(chunk, { stream: true })
+        return
+      }
+
+      const [lines, remaining] = parseTextChunk(decoder.decode(chunk, { stream: true }), lineBuffer)
+      lineBuffer = remaining
+
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        finishReason = emitParsedEvent(
+          providerConfig.parseStream(trimmed),
+          pendingCalls,
+          onToken,
+        ) ?? finishReason
+      }
+    }),
+  ])
+
+  const cleanup = async () => {
+    while (unlistenFns.length > 0) {
+      const unlisten = unlistenFns.pop()
+      unlisten?.()
+    }
+    if (abortHandler) {
+      options.signal?.removeEventListener("abort", abortHandler)
+    }
+  }
+
+  const finalizeSuccess = async () => {
+    if (settled) {
+      return
+    }
+    settled = true
+    await cleanup()
+
+    if (contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
+      try {
+        jsonBuffer += decoder.decode()
+        const parsed = providerConfig.parseResponse(JSON.parse(jsonBuffer || "{}"))
+        if (parsed.content) {
+          onToken(parsed.content)
+        }
+        if (parsed.toolCalls.length > 0) {
+          onToolCalls?.(parsed.toolCalls)
+        }
+        onDone()
+      } catch (err) {
+        onError(err instanceof Error ? err : new Error(String(err)))
+      }
+      resolveDone()
+      return
+    }
+
+    const flushed = decoder.decode()
+    if (flushed) {
+      const [lines, remaining] = parseTextChunk(flushed, lineBuffer)
+      lineBuffer = remaining
+      for (const line of lines) {
+        const trimmed = line.trim()
+        if (!trimmed) continue
+        finishReason = emitParsedEvent(
+          providerConfig.parseStream(trimmed),
+          pendingCalls,
+          onToken,
+        ) ?? finishReason
+      }
+    }
+
+    if (lineBuffer.trim()) {
+      finishReason = emitParsedEvent(
+        providerConfig.parseStream(lineBuffer.trim()),
+        pendingCalls,
+        onToken,
+      ) ?? finishReason
+    }
+
+    if ((finishReason === "tool_calls" || pendingCalls.size > 0) && pendingCalls.size > 0) {
+      onToolCalls?.([...pendingCalls.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, call]) => call))
+    }
+
+    onDone()
+    resolveDone()
+  }
+
+  const finalizeError = async (message: string) => {
+    if (settled) {
+      return
+    }
+    settled = true
+    await cleanup()
+    onError(new Error(message))
+    resolveDone()
+  }
+
+  const doneUnlisten = await listen<TauriLlmStreamDonePayload>("llm-stream-done", (event) => {
+    if (event.payload.requestId !== requestId || settled) {
+      return
+    }
+
+    void finalizeSuccess()
+  })
+  unlistenFns.push(doneUnlisten)
+
+  const errorUnlisten = await listen<TauriLlmStreamErrorPayload>("llm-stream-error", (event) => {
+    if (event.payload.requestId !== requestId || settled) {
+      return
+    }
+
+    void finalizeError(event.payload.message)
+  })
+  unlistenFns.push(errorUnlisten)
+
+  const abortHandler = () => {
+    if (settled) {
+      return
+    }
+
+    settled = true
+    void cancelLlmStream(requestId).catch(() => {})
+    void cleanup().then(() => {
+      onDone()
+      resolveDone()
+    })
+  }
+
+  if (options.signal?.aborted) {
+    await cleanup()
+    onDone()
+    resolveDone()
+    return
+  }
+
+  options.signal?.addEventListener("abort", abortHandler, { once: true })
+
+  try {
+    await startLlmStream({
+      requestId,
+      url: providerConfig.url,
+      headers: providerConfig.headers,
+      body: requestBody,
+      timeoutMs: options.timeoutMs === undefined ? DEFAULT_STREAM_TIMEOUT_MS : options.timeoutMs,
+    })
+  } catch (err) {
+    await finalizeError(err instanceof Error ? err.message : String(err))
+  }
+
+  await donePromise
+}
+
 export async function streamChat(
   config: LlmConfig,
   messages: ChatMessage[],
   callbacks: StreamCallbacks,
-  options: BuildBodyOptions & { signal?: AbortSignal } = {},
+  options: StreamChatOptions = {},
 ): Promise<void> {
   const { onToken, onToolCalls, onDone, onError } = callbacks
   const providerConfig = getProviderConfig(config)
 
-  const timeoutMs = 15 * 60 * 1000
-  let combinedSignal = options.signal
-  let timeoutController: AbortController | undefined
-
-  if (typeof AbortSignal.timeout === "function") {
-    timeoutController = new AbortController()
-    const timeoutId = setTimeout(() => timeoutController?.abort(), timeoutMs)
-
-    if (options.signal) {
-      options.signal.addEventListener("abort", () => {
-        clearTimeout(timeoutId)
-        timeoutController?.abort()
-      })
-    }
-
-    combinedSignal = timeoutController.signal
+  if (config.provider === "zhenguoai") {
+    await streamChatViaTauri(config, providerConfig, messages, callbacks, options)
+    return
   }
+
+  const { signal: combinedSignal, cleanup: cleanupTimeout } = createStreamAbortSignal(
+    options.signal,
+    options.timeoutMs === undefined ? DEFAULT_STREAM_TIMEOUT_MS : options.timeoutMs,
+  )
 
   let response: Response
   try {
@@ -112,6 +365,7 @@ export async function streamChat(
       keepalive: false,
     })
   } catch (err) {
+    cleanupTimeout()
     if (err instanceof Error && (err.name === "AbortError" || err.message === "Load failed")) {
       if (options.signal?.aborted) {
         onDone()
@@ -125,6 +379,7 @@ export async function streamChat(
   }
 
   if (!response.ok) {
+    cleanupTimeout()
     let errorDetail = `HTTP ${response.status}: ${response.statusText}`
     try {
       const body = await response.text()
@@ -152,10 +407,13 @@ export async function streamChat(
     } catch (err) {
       onError(err instanceof Error ? err : new Error(String(err)))
       return
+    } finally {
+      cleanupTimeout()
     }
   }
 
   if (!response.body) {
+    cleanupTimeout()
     onError(new Error("Response body is null"))
     return
   }
@@ -212,6 +470,7 @@ export async function streamChat(
     }
     onError(err instanceof Error ? err : new Error(String(err)))
   } finally {
+    cleanupTimeout()
     reader.releaseLock()
   }
 }

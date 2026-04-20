@@ -1,10 +1,10 @@
 # Skills
 
-Phase 3 仅启用内置技能，目录分三层预留：
+技能目录分三层：
 
-- `built-in/`：随应用打包的内置技能，当前唯一启用来源
-- `{userHome}/.zhenguo/skills/`：用户级技能，Phase 4 开始扫描
-- `{casePath}/.zhenguo/skills/`：案件级技能，Phase 4 开始扫描
+- `built-in/`：随应用打包的内置技能
+- `{userHome}/.zhenguo/skills/`：用户级技能，应用启动后自动扫描
+- `{casePath}/.zhenguo/skills/`：案件级技能，打开案件后自动扫描
 
 每个技能目录以 `SKILL.md` 为唯一技能定义源，结构如下：
 
@@ -31,3 +31,9 @@ conversation_title: "总结文件：{basename}"
 ```
 
 Phase 3 的 `scripts/` 目录仅保留结构占位，不扫描、不执行。
+
+加载规则：
+
+- 覆盖优先级固定为 `built-in < user < case`
+- 同 `id` 的后加载技能会覆盖前者，技能卡片会显示来源徽章
+- 技能面板右上角提供“重新加载技能”按钮，便于律师在文件系统中增删改 `SKILL.md` 后手动刷新

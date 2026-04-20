@@ -1,11 +1,15 @@
 import {
   ArrowLeftRight,
+  BookTemplate,
+  BriefcaseBusiness,
   FolderOpen,
   LayoutDashboard,
   MessageSquare,
   Settings,
   Terminal,
+  Timer,
 } from "lucide-react"
+import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAppStore } from "@/stores/app-store"
 import logoImg from "@/assets/logo.jpg"
@@ -20,6 +24,9 @@ const NAV_ITEMS: {
   { view: "materials", icon: FolderOpen, label: "材料" },
   { view: "assistant", icon: MessageSquare, label: "AI 助手" },
   { view: "commands", icon: Terminal, label: "技能" },
+  { view: "evidence", icon: BriefcaseBusiness, label: "证据库" },
+  { view: "timeline", icon: Timer, label: "时间线" },
+  { view: "templates", icon: BookTemplate, label: "模板中心" },
 ]
 
 interface IconSidebarProps {
@@ -59,6 +66,7 @@ export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
           ))}
         </div>
         <div className="flex flex-col items-center gap-1 pb-1">
+          <BackgroundTasksIndicator />
           <Tooltip>
             <TooltipTrigger
               onClick={() => setActiveView("settings")}

@@ -1,0 +1,199 @@
+.zhenguo-milkdown-editor {
+  height: 100%;
+  min-height: 0;
+  overflow: auto;
+}
+
+.zhenguo-milkdown-editor [data-milkdown-root] {
+  height: 100%;
+  min-height: 0;
+}
+
+.zhenguo-milkdown-editor .milkdown {
+  min-height: 100%;
+  background: var(--background);
+  color: var(--foreground);
+  --crepe-color-background: var(--background);
+  --crepe-color-on-background: var(--foreground);
+  --crepe-color-surface: var(--muted);
+  --crepe-color-surface-low: var(--accent);
+  --crepe-color-on-surface: var(--foreground);
+  --crepe-color-on-surface-variant: var(--muted-foreground);
+  --crepe-color-outline: var(--border);
+  --crepe-color-primary: var(--primary);
+  --crepe-color-secondary: var(--secondary);
+  --crepe-color-on-secondary: var(--secondary-foreground);
+  --crepe-color-inverse: var(--foreground);
+  --crepe-color-on-inverse: var(--background);
+  --crepe-color-inline-code: var(--destructive);
+  --crepe-color-error: var(--destructive);
+  --crepe-color-hover: var(--accent);
+  --crepe-color-selected: var(--accent);
+  --crepe-color-inline-area: var(--muted);
+  --crepe-font-title: "Geist Variable", sans-serif;
+  --crepe-font-default: "Geist Variable", sans-serif;
+  --crepe-font-code:
+    "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  --crepe-shadow-1: none;
+  --crepe-shadow-2: none;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror {
+  min-height: 100%;
+  padding: 24px 28px 160px;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror p,
+.zhenguo-milkdown-editor .milkdown .ProseMirror ul,
+.zhenguo-milkdown-editor .milkdown .ProseMirror ol,
+.zhenguo-milkdown-editor .milkdown .ProseMirror blockquote {
+  font-size: 14px;
+  line-height: 1.8;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror h1 {
+  font-size: 2rem;
+  line-height: 1.25;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror h2 {
+  font-size: 1.75rem;
+  line-height: 1.3;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror h3 {
+  font-size: 1.5rem;
+  line-height: 1.35;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror h4 {
+  font-size: 1.25rem;
+  line-height: 1.4;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror h5,
+.zhenguo-milkdown-editor .milkdown .ProseMirror h6 {
+  font-size: 1rem;
+  line-height: 1.5;
+}
+
+.zhenguo-milkdown-editor .milkdown .crepe-toolbar,
+.zhenguo-milkdown-editor .milkdown .crepe-link-tooltip,
+.zhenguo-milkdown-editor .milkdown .crepe-slash-menu,
+.zhenguo-milkdown-editor .milkdown .milkdown-code-block-toolbar {
+  box-shadow: none;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-toolbar {
+  display: none !important;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar {
+  background: var(--background);
+  border-bottom-color: var(--border);
+  overflow: visible;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-button,
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-option,
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item {
+  color: var(--muted-foreground);
+  position: relative;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-label {
+  color: var(--foreground);
+  font-weight: 500;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-chevron svg,
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item svg {
+  color: currentColor;
+  fill: currentColor;
+  stroke: currentColor;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-button:hover,
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-option:hover,
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item:hover {
+  color: var(--foreground);
+  background: var(--accent);
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item.active {
+  color: var(--foreground);
+  background: color-mix(in srgb, var(--accent), transparent 18%);
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item.active svg {
+  color: currentColor;
+  fill: currentColor;
+  stroke: currentColor;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-option {
+  font-weight: 400;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-option.active {
+  color: var(--primary);
+  background: color-mix(in srgb, var(--accent), transparent 22%);
+  fill: currentColor;
+  stroke: currentColor;
+  font-weight: 600;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-divider {
+  background: var(--border);
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-dropdown {
+  border: 1px solid var(--border);
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-dropdown .top-bar-heading-option {
+  color: var(--popover-foreground);
+}
+
+.zhenguo-milkdown-editor .milkdown [data-zh-tooltip]::after {
+  content: attr(data-zh-tooltip);
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 8px);
+  z-index: 40;
+  transform: translateX(-50%) translateY(-2px);
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.1);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  padding: 4px 8px;
+  font-size: 12px;
+  line-height: 1.3;
+  box-shadow: 0 10px 30px rgb(0 0 0 / 10%);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+}
+
+.zhenguo-milkdown-editor .milkdown [data-zh-tooltip]:hover::after,
+.zhenguo-milkdown-editor .milkdown [data-zh-tooltip]:focus-visible::after {
+  opacity: 1;
+  transform: translateX(-50%) translateY(0);
+}
+
+.zhenguo-milkdown-editor .milkdown .crepe-link-tooltip,
+.zhenguo-milkdown-editor .milkdown .crepe-slash-menu {
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) * 1.2);
+  background: var(--popover);
+  color: var(--popover-foreground);
+}
+
+.zhenguo-milkdown-editor .milkdown .crepe-placeholder::before {
+  color: var(--muted-foreground);
+}

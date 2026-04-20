@@ -7,6 +7,15 @@ const makeConfig = () => ({
   model: "MiniMax-M2.7",
   customEndpoint: "",
   maxContextSize: 204800,
+  zhenguoClaudeApiKey: "",
+  zhenguoOpenaiApiKey: "",
+  zhenguoChannel: "claude" as const,
+  zhenguoModel: "claude-opus-4-7",
+  zhenguoReasoningEffort: "high" as const,
+  ocrEngine: "disabled" as const,
+  ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
+  ocrApiKey: "",
+  ocrModel: "glm-ocr",
 })
 
 const testTool: ToolDefinition = {

@@ -2,6 +2,9 @@ import { useCallback } from "react"
 import { listDirectory } from "@/commands/fs"
 import { buildMentionContext, createToolCallRecords, executeToolCall, TOOL_DEFINITIONS } from "@/lib/ai-tools"
 import { runConversation } from "@/lib/ai-tool-runner"
+import { validateChatLlmConfig } from "@/lib/llm-config"
+import { getMemoryForPrompt } from "@/lib/memory-store"
+import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
 import type { ChatMessage as LLMMessage } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
@@ -20,6 +23,33 @@ export interface SendMessageOptions extends AddMessageOptions {
 
 let activeAbortController: AbortController | null = null
 let activeRequestId = 0
+export const MANUAL_STOP_TOOL_ERROR = "aborted"
+export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
+
+export function formatToolStatusLabel(toolName: string, argumentsJson: string): string {
+  let fileName: string | undefined
+
+  try {
+    const args = JSON.parse(argumentsJson) as Record<string, unknown>
+    if (typeof args.path === "string") {
+      const normalizedPath = args.path.replace(/[\\/]+$/, "")
+      fileName = normalizedPath ? getFileName(normalizedPath) : undefined
+    }
+  } catch {
+    // ignore parse failures
+  }
+
+  switch (toolName) {
+    case "read_file":
+      return fileName ? `正在读取 ${fileName}` : "正在读取文件"
+    case "list_directory":
+      return fileName ? `正在列出 ${fileName}` : "正在列出目录"
+    case "search_in_directory":
+      return fileName ? `正在搜索 ${fileName}` : "正在搜索"
+    default:
+      return `正在 ${toolName}`
+  }
+}
 
 async function buildSystemMessages(params: {
   currentCase: ReturnType<typeof useAppStore.getState>["currentCase"]
@@ -44,6 +74,11 @@ async function buildSystemMessages(params: {
     }
     if (params.currentCase.caseType) {
       systemParts.push(`案由：${params.currentCase.caseType}`)
+    }
+
+    const memoryPrompt = await getMemoryForPrompt(params.currentCase.path)
+    if (memoryPrompt) {
+      systemParts.push(memoryPrompt)
     }
   }
 
@@ -99,20 +134,26 @@ export function useChatSend() {
         return
       }
 
-      if (!useChatStore.getState().activeConversationId) {
-        createConversation()
+      const configError = validateChatLlmConfig(llmConfig)
+      if (configError) {
+        if (!useChatStore.getState().activeConversationId) {
+          createConversation()
+        }
+        addMessage("system", configError)
+        return
       }
 
-      const conversationId = useChatStore.getState().activeConversationId
+      const conversationId = useChatStore.getState().activeConversationId ?? createConversation()
 
       addMessage("user", text, {
         displayContent: options.displayContent,
         mentionedFiles: mentions,
         skillMeta: options.skillMeta,
       })
-      clearStreamingStatusText()
       clearStreamingContent()
+      clearStreamingStatusText()
       setStreaming(true, conversationId)
+      setStreamingStatusText("思考中...")
       activeAbortController?.abort()
       const controller = new AbortController()
       activeAbortController = controller
@@ -159,8 +200,14 @@ export function useChatSend() {
             if (requestId !== activeRequestId || controller.signal.aborted) {
               return
             }
-            const activeToolName = calls[calls.length - 1]?.function.name
-            setStreamingStatusText(activeToolName ? `正在 ${activeToolName}` : "正在处理")
+            const activeCall = calls[calls.length - 1]
+            if (activeCall) {
+              setStreamingStatusText(
+                formatToolStatusLabel(activeCall.function.name, activeCall.function.arguments),
+              )
+            } else {
+              setStreamingStatusText("正在处理")
+            }
             clearStreamingContent()
             finalContent = ""
 
@@ -281,13 +328,16 @@ export function useChatSend() {
     activeRequestId += 1
     activeAbortController?.abort()
     activeAbortController = null
-    useChatStore.getState().failPendingToolCallsInConversation(streamingConversationId, "已手动停止")
+    state.failPendingToolCallsInConversation(streamingConversationId, MANUAL_STOP_TOOL_ERROR)
     if (streamingContent.trim()) {
-      useChatStore.getState().finalizeStream(streamingContent, undefined, streamingConversationId)
+      state.finalizeStream(streamingContent, undefined, streamingConversationId)
     } else {
-      useChatStore.getState().clearStreamingStatusText()
-      useChatStore.getState().clearStreamingContent()
-      useChatStore.getState().setStreaming(false)
+      state.clearStreamingStatusText()
+      state.clearStreamingContent()
+      state.setStreaming(false)
+      if (streamingConversationId) {
+        state.addMessageToConversation(streamingConversationId, "system", MANUAL_STOP_NOTICE)
+      }
     }
     showToast("已停止生成", "info")
   }, [])

@@ -37,7 +37,7 @@ interface ParseSkillOptions {
   filePath?: string
 }
 
-const FRONTMATTER_PATTERN = /^---\n([\s\S]*?)\n---\n?([\s\S]*)$/
+const FRONTMATTER_PATTERN = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?([\s\S]*)$/
 
 function createError(
   filePath: string,
@@ -67,7 +67,7 @@ function stripWrappingQuotes(value: string): string {
 function parseFrontmatter(frontmatter: string, filePath: string): Record<string, string> {
   const parsed: Record<string, string> = {}
 
-  for (const line of frontmatter.split("\n")) {
+  for (const line of frontmatter.split(/\r?\n/)) {
     const trimmed = line.trim()
     if (!trimmed) {
       continue

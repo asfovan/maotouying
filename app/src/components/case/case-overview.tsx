@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react"
-import { FolderOpen, MessageSquare, Scale } from "lucide-react"
+import { FolderOpen, MessageSquare, Scale, BriefcaseBusiness, Timer } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
-import { CaseFolderGuide } from "@/components/case/case-folder-guide"
+import { MemoryPanel } from "@/components/memory/memory-panel"
 import { Button } from "@/components/ui/button"
+import { readEvidence } from "@/lib/evidence-store"
+import { readTimeline } from "@/lib/timeline-store"
 import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
@@ -39,8 +41,11 @@ function formatCreatedAt(createdAt: string) {
 
 export function CaseOverview() {
   const currentCase = useAppStore((s) => s.currentCase)
+  const dataVersion = useAppStore((s) => s.dataVersion)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const [stats, setStats] = useState(INITIAL_STATS)
+  const [evidenceCount, setEvidenceCount] = useState(0)
+  const [timelineCount, setTimelineCount] = useState(0)
 
   useEffect(() => {
     if (!currentCase) {
@@ -68,6 +73,16 @@ export function CaseOverview() {
       if (!cancelled) {
         setStats(nextStats)
       }
+
+      const [evidenceItems, timelineItems] = await Promise.all([
+        readEvidence(currentCase.path),
+        readTimeline(currentCase.path),
+      ])
+
+      if (!cancelled) {
+        setEvidenceCount(evidenceItems.length)
+        setTimelineCount(timelineItems.length)
+      }
     }
 
     void loadStats()
@@ -75,7 +90,7 @@ export function CaseOverview() {
     return () => {
       cancelled = true
     }
-  }, [currentCase])
+  }, [currentCase, dataVersion])
 
   if (!currentCase) {
     return null
@@ -119,9 +134,17 @@ export function CaseOverview() {
             <MessageSquare className="mr-2 h-4 w-4" />
             进入 AI 助手
           </Button>
+          <Button variant="outline" onClick={() => setActiveView("evidence")}>
+            <BriefcaseBusiness className="mr-2 h-4 w-4" />
+            证据 {evidenceCount} 条
+          </Button>
+          <Button variant="outline" onClick={() => setActiveView("timeline")}>
+            <Timer className="mr-2 h-4 w-4" />
+            时间线 {timelineCount} 条
+          </Button>
         </div>
 
-        <CaseFolderGuide />
+        <MemoryPanel />
       </div>
     </div>
   )

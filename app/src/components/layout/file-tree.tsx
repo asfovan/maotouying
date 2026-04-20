@@ -15,6 +15,7 @@ import {
 } from "lucide-react"
 import { copyFile, preprocessFile, readFile } from "@/commands/fs"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileCategory } from "@/lib/file-types"
 import { getFileName } from "@/lib/path-utils"
 import { useRunSkill } from "@/hooks/use-run-skill"
@@ -59,7 +60,7 @@ function TreeNode({
             setSelectedFile(node.path)
           }}
           onContextMenu={(event) => onOpenMenu(event, "dir", node)}
-          className={`flex w-full items-center gap-1 py-1 text-sm ${
+          className={`flex w-full min-w-0 items-center gap-1 py-1 text-sm ${
             isSelected
               ? "bg-accent text-accent-foreground"
               : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
@@ -72,7 +73,13 @@ function TreeNode({
             <ChevronRight className="h-3.5 w-3.5 shrink-0" />
           )}
           <Folder className="h-3.5 w-3.5 shrink-0 text-blue-400" />
-          <span className="truncate">{node.name}</span>
+          <TruncatedTextTooltip
+            text={node.name}
+            className="flex-1 text-left"
+            tooltipClassName="max-w-md"
+            side="right"
+            align="start"
+          />
         </button>
         {expanded && node.children?.map((child) => (
           <TreeNode
@@ -94,7 +101,7 @@ function TreeNode({
         setSelectedFile(node.path)
         onOpenMenu(event, "file", node)
       }}
-      className={`flex w-full items-center gap-1 py-1 text-sm ${
+      className={`flex w-full min-w-0 items-center gap-1 py-1 text-sm ${
         isSelected
           ? "bg-accent text-accent-foreground"
           : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
@@ -102,7 +109,13 @@ function TreeNode({
       style={{ paddingLeft: paddingLeft + 14 }}
     >
       <File className="h-3.5 w-3.5 shrink-0" />
-      <span className="truncate">{node.name}</span>
+      <TruncatedTextTooltip
+        text={node.name}
+        className="flex-1 text-left"
+        tooltipClassName="max-w-md"
+        side="right"
+        align="start"
+      />
     </button>
   )
 }
@@ -245,9 +258,13 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
       <div
         className="relative min-h-full p-2"
       >
-        <div className="mb-2 px-2 text-xs font-semibold uppercase text-muted-foreground">
-          {currentCase.name}
-        </div>
+        <TruncatedTextTooltip
+          text={currentCase.name}
+          className="mb-2 px-2 text-xs font-semibold uppercase text-muted-foreground"
+          tooltipClassName="max-w-md"
+          side="right"
+          align="start"
+        />
         {fileTree.map((node) => (
           <TreeNode
             key={node.path}

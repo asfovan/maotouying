@@ -11,7 +11,12 @@ import {
 } from "@/lib/project-store"
 import { loadChatHistory } from "@/lib/persist"
 import { setupAutoSave } from "@/lib/auto-save"
-import { getSkillLoadErrors } from "@/lib/skills-registry"
+import { loadExternalSkills } from "@/lib/external-skills-loader"
+import {
+  getSkillLoadErrors,
+  setExternalSkillLoadErrors,
+  setExternalSkills,
+} from "@/lib/skills-registry"
 import { AppLayout } from "@/components/layout/app-layout"
 import { WelcomeScreen } from "@/components/case/welcome-screen"
 import { CreateCaseDialog } from "@/components/case/create-case-dialog"
@@ -27,7 +32,9 @@ function App() {
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
-  const { runSkill } = useRunSkill()
+  const skillReloadToken = useAppStore((s) => s.skillReloadToken)
+  const notifySkillsChanged = useAppStore((s) => s.notifySkillsChanged)
+  const { runSkill, templatePickerDialog } = useRunSkill()
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -52,6 +59,68 @@ function App() {
       showToast(`技能加载失败：${error.message}`, "error")
     }
   }, [])
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function syncSkills() {
+      const skillErrors: string[] = []
+
+      try {
+        const userResult = await loadExternalSkills({ scope: "user" })
+        if (cancelled) {
+          return
+        }
+        await setExternalSkills("user", userResult.skills)
+        setExternalSkillLoadErrors("user", userResult.errors)
+        skillErrors.push(...userResult.errors.map((error) => error.message))
+      } catch (error) {
+        const message = `无法获取用户目录，已跳过用户级技能：${error instanceof Error ? error.message : String(error)}`
+        setExternalSkillLoadErrors("user", [
+          {
+            source: "user",
+            skillPath: "",
+            message,
+          },
+        ])
+        skillErrors.push(message)
+      }
+
+      const activeCase = useAppStore.getState().currentCase
+
+      if (activeCase) {
+        const caseResult = await loadExternalSkills({
+          scope: "case",
+          casePath: activeCase.path,
+        })
+        if (cancelled) {
+          return
+        }
+        await setExternalSkills("case", caseResult.skills)
+        setExternalSkillLoadErrors("case", caseResult.errors)
+        skillErrors.push(...caseResult.errors.map((error) => error.message))
+      } else {
+        await setExternalSkills("case", [])
+        setExternalSkillLoadErrors("case", [])
+      }
+
+      if (cancelled) {
+        return
+      }
+
+      notifySkillsChanged()
+
+      for (const error of skillErrors) {
+        showToast(`技能加载失败：${error}`, "error")
+      }
+    }
+
+    void syncSkills()
+
+    return () => {
+      cancelled = true
+    }
+  }, [currentCase?.path, notifySkillsChanged, skillReloadToken])
 
   useEffect(() => {
     async function init() {
@@ -158,6 +227,7 @@ function App() {
     return (
       <>
         <ToastRegion />
+        {templatePickerDialog}
         <WelcomeScreen
           onCreateCase={() => setShowCreateDialog(true)}
           onOpenCase={handleOpenCase}
@@ -175,6 +245,7 @@ function App() {
   return (
     <>
       <ToastRegion />
+      {templatePickerDialog}
       <AppLayout onSwitchCase={handleSwitchCase} />
       <CreateCaseDialog
         open={showCreateDialog}
