@@ -30,7 +30,7 @@ export interface SkillGroup {
   skills: Skill[]
 }
 
-export const SKILL_GROUP_ORDER = ["文档摘要", "事实整理", "证据处理", "文书起草"] as const
+export const SKILL_GROUP_ORDER = ["文档摘要", "事实整理", "证据处理", "文书起草", "自定义技能"] as const
 export type SkillGroupLabel = (typeof SKILL_GROUP_ORDER)[number]
 
 let externalSkills: { user: Skill[]; case: Skill[] } = {

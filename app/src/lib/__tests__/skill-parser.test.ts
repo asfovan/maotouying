@@ -93,4 +93,13 @@ describe("skill-parser", () => {
       ),
     ).toThrow(/context_type/)
   })
+
+  it("normalizes legacy 用户技能 group names", () => {
+    const parsed = parseSkill(
+      VALID_SKILL.replace("group: 文档摘要", "group: 用户技能"),
+      { filePath: "fixtures/legacy-user-skill.md" },
+    )
+
+    expect(parsed.group).toBe("自定义技能")
+  })
 })

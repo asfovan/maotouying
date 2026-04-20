@@ -154,6 +154,14 @@ function parseSaveTarget(value: string, filePath: string): "drafts" | "notes" {
   )
 }
 
+function normalizeGroup(value: string): string {
+  if (value === "用户技能") {
+    return "自定义技能"
+  }
+
+  return value
+}
+
 function requireSection(sections: Record<string, string>, title: string, filePath: string): string {
   const value = sections[title]
   if (!value) {
@@ -182,7 +190,7 @@ export function parseSkill(raw: string, options: ParseSkillOptions = {}): Parsed
     description: requireField(frontmatter, "description", filePath),
     icon: requireField(frontmatter, "icon", filePath),
     contextType: parseContextType(requireField(frontmatter, "context_type", filePath), filePath),
-    group: requireField(frontmatter, "group", filePath),
+    group: normalizeGroup(requireField(frontmatter, "group", filePath)),
     defaultSaveTarget: parseSaveTarget(
       requireField(frontmatter, "default_save_target", filePath),
       filePath,

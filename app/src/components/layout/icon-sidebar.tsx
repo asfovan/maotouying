@@ -1,6 +1,5 @@
 import {
   ArrowLeftRight,
-  BookTemplate,
   BriefcaseBusiness,
   FolderOpen,
   LayoutDashboard,
@@ -26,7 +25,6 @@ const NAV_ITEMS: {
   { view: "commands", icon: Terminal, label: "技能" },
   { view: "evidence", icon: BriefcaseBusiness, label: "证据库" },
   { view: "timeline", icon: Timer, label: "时间线" },
-  { view: "templates", icon: BookTemplate, label: "模板中心" },
 ]
 
 interface IconSidebarProps {

@@ -39,6 +39,7 @@ function getTemplateValues(context: SkillContext): Record<string, string | undef
     basename,
     caseName: context.currentCase.name,
     caseNumber: context.currentCase.caseNumber,
+    case_path: context.currentCase.path,
     caseType: context.currentCase.caseType,
     clientName: undefined,
     filestem: kind === "file" && selectedPath ? getFileStem(selectedPath) : undefined,
@@ -99,8 +100,11 @@ export async function runSkill(params: {
     appActions,
   } = params
   const selectedPath = context.selectedPath ? normalizePath(context.selectedPath) : undefined
-  const conversationTitle = runtimeConversationTitle ?? renderTemplate(skill.conversationTitle, context)
-  const userMessage = runtimeUserMessage ?? renderTemplate(skill.userPromptTemplate, context)
+  const skillTemplateValues = {
+    name: skill.name,
+  }
+  const userMessage =
+    runtimeUserMessage ?? renderTemplate(skill.userPromptTemplate, context, skillTemplateValues)
   const mentionedFiles: MessageReference[] =
     selectedPath && context.selectedKind
       ? [
@@ -113,12 +117,16 @@ export async function runSkill(params: {
       : []
   const skillMeta: SkillExecutionMeta = {
     skillId: skill.id,
-    defaultFilename: runtimeSkillMeta?.defaultFilename ?? renderTemplate(skill.defaultFilename, context),
+    defaultFilename:
+      runtimeSkillMeta?.defaultFilename ??
+      renderTemplate(skill.defaultFilename, context, skillTemplateValues),
     defaultTarget: runtimeSkillMeta?.defaultTarget ?? skill.defaultSaveTarget,
   }
+  const resolvedConversationTitle =
+    runtimeConversationTitle ?? renderTemplate(skill.conversationTitle, context, skillTemplateValues)
 
   const conversationId = chatActions.createConversation()
-  chatActions.renameConversation(conversationId, conversationTitle)
+  chatActions.renameConversation(conversationId, resolvedConversationTitle)
   appActions.setRightPanelCollapsed(false)
   appActions.setSelectedFile(selectedPath ?? null)
 
@@ -129,5 +137,5 @@ export async function runSkill(params: {
     systemAddon: skill.systemAddon,
   })
 
-  chatActions.renameConversation(conversationId, conversationTitle)
+  chatActions.renameConversation(conversationId, resolvedConversationTitle)
 }

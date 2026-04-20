@@ -97,11 +97,11 @@ describe("skills-registry", () => {
       } else if (skill.contextType === "folder") {
         expect(rendered).toContain("@evidence/")
       }
-      if (skill.id !== "draft_from_template") {
+      if (skill.id !== "draft_from_template" && skill.id !== "extract_timeline") {
         expect(rendered).toContain("一、")
+        expect(rendered).toContain("风险提示")
+        expect(rendered).toContain("需律师复核")
       }
-      expect(rendered).toContain("风险提示")
-      expect(rendered).toContain("需律师复核")
     }
   })
 

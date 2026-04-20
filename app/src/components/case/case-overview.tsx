@@ -4,6 +4,7 @@ import { listDirectory } from "@/commands/fs"
 import { MemoryPanel } from "@/components/memory/memory-panel"
 import { Button } from "@/components/ui/button"
 import { readEvidence } from "@/lib/evidence-store"
+import { parseTimelineMarkdown, type TimelineTreeNode } from "@/lib/timeline-parser"
 import { readTimeline } from "@/lib/timeline-store"
 import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
@@ -37,6 +38,10 @@ function formatCreatedAt(createdAt: string) {
     return createdAt
   }
   return date.toLocaleDateString("zh-CN")
+}
+
+function countTimelineNodes(nodes: TimelineTreeNode[]): number {
+  return nodes.reduce((sum, node) => sum + node.events.length + countTimelineNodes(node.children), 0)
 }
 
 export function CaseOverview() {
@@ -74,14 +79,15 @@ export function CaseOverview() {
         setStats(nextStats)
       }
 
-      const [evidenceItems, timelineItems] = await Promise.all([
+      const [evidenceItems, timelineMarkdown] = await Promise.all([
         readEvidence(currentCase.path),
         readTimeline(currentCase.path),
       ])
 
       if (!cancelled) {
+        const parsedTimeline = parseTimelineMarkdown(timelineMarkdown)
         setEvidenceCount(evidenceItems.length)
-        setTimelineCount(timelineItems.length)
+        setTimelineCount(countTimelineNodes(parsedTimeline.roots) + parsedTimeline.unknown.length)
       }
     }
 
