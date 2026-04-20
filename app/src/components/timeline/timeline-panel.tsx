@@ -80,7 +80,7 @@ export function TimelinePanel() {
 
   return (
     <div className="h-full overflow-y-auto p-8">
-      <div className="mx-auto max-w-5xl space-y-6">
+      <div className="w-full space-y-6">
         <div className="flex items-start justify-between gap-4">
           <div className="space-y-2">
             <h2 className="text-3xl font-semibold tracking-tight">时间线</h2>

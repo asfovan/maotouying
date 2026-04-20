@@ -37,7 +37,7 @@ export function SkillsPanel() {
   return (
     <div ref={scrollAreaRef} className="h-full">
       <ScrollArea className="h-full">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-8 p-8">
+        <div className="flex w-full flex-col gap-8 p-8">
           <div className="flex items-start justify-between gap-4">
             <div className="space-y-2">
               <h2 className="text-3xl font-semibold tracking-tight">技能中心</h2>

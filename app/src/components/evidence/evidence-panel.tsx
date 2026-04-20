@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react"
-import { Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
+import { FileDown, Pencil, Plus, RefreshCw, Trash2 } from "lucide-react"
 import { fileExists, saveAssistantContent } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import { EvidenceEditDialog } from "@/components/evidence/evidence-edit-dialog"
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   addEvidence,
   deleteEvidence,
@@ -90,34 +91,68 @@ export function EvidencePanel() {
 
   return (
     <div className="h-full overflow-y-auto p-8">
-      <div className="mx-auto max-w-6xl space-y-6">
-        <div className="flex items-start justify-between gap-4">
+      <div className="w-full space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-2">
             <h2 className="text-3xl font-semibold tracking-tight">证据库</h2>
             <p className="text-sm text-muted-foreground">结构化管理案件证据条目，支持从 AI 技能产出一键沉淀。</p>
           </div>
-          <div className="flex gap-2">
-            <Button type="button" variant="outline" onClick={() => bumpDataVersion()}>
-              <RefreshCw className="mr-2 h-4 w-4" />
-              重新加载
-            </Button>
-            <Button type="button" variant="outline" onClick={() => void handleExport()} disabled={items.length === 0}>
-              导出 Markdown
-            </Button>
-            <Button
-              type="button"
-              onClick={() => {
-                setEditing(undefined)
-                setDialogOpen(true)
-              }}
-            >
-              <Plus className="mr-2 h-4 w-4" />
-              新增
-            </Button>
-          </div>
+          <TooltipProvider delay={0}>
+            <div className="flex flex-wrap items-center gap-2">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="icon-sm"
+                      aria-label="重新加载"
+                      onClick={() => bumpDataVersion()}
+                    />
+                  }
+                >
+                  <RefreshCw className="h-4 w-4" />
+                </TooltipTrigger>
+                <TooltipContent>重新加载</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    aria-label="导出 Markdown"
+                    onClick={() => void handleExport()}
+                    disabled={items.length === 0}
+                  >
+                    <FileDown className="h-4 w-4" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>导出 Markdown</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      aria-label="新增证据"
+                      onClick={() => {
+                        setEditing(undefined)
+                        setDialogOpen(true)
+                      }}
+                    />
+                  }
+                >
+                  <Plus className="h-4 w-4" />
+                </TooltipTrigger>
+                <TooltipContent>新增证据</TooltipContent>
+              </Tooltip>
+            </div>
+          </TooltipProvider>
         </div>
 
-        <div className="overflow-hidden rounded-2xl border bg-card shadow-sm">
+        <div className="overflow-x-auto rounded-2xl border bg-card shadow-sm">
           <table className="w-full text-sm">
             <thead className="bg-muted/60 text-left text-muted-foreground">
               <tr>

@@ -58,7 +58,7 @@ export function TemplatesPanel() {
 
   return (
     <div className="h-full overflow-y-auto p-8">
-      <div className="mx-auto grid max-w-6xl gap-6 lg:grid-cols-[320px_1fr]">
+      <div className="grid w-full gap-6 lg:grid-cols-[320px_1fr]">
         <div className="space-y-4">
           <div className="flex items-start justify-between gap-3">
             <div>
