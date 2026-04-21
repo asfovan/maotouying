@@ -15,6 +15,7 @@ import { Label } from "@/components/ui/label"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { getFileName } from "@/lib/path-utils"
+import { printDocumentContent } from "@/lib/print-document"
 import { showToast } from "@/stores/toast-store"
 
 interface MarkdownDocumentActionsProps {
@@ -63,6 +64,14 @@ export function MarkdownDocumentActions({
     }
   }
 
+  async function handlePrint() {
+    try {
+      await printDocumentContent(filePath, getMarkdown())
+    } catch (err) {
+      showToast(`打印失败：${err instanceof Error ? err.message : String(err)}`, "error")
+    }
+  }
+
   return (
     <>
       <Tooltip>
@@ -90,7 +99,7 @@ export function MarkdownDocumentActions({
               size="icon-sm"
               className="h-7 w-7"
               aria-label="打印 / PDF"
-              onClick={() => window.print()}
+              onClick={() => void handlePrint()}
             />
           }
         >
