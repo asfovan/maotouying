@@ -344,7 +344,7 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
             )
           ) : (
             <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-background">
-              <FilePreview filePath={activeFilePath} textContent={content} />
+              <FilePreview filePath={activeFilePath} textContent={content} hideContentHeader />
             </div>
           )}
 

@@ -5,6 +5,7 @@ vi.mock("@/lib/llm-client", () => ({
 }))
 
 import {
+  buildDocumentDraftPath,
   buildDocumentSidecarPath,
   normalizeDocumentMarkdownResponse,
   prependDocumentDisclaimer,
@@ -40,6 +41,18 @@ describe("document sidecar helpers", () => {
     expect(buildDocumentSidecarPath("E:\\cases\\demo\\contract.pdf")).toBe(
       "E:/cases/demo/整理 - contract.pdf.md",
     )
+  })
+
+  it("builds a draft path under drafts using the source filename", () => {
+    expect(
+      buildDocumentDraftPath("E:/cases/demo", "E:\\cases\\demo\\contract.pdf"),
+    ).toBe("E:/cases/demo/drafts/草稿 - contract.md")
+  })
+
+  it("reuses the original source filename when polishing a raw sidecar", () => {
+    expect(
+      buildDocumentDraftPath("E:/cases/demo", "E:/cases/demo/materials/整理 - contract.pdf.md"),
+    ).toBe("E:/cases/demo/drafts/草稿 - contract.md")
   })
 
   it("unwraps fenced markdown responses from the model", () => {

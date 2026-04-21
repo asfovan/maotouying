@@ -53,11 +53,6 @@ export function DocxPreview({ filePath, fileName, onFallback }: DocxPreviewProps
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center gap-2 border-b px-4 py-2 text-xs text-muted-foreground">
-        <span className="truncate">{filePath}</span>
-        <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">DOCX</span>
-      </div>
-
       {loading && (
         <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <FileText className="h-5 w-5 animate-pulse" />

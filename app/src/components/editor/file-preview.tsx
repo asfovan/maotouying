@@ -8,6 +8,7 @@ import {
   FileSpreadsheet,
   FileQuestion,
   RefreshCw,
+  ScanText,
 } from "lucide-react"
 import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
@@ -17,9 +18,10 @@ import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { readDocumentAsMarkdown, type DocumentReadResult } from "@/commands/documents"
-import { listDirectory, writeFile } from "@/commands/fs"
+import { deleteFile, fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import {
+  buildDocumentDraftPath,
   buildDocumentSidecarPath,
   buildRawExtractionSidecar,
   rewriteExtractedDocumentToMarkdown,
@@ -32,9 +34,10 @@ import { showToast } from "@/stores/toast-store"
 interface FilePreviewProps {
   filePath: string
   textContent: string
+  hideContentHeader?: boolean
 }
 
-export function FilePreview({ filePath, textContent }: FilePreviewProps) {
+export function FilePreview({ filePath, textContent, hideContentHeader = false }: FilePreviewProps) {
   const category = getFileCategory(filePath)
   const fileName = getFileName(filePath)
   const currentCase = useAppStore((state) => state.currentCase)
@@ -60,9 +63,50 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
     ? getExtractionHint(filePath, ocrAvailability)
     : null
   const disableExtract = activeTask?.status === "running" || (category === "image" && !ocrAvailability.config)
+  const extractRunningHint = "正在整理（第 1/1 段）..."
+
+  async function refreshCaseTree() {
+    if (!currentCase) {
+      return
+    }
+
+    try {
+      const tree = await listDirectory(currentCase.path)
+      setFileTree(tree)
+    } catch {
+      // Non-fatal.
+    }
+  }
+
+  async function resolveTargetDraftPath(sourcePath: string) {
+    if (!currentCase) {
+      throw new Error("未打开案件，无法导出到 drafts\\")
+    }
+
+    for (let duplicateIndex = 0; duplicateIndex < 100; duplicateIndex += 1) {
+      const candidate = buildDocumentDraftPath(currentCase.path, sourcePath, duplicateIndex)
+      if (!(await fileExists(candidate))) {
+        return candidate
+      }
+    }
+
+    throw new Error("drafts/ 中同名草稿过多，请清理后重试。")
+  }
+
+  function openGeneratedDraft(path: string, content: string) {
+    const appState = useAppStore.getState()
+    appState.setSelectedFile(path)
+    appState.setFileContent(content)
+  }
 
   async function handleExtract() {
     if (getTaskForFile(filePath)?.status === "running") return
+    if (!currentCase) {
+      const message = "未打开案件，无法导出到 drafts\\"
+      setExtractionError(message)
+      showToast(message, "error")
+      return
+    }
 
     const taskId = `extract-${Date.now()}`
     const controller = new AbortController()
@@ -102,14 +146,7 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
 
       await writeFile(targetSidecarPath, buildRawExtractionSidecar(result.markdown))
 
-      if (currentCase) {
-        try {
-          const tree = await listDirectory(currentCase.path)
-          setFileTree(tree)
-        } catch {
-          // Non-fatal.
-        }
-      }
+      await refreshCaseTree()
 
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -131,19 +168,15 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
         return
       }
 
-      await writeFile(targetSidecarPath, rewrittenMarkdown)
+      const targetDraftPath = await resolveTargetDraftPath(filePath)
+      await writeFile(targetDraftPath, rewrittenMarkdown)
+      await deleteFile(targetSidecarPath).catch(() => {})
       updateTask(taskId, { status: "done", progressRatio: 1 })
 
-      if (currentCase) {
-        try {
-          const tree = await listDirectory(currentCase.path)
-          setFileTree(tree)
-        } catch {
-          // Non-fatal.
-        }
-      }
+      await refreshCaseTree()
+      openGeneratedDraft(targetDraftPath, rewrittenMarkdown)
 
-      showToast(`已完成整理，已保存：${getFileName(targetSidecarPath)}`, "success")
+      showToast(`已完成整理，已保存：${getFileName(targetDraftPath)}`, "success")
     } catch (error) {
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -171,6 +204,10 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
     const rawContent = textContent.replace(DOCUMENT_MARKDOWN_RAW_HEADER, "").trim()
     if (!rawContent) return
     if (getTaskForFile(filePath)?.status === "running") return
+    if (!currentCase) {
+      showToast("未打开案件，无法导出到 drafts\\", "error")
+      return
+    }
 
     const taskId = `polish-${Date.now()}`
     const controller = new AbortController()
@@ -200,15 +237,15 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
         return
       }
 
-      await writeFile(filePath, rewrittenMarkdown)
+      const targetDraftPath = await resolveTargetDraftPath(filePath)
+      await writeFile(targetDraftPath, rewrittenMarkdown)
+      await deleteFile(filePath).catch(() => {})
       updateTask(taskId, { status: "done", progressRatio: 1 })
 
-      const appState = useAppStore.getState()
-      if (appState.selectedFile === filePath) {
-        appState.setFileContent(rewrittenMarkdown)
-      }
+      await refreshCaseTree()
+      openGeneratedDraft(targetDraftPath, rewrittenMarkdown)
 
-      showToast(`整理完成：${getFileName(filePath)}`, "success")
+      showToast(`整理完成：${getFileName(targetDraftPath)}`, "success")
     } catch (error) {
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -236,6 +273,7 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
         label="提取文本"
         noteTag={getExtractionNoteTag(extracted)}
         isMarkdownContent
+        hideHeader={hideContentHeader}
       />
     )
   } else {
@@ -253,16 +291,31 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
         previewContent = <PdfNativePreview filePath={filePath} fileName={fileName} />
         break
       case "markdown":
-        previewContent = <TextPreview filePath={filePath} content={textContent} label="Markdown" isMarkdownContent />
+        previewContent = (
+          <TextPreview
+            filePath={filePath}
+            content={textContent}
+            label="Markdown"
+            isMarkdownContent
+            hideHeader={hideContentHeader}
+          />
+        )
         break
       case "code":
-        previewContent = <CodePreview filePath={filePath} content={textContent} />
+        previewContent = <CodePreview filePath={filePath} content={textContent} hideHeader={hideContentHeader} />
         break
       case "data":
-        previewContent = <CodePreview filePath={filePath} content={textContent} />
+        previewContent = <CodePreview filePath={filePath} content={textContent} hideHeader={hideContentHeader} />
         break
       case "text":
-        previewContent = <TextPreview filePath={filePath} content={textContent} label="文本" />
+        previewContent = (
+          <TextPreview
+            filePath={filePath}
+            content={textContent}
+            label="文本"
+            hideHeader={hideContentHeader}
+          />
+        )
         break
       case "document":
         if (!docxFallback && filePath.toLowerCase().endsWith(".docx")) {
@@ -283,20 +336,20 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
     <div className="flex h-full flex-col">
       {isRawSidecar && (
         <div className="space-y-2 border-b px-4 py-2.5">
-          <div className="flex items-center gap-3">
-            <Button
-              onClick={handlePolishRawSidecar}
-              variant="outline"
-              size="sm"
-              disabled={activeTask?.status === "running"}
-            >
-              <RefreshCw className={activeTask?.status === "running" ? "animate-spin" : ""} />
-              {activeTask?.status === "running" ? "整理中..." : "整理文档"}
-            </Button>
-            {activeTask?.status === "running" && activeTask.progress ? (
-              <span className="text-xs text-muted-foreground">{activeTask.progress}</span>
-            ) : null}
-          </div>
+        <div className="flex items-center gap-3">
+          <Button
+            onClick={handlePolishRawSidecar}
+            variant="outline"
+            size="sm"
+            disabled={activeTask?.status === "running"}
+          >
+            <RefreshCw className={activeTask?.status === "running" ? "animate-spin" : ""} />
+            {activeTask?.status === "running" ? "正在整理..." : "整理文档"}
+          </Button>
+          {activeTask?.status === "running" && activeTask.progress ? (
+            <span className="text-xs text-muted-foreground">{activeTask.progress}</span>
+          ) : null}
+        </div>
           {activeTask?.status === "running" ? (
             <Progress value={activeTask.progressRatio * 100} className="w-full" />
           ) : activeTask?.status === "error" ? (
@@ -308,21 +361,29 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
       )}
       {supportsExtraction && (
         <div className="space-y-2 border-b px-4 py-2.5">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <Button
               onClick={handleExtract}
               variant="outline"
               size="sm"
               disabled={disableExtract || activeTask?.status === "running"}
             >
-              <RefreshCw className={activeTask?.status === "running" ? "animate-spin" : ""} />
+              {activeTask?.status === "running" ? (
+                <RefreshCw className="animate-spin" />
+              ) : (
+                <ScanText />
+              )}
               {getExtractButtonLabel(filePath, activeTask, Boolean(extracted))}
             </Button>
-            {activeTask?.status === "running" && activeTask.progress ? (
-              <span className="text-xs text-muted-foreground">{activeTask.progress}</span>
+            {activeTask?.status === "running" ? (
+              <span className="text-xs text-muted-foreground">{extractRunningHint}</span>
             ) : extractionError ? (
               <span className="text-xs text-destructive">{extractionError}</span>
-            ) : null}
+            ) : (
+              <span className="text-xs text-muted-foreground">
+                提取文件内容，并导出至 drafts\
+              </span>
+            )}
           </div>
           {activeTask?.status === "running" ? (
             <Progress value={activeTask.progressRatio * 100} className="w-full" />
@@ -386,14 +447,24 @@ function AudioPreview({ filePath, fileName }: { filePath: string; fileName: stri
   )
 }
 
-function CodePreview({ filePath, content }: { filePath: string; content: string }) {
+function CodePreview({
+  filePath,
+  content,
+  hideHeader = false,
+}: {
+  filePath: string
+  content: string
+  hideHeader?: boolean
+}) {
   const lang = getCodeLanguage(filePath)
   return (
     <div className="h-full overflow-auto p-6">
-      <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-        <span>{filePath}</span>
-        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{lang}</span>
-      </div>
+      {!hideHeader ? (
+        <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <span>{filePath}</span>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{lang}</span>
+        </div>
+      ) : null}
       <pre className="whitespace-pre-wrap rounded-lg bg-muted/30 p-4 font-mono text-sm">
         {content}
       </pre>
@@ -407,24 +478,28 @@ function TextPreview({
   label,
   noteTag,
   isMarkdownContent = false,
+  hideHeader = false,
 }: {
   filePath: string
   content: string
   label: string
   noteTag?: string
   isMarkdownContent?: boolean
+  hideHeader?: boolean
 }) {
   return (
     <div className="h-full overflow-auto p-6">
-      <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
-        <span>{filePath}</span>
-        <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{label}</span>
-        {noteTag ? (
-          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
-            {noteTag}
-          </span>
-        ) : null}
-      </div>
+      {!hideHeader ? (
+        <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
+          <span>{filePath}</span>
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{label}</span>
+          {noteTag ? (
+            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
+              {noteTag}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
       <MarkdownContent content={content} preserveSoftBreaks={!isMarkdownContent} />
     </div>
   )
@@ -496,9 +571,7 @@ function getExtractButtonLabel(
   const isImage = ext === "jpg" || ext === "jpeg" || ext === "png"
 
   if (task?.status === "running") {
-    return task.progressRatio < 0.2
-      ? isImage ? "识别中..." : "提取中..."
-      : "整理中..."
+    return isImage ? "识别文字" : "提取文本"
   }
   if (hasExtracted) return isImage ? "重新识别" : "重新提取"
 

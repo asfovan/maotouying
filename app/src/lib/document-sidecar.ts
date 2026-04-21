@@ -1,6 +1,7 @@
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
-import { getFileName, normalizePath } from "@/lib/path-utils"
+import { sanitizeFilename } from "@/lib/file-name"
+import { getFileName, getFileStem, joinPath, normalizePath } from "@/lib/path-utils"
 import type { LlmConfig } from "@/stores/app-store"
 
 const DOCUMENT_REWRITE_TIMEOUT_MS = 150_000
@@ -29,6 +30,9 @@ export const DOCUMENT_MARKDOWN_DISCLAIMER = [
 export const DOCUMENT_MARKDOWN_RAW_HEADER =
   '> 提取原文（待整理）：以下内容为文档原始提取结果，尚未经过 AI 整理，格式可能较乱。如需整理，请点击\u201c重新提取文本\u201d。'
 
+export const DOCUMENT_RAW_SIDECAR_PREFIX = "整理 - "
+export const DOCUMENT_DRAFT_PREFIX = "草稿 - "
+
 export function buildRawExtractionSidecar(markdown: string): string {
   const trimmed = markdown.trim()
   if (!trimmed) return DOCUMENT_MARKDOWN_RAW_HEADER
@@ -40,8 +44,40 @@ export function buildDocumentSidecarPath(filePath: string): string {
   const fileName = getFileName(normalized)
   const lastSlashIndex = normalized.lastIndexOf("/")
   const directory = lastSlashIndex >= 0 ? normalized.slice(0, lastSlashIndex) : ""
-  const sidecarName = `整理 - ${fileName}.md`
+  const sidecarName = `${DOCUMENT_RAW_SIDECAR_PREFIX}${fileName}.md`
   return directory ? `${directory}/${sidecarName}` : sidecarName
+}
+
+function getDocumentSourceFileName(filePath: string): string {
+  const fileName = getFileName(normalizePath(filePath))
+
+  if (
+    fileName.startsWith(DOCUMENT_RAW_SIDECAR_PREFIX) &&
+    fileName.toLowerCase().endsWith(".md")
+  ) {
+    return fileName.slice(DOCUMENT_RAW_SIDECAR_PREFIX.length, -3)
+  }
+
+  return fileName
+}
+
+function getDocumentDraftBaseName(filePath: string): string {
+  const sourceFileName = getDocumentSourceFileName(filePath)
+  return sanitizeFilename(getFileStem(sourceFileName)) || "未命名文件"
+}
+
+export function buildDocumentDraftPath(
+  casePath: string,
+  filePath: string,
+  duplicateIndex = 0,
+): string {
+  const draftBaseName = getDocumentDraftBaseName(filePath)
+  const numberedName =
+    duplicateIndex > 0
+      ? `${DOCUMENT_DRAFT_PREFIX}${draftBaseName} (${duplicateIndex + 1}).md`
+      : `${DOCUMENT_DRAFT_PREFIX}${draftBaseName}.md`
+
+  return joinPath(casePath, "drafts", numberedName)
 }
 
 export function normalizeDocumentMarkdownResponse(content: string): string {
@@ -335,8 +371,8 @@ async function rewriteChunkToMarkdownWithRecovery(params: {
   for (let attempt = 0; attempt <= DOCUMENT_REWRITE_MAX_DIRECT_RETRIES; attempt += 1) {
     params.onProgress?.(
       attempt === 0
-        ? `整理中（第 ${progressLabel} 段）...`
-        : `整理中（第 ${progressLabel} 段，正在重试 ${attempt}/${DOCUMENT_REWRITE_MAX_DIRECT_RETRIES}）...`,
+        ? `正在整理（第 ${progressLabel} 段）...`
+        : `正在整理（第 ${progressLabel} 段，正在重试 ${attempt}/${DOCUMENT_REWRITE_MAX_DIRECT_RETRIES}）...`,
       0,
     )
 
@@ -380,7 +416,7 @@ async function rewriteChunkToMarkdownWithRecovery(params: {
   for (const [subIndex, subChunk] of subChunks.entries()) {
     const subProgressLabel = getDocumentRewriteSubProgressLabel(progressLabel, subIndex, subChunks.length)
     params.onProgress?.(
-      `整理中（第 ${progressLabel} 段，已拆分为 ${subChunks.length} 段，当前 ${subIndex + 1}/${subChunks.length}）...`,
+      `正在整理（第 ${progressLabel} 段，已拆分为 ${subChunks.length} 段，当前 ${subIndex + 1}/${subChunks.length}）...`,
       subIndex / subChunks.length,
     )
 
@@ -443,7 +479,7 @@ export async function rewriteExtractedDocumentToMarkdown(params: {
     parts.push(markdown)
   }
 
-  params.onProgress?.("整理中，正在追加免责申明并写入文件...", 0.95)
+  params.onProgress?.("正在整理，正在追加免责申明并写入文件...", 0.95)
 
   return prependDocumentDisclaimer(parts.join("\n\n").trim())
 }
