@@ -1,30 +1,39 @@
-import { useEffect, useRef, useState, useCallback } from "react"
-import { useEditor, EditorContent } from "@tiptap/react"
-import StarterKit from "@tiptap/starter-kit"
-import { Table } from "@tiptap/extension-table"
-import { TableRow } from "@tiptap/extension-table-row"
-import { TableCell } from "@tiptap/extension-table-cell"
-import { TableHeader } from "@tiptap/extension-table-header"
-import Link from "@tiptap/extension-link"
-import Underline from "@tiptap/extension-underline"
-import TextAlign from "@tiptap/extension-text-align"
+import type { ComponentType } from "react"
+import { useEffect, useRef, useState } from "react"
+import { Loader2 } from "lucide-react"
 import { readFile, writeFile } from "@/commands/fs"
+import { FilePreview } from "@/components/editor/file-preview"
+import { PlainTextEditor } from "@/components/editor/plain-text-editor"
 import { getFileName } from "@/lib/path-utils"
-import { markdownToHtml, htmlToMarkdown } from "@/lib/draft-markdown-bridge"
 import { DraftToolbar } from "@/components/draft/draft-toolbar"
 import { DraftVersionPanel } from "@/components/draft/draft-version-panel"
 import { DraftDiffViewer } from "@/components/draft/draft-diff-viewer"
 import type { DraftVersion } from "@/lib/draft-versions"
 import { showToast } from "@/stores/toast-store"
-import "./draft-editor.css"
 
 interface DraftEditorProps {
   filePath: string
 }
 
+interface MilkdownEditorProps {
+  editorKey: string
+  initialValue: string
+  onChange: (next: string) => void
+  onReady?: (handle: MilkdownEditorHandle | null) => void
+}
+
+interface MilkdownEditorHandle {
+  getMarkdown: () => string
+}
+
+type MarkdownEditMode = "rich" | "source"
+
 export function DraftEditor({ filePath }: DraftEditorProps) {
   const [saving, setSaving] = useState(false)
   const [loading, setLoading] = useState(true)
+  const [content, setContent] = useState("")
+  const [isEditing, setIsEditing] = useState(false)
+  const [markdownEditMode, setMarkdownEditMode] = useState<MarkdownEditMode>("rich")
   const [showVersions, setShowVersions] = useState(false)
   const [diffState, setDiffState] = useState<{
     contentA: string
@@ -32,64 +41,125 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     versionA: DraftVersion
     versionB: DraftVersion
   } | null>(null)
+  const [MilkdownEditorComponent, setMilkdownEditorComponent] =
+    useState<ComponentType<MilkdownEditorProps> | null>(null)
+
+  const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-
-  const editor = useEditor({
-    extensions: [
-      StarterKit,
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableCell,
-      TableHeader,
-      Link.configure({ openOnClick: false }),
-      Underline,
-      TextAlign.configure({ types: ["heading", "paragraph"] }),
-    ],
-    editorProps: {
-      attributes: { class: "draft-editor-content" },
-    },
-    onUpdate: ({ editor: e }) => {
-      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = setTimeout(() => void saveDraft(e.getHTML()), 1500)
-    },
-  })
-
-  const saveDraft = useCallback(
-    async (html: string) => {
-      setSaving(true)
-      try {
-        await writeFile(filePath, htmlToMarkdown(html))
-      } catch (err) {
-        showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error")
-      } finally {
-        setSaving(false)
-      }
-    },
-    [filePath],
-  )
+  const pendingMarkdownRef = useRef("")
+  const hasChangesRef = useRef(false)
 
   useEffect(() => {
-    if (!editor) return
     setLoading(true)
+    setContent("")
+    setIsEditing(false)
+    setMarkdownEditMode("rich")
+    pendingMarkdownRef.current = ""
+    milkdownHandleRef.current = null
+    hasChangesRef.current = false
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+
     readFile(filePath)
-      .then(async (content) => {
-        const html = await markdownToHtml(content)
-        editor.commands.setContent(html, false)
+      .then((content) => {
+        setContent(content)
+        pendingMarkdownRef.current = content
       })
       .catch((err) =>
         showToast(`加载失败：${err instanceof Error ? err.message : String(err)}`, "error"),
       )
       .finally(() => setLoading(false))
-  }, [filePath, editor])
+  }, [filePath])
+
+  useEffect(() => {
+    if (!isEditing || MilkdownEditorComponent) return
+    void import("@/components/editor/milkdown-editor")
+      .then((module) => setMilkdownEditorComponent(() => module.MilkdownEditor))
+      .catch((err) => showToast(`加载编辑器失败：${String(err)}`, "error"))
+  }, [MilkdownEditorComponent, isEditing])
 
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current) {
+      if (saveTimerRef.current && hasChangesRef.current) {
         clearTimeout(saveTimerRef.current)
-        if (editor) void saveDraft(editor.getHTML())
+        void writeFile(filePath, pendingMarkdownRef.current)
       }
     }
-  }, [editor, saveDraft])
+  }, [filePath])
+
+  async function persistMarkdown(markdown: string) {
+    setSaving(true)
+    try {
+      await writeFile(filePath, markdown)
+    } catch (err) {
+      showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error")
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  function scheduleAutosave(markdown: string) {
+    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+    saveTimerRef.current = setTimeout(() => {
+      saveTimerRef.current = null
+      void persistMarkdown(markdown)
+    }, 1500)
+  }
+
+  function applyMarkdownChange(markdown: string) {
+    setContent(markdown)
+    pendingMarkdownRef.current = markdown
+    hasChangesRef.current = true
+    scheduleAutosave(markdown)
+  }
+
+  function handleChange(markdown: string) {
+    applyMarkdownChange(markdown)
+  }
+
+  function getMarkdown() {
+    return milkdownHandleRef.current?.getMarkdown() ?? pendingMarkdownRef.current
+  }
+
+  function syncRichMarkdown() {
+    const latestMarkdown = getMarkdown()
+    if (latestMarkdown !== content) {
+      applyMarkdownChange(latestMarkdown)
+    } else {
+      pendingMarkdownRef.current = latestMarkdown
+    }
+    return latestMarkdown
+  }
+
+  function handleMarkdownModeChange(nextMode: MarkdownEditMode) {
+    if (nextMode === markdownEditMode) {
+      return
+    }
+
+    if (markdownEditMode === "rich") {
+      syncRichMarkdown()
+    }
+
+    setMarkdownEditMode(nextMode)
+  }
+
+  function handleEditingToggle() {
+    if (isEditing && markdownEditMode === "rich") {
+      syncRichMarkdown()
+    }
+
+    setIsEditing((value) => !value)
+  }
+
+  async function handleSaveNow() {
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+    await persistMarkdown(pendingMarkdownRef.current)
+  }
 
   if (diffState) {
     return <DraftDiffViewer {...diffState} onClose={() => setDiffState(null)} />
@@ -98,31 +168,55 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
-        <span>{getFileName(filePath)}</span>
+        <span className="font-medium text-foreground">{getFileName(filePath)}</span>
         {saving && <span className="ml-2 text-[10px]">保存中...</span>}
       </div>
 
-      {editor && (
-        <DraftToolbar
-          editor={editor}
-          filePath={filePath}
-          showVersions={showVersions}
-          onToggleVersions={() => setShowVersions((v) => !v)}
-        />
-      )}
+      <DraftToolbar
+        getMarkdown={getMarkdown}
+        filePath={filePath}
+        isEditing={isEditing}
+        markdownEditMode={markdownEditMode}
+        showVersions={showVersions}
+        onMarkdownModeChange={handleMarkdownModeChange}
+        onToggleEditing={handleEditingToggle}
+        onToggleVersions={() => setShowVersions((v) => !v)}
+      />
 
       <div className="flex flex-1 overflow-hidden">
-        {loading ? (
-          <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-            加载中...
-          </div>
-        ) : (
-          <div className="draft-print-target flex-1 overflow-auto px-8 py-6">
-            <div className="mx-auto max-w-[860px]">
-              <EditorContent editor={editor} />
+        <div className="flex min-h-0 flex-1 flex-col p-4">
+          {loading ? (
+            <div className="flex min-h-0 flex-1 items-center justify-center gap-2 rounded-xl border bg-background text-sm text-muted-foreground">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              <span>加载中...</span>
             </div>
-          </div>
-        )}
+          ) : isEditing && markdownEditMode === "rich" ? (
+            MilkdownEditorComponent ? (
+              <div className="draft-print-target min-h-0 flex-1 overflow-auto rounded-xl border bg-background p-4">
+                <MilkdownEditorComponent
+                  key={filePath}
+                  editorKey={filePath}
+                  initialValue={content}
+                  onChange={handleChange}
+                  onReady={(handle) => {
+                    milkdownHandleRef.current = handle
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="flex min-h-0 flex-1 items-center justify-center gap-2 rounded-xl border bg-background text-sm text-muted-foreground">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>正在初始化编辑器...</span>
+              </div>
+            )
+          ) : isEditing ? (
+            <PlainTextEditor value={content} onChange={handleChange} onSave={handleSaveNow} />
+          ) : (
+            <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-background">
+              <FilePreview filePath={filePath} textContent={content} />
+            </div>
+          )}
+        </div>
 
         {showVersions && (
           <DraftVersionPanel
