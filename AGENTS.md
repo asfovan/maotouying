@@ -137,3 +137,30 @@ Codex 按 PLAN 里程碑顺序执行 → 每里程碑做编译验证
 - `skills/`：便携工具包，按需引入、按需移除，不视为仓库级长期固定资产
 - `docs/development/`：开发大纲与阶段计划
 - `source/`：基座工程与参考仓库，非必要禁止读取这个文件夹，以节省 token
+
+## 开发命令：
+
+```bash
+npm install
+npm run tauri dev
+```
+
+WSL 到 Windows 的桥接命令：
+
+```bash
+npm run bridge:windows:install
+npm run bridge:windows:cargo:check
+npm run bridge:windows:tauri:dev
+npm run bridge:windows:tauri:build
+```
+
+## 当前仓库约定：
+
+- WSL 仅用于编辑、Codex、Claude 等代理协作
+- Rust / Tauri 构建统一切到 Windows 侧执行
+- Windows 原生环境仍优先使用标准命令：`npm run tauri dev` / `npm run tauri build`
+- Rust 工具链显式绑定：
+
+```text
+C:\Users\Administrator\.cargo\bin\cargo.exe
+```
