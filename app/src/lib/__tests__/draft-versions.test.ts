@@ -50,4 +50,28 @@ describe("draft-versions", () => {
       expect.stringContaining('"id": "v4"'),
     )
   })
+
+  it("keeps the original file extension for saved versions", async () => {
+    const filePath = "/cases/demo/notes/会议纪要.txt"
+    const versionsMetaPath = "/cases/demo/notes/.versions/会议纪要/versions.json"
+
+    mocks.readFile.mockImplementation(async (path: string) => {
+      if (path === versionsMetaPath) {
+        return "[]"
+      }
+
+      if (path === filePath) {
+        return "plain text note"
+      }
+
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    await saveVersion(filePath, "初版")
+
+    expect(mocks.writeFile).toHaveBeenCalledWith(
+      "/cases/demo/notes/.versions/会议纪要/v1.txt",
+      "plain text note",
+    )
+  })
 })

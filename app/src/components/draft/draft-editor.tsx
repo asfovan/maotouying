@@ -4,11 +4,17 @@ import { Loader2 } from "lucide-react"
 import { readFile, writeFile } from "@/commands/fs"
 import { FilePreview } from "@/components/editor/file-preview"
 import { PlainTextEditor } from "@/components/editor/plain-text-editor"
+import {
+  MarkdownEditorToolbar,
+  type MarkdownEditMode,
+} from "@/components/editor/markdown-editor-toolbar"
+import { MarkdownDocumentActions } from "@/components/editor/markdown-document-actions"
+import { MarkdownVersionPanel } from "@/components/editor/markdown-version-panel"
+import { MarkdownDiffViewer } from "@/components/editor/markdown-diff-viewer"
+import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileName } from "@/lib/path-utils"
-import { DraftToolbar } from "@/components/draft/draft-toolbar"
-import { DraftVersionPanel } from "@/components/draft/draft-version-panel"
-import { DraftDiffViewer } from "@/components/draft/draft-diff-viewer"
-import { saveVersion, type DraftVersion } from "@/lib/draft-versions"
+import { saveVersion, type SavedVersion } from "@/lib/draft-versions"
+import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 
 interface DraftEditorProps {
@@ -26,117 +32,151 @@ interface MilkdownEditorHandle {
   getMarkdown: () => string
 }
 
-type MarkdownEditMode = "rich" | "source"
-
 export function DraftEditor({ filePath }: DraftEditorProps) {
-  const [saving, setSaving] = useState(false)
-  const [loading, setLoading] = useState(true)
+  const setSelectedFile = useAppStore((state) => state.setSelectedFile)
+  const activeFileRef = useRef(filePath)
+  const savedResetTimerRef = useRef<number | null>(null)
+  const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
+  const [activeFilePath, setActiveFilePath] = useState(filePath)
   const [content, setContent] = useState("")
+  const [dirty, setDirty] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [saved, setSaved] = useState(false)
+  const [error, setError] = useState("")
   const [isEditing, setIsEditing] = useState(false)
   const [markdownEditMode, setMarkdownEditMode] = useState<MarkdownEditMode>("rich")
+  const [loading, setLoading] = useState(true)
   const [showVersions, setShowVersions] = useState(false)
   const [versionRefreshKey, setVersionRefreshKey] = useState(0)
   const [diffState, setDiffState] = useState<{
     contentA: string
     contentB: string
-    versionA: DraftVersion
-    versionB: DraftVersion
+    versionA: SavedVersion
+    versionB: SavedVersion
   } | null>(null)
   const [MilkdownEditorComponent, setMilkdownEditorComponent] =
     useState<ComponentType<MilkdownEditorProps> | null>(null)
+  const [milkdownLoadError, setMilkdownLoadError] = useState("")
+  const [milkdownRuntimeError, setMilkdownRuntimeError] = useState("")
 
-  const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
-  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
-  const pendingMarkdownRef = useRef("")
-  const hasChangesRef = useRef(false)
-
-  useEffect(() => {
-    setLoading(true)
-    setContent("")
-    setIsEditing(false)
-    setMarkdownEditMode("rich")
-    pendingMarkdownRef.current = ""
-    milkdownHandleRef.current = null
-    hasChangesRef.current = false
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-    }
-
-    readFile(filePath)
-      .then((content) => {
-        setContent(content)
-        pendingMarkdownRef.current = content
-      })
-      .catch((err) =>
-        showToast(`加载失败：${err instanceof Error ? err.message : String(err)}`, "error"),
-      )
-      .finally(() => setLoading(false))
-  }, [filePath])
+  const isMarkdownFile = /\.md$/i.test(activeFilePath)
+  const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
 
   useEffect(() => {
-    if (!isEditing || MilkdownEditorComponent) return
-    void import("@/components/editor/milkdown-editor")
-      .then((module) => setMilkdownEditorComponent(() => module.MilkdownEditor))
-      .catch((err) => showToast(`加载编辑器失败：${String(err)}`, "error"))
-  }, [MilkdownEditorComponent, isEditing])
+    activeFileRef.current = activeFilePath
+  }, [activeFilePath])
 
   useEffect(() => {
     return () => {
-      if (saveTimerRef.current && hasChangesRef.current) {
-        clearTimeout(saveTimerRef.current)
-        void writeFile(filePath, pendingMarkdownRef.current)
+      if (savedResetTimerRef.current) {
+        window.clearTimeout(savedResetTimerRef.current)
+      }
+      milkdownHandleRef.current = null
+    }
+  }, [])
+
+  useEffect(() => {
+    if (filePath === activeFileRef.current) {
+      return
+    }
+
+    if (dirty && !window.confirm("未保存的修改将丢失，是否继续？")) {
+      setSelectedFile(activeFileRef.current)
+      return
+    }
+
+    if (savedResetTimerRef.current) {
+      window.clearTimeout(savedResetTimerRef.current)
+      savedResetTimerRef.current = null
+    }
+
+    setActiveFilePath(filePath)
+    setContent("")
+    setDirty(false)
+    setSaved(false)
+    setError("")
+    setIsEditing(false)
+    setMarkdownEditMode("rich")
+    setShowVersions(false)
+    setVersionRefreshKey(0)
+    setDiffState(null)
+    setLoading(true)
+    setMilkdownRuntimeError("")
+    milkdownHandleRef.current = null
+  }, [dirty, filePath, setSelectedFile])
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function loadContent() {
+      setLoading(true)
+
+      try {
+        const nextContent = await readFile(activeFilePath)
+        if (!cancelled) {
+          setContent(nextContent)
+          setDirty(false)
+          setSaved(false)
+          setError("")
+          setLoading(false)
+        }
+      } catch (loadError) {
+        if (!cancelled) {
+          setContent("")
+          setError(`加载文件失败：${String(loadError)}`)
+          setLoading(false)
+        }
       }
     }
-  }, [filePath])
 
-  async function persistMarkdown(markdown: string): Promise<boolean> {
-    setSaving(true)
-    try {
-      await writeFile(filePath, markdown)
-      if (pendingMarkdownRef.current === markdown) {
-        hasChangesRef.current = false
-      }
-      return true
-    } catch (err) {
-      showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error")
-      return false
-    } finally {
-      setSaving(false)
+    void loadContent()
+
+    return () => {
+      cancelled = true
     }
-  }
+  }, [activeFilePath])
 
-  function scheduleAutosave(markdown: string) {
-    if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
-    saveTimerRef.current = setTimeout(() => {
-      saveTimerRef.current = null
-      void persistMarkdown(markdown)
-    }, 1500)
-  }
+  useEffect(() => {
+    if (!isEditing || !isMarkdownFile || MilkdownEditorComponent || milkdownLoadError) {
+      return
+    }
 
-  function applyMarkdownChange(markdown: string) {
-    setContent(markdown)
-    pendingMarkdownRef.current = markdown
-    hasChangesRef.current = true
-    scheduleAutosave(markdown)
-  }
+    let cancelled = false
+
+    void import("@/components/editor/milkdown-editor")
+      .then((module) => {
+        if (!cancelled) {
+          setMilkdownEditorComponent(() => module.MilkdownEditor)
+        }
+      })
+      .catch((loadError) => {
+        if (!cancelled) {
+          setMilkdownLoadError(`加载 Milkdown 失败：${String(loadError)}`)
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [MilkdownEditorComponent, isEditing, isMarkdownFile, milkdownLoadError])
 
   function handleChange(markdown: string) {
-    applyMarkdownChange(markdown)
+    setContent(markdown)
+    setDirty(true)
+    setSaved(false)
+    setError("")
   }
 
-  function getMarkdown() {
-    return milkdownHandleRef.current?.getMarkdown() ?? pendingMarkdownRef.current
-  }
-
-  function syncRichMarkdown() {
-    const latestMarkdown = getMarkdown()
-    if (latestMarkdown !== content) {
-      applyMarkdownChange(latestMarkdown)
-    } else {
-      pendingMarkdownRef.current = latestMarkdown
+  function getLatestRichMarkdown() {
+    const latestMarkdown = milkdownHandleRef.current?.getMarkdown()
+    if (typeof latestMarkdown === "string" && latestMarkdown !== content) {
+      setContent(latestMarkdown)
+      setDirty(true)
+      setSaved(false)
+      return latestMarkdown
     }
-    return latestMarkdown
+
+    return latestMarkdown ?? content
   }
 
   function handleMarkdownModeChange(nextMode: MarkdownEditMode) {
@@ -144,45 +184,76 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
       return
     }
 
-    if (markdownEditMode === "rich") {
-      syncRichMarkdown()
+    if (markdownEditMode === "rich" && isMarkdownFile) {
+      getLatestRichMarkdown()
     }
 
     setMarkdownEditMode(nextMode)
   }
 
   function handleEditingToggle() {
-    if (isEditing && markdownEditMode === "rich") {
-      syncRichMarkdown()
+    if (isEditing && markdownEditMode === "rich" && isMarkdownFile) {
+      getLatestRichMarkdown()
     }
 
+    setMilkdownRuntimeError("")
     setIsEditing((value) => !value)
   }
 
-  async function handleSaveNow() {
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
+  async function persistMarkdown(markdown: string) {
+    setSaving(true)
+    setError("")
+
+    try {
+      await writeFile(activeFilePath, markdown)
+      setContent(markdown)
+      setDirty(false)
+      setSaved(true)
+      if (savedResetTimerRef.current) {
+        window.clearTimeout(savedResetTimerRef.current)
+      }
+      savedResetTimerRef.current = window.setTimeout(() => {
+        setSaved(false)
+        savedResetTimerRef.current = null
+      }, 2000)
+      return true
+    } catch (saveError) {
+      setError(`保存失败：${String(saveError)}`)
+      return false
+    } finally {
+      setSaving(false)
     }
-    await persistMarkdown(pendingMarkdownRef.current)
+  }
+
+  async function handleSaveNow() {
+    if (loading) {
+      return
+    }
+
+    const nextMarkdown =
+      isEditing && isMarkdownFile && markdownEditMode === "rich"
+        ? getLatestRichMarkdown()
+        : content
+
+    await persistMarkdown(nextMarkdown)
   }
 
   async function handleSaveVersion(label: string) {
-    const latestMarkdown =
-      isEditing && markdownEditMode === "rich" ? syncRichMarkdown() : pendingMarkdownRef.current
+    const nextMarkdown =
+      isEditing && isMarkdownFile && markdownEditMode === "rich"
+        ? getLatestRichMarkdown()
+        : content
+    const shouldPersist = dirty || nextMarkdown !== content
 
-    if (saveTimerRef.current) {
-      clearTimeout(saveTimerRef.current)
-      saveTimerRef.current = null
-    }
-
-    const persisted = await persistMarkdown(latestMarkdown)
-    if (!persisted) {
-      throw new Error("保存当前草稿失败")
+    if (shouldPersist) {
+      const persisted = await persistMarkdown(nextMarkdown)
+      if (!persisted) {
+        throw new Error("保存当前文档失败")
+      }
     }
 
     try {
-      await saveVersion(filePath, label)
+      await saveVersion(activeFilePath, label)
       setVersionRefreshKey((value) => value + 1)
       showToast(`已存为版本：${label}`, "success")
     } catch (err) {
@@ -191,67 +262,101 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     }
   }
 
+  const statusText = loading
+    ? "加载中..."
+    : saving
+      ? "保存中..."
+      : saved
+        ? "已保存"
+        : dirty
+          ? "未保存"
+          : "就绪"
+
   if (diffState) {
-    return <DraftDiffViewer {...diffState} onClose={() => setDiffState(null)} />
+    return <MarkdownDiffViewer {...diffState} onClose={() => setDiffState(null)} />
   }
 
   return (
     <div className="flex h-full flex-col">
-      <div className="flex items-center border-b px-4 py-2 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">{getFileName(filePath)}</span>
-        {saving && <span className="ml-2 text-[10px]">保存中...</span>}
-      </div>
-
-      <DraftToolbar
-        getMarkdown={getMarkdown}
-        filePath={filePath}
+      <MarkdownEditorToolbar
+        title={
+          <TruncatedTextTooltip
+            text={getFileName(activeFilePath)}
+            tooltipText={activeFilePath}
+            className="text-sm font-medium"
+            tooltipClassName="max-w-md"
+            align="start"
+          />
+        }
+        statusText={statusText}
         isEditing={isEditing}
         markdownEditMode={markdownEditMode}
-        showVersions={showVersions}
+        showMarkdownModeToggle={isMarkdownFile}
+        editToggleAriaLabel="切换草稿编辑模式"
         onMarkdownModeChange={handleMarkdownModeChange}
         onToggleEditing={handleEditingToggle}
-        onSaveVersion={handleSaveVersion}
-        onToggleVersions={() => setShowVersions((v) => !v)}
+        onSave={handleSaveNow}
+        saveDisabled={saving || !dirty || loading}
+        extraActions={
+          <MarkdownDocumentActions
+            getMarkdown={() =>
+              isEditing && isMarkdownFile && markdownEditMode === "rich"
+                ? getLatestRichMarkdown()
+                : content
+            }
+            filePath={activeFilePath}
+            showVersions={showVersions}
+            onSaveVersion={handleSaveVersion}
+            onToggleVersions={() => setShowVersions((value) => !value)}
+          />
+        }
       />
 
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <div className="flex min-h-0 flex-1 flex-col p-4">
           {loading ? (
             <div className="flex min-h-0 flex-1 items-center justify-center gap-2 rounded-xl border bg-background text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
               <span>加载中...</span>
             </div>
-          ) : isEditing && markdownEditMode === "rich" ? (
-            MilkdownEditorComponent ? (
-              <div className="draft-print-target min-h-0 flex-1 overflow-auto rounded-xl border bg-background p-4">
-                <MilkdownEditorComponent
-                  key={filePath}
-                  editorKey={filePath}
-                  initialValue={content}
-                  onChange={handleChange}
-                  onReady={(handle) => {
-                    milkdownHandleRef.current = handle
-                  }}
-                />
-              </div>
-            ) : (
-              <div className="flex min-h-0 flex-1 items-center justify-center gap-2 rounded-xl border bg-background text-sm text-muted-foreground">
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>正在初始化编辑器...</span>
-              </div>
-            )
           ) : isEditing ? (
-            <PlainTextEditor value={content} onChange={handleChange} onSave={handleSaveNow} />
+            isMarkdownFile && markdownEditMode === "rich" && !hasMilkdownError ? (
+              MilkdownEditorComponent ? (
+                <div className="draft-print-target min-h-0 flex-1 overflow-auto rounded-xl border bg-background p-4">
+                  <MilkdownEditorComponent
+                    key={activeFilePath}
+                    editorKey={activeFilePath}
+                    initialValue={content}
+                    onChange={handleChange}
+                    onReady={(handle) => {
+                      milkdownHandleRef.current = handle
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="flex min-h-0 flex-1 items-center justify-center gap-2 rounded-xl border bg-background text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>正在初始化编辑器...</span>
+                </div>
+              )
+            ) : (
+              <PlainTextEditor value={content} onChange={handleChange} onSave={handleSaveNow} />
+            )
           ) : (
             <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-background">
-              <FilePreview filePath={filePath} textContent={content} />
+              <FilePreview filePath={activeFilePath} textContent={content} />
             </div>
           )}
+
+          {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}
+          {isEditing && isMarkdownFile && hasMilkdownError ? (
+            <p className="mt-3 text-sm text-amber-700">{milkdownLoadError || milkdownRuntimeError}</p>
+          ) : null}
         </div>
 
-        {showVersions && (
-          <DraftVersionPanel
-            filePath={filePath}
+        {showVersions ? (
+          <MarkdownVersionPanel
+            filePath={activeFilePath}
             refreshKey={versionRefreshKey}
             onCompare={(contentA, contentB, versionA, versionB) => {
               setDiffState({ contentA, contentB, versionA, versionB })
@@ -259,7 +364,7 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
             }}
             onClose={() => setShowVersions(false)}
           />
-        )}
+        ) : null}
       </div>
     </div>
   )
