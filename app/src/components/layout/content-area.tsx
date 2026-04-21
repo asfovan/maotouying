@@ -2,6 +2,7 @@ import { CircleAlert } from "lucide-react"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
 import { MarkdownEditor } from "@/components/editor/markdown-editor"
+import { DraftEditor } from "@/components/draft/draft-editor"
 import { useAppStore } from "@/stores/app-store"
 import { ChatPanel } from "@/components/chat/chat-panel"
 import { CaseOverview } from "@/components/case/case-overview"
@@ -77,6 +78,8 @@ export function ContentArea() {
               )}
             </div>
           </div>
+        ) : isEditableTextFile && matchedFolder?.relativePath === "drafts" ? (
+          <DraftEditor filePath={selectedFile} />
         ) : isEditableTextFile ? (
           <MarkdownEditor filePath={selectedFile} />
         ) : (

@@ -1,4 +1,4 @@
-import { useState, useRef, type ReactNode } from "react"
+import { useState, useRef, useCallback, type ReactNode } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import {
   FileText,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react"
 import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
+import { DocxPreview } from "@/components/editor/docx-preview"
 import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
@@ -41,6 +42,13 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
   const setFileTree = useAppStore((state) => state.setFileTree)
   const [extracted, setExtracted] = useState<DocumentReadResult | null>(null)
   const [extractionError, setExtractionError] = useState<string | null>(null)
+  const [docxFallback, setDocxFallback] = useState(false)
+  const prevFileRef = useRef(filePath)
+  if (prevFileRef.current !== filePath) {
+    prevFileRef.current = filePath
+    if (docxFallback) setDocxFallback(false)
+  }
+  const handleDocxFallback = useCallback(() => setDocxFallback(true), [])
   const rewriteAbortRef = useRef<AbortController | null>(null)
   const { addTask, updateTask, removeTask, getTaskForFile } = useBackgroundTaskStore()
   const activeTask = getTaskForFile(filePath)
@@ -257,7 +265,13 @@ export function FilePreview({ filePath, textContent }: FilePreviewProps) {
         previewContent = <TextPreview filePath={filePath} content={textContent} label="文本" />
         break
       case "document":
-        previewContent = <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
+        if (!docxFallback && filePath.toLowerCase().endsWith(".docx")) {
+          previewContent = (
+            <DocxPreview filePath={filePath} fileName={fileName} onFallback={handleDocxFallback} />
+          )
+        } else {
+          previewContent = <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
+        }
         break
       default:
         previewContent = <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />

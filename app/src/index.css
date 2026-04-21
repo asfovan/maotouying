@@ -128,3 +128,24 @@
     @apply font-sans;
     }
 }
+@media print {
+  body > #root > * { display: none !important; }
+  .draft-print-target { display: block !important; }
+
+  .draft-print-target {
+    position: fixed;
+    inset: 0;
+    padding: 15mm 20mm;
+    font-size: 11pt;
+    line-height: 1.8;
+    color: #000;
+    background: #fff;
+  }
+  .draft-print-target h1 { font-size: 18pt; font-weight: bold; margin-bottom: 12pt; }
+  .draft-print-target h2 { font-size: 15pt; font-weight: bold; margin-bottom: 10pt; }
+  .draft-print-target h3 { font-size: 13pt; font-weight: bold; margin-bottom: 8pt; }
+  .draft-print-target p  { margin-bottom: 6pt; }
+  .draft-print-target table { border-collapse: collapse; width: 100%; }
+  .draft-print-target th,
+  .draft-print-target td { border: 1px solid #888; padding: 4pt 6pt; }
+}

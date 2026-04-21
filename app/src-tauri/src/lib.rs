@@ -11,6 +11,7 @@ pub fn run() {
             commands::documents::read_document_as_markdown,
             commands::fs::read_file,
             commands::fs::write_file,
+            commands::fs::write_file_bytes,
             commands::fs::list_directory,
             commands::fs::copy_file,
             commands::fs::copy_directory,

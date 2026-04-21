@@ -12,6 +12,10 @@ export async function writeFile(path: string, contents: string): Promise<void> {
   return invoke<void>("write_file", { path, contents })
 }
 
+export async function writeFileBytes(path: string, data: string): Promise<void> {
+  return invoke<void>("write_file_bytes", { path, data })
+}
+
 export async function listDirectory(path: string): Promise<FileNode[]> {
   return invoke<FileNode[]>("list_directory", { path })
 }

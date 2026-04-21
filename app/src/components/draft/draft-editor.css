@@ -1,0 +1,38 @@
+.draft-editor-content {
+  outline: none;
+  min-height: 400px;
+}
+
+.draft-editor-content h1 { font-size: 1.75rem; font-weight: 700; margin: 1.25rem 0 0.75rem; }
+.draft-editor-content h2 { font-size: 1.4rem;  font-weight: 600; margin: 1.1rem 0 0.6rem; }
+.draft-editor-content h3 { font-size: 1.15rem; font-weight: 600; margin: 1rem 0 0.5rem; }
+.draft-editor-content p  { margin: 0.5rem 0; line-height: 1.75; }
+.draft-editor-content ul,
+.draft-editor-content ol { padding-left: 1.5rem; margin: 0.5rem 0; }
+.draft-editor-content li { margin: 0.2rem 0; }
+.draft-editor-content blockquote {
+  border-left: 3px solid hsl(var(--border));
+  padding-left: 1rem;
+  color: hsl(var(--muted-foreground));
+  margin: 0.75rem 0;
+}
+.draft-editor-content code {
+  background: hsl(var(--muted));
+  padding: 0.1em 0.35em;
+  border-radius: 3px;
+  font-size: 0.88em;
+}
+.draft-editor-content pre {
+  background: hsl(var(--muted));
+  padding: 1rem;
+  border-radius: 6px;
+  overflow-x: auto;
+  margin: 0.75rem 0;
+}
+.draft-editor-content pre code { background: none; padding: 0; }
+
+.draft-editor-content table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }
+.draft-editor-content th,
+.draft-editor-content td { border: 1px solid hsl(var(--border)); padding: 0.5rem 0.75rem; text-align: left; }
+.draft-editor-content th { background: hsl(var(--muted)); font-weight: 600; }
+.draft-editor-content .selectedCell { background: hsl(var(--primary) / 0.08); }

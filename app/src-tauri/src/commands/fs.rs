@@ -704,6 +704,20 @@ pub fn write_file(path: String, contents: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn write_file_bytes(path: String, data: String) -> Result<(), String> {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let bytes = STANDARD
+        .decode(&data)
+        .map_err(|e| format!("Base64 decode error: {}", e))?;
+    let p = Path::new(&path);
+    if let Some(parent) = p.parent() {
+        fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create parent dirs for '{}': {}", path, e))?;
+    }
+    fs::write(&path, bytes).map_err(|e| format!("Failed to write file '{}': {}", path, e))
+}
+
+#[tauri::command]
 pub fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
     let p = Path::new(&path);
     if !p.exists() {
