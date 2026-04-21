@@ -8,7 +8,7 @@ import { getFileName } from "@/lib/path-utils"
 import { DraftToolbar } from "@/components/draft/draft-toolbar"
 import { DraftVersionPanel } from "@/components/draft/draft-version-panel"
 import { DraftDiffViewer } from "@/components/draft/draft-diff-viewer"
-import type { DraftVersion } from "@/lib/draft-versions"
+import { saveVersion, type DraftVersion } from "@/lib/draft-versions"
 import { showToast } from "@/stores/toast-store"
 
 interface DraftEditorProps {
@@ -35,6 +35,7 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
   const [isEditing, setIsEditing] = useState(false)
   const [markdownEditMode, setMarkdownEditMode] = useState<MarkdownEditMode>("rich")
   const [showVersions, setShowVersions] = useState(false)
+  const [versionRefreshKey, setVersionRefreshKey] = useState(0)
   const [diffState, setDiffState] = useState<{
     contentA: string
     contentB: string
@@ -89,12 +90,17 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     }
   }, [filePath])
 
-  async function persistMarkdown(markdown: string) {
+  async function persistMarkdown(markdown: string): Promise<boolean> {
     setSaving(true)
     try {
       await writeFile(filePath, markdown)
+      if (pendingMarkdownRef.current === markdown) {
+        hasChangesRef.current = false
+      }
+      return true
     } catch (err) {
       showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error")
+      return false
     } finally {
       setSaving(false)
     }
@@ -161,6 +167,30 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     await persistMarkdown(pendingMarkdownRef.current)
   }
 
+  async function handleSaveVersion(label: string) {
+    const latestMarkdown =
+      isEditing && markdownEditMode === "rich" ? syncRichMarkdown() : pendingMarkdownRef.current
+
+    if (saveTimerRef.current) {
+      clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = null
+    }
+
+    const persisted = await persistMarkdown(latestMarkdown)
+    if (!persisted) {
+      throw new Error("保存当前草稿失败")
+    }
+
+    try {
+      await saveVersion(filePath, label)
+      setVersionRefreshKey((value) => value + 1)
+      showToast(`已存为版本：${label}`, "success")
+    } catch (err) {
+      showToast(`保存版本失败：${err instanceof Error ? err.message : String(err)}`, "error")
+      throw err
+    }
+  }
+
   if (diffState) {
     return <DraftDiffViewer {...diffState} onClose={() => setDiffState(null)} />
   }
@@ -180,6 +210,7 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
         showVersions={showVersions}
         onMarkdownModeChange={handleMarkdownModeChange}
         onToggleEditing={handleEditingToggle}
+        onSaveVersion={handleSaveVersion}
         onToggleVersions={() => setShowVersions((v) => !v)}
       />
 
@@ -221,6 +252,7 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
         {showVersions && (
           <DraftVersionPanel
             filePath={filePath}
+            refreshKey={versionRefreshKey}
             onCompare={(contentA, contentB, versionA, versionB) => {
               setDiffState({ contentA, contentB, versionA, versionB })
               setShowVersions(false)

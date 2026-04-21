@@ -1,43 +1,31 @@
 import { useState, useEffect } from "react"
-import { History, Plus, GitCompare, Trash2 } from "lucide-react"
+import { History, GitCompare, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import {
-  listVersions, saveVersion, deleteVersion, readVersion,
+  listVersions, deleteVersion, readVersion,
   type DraftVersion,
 } from "@/lib/draft-versions"
 import { showToast } from "@/stores/toast-store"
 
 interface DraftVersionPanelProps {
   filePath: string
+  refreshKey?: number
   onCompare: (a: string, b: string, va: DraftVersion, vb: DraftVersion) => void
   onClose: () => void
 }
 
-export function DraftVersionPanel({ filePath, onCompare, onClose }: DraftVersionPanelProps) {
+export function DraftVersionPanel({
+  filePath,
+  refreshKey = 0,
+  onCompare,
+  onClose,
+}: DraftVersionPanelProps) {
   const [versions, setVersions] = useState<DraftVersion[]>([])
-  const [label, setLabel] = useState("")
-  const [saving, setSaving] = useState(false)
   const [selected, setSelected] = useState<string[]>([])
 
   useEffect(() => {
     listVersions(filePath).then(setVersions).catch(() => setVersions([]))
-  }, [filePath])
-
-  async function handleSave() {
-    if (!label.trim()) return
-    setSaving(true)
-    try {
-      await saveVersion(filePath, label.trim())
-      setLabel("")
-      setVersions(await listVersions(filePath))
-      showToast(`已存为版本：${label.trim()}`, "success")
-    } catch (err) {
-      showToast(`保存失败：${err instanceof Error ? err.message : String(err)}`, "error")
-    } finally {
-      setSaving(false)
-    }
-  }
+  }, [filePath, refreshKey])
 
   async function handleDelete(id: string) {
     await deleteVersion(filePath, id)
@@ -68,26 +56,12 @@ export function DraftVersionPanel({ filePath, onCompare, onClose }: DraftVersion
   }
 
   return (
-    <div className="flex h-full w-72 shrink-0 flex-col border-l bg-background">
+    <div className="flex h-full w-72 max-w-full min-w-0 flex-col border-l bg-background">
       <div className="flex items-center justify-between border-b px-4 py-3">
         <div className="flex items-center gap-2 text-sm font-medium">
           <History className="h-4 w-4" />版本历史
         </div>
         <Button variant="ghost" size="icon" className="h-6 w-6 text-base" onClick={onClose}>×</Button>
-      </div>
-
-      {/* 存版本 */}
-      <div className="space-y-2 border-b p-3">
-        <Input
-          placeholder="版本名称（如：第三稿）"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter") void handleSave() }}
-          className="h-8 text-xs"
-        />
-        <Button size="sm" className="h-7 w-full gap-1.5 text-xs" onClick={() => void handleSave()} disabled={!label.trim() || saving}>
-          <Plus className="h-3.5 w-3.5" />{saving ? "保存中..." : "存为版本"}
-        </Button>
       </div>
 
       {/* 版本列表 */}
@@ -99,13 +73,13 @@ export function DraftVersionPanel({ filePath, onCompare, onClose }: DraftVersion
             {[...versions].reverse().map((v) => (
               <li
                 key={v.id}
-                className={`group flex cursor-pointer items-start gap-2 px-3 py-2.5 hover:bg-muted/50 ${selected.includes(v.id) ? "bg-primary/10" : ""}`}
+                className={`group flex min-w-0 cursor-pointer items-start gap-2 overflow-hidden px-3 py-2.5 hover:bg-muted/50 ${selected.includes(v.id) ? "bg-primary/10" : ""}`}
                 onClick={() => toggleSelect(v.id)}
               >
                 <div className={`mt-0.5 h-3 w-3 shrink-0 rounded-full border-2 ${selected.includes(v.id) ? "border-primary bg-primary" : "border-muted-foreground/40"}`} />
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 flex-1 overflow-hidden">
                   <p className="truncate text-xs font-medium">{v.label}</p>
-                  <p className="text-[10px] text-muted-foreground">
+                  <p className="truncate text-[10px] text-muted-foreground">
                     {v.id} · {new Date(v.createdAt).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                   </p>
                 </div>

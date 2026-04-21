@@ -31,7 +31,12 @@ export async function saveVersion(filePath: string, label: string): Promise<Draf
   await createDirectory(dir)
 
   const versions = await listVersions(filePath)
-  const id = `v${versions.length + 1}`
+  const nextIndex =
+    versions.reduce((max, version) => {
+      const matched = /^v(\d+)$/.exec(version.id)
+      return matched ? Math.max(max, Number(matched[1])) : max
+    }, 0) + 1
+  const id = `v${nextIndex}`
   const version: DraftVersion = { id, label, createdAt: new Date().toISOString() }
 
   await writeFile(joinPath(dir, `${id}.md`), await readFile(filePath))

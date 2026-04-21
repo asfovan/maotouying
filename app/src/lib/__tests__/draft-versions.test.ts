@@ -1,0 +1,53 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+
+const mocks = vi.hoisted(() => ({
+  createDirectory: vi.fn(),
+  readFile: vi.fn(),
+  writeFile: vi.fn(),
+}))
+
+vi.mock("@/commands/fs", () => ({
+  createDirectory: mocks.createDirectory,
+  readFile: mocks.readFile,
+  writeFile: mocks.writeFile,
+}))
+
+import { saveVersion } from "@/lib/draft-versions"
+
+describe("draft-versions", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("uses the next available numeric version id after deletions", async () => {
+    const filePath = "/cases/demo/drafts/起诉状.md"
+    const versionsMetaPath = "/cases/demo/drafts/.versions/起诉状/versions.json"
+
+    mocks.readFile.mockImplementation(async (path: string) => {
+      if (path === versionsMetaPath) {
+        return JSON.stringify([
+          { id: "v1", label: "第一稿", createdAt: "2026-04-20T10:00:00.000Z" },
+          { id: "v3", label: "第三稿", createdAt: "2026-04-20T12:00:00.000Z" },
+        ])
+      }
+
+      if (path === filePath) {
+        return "# 最新草稿"
+      }
+
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    await saveVersion(filePath, "第四稿")
+
+    expect(mocks.createDirectory).toHaveBeenCalledWith("/cases/demo/drafts/.versions/起诉状")
+    expect(mocks.writeFile).toHaveBeenCalledWith(
+      "/cases/demo/drafts/.versions/起诉状/v4.md",
+      "# 最新草稿",
+    )
+    expect(mocks.writeFile).toHaveBeenCalledWith(
+      versionsMetaPath,
+      expect.stringContaining('"id": "v4"'),
+    )
+  })
+})
