@@ -3,7 +3,7 @@
 技能目录分三层：
 
 - `built-in/`：随应用打包的内置技能
-- `{userHome}/.zhenguo/skills/`：用户级技能，应用启动后自动扫描
+- `{userHome}/.zhenguo/skills/`：用户级技能，应用启动后自动扫描；首次新建案件时会自动写入预置示例技能
 - `{casePath}/.zhenguo/skills/`：案件级技能，打开案件后自动扫描
 
 每个技能目录以 `SKILL.md` 为唯一技能定义源，结构如下：
