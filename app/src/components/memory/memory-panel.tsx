@@ -9,18 +9,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { MemoryKindField } from "@/components/memory/memory-kind-field"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { MEMORY_KIND_DEFINITIONS } from "@/lib/memory-kind"
 import { addMemoryItem, deleteMemoryItem, readMemory, updateMemoryItem } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 import type { MemoryItem } from "@/types/memory"
-
-const MEMORY_GROUPS: Array<{ key: MemoryItem["kind"]; label: string }> = [
-  { key: "summary", label: "摘要" },
-  { key: "decision", label: "决策" },
-  { key: "followup", label: "待跟进" },
-  { key: "note", label: "备注" },
-]
 
 function MemoryFormDialog(props: {
   open: boolean
@@ -58,20 +53,7 @@ function MemoryFormDialog(props: {
         </DialogHeader>
 
         <div className="space-y-4">
-          <div className="space-y-2">
-            <label className="text-sm font-medium">类型</label>
-            <select
-              value={kind}
-              onChange={(event) => setKind(event.target.value as MemoryItem["kind"])}
-              className="flex h-8 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none"
-            >
-              {MEMORY_GROUPS.map((group) => (
-                <option key={group.key} value={group.key}>
-                  {group.label}
-                </option>
-              ))}
-            </select>
-          </div>
+          <MemoryKindField kind={kind} onChange={setKind} label="类型" />
           <div className="space-y-2">
             <label className="text-sm font-medium">内容</label>
             <textarea
@@ -118,9 +100,9 @@ export function MemoryPanel() {
   const grouped = useMemo(
     () =>
       Object.fromEntries(
-        MEMORY_GROUPS.map((group) => [
-          group.key,
-          items.filter((item) => item.kind === group.key),
+        MEMORY_KIND_DEFINITIONS.map((definition) => [
+          definition.key,
+          items.filter((item) => item.kind === definition.key),
         ]),
       ) as Record<MemoryItem["kind"], MemoryItem[]>,
     [items],
@@ -164,12 +146,12 @@ export function MemoryPanel() {
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
-        {MEMORY_GROUPS.map((group) => (
-          <section key={group.key} className="flex min-h-0 flex-col rounded-xl border p-4">
-            <h4 className="font-semibold">{group.label}</h4>
+        {MEMORY_KIND_DEFINITIONS.map((definition) => (
+          <section key={definition.key} className="flex min-h-0 flex-col rounded-xl border p-4">
+            <h4 className="font-semibold">{definition.label}</h4>
             <ScrollArea className="mt-3 max-h-[22rem] pr-3">
               <div className="space-y-3">
-                {grouped[group.key].map((item) => (
+                {grouped[definition.key].map((item) => (
                   <article key={item.id} className="rounded-lg bg-muted/40 p-3">
                     <div className="flex items-start justify-between gap-3">
                       <div className="whitespace-pre-wrap text-sm">{item.content}</div>
@@ -189,7 +171,7 @@ export function MemoryPanel() {
                     </div>
                   </article>
                 ))}
-                {grouped[group.key].length === 0 && (
+                {grouped[definition.key].length === 0 && (
                   <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
                     当前分组暂无内容。
                   </div>

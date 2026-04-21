@@ -1,9 +1,9 @@
+import type { SaveTarget } from "@/lib/save-target"
+
 const INVALID_FILENAME_CHARS = /[\\/:*?"<>|]/g
 const EXTRA_NOISY_CHARS = /[`'""“”‘’#$%^&+=\[\]{}~]/g
 const LEADING_LIST_MARKER = /^\s*\d+\.\s*/
 const COMMON_FILE_EXTENSION = /\.(md|markdown|txt|pdf|doc|docx|xls|xlsx|csv)(?=\s|$)/gi
-
-type SaveTarget = "drafts" | "notes"
 
 function normalizeMentionSyntax(input: string): string {
   return input

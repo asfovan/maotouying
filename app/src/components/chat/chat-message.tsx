@@ -1,9 +1,12 @@
 import { useCallback, useState } from "react"
-import { Bot, User, Copy, Check, RefreshCw, NotebookPen, FilePenLine, Database } from "lucide-react"
+import { Bot, User, Copy, Check, RefreshCw, Database } from "lucide-react"
+import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
+import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
 import type { DisplayMessage } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
 import { getSkill } from "@/lib/skills-registry"
+import type { SaveTarget } from "@/lib/save-target"
 import { SaveAssistantMessageDialog } from "@/components/chat/save-assistant-message-dialog"
 import { SaveToEvidenceDialog } from "@/components/evidence/save-to-evidence-dialog"
 import { CommitToMemoryButton } from "@/components/memory/commit-to-memory-button"
@@ -26,14 +29,13 @@ export function ChatMessage({
   const isAssistant = message.role === "assistant"
   const isToolProgressMessage = isAssistant && Boolean(message.toolCalls?.length)
   const [hovered, setHovered] = useState(false)
-  const [saveTarget, setSaveTarget] = useState<"drafts" | "notes" | null>(null)
+  const [saveTarget, setSaveTarget] = useState<SaveTarget | null>(null)
   const [saveEvidenceOpen, setSaveEvidenceOpen] = useState(false)
   const currentCase = useAppStore((s) => s.currentCase)
   const bumpDataVersion = useAppStore((s) => s.bumpDataVersion)
   const conversationTitle = useChatStore((s) =>
     s.conversations.find((conversation) => conversation.id === message.conversationId)?.title,
   )
-  const skillSaveTarget = message.skillMeta?.defaultTarget
   const fallbackSkillLabel = message.skillMeta
     ? `已应用技能：${getSkill(message.skillMeta.skillId)?.name ?? "技能"}`
     : undefined
@@ -94,68 +96,24 @@ export function ChatMessage({
         {isAssistant && (
           <div className="flex items-center gap-1">
             <CopyButton content={message.content} />
-            {currentCase && message.content.trim() && (
-              skillSaveTarget ? (
-                <button
-                  type="button"
-                  onClick={() => setSaveTarget(skillSaveTarget)}
-                  className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                  title={skillSaveTarget === "drafts" ? "保存到草稿" : "保存到笔记"}
-                >
-                  {skillSaveTarget === "drafts" ? (
-                    <FilePenLine className="h-3 w-3" />
-                  ) : (
-                    <NotebookPen className="h-3 w-3" />
-                  )}
-                  {skillSaveTarget === "drafts" ? "保存到草稿" : "保存到笔记"}
-                </button>
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    onClick={() => setSaveTarget("drafts")}
-                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                    title="保存到草稿"
-                  >
-                    <FilePenLine className="h-3 w-3" />
-                    保存到草稿
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSaveTarget("notes")}
-                    className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                    title="保存到笔记"
-                  >
-                    <NotebookPen className="h-3 w-3" />
-                    保存到笔记
-                  </button>
-                </>
-              )
-            )}
+            {currentCase && message.content.trim() && <SaveAssistantActions onSelectTarget={setSaveTarget} />}
             {currentCase && message.skillMeta?.skillId === "build_evidence_index" && message.content.trim() && (
-              <button
-                type="button"
+              <ChatMessageActionButton
+                icon={Database}
+                label="保存到证据库"
                 onClick={() => setSaveEvidenceOpen(true)}
-                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                title="保存到证据库"
-              >
-                <Database className="h-3 w-3" />
-                保存到证据库
-              </button>
+              />
             )}
             {currentCase && message.content.trim() && (
               <CommitToMemoryButton casePath={currentCase.path} content={message.content} />
             )}
             {hovered && isLastAssistant && onRegenerate && (
-              <button
-                type="button"
+              <ChatMessageActionButton
+                icon={RefreshCw}
+                label="重新生成"
                 onClick={onRegenerate}
-                className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
-                title="重新生成"
-              >
-                <RefreshCw className="h-3 w-3" />
-                重新生成
-              </button>
+                iconOnly
+              />
             )}
           </div>
         )}
@@ -172,7 +130,6 @@ export function ChatMessage({
           content={message.content}
           target={saveTarget}
           defaultFilename={message.skillMeta?.defaultFilename}
-          defaultTarget={message.skillMeta?.defaultTarget}
           conversationTitle={conversationTitle}
           casePath={currentCase.path}
           onSaved={onSaved}
@@ -214,14 +171,13 @@ function CopyButton({ content }: { content: string }) {
   }, [content])
 
   return (
-    <button
-      type="button"
-      onClick={handleCopy}
-      className="inline-flex items-center gap-1 rounded px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary"
+    <ChatMessageActionButton
+      icon={copied ? Check : Copy}
+      label={copied ? "已复制" : "复制"}
+      onClick={() => {
+        void handleCopy()
+      }}
       title="复制"
-    >
-      {copied ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
-      {copied ? "已复制" : "复制"}
-    </button>
+    />
   )
 }

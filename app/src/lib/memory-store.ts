@@ -1,4 +1,5 @@
 import { joinPath } from "@/lib/path-utils"
+import { getMemoryKindLabel } from "@/lib/memory-kind"
 import { nextId, readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import type { MemoryItem, WorkspaceMemory } from "@/types/memory"
 
@@ -10,21 +11,6 @@ function getMemoryFilePath(casePath: string): string {
 
 function emptyMemory(): WorkspaceMemory {
   return { items: [] }
-}
-
-function formatMemoryKind(kind: MemoryItem["kind"]): string {
-  switch (kind) {
-    case "summary":
-      return "摘要"
-    case "decision":
-      return "决策"
-    case "followup":
-      return "待跟进"
-    case "note":
-      return "备注"
-    default:
-      return kind
-  }
 }
 
 export async function readMemory(casePath: string): Promise<WorkspaceMemory> {
@@ -94,6 +80,6 @@ export async function getMemoryForPrompt(casePath: string): Promise<string> {
 
   return [
     "[案件记忆]",
-    ...memory.items.map((item) => `- [${formatMemoryKind(item.kind)}] ${item.content}`),
+    ...memory.items.map((item) => `- [${getMemoryKindLabel(item.kind)}] ${item.content}`),
   ].join("\n")
 }

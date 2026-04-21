@@ -10,23 +10,18 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { generateDefaultFilename, sanitizeFilename } from "@/lib/file-name"
+import { getSaveTargetLabel, type SaveTarget } from "@/lib/save-target"
 import { showToast } from "@/stores/toast-store"
 
 interface SaveAssistantMessageDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   content: string
-  target: "drafts" | "notes"
+  target: SaveTarget
   defaultFilename?: string
-  defaultTarget?: "drafts" | "notes"
   conversationTitle?: string
   casePath: string
   onSaved?: (savedPath: string) => void
-}
-
-const TARGET_LABELS: Record<"drafts" | "notes", string> = {
-  drafts: "草稿",
-  notes: "笔记",
 }
 
 export function SaveAssistantMessageDialog({
@@ -35,15 +30,13 @@ export function SaveAssistantMessageDialog({
   content,
   target,
   defaultFilename,
-  defaultTarget,
   conversationTitle,
   casePath,
   onSaved,
 }: SaveAssistantMessageDialogProps) {
-  const effectiveTarget = defaultTarget ?? target
   const computedDefaultFilename = useMemo(
-    () => defaultFilename ?? generateDefaultFilename(content, conversationTitle, effectiveTarget),
-    [content, conversationTitle, defaultFilename, effectiveTarget],
+    () => defaultFilename ?? generateDefaultFilename(content, conversationTitle, target),
+    [content, conversationTitle, defaultFilename, target],
   )
   const [filename, setFilename] = useState(computedDefaultFilename)
   const [saving, setSaving] = useState(false)
@@ -55,7 +48,7 @@ export function SaveAssistantMessageDialog({
       setError("")
       setSaving(false)
     }
-  }, [computedDefaultFilename, open, effectiveTarget])
+  }, [computedDefaultFilename, open, target])
 
   async function handleSave() {
     if (!content.trim()) {
@@ -69,7 +62,7 @@ export function SaveAssistantMessageDialog({
       return
     }
 
-    const destination = `${casePath}/${effectiveTarget}/${sanitized}.md`
+    const destination = `${casePath}/${target}/${sanitized}.md`
     setSaving(true)
     setError("")
 
@@ -79,9 +72,9 @@ export function SaveAssistantMessageDialog({
         return
       }
 
-      const savedPath = await saveAssistantContent(casePath, effectiveTarget, `${sanitized}.md`, content)
+      const savedPath = await saveAssistantContent(casePath, target, `${sanitized}.md`, content)
       onSaved?.(savedPath)
-      showToast(`已保存到 ${effectiveTarget}/${sanitized}.md`, "success")
+      showToast(`已保存到 ${target}/${sanitized}.md`, "success")
       onOpenChange(false)
     } catch (saveError) {
       setError(`保存失败：${String(saveError)}`)
@@ -94,7 +87,7 @@ export function SaveAssistantMessageDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-xl">
         <DialogHeader>
-          <DialogTitle>保存到{TARGET_LABELS[effectiveTarget]}</DialogTitle>
+          <DialogTitle>保存到{getSaveTargetLabel(target)}</DialogTitle>
         </DialogHeader>
 
         <div className="space-y-4 py-2">
@@ -111,7 +104,7 @@ export function SaveAssistantMessageDialog({
           </div>
 
           <div className="rounded-xl border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-            保存位置：<span className="font-mono">{casePath}/{effectiveTarget}/</span>
+            保存位置：<span className="font-mono">{casePath}/{target}/</span>
           </div>
 
           <div className="space-y-2">
