@@ -2,12 +2,15 @@ import { useState } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { FolderOpen } from "lucide-react"
 import { createCase } from "@/commands/fs"
+import { getUserHome } from "@/commands/system"
 import { Button } from "@/components/ui/button"
 import {
   Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ensureStarterUserSkillsInitialized } from "@/lib/starter-user-skills"
+import { showToast } from "@/stores/toast-store"
 import type { Case } from "@/types/case"
 
 interface CreateCaseDialogProps {
@@ -65,6 +68,18 @@ export function CreateCaseDialog({
         form.caseNumber.trim() || undefined,
         form.caseType.trim() || undefined,
       )
+
+      try {
+        const userHome = await getUserHome()
+        await ensureStarterUserSkillsInitialized(userHome)
+      } catch (starterSkillError) {
+        console.error("Failed to initialize starter user skills:", starterSkillError)
+        showToast(
+          `预置技能初始化失败：${starterSkillError instanceof Error ? starterSkillError.message : String(starterSkillError)}`,
+          "error",
+        )
+      }
+
       onCreated(targetCase)
       onOpenChange(false)
       setForm(INITIAL_FORM)
