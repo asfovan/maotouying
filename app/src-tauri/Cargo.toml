@@ -39,6 +39,7 @@ encoding_rs = "0.8"
 dirs = "5"
 reqwest = { version = "0.12", features = ["json", "stream"] }
 base64 = "0.22"
+rusqlite = { version = "0.31", features = ["bundled", "vtab"] }
 
 [profile.release]
 codegen-units = 1

@@ -15,12 +15,6 @@ export interface CaseMetadata {
   version: number
 }
 
-export type MaterialCategory =
-  | "contracts"
-  | "evidence"
-  | "correspondence"
-  | "other"
-
 export interface CaseFolderInfo {
   relativePath: string
   name: string

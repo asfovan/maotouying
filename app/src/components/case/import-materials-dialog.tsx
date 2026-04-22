@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useState } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { FileUp, Files } from "lucide-react"
 import { fileExists, importMaterial, listDirectory } from "@/commands/fs"
@@ -11,11 +11,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
-import { MATERIAL_CATEGORIES } from "@/lib/case-folders"
 import { basename } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
-import type { MaterialCategory } from "@/types/case"
 
 interface ImportMaterialsDialogProps {
   open: boolean
@@ -29,24 +27,17 @@ export function ImportMaterialsDialog({
   casePath,
 }: ImportMaterialsDialogProps) {
   const setFileTree = useAppStore((s) => s.setFileTree)
-  const [category, setCategory] = useState<MaterialCategory>("contracts")
   const [files, setFiles] = useState<string[]>([])
   const [errors, setErrors] = useState<string[]>([])
   const [importing, setImporting] = useState(false)
 
   useEffect(() => {
     if (!isOpen) {
-      setCategory("contracts")
       setFiles([])
       setErrors([])
       setImporting(false)
     }
   }, [isOpen])
-
-  const selectedCategory = useMemo(
-    () => MATERIAL_CATEGORIES.find((item) => item.value === category) ?? MATERIAL_CATEGORIES[0],
-    [category],
-  )
 
   async function handleSelectFiles() {
     const selected = await open({
@@ -75,7 +66,7 @@ export function ImportMaterialsDialog({
 
     try {
       for (const file of files) {
-        const targetPath = `${casePath}/materials/${category}/${basename(file)}`
+        const targetPath = `${casePath}/materials/${basename(file)}`
 
         if (await fileExists(targetPath)) {
           skipped.push(basename(file))
@@ -83,7 +74,7 @@ export function ImportMaterialsDialog({
         }
 
         try {
-          await importMaterial(casePath, file, category)
+          await importMaterial(casePath, file)
           importedCount += 1
         } catch (error) {
           failed.push(`${basename(file)}：${String(error)}`)
@@ -103,11 +94,10 @@ export function ImportMaterialsDialog({
       setErrors(nextErrors)
 
       if (importedCount > 0) {
-        const summary = `已导入 ${importedCount} 个文件到“${selectedCategory.label}”`
         if (nextErrors.length === 0) {
           onOpenChange(false)
         }
-        showToast(summary, "success")
+        showToast(`已导入 ${importedCount} 个文件到"原始材料"`, "success")
       }
     } finally {
       setImporting(false)
@@ -122,31 +112,6 @@ export function ImportMaterialsDialog({
         </DialogHeader>
 
         <div className="min-w-0 space-y-4 py-2">
-          <div className="min-w-0 space-y-3">
-            <div className="text-sm font-medium">目标分类</div>
-            <div className="grid gap-2 sm:grid-cols-2">
-              {MATERIAL_CATEGORIES.map((item) => {
-                const selected = category === item.value
-
-                return (
-                  <button
-                    key={item.value}
-                    type="button"
-                    onClick={() => setCategory(item.value)}
-                    className={`rounded-xl border px-3 py-3 text-left transition-colors ${
-                      selected
-                        ? "border-primary bg-primary/5"
-                        : "border-border hover:bg-muted/40"
-                    }`}
-                  >
-                    <div className="text-sm font-medium">{item.label}</div>
-                    <div className="mt-1 text-xs text-muted-foreground">{item.description}</div>
-                  </button>
-                )
-              })}
-            </div>
-          </div>
-
           <div className="space-y-3">
             <div className="flex items-center justify-between">
               <div className="text-sm font-medium">文件</div>
@@ -175,13 +140,13 @@ export function ImportMaterialsDialog({
               ) : (
                 <div className="flex flex-col items-center justify-center gap-2 py-6 text-center text-sm text-muted-foreground">
                   <FileUp className="h-6 w-6" />
-                  <p>点击“选择文件”后可一次导入多个材料。</p>
+                  <p>点击"选择文件"后可一次导入多个材料。</p>
                 </div>
               )}
             </div>
 
             <div className="rounded-xl border bg-muted/30 px-3 py-2 text-sm text-muted-foreground">
-              文件会被复制到 <span className="font-mono">materials/{category}/</span> 下，原文件不会被移动或修改。
+              文件会被复制到 <span className="font-mono">materials/</span> 下，原文件不会被移动或修改。
             </div>
           </div>
 

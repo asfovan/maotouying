@@ -23,12 +23,14 @@ interface LlmConfig {
 type ActiveView =
   | "overview"
   | "materials"
+  | "search"
   | "assistant"
   | "commands"
   | "evidence"
   | "timeline"
   | "templates"
   | "knowledge"
+  | "contract-review"
   | "settings"
 type SettingsSection = "llm"
 
@@ -42,6 +44,8 @@ interface AppState {
   activeView: ActiveView
   activeSkillGroup: SkillGroupLabel
   settingsSection: SettingsSection
+  searchQuery: string
+  contractReviewFile: string | null
   llmConfig: LlmConfig
   dataVersion: number
   skillsVersion: number
@@ -58,6 +62,8 @@ interface AppState {
   setActiveView: (view: ActiveView) => void
   setActiveSkillGroup: (group: SkillGroupLabel) => void
   setSettingsSection: (section: SettingsSection) => void
+  setSearchQuery: (query: string) => void
+  setContractReviewFile: (path: string | null) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
   notifySkillsChanged: () => void
@@ -91,6 +97,8 @@ export const useAppStore = create<AppState>((set) => ({
   activeView: "overview",
   activeSkillGroup: getDefaultSkillGroup(),
   settingsSection: "llm",
+  searchQuery: "",
+  contractReviewFile: null,
   llmConfig: DEFAULT_LLM_CONFIG,
 
   dataVersion: 0,
@@ -116,6 +124,8 @@ export const useAppStore = create<AppState>((set) => ({
   setActiveView: (activeView) => set({ activeView }),
   setActiveSkillGroup: (activeSkillGroup) => set({ activeSkillGroup }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
+  setSearchQuery: (searchQuery) => set({ searchQuery }),
+  setContractReviewFile: (contractReviewFile) => set({ contractReviewFile }),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
   notifySkillsChanged: () => set((state) => ({ skillsVersion: state.skillsVersion + 1 })),

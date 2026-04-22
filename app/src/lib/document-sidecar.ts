@@ -28,7 +28,7 @@ export const DOCUMENT_MARKDOWN_DISCLAIMER = [
 ].join("\n")
 
 export const DOCUMENT_MARKDOWN_RAW_HEADER =
-  '> 提取原文（待整理）：以下内容为文档原始提取结果，尚未经过 AI 整理，格式可能较乱。如需整理，请点击\u201c重新提取文本\u201d。'
+  '> 提取原文（待整理）：以下内容为文档原始提取结果，尚未经过 AI 整理，格式可能较乱。如需整理，请点击\u201c整理文档\u201d。'
 
 export const DOCUMENT_RAW_SIDECAR_PREFIX = "整理 - "
 export const DOCUMENT_DRAFT_PREFIX = "草稿 - "

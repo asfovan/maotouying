@@ -1,4 +1,4 @@
-import type { CaseFolderInfo, MaterialCategory } from "@/types/case"
+import type { CaseFolderInfo } from "@/types/case"
 import { normalizePath } from "@/lib/path-utils"
 
 interface CaseFolderSelectionContent {
@@ -14,31 +14,10 @@ export const CASE_FOLDER_MAP: Record<string, CaseFolderInfo> = {
     editable: false,
     creatable: false,
   },
-  "materials/contracts": {
-    relativePath: "materials/contracts",
-    name: "合同",
-    description: "合同与协议文件（正本、补充协议、合同附件等）",
-    editable: false,
-    creatable: false,
-  },
-  "materials/evidence": {
-    relativePath: "materials/evidence",
+  evidence: {
+    relativePath: "evidence",
     name: "证据",
     description: "证据材料（图片、视频、电子文档、书证等）",
-    editable: false,
-    creatable: false,
-  },
-  "materials/correspondence": {
-    relativePath: "materials/correspondence",
-    name: "往来文书",
-    description: "信函、邮件、通知、催告函等往来文件",
-    editable: false,
-    creatable: false,
-  },
-  "materials/other": {
-    relativePath: "materials/other",
-    name: "其他",
-    description: "不属于以上分类的材料",
     editable: false,
     creatable: false,
   },
@@ -70,20 +49,8 @@ const CASE_FOLDER_SELECTION_MESSAGES: Record<string, CaseFolderSelectionContent>
     description: "案件原始材料导入目录，建议导入后不再改动。",
     notice: "系统内置目录，请不要删除",
   },
-  "materials/contracts": {
-    description: "合同与协议文件（正本、补充协议、合同附件等）。",
-    notice: "系统内置目录，请不要删除",
-  },
-  "materials/evidence": {
+  evidence: {
     description: "证据材料（图片、视频、电子文档、书证等）。",
-    notice: "系统内置目录，请不要删除",
-  },
-  "materials/correspondence": {
-    description: "信函、邮件、通知、催告函等往来文件。",
-    notice: "系统内置目录，请不要删除",
-  },
-  "materials/other": {
-    description: "不属于以上分类的材料。",
     notice: "系统内置目录，请不要删除",
   },
   drafts: {
@@ -99,24 +66,6 @@ const CASE_FOLDER_SELECTION_MESSAGES: Record<string, CaseFolderSelectionContent>
     notice: "系统内置目录，请不要删除",
   },
 }
-
-export const MATERIAL_CATEGORY_DIRECTORIES: MaterialCategory[] = [
-  "contracts",
-  "evidence",
-  "correspondence",
-  "other",
-]
-
-export const MATERIAL_CATEGORIES: Array<{
-  value: MaterialCategory
-  label: string
-  description: string
-}> = [
-  { value: "contracts", label: "合同", description: "合同与协议" },
-  { value: "evidence", label: "证据", description: "证据材料" },
-  { value: "correspondence", label: "往来文书", description: "信函、邮件、通知" },
-  { value: "other", label: "其他", description: "其他材料" },
-]
 
 const CASE_FOLDER_INFOS = Object.values(CASE_FOLDER_MAP).sort(
   (a, b) => b.relativePath.length - a.relativePath.length,

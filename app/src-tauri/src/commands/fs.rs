@@ -66,7 +66,7 @@ pub fn read_file(path: String) -> Result<String, String> {
     }
 }
 
-fn decode_text_file(path: &str) -> Result<String, String> {
+pub(crate) fn decode_text_file(path: &str) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file '{}': {}", path, e))?;
 
     if bytes.is_empty() {

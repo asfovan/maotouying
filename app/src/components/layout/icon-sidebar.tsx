@@ -1,9 +1,11 @@
 import {
   ArrowLeftRight,
   BriefcaseBusiness,
+  FileSearch,
   FolderOpen,
   LayoutDashboard,
   MessageSquare,
+  Search,
   Settings,
   Terminal,
   Timer,
@@ -15,12 +17,13 @@ import logoImg from "@/assets/logo.jpg"
 import type { ActiveView } from "@/stores/app-store"
 
 const NAV_ITEMS: {
-  view: Exclude<ActiveView, "settings">
+  view: Exclude<ActiveView, "settings" | "contract-review">
   icon: typeof FolderOpen
   label: string
 }[] = [
   { view: "overview", icon: LayoutDashboard, label: "案件总览" },
   { view: "materials", icon: FolderOpen, label: "材料" },
+  { view: "search", icon: Search, label: "搜索" },
   { view: "assistant", icon: MessageSquare, label: "AI 助手" },
   { view: "commands", icon: Terminal, label: "技能" },
   { view: "evidence", icon: BriefcaseBusiness, label: "证据库" },
@@ -34,6 +37,7 @@ interface IconSidebarProps {
 export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
   const activeView = useAppStore((s) => s.activeView)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const contractReviewFile = useAppStore((s) => s.contractReviewFile)
 
   return (
     <TooltipProvider delayDuration={300}>
@@ -62,6 +66,21 @@ export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
               <TooltipContent side="right">{label}</TooltipContent>
             </Tooltip>
           ))}
+          {contractReviewFile && (
+            <Tooltip>
+              <TooltipTrigger
+                onClick={() => setActiveView("contract-review")}
+                className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+                  activeView === "contract-review"
+                    ? "bg-accent text-accent-foreground"
+                    : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                }`}
+              >
+                <FileSearch className="h-5 w-5" />
+              </TooltipTrigger>
+              <TooltipContent side="right">合同审查</TooltipContent>
+            </Tooltip>
+          )}
         </div>
         <div className="flex flex-col items-center gap-1 pb-1">
           <BackgroundTasksIndicator />

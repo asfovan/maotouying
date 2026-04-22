@@ -23,7 +23,26 @@ import { CreateCaseDialog } from "@/components/case/create-case-dialog"
 import { ToastRegion } from "@/components/ui/toast-region"
 import { showToast } from "@/stores/toast-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
+import { useIndexCase } from "@/hooks/use-index-case"
 import type { Case } from "@/types/case"
+
+const INIT_TIMEOUT_MS = 3000
+
+async function withTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = INIT_TIMEOUT_MS): Promise<T> {
+  let timeoutId: ReturnType<typeof setTimeout> | undefined
+
+  const timeoutPromise = new Promise<T>((resolve) => {
+    timeoutId = setTimeout(() => resolve(fallback), timeoutMs)
+  })
+
+  try {
+    return await Promise.race([promise, timeoutPromise])
+  } finally {
+    if (timeoutId) {
+      clearTimeout(timeoutId)
+    }
+  }
+}
 
 function App() {
   const currentCase = useAppStore((s) => s.currentCase)
@@ -32,9 +51,12 @@ function App() {
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const setSearchQuery = useAppStore((s) => s.setSearchQuery)
+  const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
   const skillReloadToken = useAppStore((s) => s.skillReloadToken)
   const notifySkillsChanged = useAppStore((s) => s.notifySkillsChanged)
   const { runSkill, templatePickerDialog } = useRunSkill()
+  const { startIndexing } = useIndexCase()
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -123,32 +145,53 @@ function App() {
   }, [currentCase?.path, notifySkillsChanged, skillReloadToken])
 
   useEffect(() => {
+    let cancelled = false
+
     async function init() {
       try {
-        const savedConfig = await loadLlmConfig()
+        const [savedConfig, savedRightPanelCollapsed, lastCase] = await Promise.all([
+          withTimeout(loadLlmConfig(), null),
+          withTimeout(loadRightPanelCollapsed(), null),
+          withTimeout(getLastCase(), null),
+        ])
+
+        if (cancelled) {
+          return
+        }
+
         if (savedConfig) {
           useAppStore.getState().setLlmConfig(savedConfig)
         }
-        const savedRightPanelCollapsed = await loadRightPanelCollapsed()
         if (savedRightPanelCollapsed !== null) {
           useAppStore.getState().setRightPanelCollapsed(savedRightPanelCollapsed)
         }
-        const lastCase = await getLastCase()
+
         if (lastCase) {
-          try {
-            const nextCase = await openCase(lastCase.path)
-            await handleCaseOpened(nextCase)
-          } catch {
-            // Ignore missing case.
-          }
+          void (async () => {
+            try {
+              const nextCase = await withTimeout(openCase(lastCase.path), null)
+              if (!nextCase || cancelled) {
+                return
+              }
+              await handleCaseOpened(nextCase)
+            } catch {
+              // Ignore missing case.
+            }
+          })()
         }
       } catch {
         // Ignore init errors and continue to the welcome screen.
       } finally {
-        setLoading(false)
+        if (!cancelled) {
+          setLoading(false)
+        }
       }
     }
     init()
+
+    return () => {
+      cancelled = true
+    }
   }, [])
 
   async function handleCaseOpened(nextCase: Case) {
@@ -156,12 +199,15 @@ function App() {
     setSelectedFile(null)
     setFileContent("")
     setActiveView("overview")
+    setSearchQuery("")
+    setContractReviewFile(null)
     await saveLastCase(nextCase)
 
     try {
       await ensureCaseSubdirs(nextCase.path)
       const tree = await listDirectory(nextCase.path)
       setFileTree(tree)
+      void startIndexing(nextCase.path)
     } catch (err) {
       console.error("Failed to load file tree:", err)
     }
@@ -212,6 +258,8 @@ function App() {
     setSelectedFile(null)
     setFileContent("")
     setActiveView("overview")
+    setSearchQuery("")
+    setContractReviewFile(null)
     useChatStore.getState().reset()
   }
 

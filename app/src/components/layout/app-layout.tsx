@@ -16,6 +16,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   const currentCase = useAppStore((s) => s.currentCase)
   const activeView = useAppStore((s) => s.activeView)
   const setFileTree = useAppStore((s) => s.setFileTree)
+  const setActiveView = useAppStore((s) => s.setActiveView)
   const [leftWidth, setLeftWidth] = useState(220)
   const [rightWidth, setRightWidth] = useState(520)
   const isDraggingLeft = useRef(false)
@@ -35,6 +36,18 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   useEffect(() => {
     loadFileTree()
   }, [loadFileTree])
+
+  useEffect(() => {
+    function handleKeyDown(event: KeyboardEvent) {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
+        event.preventDefault()
+        setActiveView("search")
+      }
+    }
+
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [setActiveView])
 
   const startDrag = useCallback(
     (side: "left" | "right") => (e: React.MouseEvent) => {
@@ -78,7 +91,10 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   )
 
   const showLeftPanel = activeView !== "assistant"
-  const showRightPanel = activeView !== "assistant" && activeView !== "settings"
+  const showRightPanel =
+    activeView !== "assistant" &&
+    activeView !== "settings" &&
+    activeView !== "contract-review"
 
   return (
     <div className="flex h-screen bg-background text-foreground">

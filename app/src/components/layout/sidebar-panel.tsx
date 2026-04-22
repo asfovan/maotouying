@@ -7,6 +7,7 @@ import { ImportMaterialsDialog } from "@/components/case/import-materials-dialog
 import { showToast } from "@/stores/toast-store"
 import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
 import { SettingsNav } from "@/components/settings/settings-nav"
+import { SearchPanel } from "@/components/search/search-panel"
 import { FileTree } from "./file-tree"
 
 export function SidebarPanel() {
@@ -83,6 +84,10 @@ export function SidebarPanel() {
 
   if (activeView === "commands") {
     return <SkillsTreeNav />
+  }
+
+  if (activeView === "search") {
+    return <SearchPanel />
   }
 
   if (activeView === "settings") {

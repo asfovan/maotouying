@@ -18,6 +18,7 @@ import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { readDocumentAsMarkdown, type DocumentReadResult } from "@/commands/documents"
+import { ftsIndexFile } from "@/commands/fts"
 import { deleteFile, fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import {
@@ -145,6 +146,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
       setExtracted(result)
 
       await writeFile(targetSidecarPath, buildRawExtractionSidecar(result.markdown))
+      await ftsIndexFile(currentCase.path, filePath).catch(() => {})
 
       await refreshCaseTree()
 
@@ -381,7 +383,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
               <span className="text-xs text-destructive">{extractionError}</span>
             ) : (
               <span className="text-xs text-muted-foreground">
-                提取文件内容，并导出至 drafts\
+                提取后会先生成“整理 - 文件名.md”，整理完成后再导出“草稿 - 文件名.md”到 drafts\
               </span>
             )}
           </div>

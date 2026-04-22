@@ -6,6 +6,7 @@ import {
   ChevronDown,
   Copy,
   File,
+  FileSearch,
   Folder,
   MessageSquarePlus,
   Printer,
@@ -129,6 +130,11 @@ function escapeHtml(input: string) {
     .replace(/'/g, "&#39;")
 }
 
+function isContractFile(path: string): boolean {
+  const ext = path.split(".").pop()?.toLowerCase()
+  return ext === "pdf" || ext === "docx" || ext === "doc"
+}
+
 async function printFile(node: FileNode) {
   const category = getFileCategory(node.path)
   const title = getFileName(node.path)
@@ -203,6 +209,8 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
   const addPendingChatMention = useAppStore((s) => s.addPendingChatMention)
   const setRightPanelCollapsed = useAppStore((s) => s.setRightPanelCollapsed)
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
+  const setActiveView = useAppStore((s) => s.setActiveView)
+  const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
   const { runSkill } = useRunSkill()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
@@ -324,6 +332,22 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                     <MessageSquarePlus className="h-4 w-4" />
                     问 AI
                   </button>
+                  {isContractFile(menu.node.path) && (
+                    <button
+                      type="button"
+                      onMouseEnter={closeSkillMenu}
+                      onFocus={closeSkillMenu}
+                      onClick={() => {
+                        setMenu(null)
+                        setContractReviewFile(menu.node.path)
+                        setActiveView("contract-review")
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                    >
+                      <FileSearch className="h-4 w-4" />
+                      合同审查
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={openSkillMenu}

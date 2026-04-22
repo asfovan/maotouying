@@ -1,7 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Case, CaseMetadata, FileNode } from "@/types/case"
-import type { MaterialCategory } from "@/types/case"
-import { MATERIAL_CATEGORY_DIRECTORIES } from "@/lib/case-folders"
 import { basename, dirname, joinPath, normalizePath } from "@/lib/path-utils"
 
 export async function readFile(path: string): Promise<string> {
@@ -93,13 +91,15 @@ export async function createDirectory(path: string): Promise<void> {
 }
 
 export async function ensureCaseSubdirs(casePath: string): Promise<void> {
-  const normalizedCasePath = normalizePath(casePath).replace(/\/+$/, "")
-
-  await Promise.all(
-    MATERIAL_CATEGORY_DIRECTORIES.map((category) =>
-      createDirectory(`${normalizedCasePath}/materials/${category}`),
-    ),
-  )
+  const p = normalizePath(casePath).replace(/\/+$/, "")
+  await Promise.all([
+    createDirectory(`${p}/materials`),
+    createDirectory(`${p}/evidence`),
+    createDirectory(`${p}/drafts`),
+    createDirectory(`${p}/notes`),
+    createDirectory(`${p}/exports`),
+    createDirectory(`${p}/.zhenguo`),
+  ])
 }
 
 export async function createCase(
@@ -111,12 +111,7 @@ export async function createCase(
   const casePath = normalizePath(`${parentDir}/${name}`).replace(/\/+$/, "")
 
   await createDirectory(casePath)
-  await createDirectory(`${casePath}/materials`)
   await ensureCaseSubdirs(casePath)
-  await createDirectory(`${casePath}/drafts`)
-  await createDirectory(`${casePath}/notes`)
-  await createDirectory(`${casePath}/exports`)
-  await createDirectory(`${casePath}/.zhenguo`)
 
   const now = new Date().toISOString()
   const metadata: CaseMetadata = {
@@ -168,9 +163,8 @@ export async function openCase(path: string): Promise<Case> {
 export async function importMaterial(
   casePath: string,
   sourceFile: string,
-  category: MaterialCategory,
 ): Promise<string> {
-  const destination = joinPath(casePath, "materials", category, basename(sourceFile))
+  const destination = joinPath(casePath, "materials", basename(sourceFile))
   await copyFile(sourceFile, destination)
   return destination
 }

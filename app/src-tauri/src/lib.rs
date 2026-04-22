@@ -9,6 +9,10 @@ pub fn run() {
         .plugin(tauri_plugin_store::Builder::default().build())
         .invoke_handler(tauri::generate_handler![
             commands::documents::read_document_as_markdown,
+            commands::fts::fts_index_case,
+            commands::fts::fts_index_file,
+            commands::fts::fts_search,
+            commands::fts::fts_get_index_status,
             commands::fs::read_file,
             commands::fs::write_file,
             commands::fs::write_file_bytes,

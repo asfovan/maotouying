@@ -19,7 +19,6 @@ import {
 } from "@/lib/path-utils"
 import type { MessageReference, ToolCallRecord } from "@/stores/chat-store"
 import type { ToolDefinition, ToolCallRequest } from "@/lib/llm-client"
-import { MATERIAL_CATEGORY_DIRECTORIES } from "@/lib/case-folders"
 
 const READ_FILE_DEFAULT_LIMIT = 8192
 const READ_FILE_MAX_LIMIT = 65536
@@ -132,11 +131,10 @@ function buildFallbackRelativePaths(normalizedInputPath: string): string[] {
 
   if (!cleaned.startsWith("materials/")) {
     candidates.add(`materials/${cleaned}`)
+  }
 
-    const firstSegment = cleaned.split("/")[0] ?? ""
-    if (MATERIAL_CATEGORY_DIRECTORIES.includes(firstSegment as (typeof MATERIAL_CATEGORY_DIRECTORIES)[number])) {
-      candidates.add(`materials/${cleaned}`)
-    }
+  if (!cleaned.startsWith("evidence/")) {
+    candidates.add(`evidence/${cleaned}`)
   }
 
   if (!cleaned.startsWith("notes/")) {
