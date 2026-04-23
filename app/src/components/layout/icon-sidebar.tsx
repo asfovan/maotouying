@@ -26,7 +26,7 @@ const NAV_ITEMS: {
   { view: "search", icon: Search, label: "搜索" },
   { view: "assistant", icon: MessageSquare, label: "AI 助手" },
   { view: "commands", icon: Terminal, label: "技能" },
-  { view: "evidence", icon: BriefcaseBusiness, label: "证据库" },
+  { view: "evidence", icon: BriefcaseBusiness, label: "证据册" },
   { view: "timeline", icon: Timer, label: "时间线" },
 ]
 

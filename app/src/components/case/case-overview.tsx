@@ -3,7 +3,7 @@ import { FolderOpen, MessageSquare, Scale, BriefcaseBusiness, Timer } from "luci
 import { listDirectory } from "@/commands/fs"
 import { MemoryPanel } from "@/components/memory/memory-panel"
 import { Button } from "@/components/ui/button"
-import { readEvidence } from "@/lib/evidence-store"
+import { readEvidenceBook } from "@/lib/evidence-book-store"
 import { parseTimelineMarkdown, type TimelineTreeNode } from "@/lib/timeline-parser"
 import { readTimeline } from "@/lib/timeline-store"
 import { useAppStore } from "@/stores/app-store"
@@ -49,12 +49,14 @@ export function CaseOverview() {
   const dataVersion = useAppStore((s) => s.dataVersion)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const [stats, setStats] = useState(INITIAL_STATS)
-  const [evidenceCount, setEvidenceCount] = useState(0)
+  const [evidenceStats, setEvidenceStats] = useState({ groups: 0, entries: 0 })
   const [timelineCount, setTimelineCount] = useState(0)
 
   useEffect(() => {
     if (!currentCase) {
       setStats(INITIAL_STATS)
+      setEvidenceStats({ groups: 0, entries: 0 })
+      setTimelineCount(0)
       return
     }
 
@@ -79,14 +81,17 @@ export function CaseOverview() {
         setStats(nextStats)
       }
 
-      const [evidenceItems, timelineMarkdown] = await Promise.all([
-        readEvidence(currentCase.path),
+      const [evidenceBook, timelineMarkdown] = await Promise.all([
+        readEvidenceBook(currentCase.path),
         readTimeline(currentCase.path),
       ])
 
       if (!cancelled) {
         const parsedTimeline = parseTimelineMarkdown(timelineMarkdown)
-        setEvidenceCount(evidenceItems.length)
+        setEvidenceStats({
+          groups: evidenceBook.groups.length,
+          entries: evidenceBook.groups.reduce((sum, group) => sum + group.tableEntries.length, 0),
+        })
         setTimelineCount(countTimelineNodes(parsedTimeline.roots) + parsedTimeline.unknown.length)
       }
     }
@@ -142,7 +147,7 @@ export function CaseOverview() {
           </Button>
           <Button variant="outline" onClick={() => setActiveView("evidence")}>
             <BriefcaseBusiness className="mr-2 h-4 w-4" />
-            证据 {evidenceCount} 条
+            证据册 {evidenceStats.groups} 组 / {evidenceStats.entries} 条
           </Button>
           <Button variant="outline" onClick={() => setActiveView("timeline")}>
             <Timer className="mr-2 h-4 w-4" />

@@ -1,26 +1,44 @@
-export const EVIDENCE_TYPES = [
-  "书证",
-  "物证",
-  "视听资料",
-  "电子数据",
-  "证人证言",
-  "当事人陈述",
-  "鉴定意见",
-  "勘验笔录",
-  "其他",
-] as const
-
-export type EvidenceType = (typeof EVIDENCE_TYPES)[number]
-
-export interface Evidence {
+/** 用户手工录入的证明子项（一组下按 1.2.3. 排列） */
+export interface ProofItem {
   id: string
-  name: string
-  type: EvidenceType
-  path: string
-  proves: string
-  source: string
-  createdAt: string
-  updatedAt: string
-  skillOrigin?: string
-  notes?: string
+  sequence: number
+  content: string
+  status: "pending" | "processing" | "matched" | "unmatched" | "error"
 }
+
+/**
+ * LLM 生成的证据表条目（1:N 对应一个 ProofItem）
+ * 编号规则：
+ * - 同一 ProofItem 仅一条时：groupNumber.proofSequence        → "1.1"
+ * - 同一 ProofItem 多条时：  groupNumber.proofSequence + 字母  → "1.1a" "1.1b"
+ */
+export interface EvidenceTableEntry {
+  id: string
+  proofItemId: string
+  number: string
+  name: string
+  dates: string[]
+  content: string
+  filePaths: string[]
+  pageNumbers?: string
+  isPlaceholder: boolean
+}
+
+export interface EvidenceGroup {
+  id: string
+  groupNumber: number
+  proves: string
+  proofItems: ProofItem[]
+  tableEntries: EvidenceTableEntry[]
+}
+
+export interface EvidenceBook {
+  petitioner?: string
+  caseNumber?: string
+  submissionDate?: string
+  groups: EvidenceGroup[]
+  updatedAt: string
+}
+
+/** page-map.json 的结构 */
+export type PageMap = Record<string, number>

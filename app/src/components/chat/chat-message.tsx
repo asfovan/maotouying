@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react"
-import { Bot, User, Copy, Check, RefreshCw, Database } from "lucide-react"
+import { Bot, User, Copy, Check, RefreshCw } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
 import type { DisplayMessage } from "@/stores/chat-store"
@@ -8,7 +8,6 @@ import { useChatStore } from "@/stores/chat-store"
 import { getSkill } from "@/lib/skills-registry"
 import type { SaveTarget } from "@/lib/save-target"
 import { SaveAssistantMessageDialog } from "@/components/chat/save-assistant-message-dialog"
-import { SaveToEvidenceDialog } from "@/components/evidence/save-to-evidence-dialog"
 import { CommitToMemoryButton } from "@/components/memory/commit-to-memory-button"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 
@@ -30,9 +29,7 @@ export function ChatMessage({
   const isToolProgressMessage = isAssistant && Boolean(message.toolCalls?.length)
   const [hovered, setHovered] = useState(false)
   const [saveTarget, setSaveTarget] = useState<SaveTarget | null>(null)
-  const [saveEvidenceOpen, setSaveEvidenceOpen] = useState(false)
   const currentCase = useAppStore((s) => s.currentCase)
-  const bumpDataVersion = useAppStore((s) => s.bumpDataVersion)
   const conversationTitle = useChatStore((s) =>
     s.conversations.find((conversation) => conversation.id === message.conversationId)?.title,
   )
@@ -97,13 +94,6 @@ export function ChatMessage({
           <div className="flex items-center gap-1">
             <CopyButton content={message.content} />
             {currentCase && message.content.trim() && <SaveAssistantActions onSelectTarget={setSaveTarget} />}
-            {currentCase && message.skillMeta?.skillId === "build_evidence_index" && message.content.trim() && (
-              <ChatMessageActionButton
-                icon={Database}
-                label="保存到证据库"
-                onClick={() => setSaveEvidenceOpen(true)}
-              />
-            )}
             {currentCase && message.content.trim() && (
               <CommitToMemoryButton casePath={currentCase.path} content={message.content} />
             )}
@@ -133,15 +123,6 @@ export function ChatMessage({
           conversationTitle={conversationTitle}
           casePath={currentCase.path}
           onSaved={onSaved}
-        />
-      )}
-      {currentCase && saveEvidenceOpen && (
-        <SaveToEvidenceDialog
-          open
-          onOpenChange={setSaveEvidenceOpen}
-          casePath={currentCase.path}
-          markdown={message.content}
-          onSaved={bumpDataVersion}
         />
       )}
     </div>

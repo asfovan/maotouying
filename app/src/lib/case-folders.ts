@@ -16,8 +16,8 @@ export const CASE_FOLDER_MAP: Record<string, CaseFolderInfo> = {
   },
   evidence: {
     relativePath: "evidence",
-    name: "证据",
-    description: "证据材料（图片、视频、电子文档、书证等）",
+    name: "证据材料",
+    description: "证据册原始材料（PDF、图片等），按证据编号整理后装订成证据册正文",
     editable: false,
     creatable: false,
   },
@@ -50,7 +50,7 @@ const CASE_FOLDER_SELECTION_MESSAGES: Record<string, CaseFolderSelectionContent>
     notice: "系统内置目录，请不要删除",
   },
   evidence: {
-    description: "证据材料（图片、视频、电子文档、书证等）。",
+    description: "证据册所需的原始材料，如 PDF、图片，最终按编号顺序装订成证据册正文。",
     notice: "系统内置目录，请不要删除",
   },
   drafts: {

@@ -16,17 +16,17 @@ describe("skills-registry", () => {
     resetExternalSkills()
   })
 
-  it("registers all five built-in skills", () => {
-    expect(BUILT_IN_SKILLS).toHaveLength(5)
+  it("registers all four built-in skills", () => {
+    expect(BUILT_IN_SKILLS).toHaveLength(4)
     expect(BUILT_IN_SKILLS.every((skill) => skill.iconComponent)).toBe(true)
     expect(getSkill("summarize_file")?.name).toBe("总结当前文件")
-    expect(getSkill("build_evidence_index")?.name).toBe("生成证据目录")
+    expect(getSkill("draft_from_template")?.name).toBe("按模板起草")
   })
 
   it("groups skills in the planned order", () => {
     const groups = getSkillGroups()
 
-    expect(groups.map((group) => group.label)).toEqual(["文档摘要", "事实整理", "证据处理", "文书起草"])
+    expect(groups.map((group) => group.label)).toEqual(["文档摘要", "事实整理", "文书起草"])
     expect(groups[0]?.skills.map((skill) => skill.id)).toEqual([
       "summarize_file",
       "summarize_folder",
@@ -41,7 +41,6 @@ describe("skills-registry", () => {
     expect(getSkillsForKind("directory").map((skill) => skill.id)).toEqual([
       "summarize_folder",
       "extract_timeline",
-      "build_evidence_index",
       "draft_from_template",
     ])
   })
