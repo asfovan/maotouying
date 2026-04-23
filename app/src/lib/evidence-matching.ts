@@ -1,4 +1,5 @@
 import { streamChat, type ChatMessage, type ToolCallRequest, type ToolDefinition } from "@/lib/llm-client"
+import { stripEvidenceFileNames } from "@/lib/evidence-display"
 import { normalizePath } from "@/lib/path-utils"
 import type { LlmConfig } from "@/stores/app-store"
 import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
@@ -120,10 +121,11 @@ function normalizeMatchedEntries(payload: Record<string, unknown>, proofItem: Pr
       const filePaths = asStringArray(entry.filePaths).map(normalizeFilePath).filter(Boolean)
       const isPlaceholder = Boolean(entry.isPlaceholder) || filePaths.length === 0
       const name = asString(entry.name, isPlaceholder ? "待补充" : "未命名证据")
-      const content = asString(
+      const rawContent = asString(
         entry.content,
         isPlaceholder ? `未找到能直接匹配“${proofItem.content}”的证据材料，请人工补充。` : proofItem.content,
       )
+      const content = stripEvidenceFileNames(rawContent, filePaths)
 
       return {
         name,
@@ -178,7 +180,7 @@ function buildMessages({
     "请提取：",
     "- 证据名称（正式名称，多文件用顿号分隔）",
     "- 日期（字符串数组）",
-    "- 证据主要内容及证明对象（引用原文关键句，不超过 200 字）",
+    "- 证据主要内容及证明对象（引用原文关键句，不超过 200 字；不要重复写文件名、文件路径、图片名或 evidence/ 前缀）",
     "- 匹配文件列表（相对案件根目录，必须以 evidence/ 开头）",
     "如果没有找到匹配材料，返回一条 isPlaceholder: true 的占位结果。",
     "如有多份独立材料无法合并，返回多条 entries。",
@@ -196,6 +198,8 @@ function buildMessages({
     "",
     "证据材料清单（含 OCR 摘要）：",
     buildDocumentContext(documents),
+    "",
+    "注意：'证据名称' 已承担材料名称表达，'证据主要内容及证明对象' 只写材料内容和证明作用，不要重复写文件名。",
     "",
     "请严格返回最适合该证明条目的 entries。",
   ].join("\n")

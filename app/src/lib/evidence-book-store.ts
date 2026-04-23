@@ -247,9 +247,19 @@ export async function upsertGroup(
     const targetIndex = draft.id ? nextGroups.findIndex((group) => group.id === draft.id) : -1
 
     if (targetIndex >= 0) {
+      const currentGroup = nextGroups[targetIndex]
+      const nextProves = trimText(draft.proves)
+      const provesChanged = currentGroup?.proves !== nextProves
+
       nextGroups[targetIndex] = {
-        ...nextGroups[targetIndex],
-        proves: trimText(draft.proves),
+        ...currentGroup,
+        proves: nextProves,
+        proofItems: provesChanged
+          ? currentGroup.proofItems.map((item) => ({
+              ...item,
+              status: "pending" as const,
+            }))
+          : currentGroup.proofItems,
       }
     } else {
       nextGroups.push({
@@ -301,9 +311,13 @@ export async function upsertProofItem(
       const targetIndex = draft.id ? nextProofItems.findIndex((item) => item.id === draft.id) : -1
 
       if (targetIndex >= 0) {
+        const currentItem = nextProofItems[targetIndex]
+        const nextContent = trimText(draft.content)
+
         nextProofItems[targetIndex] = {
-          ...nextProofItems[targetIndex],
-          content: trimText(draft.content),
+          ...currentItem,
+          content: nextContent,
+          status: currentItem?.content !== nextContent ? "pending" : currentItem.status,
         }
       } else {
         nextProofItems.push({
@@ -370,7 +384,7 @@ export async function deleteProofItem(casePath: string, groupId: string, itemId:
 export async function setTableEntries(
   casePath: string,
   groupId: string,
-  entries: Omit<EvidenceTableEntry, "id">[],
+  entries: Array<Omit<EvidenceTableEntry, "id"> & { id?: string }>,
 ): Promise<EvidenceTableEntry[]> {
   const nextBook = await updateEvidenceBook(casePath, (book) => {
     const existingIds = book.groups.flatMap((group) => group.tableEntries.map((entry) => entry.id))
@@ -383,8 +397,10 @@ export async function setTableEntries(
         }
 
         const nextEntries = entries.map((entry) => {
-          const id = nextId("et", existingIds)
-          existingIds.push(id)
+          const id = trimText(entry.id) || nextId("et", existingIds)
+          if (!existingIds.includes(id)) {
+            existingIds.push(id)
+          }
           return {
             ...entry,
             id,

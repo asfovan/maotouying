@@ -16,6 +16,7 @@ import {
   writePageMap,
 } from "@/lib/evidence-book-store"
 import { matchProofItem, type EvidenceMatchDocument } from "@/lib/evidence-matching"
+import { formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence-display"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
@@ -32,6 +33,12 @@ export type EvidenceBookPhase =
   | "error"
 
 type ProcessingKind = "ocr" | "matching" | null
+type EvidenceBookTab = "book" | "table"
+
+interface StartMatchingOptions {
+  groupId?: string
+  force?: boolean
+}
 
 interface ProgressState {
   done: number
@@ -48,6 +55,7 @@ interface MatchProgressState {
 interface EvidenceBookState {
   casePath: string | null
   phase: EvidenceBookPhase
+  activeTab: EvidenceBookTab
   book: EvidenceBook | null
   ocrProgress: ProgressState
   matchProgress: MatchProgressState
@@ -55,6 +63,7 @@ interface EvidenceBookState {
   error: string | null
   abortController: AbortController | null
   lastProcessing: ProcessingKind
+  lastMatchingTargetGroupId: string | null
 }
 
 interface EvidenceBookActions {
@@ -81,11 +90,12 @@ interface EvidenceBookActions {
     patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId" | "number">>,
   ) => Promise<void>
   startOcr: (casePath: string) => Promise<void>
-  startMatching: (casePath: string) => Promise<void>
+  startMatching: (casePath: string, options?: StartMatchingOptions) => Promise<void>
   retryLastAction: () => Promise<void>
   cancelProcessing: () => void
   exportMatchReport: (casePath: string, target: "drafts" | "notes") => Promise<string | null>
   resetForNewCase: (casePath: string) => void
+  setActiveTab: (tab: EvidenceBookTab) => void
 }
 
 const DEFAULT_OCR_PROGRESS: ProgressState = {
@@ -103,6 +113,7 @@ const DEFAULT_MATCH_PROGRESS: MatchProgressState = {
 const DEFAULT_STATE: EvidenceBookState = {
   casePath: null,
   phase: "idle",
+  activeTab: "book",
   book: null,
   ocrProgress: DEFAULT_OCR_PROGRESS,
   matchProgress: DEFAULT_MATCH_PROGRESS,
@@ -110,6 +121,7 @@ const DEFAULT_STATE: EvidenceBookState = {
   error: null,
   abortController: null,
   lastProcessing: null,
+  lastMatchingTargetGroupId: null,
 }
 
 const OCR_EXTENSIONS = new Set(["pdf", "jpg", "jpeg", "png", "docx"])
@@ -202,9 +214,9 @@ function buildMatchReport(book: EvidenceBook) {
 
         entries.forEach((entry) => {
           groupLines.push(`- ${entry.number} ${entry.name}`)
-          groupLines.push(`  文件：${entry.filePaths.length > 0 ? entry.filePaths.join("、") : "待补充"}`)
+          groupLines.push(`  文件：${entry.filePaths.length > 0 ? formatEvidenceReferences(entry.filePaths) : "待补充"}`)
           groupLines.push(`  日期：${entry.dates.length > 0 ? entry.dates.join("、") : "—"}`)
-          groupLines.push(`  摘要：${entry.content || "未生成摘要"}`)
+          groupLines.push(`  摘要：${stripEvidenceFileNames(entry.content, entry.filePaths) || "未生成摘要"}`)
         })
         groupLines.push("")
       }
@@ -252,6 +264,64 @@ function mutateBook(
   return book ? updater(book) : book
 }
 
+function hasEvidenceTableEntries(book: EvidenceBook | null) {
+  return Boolean(book?.groups.some((group) => group.tableEntries.length > 0))
+}
+
+function buildMatchReportOrNull(book: EvidenceBook | null) {
+  return hasEvidenceTableEntries(book) && book ? buildMatchReport(book) : null
+}
+
+function getRestingPhase(book: EvidenceBook | null, fallback: EvidenceBookPhase = "setup"): EvidenceBookPhase {
+  return hasEvidenceTableEntries(book) ? "reviewing" : fallback
+}
+
+function getEntriesForProofItem(group: EvidenceGroup, proofItemId: string) {
+  return group.tableEntries.filter((entry) => entry.proofItemId === proofItemId)
+}
+
+function deriveProofItemStatus(entries: EvidenceTableEntry[]): ProofItem["status"] {
+  if (entries.length === 0) {
+    return "pending"
+  }
+
+  return entries.some((entry) => !entry.isPlaceholder) ? "matched" : "unmatched"
+}
+
+function shouldMatchProofItem(group: EvidenceGroup, proofItem: ProofItem, force: boolean) {
+  if (force) {
+    return true
+  }
+
+  const relatedEntries = getEntriesForProofItem(group, proofItem.id)
+
+  if (proofItem.status === "pending" || proofItem.status === "processing" || proofItem.status === "error") {
+    return true
+  }
+
+  if (proofItem.status === "unmatched") {
+    return true
+  }
+
+  if (relatedEntries.length === 0) {
+    return true
+  }
+
+  return !relatedEntries.some((entry) => !entry.isPlaceholder)
+}
+
+async function syncProofItemStatusFromTableEntries(casePath: string, groupId: string, proofItemId: string) {
+  const book = await readEvidenceBook(casePath)
+  const group = book.groups.find((item) => item.id === groupId)
+  if (!group) {
+    return book
+  }
+
+  const status = deriveProofItemStatus(getEntriesForProofItem(group, proofItemId))
+  await updateProofItemStatus(casePath, groupId, proofItemId, status)
+  return readEvidenceBook(casePath)
+}
+
 export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActions>((set, get) => ({
   ...DEFAULT_STATE,
 
@@ -260,47 +330,48 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     set({
       casePath,
       book,
-      phase: "setup",
+      phase: getRestingPhase(book, "setup"),
       error: null,
       abortController: null,
-      matchReport: null,
+      matchReport: buildMatchReportOrNull(book),
       ocrProgress: DEFAULT_OCR_PROGRESS,
       matchProgress: DEFAULT_MATCH_PROGRESS,
+      activeTab: get().casePath === casePath ? get().activeTab : "book",
     })
   },
 
   saveMeta: async (casePath, patch) => {
     const book = await updateEvidenceBookMeta(casePath, patch)
     useAppStore.getState().bumpDataVersion()
-    set({ casePath, book, error: null })
+    set({ casePath, book, error: null, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
   },
 
   saveGroup: async (casePath, draft) => {
     await upsertGroup(casePath, draft)
     const book = await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
-    set({ casePath, book, error: null })
+    set({ casePath, book, error: null, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
   },
 
   removeGroup: async (casePath, groupId) => {
     await deleteGroup(casePath, groupId)
     const book = await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
-    set({ casePath, book, error: null })
+    set({ casePath, book, error: null, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, "setup") })
   },
 
   saveProofItem: async (casePath, groupId, draft) => {
     await upsertProofItem(casePath, groupId, draft)
     const book = await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
-    set({ casePath, book, error: null })
+    set({ casePath, book, error: null, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
   },
 
   removeProofItem: async (casePath, groupId, itemId) => {
     await deleteProofItem(casePath, groupId, itemId)
     const book = await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
-    set({ casePath, book, error: null })
+    set({ casePath, book, error: null, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
   },
 
   updateTableEntry: async (casePath, groupId, entryId, patch) => {
@@ -341,9 +412,16 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       await applyPageMap(casePath)
     }
 
-    const book = await readEvidenceBook(casePath)
+    const book = updatedEntry
+      ? await syncProofItemStatusFromTableEntries(casePath, groupId, updatedEntry.proofItemId)
+      : await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
-    set({ casePath, book })
+    set({
+      casePath,
+      book,
+      matchReport: buildMatchReportOrNull(book),
+      phase: getRestingPhase(book, get().phase),
+    })
   },
 
   startOcr: async (casePath) => {
@@ -423,6 +501,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         phase: "ocr_done",
         abortController: null,
         error: null,
+        matchReport: buildMatchReportOrNull(book),
       })
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
@@ -442,22 +521,57 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     }
   },
 
-  startMatching: async (casePath) => {
+  startMatching: async (casePath, options = {}) => {
     const currentBook = get().book ?? (await readEvidenceBook(casePath))
     const llmConfig = useAppStore.getState().llmConfig
     const validationError = validateChatLlmConfig(llmConfig)
     const controller = new AbortController()
+    const targetGroupId = options.groupId ?? null
+    const force = Boolean(options.force)
 
     try {
       if (validationError) {
         throw new Error(validationError)
       }
 
-      const proofItems = currentBook.groups.flatMap((group) =>
-        group.proofItems.map((item) => ({ group, item })),
+      const candidateGroups = targetGroupId
+        ? currentBook.groups.filter((group) => group.id === targetGroupId)
+        : currentBook.groups
+      const candidateProofItemTotal = candidateGroups.reduce((sum, group) => sum + group.proofItems.length, 0)
+
+      if (targetGroupId && candidateGroups.length === 0) {
+        throw new Error("未找到目标证据组。")
+      }
+
+      const proofItems = candidateGroups.flatMap((group) =>
+        group.proofItems
+          .filter((item) => shouldMatchProofItem(group, item, force))
+          .map((item) => ({ group, item })),
       )
-      if (proofItems.length === 0) {
+
+      if (targetGroupId && candidateGroups[0]?.proofItems.length === 0) {
+        throw new Error("该证据组还没有证明条目。")
+      }
+
+      if (candidateProofItemTotal === 0) {
         throw new Error("请先至少录入一条证明条目。")
+      }
+
+      if (proofItems.length === 0) {
+        const book = await readEvidenceBook(casePath)
+        const matchReport = buildMatchReportOrNull(book)
+        set({
+          casePath,
+          book,
+          matchReport,
+          phase: getRestingPhase(book, get().phase),
+          activeTab: "table",
+          error: null,
+          abortController: null,
+          lastProcessing: "matching",
+          lastMatchingTargetGroupId: targetGroupId,
+        })
+        return
       }
 
       const documents = await loadEvidenceDocuments(casePath)
@@ -471,6 +585,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         error: null,
         abortController: controller,
         lastProcessing: "matching",
+        lastMatchingTargetGroupId: targetGroupId,
         matchReport: null,
         matchProgress: {
           done: 0,
@@ -480,9 +595,25 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       })
 
       for (const group of currentBook.groups) {
-        const nextEntries: Omit<EvidenceTableEntry, "id">[] = []
+        const groupItemsToProcess =
+          group.id === targetGroupId || !targetGroupId
+            ? group.proofItems.filter((item) => shouldMatchProofItem(group, item, group.id === targetGroupId && force))
+            : []
 
-        for (const proofItem of group.proofItems) {
+        if (groupItemsToProcess.length === 0) {
+          continue
+        }
+
+        const skippedProofItemIds = new Set(
+          group.proofItems
+            .filter((item) => !groupItemsToProcess.some((candidate) => candidate.id === item.id))
+            .map((item) => item.id),
+        )
+        const nextEntries: Array<Omit<EvidenceTableEntry, "id"> & { id?: string }> = group.tableEntries
+          .filter((entry) => skippedProofItemIds.has(entry.proofItemId))
+          .map((entry) => ({ ...entry }))
+
+        for (const proofItem of groupItemsToProcess) {
           if (controller.signal.aborted) {
             throw new DOMException("Matching cancelled", "AbortError")
           }
@@ -590,13 +721,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
       await applyPageMap(casePath)
       const book = await readEvidenceBook(casePath)
-      const matchReport = buildMatchReport(book)
+      const matchReport = buildMatchReportOrNull(book)
       useAppStore.getState().bumpDataVersion()
       set({
         casePath,
         book,
         matchReport,
-        phase: "reviewing",
+        phase: getRestingPhase(book, "reviewing"),
+        activeTab: "table",
         abortController: null,
         error: null,
       })
@@ -607,7 +739,8 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           casePath,
           book,
           abortController: null,
-          phase: "setup",
+          phase: getRestingPhase(book, "setup"),
+          matchReport: buildMatchReportOrNull(book),
           error: null,
         })
         return
@@ -632,14 +765,17 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       return
     }
 
-    await get().startMatching(casePath)
+    await get().startMatching(casePath, {
+      groupId: get().lastMatchingTargetGroupId ?? undefined,
+      force: Boolean(get().lastMatchingTargetGroupId),
+    })
   },
 
   cancelProcessing: () => {
     get().abortController?.abort()
     set({
       abortController: null,
-      phase: "setup",
+      phase: getRestingPhase(get().book, "setup"),
       error: null,
     })
   },
@@ -668,4 +804,6 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       phase: "setup",
     })
   },
+
+  setActiveTab: (activeTab) => set({ activeTab }),
 }))

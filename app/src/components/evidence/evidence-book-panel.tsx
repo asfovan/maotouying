@@ -7,6 +7,7 @@ import { EvidenceGroupDialog } from "@/components/evidence/evidence-group-dialog
 import { EvidenceMetaDialog } from "@/components/evidence/evidence-meta-dialog"
 import { EvidenceProofItemDialog } from "@/components/evidence/evidence-proof-item-dialog"
 import { Button } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { joinPath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
@@ -29,6 +30,7 @@ export function EvidenceBookPanel() {
 
   const casePath = useEvidenceBookStore((state) => state.casePath)
   const phase = useEvidenceBookStore((state) => state.phase)
+  const activeTab = useEvidenceBookStore((state) => state.activeTab)
   const book = useEvidenceBookStore((state) => state.book)
   const ocrProgress = useEvidenceBookStore((state) => state.ocrProgress)
   const matchProgress = useEvidenceBookStore((state) => state.matchProgress)
@@ -47,6 +49,7 @@ export function EvidenceBookPanel() {
   const cancelProcessing = useEvidenceBookStore((state) => state.cancelProcessing)
   const exportMatchReport = useEvidenceBookStore((state) => state.exportMatchReport)
   const resetForNewCase = useEvidenceBookStore((state) => state.resetForNewCase)
+  const setActiveTab = useEvidenceBookStore((state) => state.setActiveTab)
 
   const [metaDialogOpen, setMetaDialogOpen] = useState(false)
   const [groupDialogState, setGroupDialogState] = useState<GroupDialogState>({ open: false })
@@ -102,6 +105,7 @@ export function EvidenceBookPanel() {
   }
 
   const canStartMatching = phase === "ocr_done" || hasOcrArtifacts
+  const hasResults = book.groups.some((group) => group.tableEntries.length > 0) || Boolean(matchReport)
 
   async function handleSaveMeta(value: { petitioner?: string; caseNumber?: string; submissionDate?: string }) {
     try {
@@ -178,6 +182,17 @@ export function EvidenceBookPanel() {
     }
   }
 
+  async function handleStartGroupMatching(group: EvidenceGroup) {
+    try {
+      await startMatching(currentCase.path, { groupId: group.id, force: true })
+      if (useEvidenceBookStore.getState().phase === "reviewing") {
+        showToast(`第 ${group.groupNumber} 组已重新匹配`, "success")
+      }
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
   async function handleUpdateEntry(
     groupId: string,
     entryId: string,
@@ -223,19 +238,6 @@ export function EvidenceBookPanel() {
     )
   }
 
-  if (phase === "reviewing") {
-    return (
-      <EvidenceBookResults
-        book={book}
-        matchReport={matchReport}
-        onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
-        onExport={handleExport}
-        onBackToSetup={() => useEvidenceBookStore.setState({ phase: "setup", error: null })}
-        onRerunMatching={() => void handleStartMatching()}
-      />
-    )
-  }
-
   if (phase === "error") {
     return (
       <div className="flex h-full items-center justify-center p-8">
@@ -257,19 +259,78 @@ export function EvidenceBookPanel() {
 
   return (
     <>
-      <EvidenceBookSetup
-        book={book}
-        canStartMatching={canStartMatching}
-        onEditMeta={() => setMetaDialogOpen(true)}
-        onStartOcr={() => void handleStartOcr()}
-        onStartMatching={() => void handleStartMatching()}
-        onCreateGroup={() => setGroupDialogState({ open: true })}
-        onEditGroup={(group) => setGroupDialogState({ open: true, initialValue: group })}
-        onDeleteGroup={(group) => void handleDeleteGroup(group)}
-        onCreateProofItem={(group) => setProofItemDialogState({ open: true, group })}
-        onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
-        onDeleteProofItem={(group, item) => void handleDeleteProofItem(group, item)}
-      />
+      <div className="flex h-full min-h-0 flex-col">
+        <div className="border-b bg-background/95 px-6 py-3 backdrop-blur">
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={() => setActiveTab("book")}
+              className={cn(
+                "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                activeTab === "book"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+              )}
+            >
+              证据册
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("table")}
+              className={cn(
+                "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                activeTab === "table"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+              )}
+            >
+              证据表
+            </button>
+          </div>
+        </div>
+
+        <div className="min-h-0 flex-1">
+          {activeTab === "book" ? (
+            <EvidenceBookSetup
+              book={book}
+              canStartMatching={canStartMatching}
+              onEditMeta={() => setMetaDialogOpen(true)}
+              onStartOcr={() => void handleStartOcr()}
+              onStartMatching={() => void handleStartMatching()}
+              onStartGroupMatching={(group) => void handleStartGroupMatching(group)}
+              onCreateGroup={() => setGroupDialogState({ open: true })}
+              onEditGroup={(group) => setGroupDialogState({ open: true, initialValue: group })}
+              onDeleteGroup={(group) => void handleDeleteGroup(group)}
+              onCreateProofItem={(group) => setProofItemDialogState({ open: true, group })}
+              onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
+              onDeleteProofItem={(group, item) => void handleDeleteProofItem(group, item)}
+            />
+          ) : hasResults ? (
+            <EvidenceBookResults
+              book={book}
+              matchReport={matchReport}
+              onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
+              onExport={handleExport}
+              onRerunMatching={() => void handleStartMatching()}
+              onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
+            />
+          ) : (
+            <div className="flex h-full items-center justify-center p-8">
+              <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
+                <h2 className="text-2xl font-semibold tracking-tight">还没有证据表结果</h2>
+                <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                  先在“证据册”页完成 OCR 和证明条目录入，再点击“生成证据表”。
+                </p>
+                <div className="mt-6 flex justify-center">
+                  <Button type="button" onClick={() => setActiveTab("book")}>
+                    打开证据册
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
 
       <EvidenceMetaDialog
         open={metaDialogOpen}
