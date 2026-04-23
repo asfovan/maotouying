@@ -1,11 +1,51 @@
-# 源参考仓库
+# Local AI / editor state
+.codex
+.codex/
+.claude/
+
+# Personal / temp files
+resume.md
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+*~
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Env / secrets
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# Logs / coverage
+*.log
+coverage/
+*.lcov
+
+# Repository-local exclusions
 source/
 docs/
 
-resume.md
-.codex
-
+# Node / frontend build artifacts
 app/node_modules/
 app/dist/
-app/src-tauri/target/
+app/.vite/
+app/coverage/
+app/.cache/
+app/*.tsbuildinfo
 
+# Tauri / Rust build artifacts
+app/src-tauri/target/
+app/src-tauri/.cargo/
+
+# Generated caches
+**/.cache/
+**/.turbo/
+**/.parcel-cache/
