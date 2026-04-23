@@ -4,9 +4,11 @@ import { listDirectory } from "@/commands/fs"
 import { useAppStore } from "@/stores/app-store"
 import { Button } from "@/components/ui/button"
 import { ImportMaterialsDialog } from "@/components/case/import-materials-dialog"
+import { EvidenceFileList } from "@/components/evidence/evidence-file-list"
 import { showToast } from "@/stores/toast-store"
 import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
 import { SettingsNav } from "@/components/settings/settings-nav"
+import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { SearchPanel } from "@/components/search/search-panel"
 import { FileTree } from "./file-tree"
 
@@ -14,6 +16,8 @@ export function SidebarPanel() {
   const activeView = useAppStore((s) => s.activeView)
   const currentCase = useAppStore((s) => s.currentCase)
   const setFileTree = useAppStore((s) => s.setFileTree)
+  const previewFile = useEvidenceBookStore((s) => s.previewFile)
+  const setPreviewFile = useEvidenceBookStore((s) => s.setPreviewFile)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -84,6 +88,24 @@ export function SidebarPanel() {
 
   if (activeView === "commands") {
     return <SkillsTreeNav />
+  }
+
+  if (activeView === "evidence") {
+    if (!currentCase) {
+      return (
+        <div className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
+          未打开案件
+        </div>
+      )
+    }
+
+    return (
+      <EvidenceFileList
+        casePath={currentCase.path}
+        selectedFile={previewFile}
+        onFileSelect={setPreviewFile}
+      />
+    )
   }
 
   if (activeView === "search") {

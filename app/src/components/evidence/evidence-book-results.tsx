@@ -1,19 +1,27 @@
 import { useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, FilePen, NotebookPen, RefreshCw } from "lucide-react"
+import { ChevronDown, ChevronRight, FilePen, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
+import { EvidenceEntryEditDialog } from "@/components/evidence/evidence-entry-edit-dialog"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { formatEvidenceReference, formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence-display"
+import { formatEvidenceReferences } from "@/lib/evidence-display"
 import { cn } from "@/lib/utils"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry } from "@/types/evidence"
 
+const SOURCE_OPTIONS = ["自有", "第三方", "其他"] as const
+type SourceOption = (typeof SOURCE_OPTIONS)[number]
+
+function isSourceOption(value: string): value is SourceOption {
+  return SOURCE_OPTIONS.includes(value as SourceOption)
+}
+
 interface EntryDraft {
+  number: string
   name: string
   datesText: string
-  content: string
-  filePathsText: string
   pageNumbers: string
+  source: string
 }
 
 interface EvidenceBookResultsProps {
@@ -22,8 +30,10 @@ interface EvidenceBookResultsProps {
   onUpdateEntry: (
     groupId: string,
     entryId: string,
-    patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId" | "number">>,
+    patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId">>,
   ) => Promise<void>
+  onAddEntry: (groupId: string, afterEntryId: string) => Promise<void>
+  onRemoveEntry: (groupId: string, entryId: string) => Promise<void>
   onExport: (target: "drafts" | "notes") => Promise<void>
   onRerunMatching: () => void
   onRerunGroupMatching: (group: EvidenceGroup) => void
@@ -33,25 +43,23 @@ type ResultsTab = "table" | "report"
 
 function createEntryDraft(entry: EvidenceTableEntry): EntryDraft {
   return {
+    number: entry.number,
     name: entry.name,
     datesText: entry.dates.join("、"),
-    content: entry.content,
-    filePathsText: entry.filePaths.map(formatEvidenceReference).join("\n"),
     pageNumbers: entry.pageNumbers ?? "",
+    source: entry.source ?? "",
   }
 }
 
-function splitTextList(value: string) {
-  return value
-    .split(/[\n,，、]+/)
-    .map((item) => item.trim())
-    .filter(Boolean)
-}
+const INPUT_CLS =
+  "w-full rounded border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
 
 export function EvidenceBookResults({
   book,
   matchReport,
   onUpdateEntry,
+  onAddEntry,
+  onRemoveEntry,
   onExport,
   onRerunMatching,
   onRerunGroupMatching,
@@ -59,8 +67,8 @@ export function EvidenceBookResults({
   const [activeTab, setActiveTab] = useState<ResultsTab>("table")
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [entryDrafts, setEntryDrafts] = useState<Record<string, EntryDraft>>({})
-  const [savingEntryId, setSavingEntryId] = useState<string | null>(null)
   const [exportingTarget, setExportingTarget] = useState<"drafts" | "notes" | null>(null)
+  const [editingEntry, setEditingEntry] = useState<{ groupId: string; entry: EvidenceTableEntry } | null>(null)
 
   useEffect(() => {
     setEntryDrafts(
@@ -81,34 +89,49 @@ export function EvidenceBookResults({
     }
   }, [book])
 
-  async function handleSavePlaceholder(groupId: string, entry: EvidenceTableEntry) {
-    const draft = entryDrafts[entry.id] ?? createEntryDraft(entry)
-    const filePaths = splitTextList(draft.filePathsText)
-    const nextIsPlaceholder = !(draft.name.trim() && draft.content.trim() && filePaths.length > 0)
-
-    setSavingEntryId(entry.id)
-    try {
-      await onUpdateEntry(groupId, entry.id, {
-        name: draft.name,
-        dates: splitTextList(draft.datesText),
-        content: draft.content,
-        filePaths,
-        pageNumbers: draft.pageNumbers,
-        isPlaceholder: nextIsPlaceholder,
-      })
-    } finally {
-      setSavingEntryId(null)
-    }
+  function updateDraft(entryId: string, updates: Partial<EntryDraft>) {
+    setEntryDrafts((current) => ({
+      ...current,
+      [entryId]: { ...(current[entryId] ?? {}), ...updates },
+    }))
   }
 
-  async function handleSavePageNumbers(groupId: string, entry: EvidenceTableEntry) {
-    const draft = entryDrafts[entry.id]
-    if (!draft || draft.pageNumbers === (entry.pageNumbers ?? "")) {
-      return
-    }
-
+  async function handleSaveEntry(groupId: string, entry: EvidenceTableEntry) {
+    const draft = entryDrafts[entry.id] ?? createEntryDraft(entry)
     await onUpdateEntry(groupId, entry.id, {
-      pageNumbers: draft.pageNumbers,
+      number: draft.number,
+      name: draft.name,
+      dates: draft.datesText
+        .split(/[、,，]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+      pageNumbers: draft.pageNumbers || undefined,
+      source: isSourceOption(draft.source) ? draft.source : undefined,
+    })
+  }
+
+  async function handleSourceChange(groupId: string, entry: EvidenceTableEntry, value: string) {
+    updateDraft(entry.id, { source: value })
+    await onUpdateEntry(groupId, entry.id, {
+      source: isSourceOption(value) ? value : undefined,
+    })
+  }
+
+  async function handleSaveDetail(patch: { content: string; filePaths: string[] }) {
+    if (!editingEntry) return
+    const { groupId, entry } = editingEntry
+    const currentEntry =
+      book.groups.find((g) => g.id === groupId)?.tableEntries.find((e) => e.id === entry.id) ?? entry
+    const nextIsPlaceholder = !(
+      currentEntry.name &&
+      currentEntry.name !== "待补充" &&
+      patch.content.trim() &&
+      patch.filePaths.length > 0
+    )
+    await onUpdateEntry(groupId, entry.id, {
+      content: patch.content,
+      filePaths: patch.filePaths,
+      isPlaceholder: nextIsPlaceholder,
     })
   }
 
@@ -172,18 +195,19 @@ export function EvidenceBookResults({
             <table className="w-full text-sm">
               <thead className="bg-muted/40 text-left text-muted-foreground">
                 <tr>
-                  <th className="px-4 py-3">编号</th>
-                  <th className="px-4 py-3">证据名称</th>
-                  <th className="px-4 py-3">日期</th>
-                  <th className="px-4 py-3">内容及证明对象</th>
-                  <th className="px-4 py-3">页码</th>
+                  <th className="px-4 py-3 whitespace-nowrap w-28">编号</th>
+                  <th className="px-4 py-3 min-w-[200px]">证据名称</th>
+                  <th className="px-4 py-3 min-w-[200px]">内容及证明对象</th>
+                  <th className="px-4 py-3 whitespace-nowrap w-24">来源</th>
+                  <th className="px-4 py-3 whitespace-nowrap w-24">页码</th>
                 </tr>
               </thead>
               <tbody>
-                {group.tableEntries.map((entry) => {
+                {group.tableEntries.flatMap((entry) => {
                   const draft = entryDrafts[entry.id] ?? createEntryDraft(entry)
 
-                  return (
+                  return [
+                    // ─── Data row ───────────────────────────────────────────
                     <tr
                       key={entry.id}
                       className={cn(
@@ -191,116 +215,148 @@ export function EvidenceBookResults({
                         entry.isPlaceholder && "bg-orange-50/60 dark:bg-orange-950/10",
                       )}
                     >
-                      <td className="px-4 py-3 font-medium text-foreground">{entry.number}</td>
+                      {/* 编号 */}
                       <td className="px-4 py-3">
-                        {entry.isPlaceholder ? (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void onRemoveEntry(group.id, entry.id)}
+                            className="shrink-0 rounded p-0.5 text-muted-foreground/50 hover:text-destructive"
+                            title="删除此条目"
+                          >
+                            <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          {entry.isPlaceholder && (
+                            <span className="shrink-0 text-orange-500" title="待补充">⚠</span>
+                          )}
+                          <input
+                            value={draft.number}
+                            onChange={(e) => updateDraft(entry.id, { number: e.target.value })}
+                            onBlur={() => void handleSaveEntry(group.id, entry)}
+                            className="w-14 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm font-medium text-foreground outline-none focus:border-input focus:bg-background"
+                          />
+                        </div>
+                      </td>
+
+                      {/* 证据名称（名称 + 文件列表 + 日期） */}
+                      <td className="px-4 py-3">
+                        <div className="space-y-2">
                           <input
                             value={draft.name}
-                            onChange={(event) =>
-                              setEntryDrafts((current) => ({
-                                ...current,
-                                [entry.id]: { ...draft, name: event.target.value },
-                              }))
-                            }
-                            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
-                            placeholder="待补充证据名称"
+                            onChange={(e) => updateDraft(entry.id, { name: e.target.value })}
+                            onBlur={() => void handleSaveEntry(group.id, entry)}
+                            className={INPUT_CLS}
+                            placeholder="证据名称"
                           />
-                        ) : (
-                          <div className="space-y-2">
-                            <div className="font-medium text-foreground">{entry.name}</div>
-                            <div className="font-mono text-xs text-muted-foreground">
-                              {entry.filePaths.length > 0 ? formatEvidenceReferences(entry.filePaths) : "未绑定文件"}
-                            </div>
-                          </div>
-                        )}
-                      </td>
-                      <td className="px-4 py-3">
-                        {entry.isPlaceholder ? (
+
+                          {/* 文件列表 — 只读展示，点击打开编辑对话框 */}
+                          <button
+                            type="button"
+                            onClick={() => setEditingEntry({ groupId: group.id, entry })}
+                            className="group/files w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
+                            title="点击编辑文件路径和内容"
+                          >
+                            {entry.filePaths.length > 0 ? (
+                              <span className="font-mono text-xs text-muted-foreground">
+                                {formatEvidenceReferences(entry.filePaths, "\n")}
+                              </span>
+                            ) : (
+                              <span className="flex items-center gap-1 text-xs text-muted-foreground/60">
+                                <Pencil className="h-3 w-3" />
+                                添加文件路径…
+                              </span>
+                            )}
+                          </button>
+
                           <input
                             value={draft.datesText}
-                            onChange={(event) =>
-                              setEntryDrafts((current) => ({
-                                ...current,
-                                [entry.id]: { ...draft, datesText: event.target.value },
-                              }))
-                            }
-                            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
-                            placeholder="多个日期可用顿号分隔"
+                            onChange={(e) => updateDraft(entry.id, { datesText: e.target.value })}
+                            onBlur={() => void handleSaveEntry(group.id, entry)}
+                            className={cn(INPUT_CLS, "text-xs text-muted-foreground")}
+                            placeholder="日期（如 2021.9.6，多个顿号分隔）"
                           />
-                        ) : (
-                          <div className="text-muted-foreground">
-                            {entry.dates.length > 0 ? entry.dates.join("、") : "—"}
-                          </div>
-                        )}
+                        </div>
                       </td>
+
+                      {/* 内容及证明对象 — 只读展示，点击打开编辑对话框 */}
                       <td className="px-4 py-3">
-                        {entry.isPlaceholder ? (
-                          <div className="space-y-3">
-                            <textarea
-                              value={draft.content}
-                              onChange={(event) =>
-                                setEntryDrafts((current) => ({
-                                  ...current,
-                                  [entry.id]: { ...draft, content: event.target.value },
-                                }))
-                              }
-                              rows={4}
-                              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
-                              placeholder="补充内容摘要或证明对象"
-                            />
-                            <textarea
-                              value={draft.filePathsText}
-                              onChange={(event) =>
-                                setEntryDrafts((current) => ({
-                                  ...current,
-                                  [entry.id]: { ...draft, filePathsText: event.target.value },
-                                }))
-                              }
-                              rows={3}
-                              className="w-full rounded-lg border border-input bg-background px-3 py-2 font-mono text-xs outline-none"
-                              placeholder={"匹配文件路径，多个文件可换行输入\n如：商品房买卖合同.pdf（无需填写 evidence/ 前缀）"}
-                            />
-                            <div className="flex justify-end">
-                              <Button
-                                type="button"
-                                variant="outline"
-                                size="sm"
-                                onClick={() => void handleSavePlaceholder(group.id, entry)}
-                                disabled={savingEntryId === entry.id}
-                              >
-                                <RefreshCw className="h-4 w-4" />
-                                {savingEntryId === entry.id ? "保存中..." : "保存占位行"}
-                              </Button>
-                            </div>
-                          </div>
-                        ) : (
-                          <div className="whitespace-pre-wrap leading-6 text-foreground">
-                            {stripEvidenceFileNames(entry.content, entry.filePaths)}
-                          </div>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => setEditingEntry({ groupId: group.id, entry })}
+                          className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
+                          title="点击编辑内容"
+                        >
+                          {entry.content ? (
+                            <span className="line-clamp-4 whitespace-pre-wrap text-sm leading-6 text-foreground">
+                              {entry.content}
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1 text-xs text-muted-foreground/60">
+                              <Pencil className="h-3 w-3" />
+                              添加内容摘要…
+                            </span>
+                          )}
+                        </button>
                       </td>
+
+                      {/* 来源 */}
+                      <td className="px-4 py-3">
+                        <select
+                          value={draft.source}
+                          onChange={(e) => void handleSourceChange(group.id, entry, e.target.value)}
+                          className="w-full rounded border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+                        >
+                          <option value="">—</option>
+                          {SOURCE_OPTIONS.map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+
+                      {/* 页码 */}
                       <td className="px-4 py-3">
                         <input
                           value={draft.pageNumbers}
-                          onChange={(event) =>
-                            setEntryDrafts((current) => ({
-                              ...current,
-                              [entry.id]: { ...draft, pageNumbers: event.target.value },
-                            }))
-                          }
-                          onBlur={() => void handleSavePageNumbers(group.id, entry)}
-                          className="w-24 rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
+                          onChange={(e) => updateDraft(entry.id, { pageNumbers: e.target.value })}
+                          onBlur={() => void handleSaveEntry(group.id, entry)}
+                          className={INPUT_CLS}
                           placeholder="页码"
                         />
                       </td>
-                    </tr>
-                  )
+                    </tr>,
+
+                    // ─── Insert separator ────────────────────────────────────
+                    <tr key={`ins-${entry.id}`}>
+                      <td colSpan={5} className="h-4 p-0">
+                        <button
+                          type="button"
+                          onClick={() => void onAddEntry(group.id, entry.id)}
+                          className="flex h-4 w-full items-center justify-start pl-5 text-muted-foreground/50 hover:text-primary"
+                          title="在此处插入新行"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      </td>
+                    </tr>,
+                  ]
                 })}
 
                 {group.tableEntries.length === 0 && (
                   <tr>
                     <td colSpan={5} className="px-4 py-10 text-center text-sm text-muted-foreground">
-                      该组尚未生成证据表条目。
+                      <div className="space-y-3">
+                        <div>该组尚未生成证据表条目。</div>
+                        <button
+                          type="button"
+                          onClick={() => void onAddEntry(group.id, "")}
+                          className="inline-flex items-center gap-1 rounded border border-dashed px-3 py-1.5 text-sm text-muted-foreground hover:border-primary hover:text-primary"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          手工添加条目
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 )}
@@ -311,6 +367,13 @@ export function EvidenceBookResults({
       </section>
     )
   }
+
+  // Find the current entry object from book (for dialog reactivity)
+  const editingEntryLive = editingEntry
+    ? (book.groups
+        .find((g) => g.id === editingEntry.groupId)
+        ?.tableEntries.find((e) => e.id === editingEntry.entry.id) ?? editingEntry.entry)
+    : null
 
   return (
     <TooltipProvider delayDuration={250}>
@@ -376,7 +439,7 @@ export function EvidenceBookResults({
           {activeTab === "table" ? (
             <div className="space-y-6">
               <div className="rounded-2xl border bg-card px-5 py-4 text-sm text-muted-foreground shadow-sm">
-                页码列支持内联编辑；占位行会高亮显示，可手工补齐证据名称、摘要和匹配文件路径。
+                编号、名称、日期、来源、页码支持内联编辑；内容及文件路径点击对应格子弹出对话框编辑；⚠ 为待补充占位行。
               </div>
               {book.groups.map((group) => renderGroupTable(group))}
             </div>
@@ -391,6 +454,15 @@ export function EvidenceBookResults({
           )}
         </div>
       </div>
+
+      <EvidenceEntryEditDialog
+        open={editingEntry !== null}
+        onOpenChange={(open) => {
+          if (!open) setEditingEntry(null)
+        }}
+        entry={editingEntryLive}
+        onSave={handleSaveDetail}
+      />
     </TooltipProvider>
   )
 }

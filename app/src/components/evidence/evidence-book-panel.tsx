@@ -1,14 +1,17 @@
-import { useEffect, useState } from "react"
-import { listDirectory } from "@/commands/fs"
+import { useEffect, useRef, useState } from "react"
+import { X } from "lucide-react"
+import { listDirectory, readFile } from "@/commands/fs"
 import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progress"
 import { EvidenceBookResults } from "@/components/evidence/evidence-book-results"
 import { EvidenceBookSetup } from "@/components/evidence/evidence-book-setup"
 import { EvidenceGroupDialog } from "@/components/evidence/evidence-group-dialog"
 import { EvidenceMetaDialog } from "@/components/evidence/evidence-meta-dialog"
 import { EvidenceProofItemDialog } from "@/components/evidence/evidence-proof-item-dialog"
+import { FilePreview } from "@/components/editor/file-preview"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
-import { joinPath } from "@/lib/path-utils"
+import { isTextReadable, getFileCategory } from "@/lib/file-types"
+import { joinPath, getFileName } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showToast } from "@/stores/toast-store"
@@ -31,9 +34,12 @@ export function EvidenceBookPanel() {
   const casePath = useEvidenceBookStore((state) => state.casePath)
   const phase = useEvidenceBookStore((state) => state.phase)
   const activeTab = useEvidenceBookStore((state) => state.activeTab)
+  const previewFile = useEvidenceBookStore((state) => state.previewFile)
   const book = useEvidenceBookStore((state) => state.book)
   const ocrProgress = useEvidenceBookStore((state) => state.ocrProgress)
   const matchProgress = useEvidenceBookStore((state) => state.matchProgress)
+  const matchLog = useEvidenceBookStore((state) => state.matchLog)
+  const matchStartTime = useEvidenceBookStore((state) => state.matchStartTime)
   const matchReport = useEvidenceBookStore((state) => state.matchReport)
   const error = useEvidenceBookStore((state) => state.error)
   const loadBook = useEvidenceBookStore((state) => state.loadBook)
@@ -43,6 +49,8 @@ export function EvidenceBookPanel() {
   const saveProofItem = useEvidenceBookStore((state) => state.saveProofItem)
   const removeProofItem = useEvidenceBookStore((state) => state.removeProofItem)
   const updateTableEntry = useEvidenceBookStore((state) => state.updateTableEntry)
+  const addTableEntry = useEvidenceBookStore((state) => state.addTableEntry)
+  const removeTableEntry = useEvidenceBookStore((state) => state.removeTableEntry)
   const startOcr = useEvidenceBookStore((state) => state.startOcr)
   const startMatching = useEvidenceBookStore((state) => state.startMatching)
   const retryLastAction = useEvidenceBookStore((state) => state.retryLastAction)
@@ -50,11 +58,15 @@ export function EvidenceBookPanel() {
   const exportMatchReport = useEvidenceBookStore((state) => state.exportMatchReport)
   const resetForNewCase = useEvidenceBookStore((state) => state.resetForNewCase)
   const setActiveTab = useEvidenceBookStore((state) => state.setActiveTab)
+  const setPreviewFile = useEvidenceBookStore((state) => state.setPreviewFile)
 
   const [metaDialogOpen, setMetaDialogOpen] = useState(false)
   const [groupDialogState, setGroupDialogState] = useState<GroupDialogState>({ open: false })
   const [proofItemDialogState, setProofItemDialogState] = useState<ProofItemDialogState>({ open: false })
   const [hasOcrArtifacts, setHasOcrArtifacts] = useState(false)
+  const [previewContent, setPreviewContent] = useState<string>("")
+  const [previewWidth, setPreviewWidth] = useState(460)
+  const layoutRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!currentCase) {
@@ -99,6 +111,37 @@ export function EvidenceBookPanel() {
       cancelled = true
     }
   }, [currentCase, phase, book])
+
+  useEffect(() => {
+    if (!previewFile) {
+      setPreviewContent("")
+      return
+    }
+
+    let cancelled = false
+
+    const category = getFileCategory(previewFile)
+    if (!isTextReadable(category)) {
+      setPreviewContent("")
+      return
+    }
+
+    readFile(previewFile)
+      .then((content) => {
+        if (!cancelled) {
+          setPreviewContent(content)
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setPreviewContent("")
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [previewFile])
 
   if (!currentCase || !book) {
     return null
@@ -196,7 +239,7 @@ export function EvidenceBookPanel() {
   async function handleUpdateEntry(
     groupId: string,
     entryId: string,
-    patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId" | "number">>,
+    patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId">>,
   ) {
     try {
       await updateTableEntry(currentCase.path, groupId, entryId, patch)
@@ -207,11 +250,56 @@ export function EvidenceBookPanel() {
     }
   }
 
+  async function handleAddEntry(groupId: string, afterEntryId: string) {
+    try {
+      await addTableEntry(currentCase.path, groupId, afterEntryId)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
+  async function handleRemoveEntry(groupId: string, entryId: string) {
+    try {
+      await removeTableEntry(currentCase.path, groupId, entryId)
+      showToast("条目已删除", "success")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
   async function handleExport(target: "drafts" | "notes") {
     const savedPath = await exportMatchReport(currentCase.path, target)
     if (savedPath) {
       showToast(`匹配报告已导出到 ${savedPath}`, "success")
     }
+  }
+
+  function handlePreviewResizeStart(event: React.MouseEvent<HTMLDivElement>) {
+    event.preventDefault()
+    document.body.style.cursor = "col-resize"
+    document.body.style.userSelect = "none"
+
+    const handleMouseMove = (moveEvent: MouseEvent) => {
+      if (!layoutRef.current) {
+        return
+      }
+
+      const rect = layoutRef.current.getBoundingClientRect()
+      const maxWidth = Math.max(360, Math.min(820, rect.width * 0.7))
+      const nextWidth = rect.right - moveEvent.clientX
+
+      setPreviewWidth(Math.max(360, Math.min(maxWidth, nextWidth)))
+    }
+
+    const handleMouseUp = () => {
+      document.body.style.cursor = ""
+      document.body.style.userSelect = ""
+      document.removeEventListener("mousemove", handleMouseMove)
+      document.removeEventListener("mouseup", handleMouseUp)
+    }
+
+    document.addEventListener("mousemove", handleMouseMove)
+    document.addEventListener("mouseup", handleMouseUp)
   }
 
   if (phase === "ocr_processing") {
@@ -233,6 +321,8 @@ export function EvidenceBookPanel() {
         done={matchProgress.done}
         total={matchProgress.total}
         current={matchProgress.currentLabel}
+        matchLog={matchLog}
+        startTime={matchStartTime}
         onCancel={cancelProcessing}
       />
     )
@@ -289,45 +379,64 @@ export function EvidenceBookPanel() {
           </div>
         </div>
 
-        <div className="min-h-0 flex-1">
-          {activeTab === "book" ? (
-            <EvidenceBookSetup
-              book={book}
-              canStartMatching={canStartMatching}
-              onEditMeta={() => setMetaDialogOpen(true)}
-              onStartOcr={() => void handleStartOcr()}
-              onStartMatching={() => void handleStartMatching()}
-              onStartGroupMatching={(group) => void handleStartGroupMatching(group)}
-              onCreateGroup={() => setGroupDialogState({ open: true })}
-              onEditGroup={(group) => setGroupDialogState({ open: true, initialValue: group })}
-              onDeleteGroup={(group) => void handleDeleteGroup(group)}
-              onCreateProofItem={(group) => setProofItemDialogState({ open: true, group })}
-              onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
-              onDeleteProofItem={(group, item) => void handleDeleteProofItem(group, item)}
-            />
-          ) : hasResults ? (
-            <EvidenceBookResults
-              book={book}
-              matchReport={matchReport}
-              onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
-              onExport={handleExport}
-              onRerunMatching={() => void handleStartMatching()}
-              onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
-            />
-          ) : (
-            <div className="flex h-full items-center justify-center p-8">
-              <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
-                <h2 className="text-2xl font-semibold tracking-tight">还没有证据表结果</h2>
-                <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                  先在“证据册”页完成 OCR 和证明条目录入，再点击“生成证据表”。
-                </p>
-                <div className="mt-6 flex justify-center">
-                  <Button type="button" onClick={() => setActiveTab("book")}>
-                    打开证据册
-                  </Button>
+        <div ref={layoutRef} className="flex min-h-0 flex-1 overflow-hidden">
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {activeTab === "book" ? (
+              <EvidenceBookSetup
+                book={book}
+                canStartMatching={canStartMatching}
+                onEditMeta={() => setMetaDialogOpen(true)}
+                onStartOcr={() => void handleStartOcr()}
+                onStartMatching={() => void handleStartMatching()}
+                onStartGroupMatching={(group) => void handleStartGroupMatching(group)}
+                onCreateGroup={() => setGroupDialogState({ open: true })}
+                onEditGroup={(group) => setGroupDialogState({ open: true, initialValue: group })}
+                onDeleteGroup={(group) => void handleDeleteGroup(group)}
+                onCreateProofItem={(group) => setProofItemDialogState({ open: true, group })}
+                onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
+                onDeleteProofItem={(group, item) => void handleDeleteProofItem(group, item)}
+              />
+            ) : hasResults ? (
+              <EvidenceBookResults
+                book={book}
+                matchReport={matchReport}
+                onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
+                onAddEntry={(groupId, afterEntryId) => handleAddEntry(groupId, afterEntryId)}
+                onRemoveEntry={(groupId, entryId) => handleRemoveEntry(groupId, entryId)}
+                onExport={handleExport}
+                onRerunMatching={() => void handleStartMatching()}
+                onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
+              />
+            ) : (
+              <div className="flex h-full items-center justify-center p-8">
+                <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
+                  <h2 className="text-2xl font-semibold tracking-tight">还没有证据表结果</h2>
+                  <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                    先在“证据册”页完成 OCR 和证明条目录入，再点击“生成证据表”。
+                  </p>
+                  <div className="mt-6 flex justify-center">
+                    <Button type="button" onClick={() => setActiveTab("book")}>
+                      打开证据册
+                    </Button>
+                  </div>
                 </div>
               </div>
-            </div>
+            )}
+          </div>
+
+          {previewFile && (
+            <>
+              <div
+                className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+                onMouseDown={handlePreviewResizeStart}
+              />
+              <EvidencePreviewPanel
+                filePath={previewFile}
+                textContent={previewContent}
+                width={previewWidth}
+                onClose={() => setPreviewFile(null)}
+              />
+            </>
           )}
         </div>
       </div>
@@ -363,5 +472,40 @@ export function EvidenceBookPanel() {
         }
       />
     </>
+  )
+}
+
+function EvidencePreviewPanel({
+  filePath,
+  textContent,
+  width,
+  onClose,
+}: {
+  filePath: string
+  textContent: string
+  width: number
+  onClose: () => void
+}) {
+  return (
+    <div
+      className="flex min-w-[22rem] max-w-[70%] shrink-0 flex-col bg-background"
+      style={{ width }}
+    >
+      <div className="flex items-center justify-between border-b px-3 py-2">
+        <span className="flex-1 truncate text-xs text-muted-foreground" title={filePath}>
+          {getFileName(filePath)}
+        </span>
+        <button
+          type="button"
+          onClick={onClose}
+          className="ml-2 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent"
+        >
+          <X className="h-3.5 w-3.5" />
+        </button>
+      </div>
+      <div className="flex-1 overflow-auto">
+        <FilePreview key={filePath} filePath={filePath} textContent={textContent} hideContentHeader />
+      </div>
+    </div>
   )
 }

@@ -45,6 +45,11 @@ function normalizePageNumbers(value: string | undefined) {
   return normalized ? normalized : undefined
 }
 
+function normalizeSource(value: unknown): "自有" | "第三方" | "其他" | undefined {
+  if (value === "自有" || value === "第三方" || value === "其他") return value
+  return undefined
+}
+
 function buildEntryNumber(groupNumber: number, proofSequence: number, index: number, total: number) {
   if (total <= 1) {
     return `${groupNumber}.${proofSequence}`
@@ -129,12 +134,13 @@ function hydrateTableEntries(
       normalizedEntries.push({
         id,
         proofItemId: proofItem.id,
-        number: buildEntryNumber(groupNumber, proofItem.sequence, index, relatedEntries.length),
-        name: trimText(entry.name) || "待补充",
+        number: trimText(entry.number) || buildEntryNumber(groupNumber, proofItem.sequence, index, relatedEntries.length),
+        name: trimText(entry.name),
         dates: normalizeDates(entry.dates),
         content: trimText(entry.content),
         filePaths: normalizeDates(entry.filePaths).map(normalizeEvidenceFilePath).filter(Boolean),
         pageNumbers: normalizePageNumbers(entry.pageNumbers),
+        source: normalizeSource(entry.source),
         isPlaceholder: Boolean(entry.isPlaceholder),
       })
     })
@@ -422,7 +428,7 @@ export async function updateTableEntry(
   casePath: string,
   groupId: string,
   entryId: string,
-  patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId" | "number">>,
+  patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId">>,
 ): Promise<EvidenceTableEntry | null> {
   const nextBook = await updateEvidenceBook(casePath, (book) => ({
     ...book,
@@ -437,6 +443,7 @@ export async function updateTableEntry(
           entry.id === entryId
             ? {
                 ...entry,
+                number: patch.number !== undefined ? (trimText(patch.number) || entry.number) : entry.number,
                 name: patch.name !== undefined ? trimText(patch.name) : entry.name,
                 dates: patch.dates ? normalizeDates(patch.dates) : entry.dates,
                 content: patch.content !== undefined ? trimText(patch.content) : entry.content,
@@ -444,6 +451,7 @@ export async function updateTableEntry(
                   ? patch.filePaths.map(normalizeEvidenceFilePath).filter(Boolean)
                   : entry.filePaths,
                 pageNumbers: patch.pageNumbers !== undefined ? normalizePageNumbers(patch.pageNumbers) : entry.pageNumbers,
+                source: 'source' in patch ? patch.source : entry.source,
                 isPlaceholder: patch.isPlaceholder ?? entry.isPlaceholder,
               }
             : entry,
@@ -462,6 +470,61 @@ export async function readPageMap(casePath: string): Promise<PageMap> {
 
 export async function writePageMap(casePath: string, map: PageMap): Promise<void> {
   await writeJsonFile(getPageMapFilePath(casePath), normalizePageMap(map))
+}
+
+export async function addTableEntry(
+  casePath: string,
+  groupId: string,
+  afterEntryId: string,
+): Promise<EvidenceTableEntry> {
+  const book = await readEvidenceBook(casePath)
+  const group = book.groups.find((g) => g.id === groupId)
+  if (!group) throw new Error("证据组不存在")
+
+  const afterIndex = group.tableEntries.findIndex((e) => e.id === afterEntryId)
+  const afterEntry = afterIndex >= 0 ? group.tableEntries[afterIndex] : group.tableEntries[group.tableEntries.length - 1]
+  const allIds = book.groups.flatMap((g) => g.tableEntries.map((e) => e.id))
+  const newId = nextId("et", allIds)
+
+  const newEntry: EvidenceTableEntry = {
+    id: newId,
+    proofItemId: afterEntry?.proofItemId ?? group.proofItems[0]?.id ?? "",
+    number: "",
+    name: "",
+    dates: [],
+    content: "",
+    filePaths: [],
+    pageNumbers: undefined,
+    source: undefined,
+    isPlaceholder: false,
+  }
+
+  const nextEntries = [...group.tableEntries]
+  if (afterIndex >= 0) {
+    nextEntries.splice(afterIndex + 1, 0, newEntry)
+  } else {
+    nextEntries.push(newEntry)
+  }
+
+  const nextBook = await writeHydratedEvidenceBook(casePath, {
+    ...book,
+    groups: book.groups.map((g) =>
+      g.id === groupId ? { ...g, tableEntries: nextEntries } : g,
+    ),
+  })
+
+  return nextBook.groups.find((g) => g.id === groupId)?.tableEntries.find((e) => e.id === newId) ?? newEntry
+}
+
+export async function removeTableEntry(casePath: string, groupId: string, entryId: string): Promise<void> {
+  await updateEvidenceBook(casePath, (book) => ({
+    ...book,
+    groups: book.groups.map((group) =>
+      group.id !== groupId
+        ? group
+        : { ...group, tableEntries: group.tableEntries.filter((e) => e.id !== entryId) },
+    ),
+  }))
 }
 
 export async function applyPageMap(casePath: string): Promise<void> {

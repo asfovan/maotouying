@@ -21,6 +21,7 @@ export interface EvidenceTableEntry {
   content: string
   filePaths: string[]
   pageNumbers?: string
+  source?: "自有" | "第三方" | "其他"
   isPlaceholder: boolean
 }
 

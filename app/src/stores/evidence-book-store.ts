@@ -2,11 +2,13 @@ import { create } from "zustand"
 import { listDirectory, readFile, saveAssistantContent, writeFile } from "@/commands/fs"
 import { readDocumentAsMarkdown } from "@/commands/documents"
 import {
+  addTableEntry as addTableEntryToStore,
   applyPageMap,
   deleteGroup,
   deleteProofItem,
   readEvidenceBook,
   readPageMap,
+  removeTableEntry as removeTableEntryFromStore,
   setTableEntries,
   updateEvidenceBookMeta,
   updateProofItemStatus,
@@ -52,13 +54,22 @@ interface MatchProgressState {
   currentLabel: string
 }
 
+export interface MatchLogEntry {
+  label: string
+  status: "matched" | "unmatched" | "error"
+  name: string
+}
+
 interface EvidenceBookState {
   casePath: string | null
   phase: EvidenceBookPhase
   activeTab: EvidenceBookTab
+  previewFile: string | null
   book: EvidenceBook | null
   ocrProgress: ProgressState
   matchProgress: MatchProgressState
+  matchLog: MatchLogEntry[]
+  matchStartTime: number | null
   matchReport: string | null
   error: string | null
   abortController: AbortController | null
@@ -87,8 +98,10 @@ interface EvidenceBookActions {
     casePath: string,
     groupId: string,
     entryId: string,
-    patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId" | "number">>,
+    patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId">>,
   ) => Promise<void>
+  addTableEntry: (casePath: string, groupId: string, afterEntryId: string) => Promise<void>
+  removeTableEntry: (casePath: string, groupId: string, entryId: string) => Promise<void>
   startOcr: (casePath: string) => Promise<void>
   startMatching: (casePath: string, options?: StartMatchingOptions) => Promise<void>
   retryLastAction: () => Promise<void>
@@ -96,6 +109,7 @@ interface EvidenceBookActions {
   exportMatchReport: (casePath: string, target: "drafts" | "notes") => Promise<string | null>
   resetForNewCase: (casePath: string) => void
   setActiveTab: (tab: EvidenceBookTab) => void
+  setPreviewFile: (path: string | null) => void
 }
 
 const DEFAULT_OCR_PROGRESS: ProgressState = {
@@ -114,9 +128,12 @@ const DEFAULT_STATE: EvidenceBookState = {
   casePath: null,
   phase: "idle",
   activeTab: "book",
+  previewFile: null,
   book: null,
   ocrProgress: DEFAULT_OCR_PROGRESS,
   matchProgress: DEFAULT_MATCH_PROGRESS,
+  matchLog: [],
+  matchStartTime: null,
   matchReport: null,
   error: null,
   abortController: null,
@@ -337,6 +354,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       ocrProgress: DEFAULT_OCR_PROGRESS,
       matchProgress: DEFAULT_MATCH_PROGRESS,
       activeTab: get().casePath === casePath ? get().activeTab : "book",
+      previewFile: get().casePath === casePath ? get().previewFile : null,
     })
   },
 
@@ -422,6 +440,20 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       matchReport: buildMatchReportOrNull(book),
       phase: getRestingPhase(book, get().phase),
     })
+  },
+
+  addTableEntry: async (casePath, groupId, afterEntryId) => {
+    await addTableEntryToStore(casePath, groupId, afterEntryId)
+    const book = await readEvidenceBook(casePath)
+    useAppStore.getState().bumpDataVersion()
+    set({ casePath, book, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
+  },
+
+  removeTableEntry: async (casePath, groupId, entryId) => {
+    await removeTableEntryFromStore(casePath, groupId, entryId)
+    const book = await readEvidenceBook(casePath)
+    useAppStore.getState().bumpDataVersion()
+    set({ casePath, book, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
   },
 
   startOcr: async (casePath) => {
@@ -587,12 +619,16 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         lastProcessing: "matching",
         lastMatchingTargetGroupId: targetGroupId,
         matchReport: null,
+        matchLog: [],
+        matchStartTime: Date.now(),
         matchProgress: {
           done: 0,
           total: proofItems.length,
           currentLabel: `${proofItems[0]?.group.groupNumber ?? 1}.${proofItems[0]?.item.sequence ?? 1}`,
         },
       })
+
+      const CONCURRENCY = 3
 
       for (const group of currentBook.groups) {
         const groupItemsToProcess =
@@ -613,107 +649,129 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           .filter((entry) => skippedProofItemIds.has(entry.proofItemId))
           .map((entry) => ({ ...entry }))
 
-        for (const proofItem of groupItemsToProcess) {
+        // 将整组待处理条目标为 "processing"（仅更新内存状态，不写磁盘）
+        set((state) => ({
+          book: mutateBook(state.book, (book) => ({
+            ...book,
+            groups: book.groups.map((bookGroup) => ({
+              ...bookGroup,
+              proofItems:
+                bookGroup.id === group.id
+                  ? bookGroup.proofItems.map((item) =>
+                      groupItemsToProcess.some((gi) => gi.id === item.id)
+                        ? { ...item, status: "processing" as const }
+                        : item,
+                    )
+                  : bookGroup.proofItems,
+            })),
+          })),
+        }))
+
+        for (let i = 0; i < groupItemsToProcess.length; i += CONCURRENCY) {
           if (controller.signal.aborted) {
             throw new DOMException("Matching cancelled", "AbortError")
           }
 
-          const currentLabel = `${group.groupNumber}.${proofItem.sequence} ${proofItem.content}`
+          const batch = groupItemsToProcess.slice(i, i + CONCURRENCY)
+          const batchLabel = batch.map((item) => `${group.groupNumber}.${item.sequence}`).join("、")
 
+          set((state) => ({
+            matchProgress: { ...state.matchProgress, currentLabel: batchLabel },
+          }))
+
+          const batchResults = await Promise.allSettled(
+            batch.map((proofItem) =>
+              matchProofItem({ llmConfig, proofItem, group, book: currentBook, documents, signal: controller.signal }).then(
+                (entries) => {
+                  const status = entries.some((e) => !e.isPlaceholder) ? "matched" : "unmatched"
+                  const logEntry: MatchLogEntry = {
+                    label: `${group.groupNumber}.${proofItem.sequence}`,
+                    status,
+                    name: proofItem.content,
+                  }
+                  set((state) => ({ matchLog: [logEntry, ...state.matchLog].slice(0, 12) }))
+                  return entries
+                },
+                (err: unknown) => {
+                  const logEntry: MatchLogEntry = {
+                    label: `${group.groupNumber}.${proofItem.sequence}`,
+                    status: "error",
+                    name: err instanceof Error ? err.message : String(err),
+                  }
+                  set((state) => ({ matchLog: [logEntry, ...state.matchLog].slice(0, 12) }))
+                  throw err
+                },
+              ),
+            ),
+          )
+
+          // 如果 abort 触发，优先抛出中断
+          if (controller.signal.aborted) {
+            throw new DOMException("Matching cancelled", "AbortError")
+          }
+
+          // 收集结果：写入 nextEntries，记录最终状态
+          const batchStatusUpdates: Array<{ itemId: string; status: ProofItem["status"] }> = []
+
+          batchResults.forEach((result, idx) => {
+            const proofItem = batch[idx]!
+            if (result.status === "fulfilled") {
+              const matchedEntries = result.value
+              const nextStatus = matchedEntries.some((entry) => !entry.isPlaceholder) ? "matched" : "unmatched"
+              batchStatusUpdates.push({ itemId: proofItem.id, status: nextStatus })
+              matchedEntries.forEach((entry, entryIdx) => {
+                nextEntries.push({
+                  proofItemId: proofItem.id,
+                  number: buildEntryNumber(group.groupNumber, proofItem.sequence, entryIdx, matchedEntries.length),
+                  name: entry.name,
+                  dates: entry.dates,
+                  content: entry.content,
+                  filePaths: entry.filePaths,
+                  pageNumbers: undefined,
+                  isPlaceholder: entry.isPlaceholder,
+                })
+              })
+            } else {
+              batchStatusUpdates.push({ itemId: proofItem.id, status: "error" })
+              nextEntries.push({
+                proofItemId: proofItem.id,
+                number: buildEntryNumber(group.groupNumber, proofItem.sequence, 0, 1),
+                name: "待补充",
+                dates: [],
+                content: `匹配失败：${result.reason instanceof Error ? result.reason.message : String(result.reason)}`,
+                filePaths: [],
+                pageNumbers: undefined,
+                isPlaceholder: true,
+              })
+            }
+          })
+
+          // 批次结束后统一写磁盘状态（串行，避免并发文件冲突）
+          for (const { itemId, status } of batchStatusUpdates) {
+            await updateProofItemStatus(casePath, group.id, itemId, status)
+          }
+
+          // 更新内存状态 + 进度
           set((state) => ({
             matchProgress: {
               ...state.matchProgress,
-              currentLabel,
+              done: state.matchProgress.done + batch.length,
+              currentLabel: batchLabel,
             },
-          }))
-
-          await updateProofItemStatus(casePath, group.id, proofItem.id, "processing")
-          set((state) => ({
             book: mutateBook(state.book, (book) => ({
               ...book,
               groups: book.groups.map((bookGroup) => ({
                 ...bookGroup,
-                proofItems: bookGroup.id === group.id
-                  ? bookGroup.proofItems.map((item) => (item.id === proofItem.id ? { ...item, status: "processing" } : item))
-                  : bookGroup.proofItems,
+                proofItems:
+                  bookGroup.id === group.id
+                    ? bookGroup.proofItems.map((item) => {
+                        const update = batchStatusUpdates.find((u) => u.itemId === item.id)
+                        return update ? { ...item, status: update.status } : item
+                      })
+                    : bookGroup.proofItems,
               })),
             })),
           }))
-
-          try {
-            const matchedEntries = await matchProofItem({
-              llmConfig,
-              proofItem,
-              group,
-              book: currentBook,
-              documents,
-              signal: controller.signal,
-            })
-
-            const nextStatus = matchedEntries.some((entry) => !entry.isPlaceholder) ? "matched" : "unmatched"
-            await updateProofItemStatus(casePath, group.id, proofItem.id, nextStatus)
-
-            matchedEntries.forEach((entry, index) => {
-              nextEntries.push({
-                proofItemId: proofItem.id,
-                number: buildEntryNumber(group.groupNumber, proofItem.sequence, index, matchedEntries.length),
-                name: entry.name,
-                dates: entry.dates,
-                content: entry.content,
-                filePaths: entry.filePaths,
-                pageNumbers: undefined,
-                isPlaceholder: entry.isPlaceholder,
-              })
-            })
-
-            set((state) => ({
-              book: mutateBook(state.book, (book) => ({
-                ...book,
-                groups: book.groups.map((bookGroup) => ({
-                  ...bookGroup,
-                  proofItems: bookGroup.id === group.id
-                    ? bookGroup.proofItems.map((item) => (item.id === proofItem.id ? { ...item, status: nextStatus } : item))
-                    : bookGroup.proofItems,
-                })),
-              })),
-            }))
-          } catch (error) {
-            if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
-              throw error
-            }
-
-            await updateProofItemStatus(casePath, group.id, proofItem.id, "error")
-            nextEntries.push({
-              proofItemId: proofItem.id,
-              number: buildEntryNumber(group.groupNumber, proofItem.sequence, 0, 1),
-              name: "待补充",
-              dates: [],
-              content: `匹配失败：${error instanceof Error ? error.message : String(error)}`,
-              filePaths: [],
-              pageNumbers: undefined,
-              isPlaceholder: true,
-            })
-
-            set((state) => ({
-              book: mutateBook(state.book, (book) => ({
-                ...book,
-                groups: book.groups.map((bookGroup) => ({
-                  ...bookGroup,
-                  proofItems: bookGroup.id === group.id
-                    ? bookGroup.proofItems.map((item) => (item.id === proofItem.id ? { ...item, status: "error" } : item))
-                    : bookGroup.proofItems,
-                })),
-              })),
-            }))
-          } finally {
-            set((state) => ({
-              matchProgress: {
-                ...state.matchProgress,
-                done: state.matchProgress.done + 1,
-                currentLabel,
-              },
-            }))
-          }
         }
 
         await setTableEntries(casePath, group.id, nextEntries)
@@ -806,4 +864,5 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   setActiveTab: (activeTab) => set({ activeTab }),
+  setPreviewFile: (previewFile) => set({ previewFile }),
 }))
