@@ -13,7 +13,6 @@ import {
 import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAppStore } from "@/stores/app-store"
-import logoImg from "@/assets/logo.jpg"
 import type { ActiveView } from "@/stores/app-store"
 
 const NAV_ITEMS: {
@@ -43,12 +42,13 @@ export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
     <TooltipProvider delayDuration={300}>
       <div className="flex h-full w-12 flex-col items-center border-r bg-muted/50 py-2">
         <div className="mb-2 flex items-center justify-center">
-          {/* TODO: replace placeholder logo asset with the 榛果 brand mark. */}
-          <img
-            src={logoImg}
-            alt="榛果"
-            className="h-8 w-8 rounded-[22%]"
-          />
+          <div
+            aria-label="榛果"
+            className="flex h-8 w-8 items-center justify-center rounded-[22%] bg-[linear-gradient(145deg,#7c4a1d,#d39a52)] text-sm font-semibold text-white shadow-sm"
+            title="榛果"
+          >
+            榛
+          </div>
         </div>
         <div className="flex flex-1 flex-col items-center gap-1">
           {NAV_ITEMS.map(({ view, icon: Icon, label }) => (
