@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, FilePen, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
+import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { EvidenceEntryEditDialog } from "@/components/evidence/evidence-entry-edit-dialog"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { formatEvidenceReferences } from "@/lib/evidence-display"
 import { cn } from "@/lib/utils"
+import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry } from "@/types/evidence"
 
 const SOURCE_OPTIONS = ["自有", "第三方", "其他"] as const
@@ -64,11 +65,18 @@ export function EvidenceBookResults({
   onRerunMatching,
   onRerunGroupMatching,
 }: EvidenceBookResultsProps) {
+  const casePath = useEvidenceBookStore((state) => state.casePath)
+  const computePageNumbers = useEvidenceBookStore((state) => state.computePageNumbers)
+  const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
+  const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
+  const bindingTargetEntry = useEvidenceBookStore((state) => state.bindingTargetEntry)
+  const setBindingTargetEntry = useEvidenceBookStore((state) => state.setBindingTargetEntry)
   const [activeTab, setActiveTab] = useState<ResultsTab>("table")
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [entryDrafts, setEntryDrafts] = useState<Record<string, EntryDraft>>({})
   const [exportingTarget, setExportingTarget] = useState<"drafts" | "notes" | null>(null)
   const [editingEntry, setEditingEntry] = useState<{ groupId: string; entry: EvidenceTableEntry } | null>(null)
+  const [cleaningStale, setCleaningStale] = useState(false)
 
   useEffect(() => {
     setEntryDrafts(
@@ -88,6 +96,15 @@ export function EvidenceBookResults({
       total: proofItems.length,
     }
   }, [book])
+  const bindingTargetLive = bindingTargetEntry
+    ? (book.groups
+        .find((group) => group.id === bindingTargetEntry.groupId)
+        ?.tableEntries.find((entry) => entry.id === bindingTargetEntry.entryId) ?? null)
+    : null
+  const stalePathSet = useMemo(() => new Set(fileSyncStatus?.stalePaths ?? []), [fileSyncStatus])
+  const bindingTargetStaleCount = bindingTargetLive
+    ? bindingTargetLive.filePaths.filter((filePath) => stalePathSet.has(filePath)).length
+    : 0
 
   function updateDraft(entryId: string, updates: Partial<EntryDraft>) {
     setEntryDrafts((current) => ({
@@ -117,7 +134,7 @@ export function EvidenceBookResults({
     })
   }
 
-  async function handleSaveDetail(patch: { content: string; filePaths: string[] }) {
+  async function handleSaveDetail(patch: { content: string }) {
     if (!editingEntry) return
     const { groupId, entry } = editingEntry
     const currentEntry =
@@ -126,13 +143,25 @@ export function EvidenceBookResults({
       currentEntry.name &&
       currentEntry.name !== "待补充" &&
       patch.content.trim() &&
-      patch.filePaths.length > 0
+      currentEntry.filePaths.length > 0
     )
     await onUpdateEntry(groupId, entry.id, {
       content: patch.content,
-      filePaths: patch.filePaths,
       isPlaceholder: nextIsPlaceholder,
     })
+  }
+
+  async function handleCleanupStaleReferences() {
+    if (!casePath || cleaningStale) {
+      return
+    }
+
+    setCleaningStale(true)
+    try {
+      await cleanupStaleReferences(casePath)
+    } finally {
+      setCleaningStale(false)
+    }
   }
 
   async function handleExport(target: "drafts" | "notes") {
@@ -205,6 +234,9 @@ export function EvidenceBookResults({
               <tbody>
                 {group.tableEntries.flatMap((entry) => {
                   const draft = entryDrafts[entry.id] ?? createEntryDraft(entry)
+                  const isBindingTarget =
+                    bindingTargetEntry?.groupId === group.id && bindingTargetEntry.entryId === entry.id
+                  const hasStalePath = entry.filePaths.some((filePath) => stalePathSet.has(filePath))
 
                   return [
                     // ─── Data row ───────────────────────────────────────────
@@ -213,6 +245,7 @@ export function EvidenceBookResults({
                       className={cn(
                         "border-t align-top",
                         entry.isPlaceholder && "bg-orange-50/60 dark:bg-orange-950/10",
+                        isBindingTarget && "bg-primary/5",
                       )}
                     >
                       {/* 编号 */}
@@ -225,6 +258,23 @@ export function EvidenceBookResults({
                             title="删除此条目"
                           >
                             <Minus className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setBindingTargetEntry(
+                                isBindingTarget ? null : { groupId: group.id, entryId: entry.id },
+                              )
+                            }
+                            className={cn(
+                              "shrink-0 rounded p-0.5 transition-colors",
+                              isBindingTarget
+                                ? "text-primary"
+                                : "text-muted-foreground/50 hover:text-primary",
+                            )}
+                            title={isBindingTarget ? "取消当前目标条目" : "设为当前目标条目"}
+                          >
+                            <Crosshair className="h-3.5 w-3.5" />
                           </button>
                           {entry.isPlaceholder && (
                             <span className="shrink-0 text-orange-500" title="待补充">⚠</span>
@@ -249,24 +299,25 @@ export function EvidenceBookResults({
                             placeholder="证据名称"
                           />
 
-                          {/* 文件列表 — 只读展示，点击打开编辑对话框 */}
-                          <button
-                            type="button"
-                            onClick={() => setEditingEntry({ groupId: group.id, entry })}
-                            className="group/files w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
-                            title="点击编辑文件路径和内容"
-                          >
+                          <div className="w-full rounded border border-transparent px-2 py-1">
                             {entry.filePaths.length > 0 ? (
-                              <span className="font-mono text-xs text-muted-foreground">
-                                {formatEvidenceReferences(entry.filePaths, "\n")}
+                              <span className="flex items-start gap-1.5">
+                                {hasStalePath && (
+                                  <AlertTriangle
+                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500"
+                                    title="该条目包含失效引用"
+                                  />
+                                )}
+                                <span className="font-mono text-xs text-muted-foreground">
+                                  {formatEvidenceReferences(entry.filePaths, "\n")}
+                                </span>
                               </span>
                             ) : (
-                              <span className="flex items-center gap-1 text-xs text-muted-foreground/60">
-                                <Pencil className="h-3 w-3" />
-                                添加文件路径…
+                              <span className="text-xs text-muted-foreground/60">
+                                点击左侧目标模式中的加号绑定文件…
                               </span>
                             )}
-                          </button>
+                          </div>
 
                           <input
                             value={draft.datesText}
@@ -398,6 +449,18 @@ export function EvidenceBookResults({
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    if (casePath) {
+                      void computePageNumbers(casePath)
+                    }
+                  }}
+                >
+                  自动计算页码
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
                   onClick={() => void handleExport("drafts")}
                   disabled={exportingTarget !== null}
                 >
@@ -434,12 +497,54 @@ export function EvidenceBookResults({
                 匹配报告
               </Button>
             </div>
+            <div className="mt-4 rounded-xl border bg-muted/20 px-4 py-3 text-sm">
+              {bindingTargetLive ? (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-xs text-muted-foreground">当前文件绑定目标</div>
+                    <div className="truncate font-medium text-foreground">
+                      {bindingTargetLive.number || "未编号"} {bindingTargetLive.name || "未命名条目"}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {bindingTargetStaleCount > 0
+                        ? `包含 ${bindingTargetStaleCount} 个失效引用，建议先清理。`
+                        : "左侧文件行前的加号用于绑定，减号用于移除。"}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    {bindingTargetStaleCount > 0 ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        onClick={() => void handleCleanupStaleReferences()}
+                        disabled={cleaningStale}
+                      >
+                        {cleaningStale ? "清理中..." : "清理全部失效引用"}
+                      </Button>
+                    ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      onClick={() => setBindingTargetEntry(null)}
+                    >
+                      清除目标
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="text-muted-foreground">
+                  在条目左侧点击准星图标后，可直接在左侧文件列表中加减绑定。
+                </div>
+              )}
+            </div>
           </div>
 
           {activeTab === "table" ? (
             <div className="space-y-6">
               <div className="rounded-2xl border bg-card px-5 py-4 text-sm text-muted-foreground shadow-sm">
-                编号、名称、日期、来源、页码支持内联编辑；内容及文件路径点击对应格子弹出对话框编辑；⚠ 为待补充占位行。
+                编号、名称、日期、来源、页码支持内联编辑；内容点击对应格子弹出对话框编辑；文件绑定通过左侧文件列表完成；⚠ 为待补充占位行。
               </div>
               {book.groups.map((group) => renderGroupTable(group))}
             </div>

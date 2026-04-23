@@ -1,0 +1,265 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { EvidenceBook } from "@/types/evidence"
+
+const fsMocks = vi.hoisted(() => ({
+  listDirectory: vi.fn(),
+}))
+
+const jsonMocks = vi.hoisted(() => ({
+  nextId: vi.fn(),
+  readJsonFile: vi.fn(),
+  writeJsonFile: vi.fn(),
+}))
+
+vi.mock("@/commands/fs", () => ({
+  listDirectory: fsMocks.listDirectory,
+}))
+
+vi.mock("@/lib/json-file-store", () => ({
+  nextId: jsonMocks.nextId,
+  readJsonFile: jsonMocks.readJsonFile,
+  writeJsonFile: jsonMocks.writeJsonFile,
+}))
+
+import {
+  applyPageMap,
+  cleanupStaleEvidenceReferences,
+  getEvidenceFileSyncStatus,
+} from "@/lib/evidence-book-store"
+
+const sampleBook: EvidenceBook = {
+  petitioner: "张三",
+  caseNumber: "(2026)京01民再1号",
+  submissionDate: "2026-04-23",
+  updatedAt: "2026-04-23T10:00:00.000Z",
+  groups: [
+    {
+      id: "group-1",
+      groupNumber: 1,
+      proves: "证明委托合同关系",
+      proofItems: [
+        {
+          id: "proof-1",
+          sequence: 1,
+          content: "双方存在委托合同关系",
+          status: "matched",
+        },
+      ],
+      tableEntries: [
+        {
+          id: "entry-1",
+          proofItemId: "proof-1",
+          number: "1.1",
+          name: "二审裁定",
+          dates: [],
+          content: "裁定内容",
+          filePaths: ["evidence/二审裁定.pdf"],
+          pageNumbers: undefined,
+          source: "自有",
+          isPlaceholder: false,
+        },
+        {
+          id: "entry-2",
+          proofItemId: "proof-1",
+          number: "1.2",
+          name: "合同附件",
+          dates: [],
+          content: "附件内容",
+          filePaths: ["合同1.jpg", "合同2.jpg"],
+          pageNumbers: undefined,
+          source: "自有",
+          isPlaceholder: false,
+        },
+      ],
+    },
+  ],
+}
+
+describe("evidence-book-store", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    jsonMocks.nextId.mockImplementation((_prefix: string, existing: string[]) => `generated-${existing.length + 1}`)
+  })
+
+  it("applies multi-page PDF ranges using page-count.json", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return sampleBook
+      }
+      if (path.endsWith("/.zhenguo/page-map.json")) {
+        return {
+          "evidence/二审裁定.pdf": 16,
+          "evidence/合同1.jpg": 28,
+          "evidence/合同2.jpg": 29,
+        }
+      }
+      if (path.endsWith("/.zhenguo/page-count.json")) {
+        return {
+          "evidence/二审裁定.pdf": 12,
+        }
+      }
+      return fallback
+    })
+
+    await applyPageMap("/cases/demo")
+
+    expect(jsonMocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/evidence-book.json",
+      expect.objectContaining({
+        groups: [
+          expect.objectContaining({
+            tableEntries: [
+              expect.objectContaining({
+                id: "entry-1",
+                pageNumbers: "16-27",
+              }),
+              expect.objectContaining({
+                id: "entry-2",
+                pageNumbers: "28-29",
+              }),
+            ],
+          }),
+        ],
+      }),
+    )
+  })
+
+  it("keeps old single-page behavior when page-count.json is absent", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return sampleBook
+      }
+      if (path.endsWith("/.zhenguo/page-map.json")) {
+        return {
+          "evidence/合同1.jpg": 3,
+          "evidence/合同2.jpg": 4,
+        }
+      }
+      if (path.endsWith("/.zhenguo/page-count.json")) {
+        return {}
+      }
+      return fallback
+    })
+
+    await applyPageMap("/cases/demo")
+
+    expect(jsonMocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/evidence-book.json",
+      expect.objectContaining({
+        groups: [
+          expect.objectContaining({
+            tableEntries: expect.arrayContaining([
+              expect.objectContaining({
+                id: "entry-2",
+                pageNumbers: "3-4",
+              }),
+            ]),
+          }),
+        ],
+      }),
+    )
+  })
+
+  it("reports stale and untracked evidence files", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return {
+          ...sampleBook,
+          groups: [
+            {
+              ...sampleBook.groups[0]!,
+              tableEntries: [
+                {
+                  ...sampleBook.groups[0]!.tableEntries[0]!,
+                  filePaths: ["evidence/二审裁定.pdf", "缺失材料.jpg"],
+                },
+              ],
+            },
+          ],
+        } satisfies EvidenceBook
+      }
+      return fallback
+    })
+    fsMocks.listDirectory.mockResolvedValue([
+      { name: "二审裁定.pdf", path: "/cases/demo/evidence/二审裁定.pdf", is_dir: false },
+      { name: "新增线索.docx", path: "/cases/demo/evidence/新增线索.docx", is_dir: false },
+      { name: "忽略.txt", path: "/cases/demo/evidence/忽略.txt", is_dir: false },
+      { name: "archive", path: "/cases/demo/evidence/archive", is_dir: true },
+    ])
+
+    await expect(getEvidenceFileSyncStatus("/cases/demo")).resolves.toEqual({
+      stalePaths: ["evidence/缺失材料.jpg"],
+      untrackedFiles: ["evidence/新增线索.docx"],
+    })
+  })
+
+  it("cleans stale references from the evidence book and page maps", async () => {
+    let currentBook: EvidenceBook = {
+      ...sampleBook,
+      groups: [
+        {
+          ...sampleBook.groups[0]!,
+          tableEntries: [
+            {
+              ...sampleBook.groups[0]!.tableEntries[0]!,
+              filePaths: ["evidence/二审裁定.pdf", "缺失材料.jpg"],
+              pageNumbers: "16-27",
+            },
+          ],
+        },
+      ],
+    }
+    let currentPageMap: Record<string, number> = {
+      "evidence/二审裁定.pdf": 16,
+      "evidence/缺失材料.jpg": 40,
+    }
+    let currentPageCountMap: Record<string, number> = {
+      "evidence/二审裁定.pdf": 12,
+      "evidence/缺失材料.jpg": 2,
+    }
+
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return currentBook
+      }
+      if (path.endsWith("/.zhenguo/page-map.json")) {
+        return currentPageMap
+      }
+      if (path.endsWith("/.zhenguo/page-count.json")) {
+        return currentPageCountMap
+      }
+      return fallback
+    })
+    jsonMocks.writeJsonFile.mockImplementation(async (path: string, value: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        currentBook = value as EvidenceBook
+      } else if (path.endsWith("/.zhenguo/page-map.json")) {
+        currentPageMap = value as Record<string, number>
+      } else if (path.endsWith("/.zhenguo/page-count.json")) {
+        currentPageCountMap = value as Record<string, number>
+      }
+    })
+    fsMocks.listDirectory.mockResolvedValue([
+      { name: "二审裁定.pdf", path: "/cases/demo/evidence/二审裁定.pdf", is_dir: false },
+    ])
+
+    await expect(cleanupStaleEvidenceReferences("/cases/demo")).resolves.toBe(1)
+
+    expect(currentBook).toEqual(
+      expect.objectContaining({
+        groups: [
+          expect.objectContaining({
+            tableEntries: [
+              expect.objectContaining({
+                filePaths: ["evidence/二审裁定.pdf"],
+              }),
+            ],
+          }),
+        ],
+      }),
+    )
+
+    expect(currentPageMap).toEqual({ "evidence/二审裁定.pdf": 16 })
+    expect(currentPageCountMap).toEqual({ "evidence/二审裁定.pdf": 12 })
+  })
+})

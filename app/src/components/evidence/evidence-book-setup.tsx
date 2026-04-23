@@ -1,9 +1,10 @@
 import { useMemo, useState } from "react"
-import { ChevronDown, ChevronRight, FileSearch, Pencil, Plus, ScanSearch, Trash2 } from "lucide-react"
+import { AlertTriangle, ChevronDown, ChevronRight, FileSearch, Info, Pencil, Plus, ScanSearch, Trash2 } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
 
 interface EvidenceBookSetupProps {
@@ -66,6 +67,10 @@ export function EvidenceBookSetup({
   onDeleteProofItem,
 }: EvidenceBookSetupProps) {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
+  const [cleaningStale, setCleaningStale] = useState(false)
+  const casePath = useEvidenceBookStore((state) => state.casePath)
+  const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
+  const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
 
   const totalProofItems = useMemo(
     () => book.groups.reduce((sum, group) => sum + group.proofItems.length, 0),
@@ -75,6 +80,19 @@ export function EvidenceBookSetup({
     () => book.groups.reduce((sum, group) => sum + group.tableEntries.length, 0),
     [book.groups],
   )
+
+  async function handleCleanupStaleReferences() {
+    if (!casePath || cleaningStale) {
+      return
+    }
+
+    setCleaningStale(true)
+    try {
+      await cleanupStaleReferences(casePath)
+    } finally {
+      setCleaningStale(false)
+    }
+  }
 
   return (
     <TooltipProvider delayDuration={250}>
@@ -133,6 +151,34 @@ export function EvidenceBookSetup({
           </div>
 
           <div className="space-y-4">
+            {(fileSyncStatus?.stalePaths.length ?? 0) > 0 && (
+              <div className="flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">
+                <div className="flex min-w-0 items-center gap-1.5">
+                  <AlertTriangle className="h-3 w-3 shrink-0" />
+                  <span>
+                    {fileSyncStatus!.stalePaths.length} 个文件已被移除，但证据表中仍有引用
+                  </span>
+                </div>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-6 px-2 text-[11px] text-amber-700 hover:bg-amber-100 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:hover:text-amber-300"
+                  onClick={() => void handleCleanupStaleReferences()}
+                  disabled={cleaningStale}
+                >
+                  {cleaningStale ? "清理中..." : "一键清理"}
+                </Button>
+              </div>
+            )}
+            {(fileSyncStatus?.untrackedFiles.length ?? 0) > 0 && (
+              <div className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground">
+                <Info className="h-3 w-3 shrink-0" />
+                <span>
+                  {fileSyncStatus!.untrackedFiles.length} 个文件尚未被任何证据条目引用
+                </span>
+              </div>
+            )}
             {book.groups.map((group) => {
               const collapsed = collapsedGroups[group.id] === true
 

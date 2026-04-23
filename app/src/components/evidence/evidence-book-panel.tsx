@@ -43,6 +43,7 @@ export function EvidenceBookPanel() {
   const matchReport = useEvidenceBookStore((state) => state.matchReport)
   const error = useEvidenceBookStore((state) => state.error)
   const loadBook = useEvidenceBookStore((state) => state.loadBook)
+  const checkFileSync = useEvidenceBookStore((state) => state.checkFileSync)
   const saveMeta = useEvidenceBookStore((state) => state.saveMeta)
   const saveGroup = useEvidenceBookStore((state) => state.saveGroup)
   const removeGroup = useEvidenceBookStore((state) => state.removeGroup)
@@ -111,6 +112,13 @@ export function EvidenceBookPanel() {
       cancelled = true
     }
   }, [currentCase, phase, book])
+
+  useEffect(() => {
+    if (!currentCase) {
+      return
+    }
+    void checkFileSync(currentCase.path)
+  }, [checkFileSync, currentCase])
 
   useEffect(() => {
     if (!previewFile) {

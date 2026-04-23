@@ -65,3 +65,7 @@ export async function readDocumentAsMarkdown(
 }
 
 export type LlmConfigForOcr = OcrConfig
+
+export async function getPdfPageCount(path: string): Promise<number> {
+  return invoke<number>("get_pdf_page_count", { path })
+}

@@ -1,9 +1,11 @@
+import { listDirectory } from "@/commands/fs"
 import { nextId, readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, PageMap, ProofItem } from "@/types/evidence"
 
 const EVIDENCE_BOOK_FILE = ".zhenguo/evidence-book.json"
 const PAGE_MAP_FILE = ".zhenguo/page-map.json"
+const PAGE_COUNT_FILE = ".zhenguo/page-count.json"
 
 function now() {
   return new Date().toISOString()
@@ -188,6 +190,18 @@ function normalizePageMap(map: PageMap | undefined) {
   )
 }
 
+function deriveProofItemStatusFromEntries(entries: EvidenceTableEntry[]): ProofItem["status"] {
+  if (entries.length === 0) {
+    return "pending"
+  }
+
+  return entries.some((entry) => !entry.isPlaceholder) ? "matched" : "unmatched"
+}
+
+function deriveEntryPlaceholderState(entry: EvidenceTableEntry, nextFilePaths: string[]) {
+  return !(entry.name && entry.name !== "待补充" && entry.content.trim() && nextFilePaths.length > 0)
+}
+
 async function writeHydratedEvidenceBook(casePath: string, book: EvidenceBook) {
   const nextBook = hydrateEvidenceBook({
     ...book,
@@ -202,25 +216,37 @@ async function updateEvidenceBook(casePath: string, updater: (book: EvidenceBook
   return writeHydratedEvidenceBook(casePath, updater(currentBook))
 }
 
-function deriveEntryPageNumbers(filePaths: string[], pageMap: PageMap) {
-  const pageNumbers = Array.from(
-    new Set(
-      filePaths
-        .map((filePath) => pageMap[normalizeEvidenceFilePath(filePath)])
-        .filter((value): value is number => Number.isFinite(value)),
-    ),
-  ).sort((a, b) => a - b)
+function deriveEntryPageNumbers(
+  filePaths: string[],
+  pageMap: PageMap,
+  pageCountMap: Record<string, number>,
+) {
+  const allPages: number[] = []
 
-  if (pageNumbers.length === 0) {
+  for (const filePath of filePaths) {
+    const normalized = normalizeEvidenceFilePath(filePath)
+    const start = pageMap[normalized]
+    if (!Number.isFinite(start) || start <= 0) {
+      continue
+    }
+
+    const count = pageCountMap[normalized] ?? 1
+    for (let index = 0; index < count; index += 1) {
+      allPages.push(start + index)
+    }
+  }
+
+  if (allPages.length === 0) {
     return undefined
   }
 
-  if (pageNumbers.length === 1) {
-    return String(pageNumbers[0])
+  const sorted = Array.from(new Set(allPages)).sort((a, b) => a - b)
+  if (sorted.length === 1) {
+    return String(sorted[0])
   }
 
-  const isContinuous = pageNumbers.every((value, index) => index === 0 || value === pageNumbers[index - 1] + 1)
-  return isContinuous ? `${pageNumbers[0]}-${pageNumbers[pageNumbers.length - 1]}` : pageNumbers.join("、")
+  const continuous = sorted.every((value, index) => index === 0 || value === sorted[index - 1] + 1)
+  return continuous ? `${sorted[0]}-${sorted[sorted.length - 1]}` : sorted.join("、")
 }
 
 export async function readEvidenceBook(casePath: string): Promise<EvidenceBook> {
@@ -472,6 +498,26 @@ export async function writePageMap(casePath: string, map: PageMap): Promise<void
   await writeJsonFile(getPageMapFilePath(casePath), normalizePageMap(map))
 }
 
+export async function readPageCountMap(casePath: string): Promise<Record<string, number>> {
+  const raw = await readJsonFile<Record<string, number>>(
+    joinPath(casePath, PAGE_COUNT_FILE),
+    {},
+  )
+
+  return Object.fromEntries(
+    Object.entries(raw ?? {})
+      .map(([filePath, pageCount]) => [normalizeEvidenceFilePath(filePath), Number(pageCount)] as const)
+      .filter(([filePath, pageCount]) => Boolean(filePath) && Number.isFinite(pageCount) && pageCount > 0),
+  )
+}
+
+export async function writePageCountMap(
+  casePath: string,
+  map: Record<string, number>,
+): Promise<void> {
+  await writeJsonFile(joinPath(casePath, PAGE_COUNT_FILE), map)
+}
+
 export async function addTableEntry(
   casePath: string,
   groupId: string,
@@ -528,14 +574,18 @@ export async function removeTableEntry(casePath: string, groupId: string, entryI
 }
 
 export async function applyPageMap(casePath: string): Promise<void> {
-  const [book, pageMap] = await Promise.all([readEvidenceBook(casePath), readPageMap(casePath)])
+  const [book, pageMap, pageCountMap] = await Promise.all([
+    readEvidenceBook(casePath),
+    readPageMap(casePath),
+    readPageCountMap(casePath),
+  ])
 
   await writeHydratedEvidenceBook(casePath, {
     ...book,
     groups: book.groups.map((group) => ({
       ...group,
       tableEntries: group.tableEntries.map((entry) => {
-        const pageNumbers = deriveEntryPageNumbers(entry.filePaths, pageMap)
+        const pageNumbers = deriveEntryPageNumbers(entry.filePaths, pageMap, pageCountMap)
         if (!pageNumbers) {
           return entry.filePaths.length > 0
             ? {
@@ -552,4 +602,110 @@ export async function applyPageMap(casePath: string): Promise<void> {
       }),
     })),
   })
+}
+
+const SYNC_CHECK_EXTENSIONS = new Set(["pdf", "jpg", "jpeg", "png", "docx"])
+
+function getSyncExtension(name: string) {
+  const dot = name.lastIndexOf(".")
+  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ""
+}
+
+export interface EvidenceFileSyncStatus {
+  stalePaths: string[]
+  untrackedFiles: string[]
+}
+
+export async function getEvidenceFileSyncStatus(
+  casePath: string,
+): Promise<EvidenceFileSyncStatus> {
+  const [book, dirEntries] = await Promise.all([
+    readEvidenceBook(casePath),
+    listDirectory(joinPath(casePath, "evidence")).catch(
+      () => [] as Awaited<ReturnType<typeof listDirectory>>,
+    ),
+  ])
+
+  const trackedPaths = new Set(
+    book.groups.flatMap((group) =>
+      group.tableEntries.flatMap((entry) => entry.filePaths.map(normalizeEvidenceFilePath)),
+    ),
+  )
+  const existingFiles = new Set(
+    dirEntries
+      .filter((entry) => !entry.is_dir && SYNC_CHECK_EXTENSIONS.has(getSyncExtension(entry.name)))
+      .map((entry) => normalizeEvidenceFilePath(`evidence/${entry.name}`)),
+  )
+
+  return {
+    stalePaths: [...trackedPaths]
+      .filter((filePath) => !existingFiles.has(filePath))
+      .sort((a, b) => a.localeCompare(b, "zh-CN")),
+    untrackedFiles: [...existingFiles]
+      .filter((filePath) => !trackedPaths.has(filePath))
+      .sort((a, b) => a.localeCompare(b, "zh-CN")),
+  }
+}
+
+export async function cleanupStaleEvidenceReferences(casePath: string): Promise<number> {
+  const status = await getEvidenceFileSyncStatus(casePath)
+  if (status.stalePaths.length === 0) {
+    return 0
+  }
+
+  const stalePathSet = new Set(status.stalePaths.map(normalizeEvidenceFilePath))
+  const [book, pageMap, pageCountMap] = await Promise.all([
+    readEvidenceBook(casePath),
+    readPageMap(casePath),
+    readPageCountMap(casePath),
+  ])
+
+  const nextBook: EvidenceBook = {
+    ...book,
+    groups: book.groups.map((group) => {
+      const nextEntries = group.tableEntries.map((entry) => {
+        const nextFilePaths = entry.filePaths
+          .map(normalizeEvidenceFilePath)
+          .filter((filePath) => !stalePathSet.has(filePath))
+
+        if (nextFilePaths.length === entry.filePaths.length) {
+          return entry
+        }
+
+        return {
+          ...entry,
+          filePaths: nextFilePaths,
+          isPlaceholder: deriveEntryPlaceholderState(entry, nextFilePaths),
+          pageNumbers: undefined,
+        }
+      })
+
+      return {
+        ...group,
+        tableEntries: nextEntries,
+        proofItems: group.proofItems.map((proofItem) => ({
+          ...proofItem,
+          status: deriveProofItemStatusFromEntries(
+            nextEntries.filter((entry) => entry.proofItemId === proofItem.id),
+          ),
+        })),
+      }
+    }),
+  }
+
+  const nextPageMap = Object.fromEntries(
+    Object.entries(pageMap).filter(([filePath]) => !stalePathSet.has(normalizeEvidenceFilePath(filePath))),
+  )
+  const nextPageCountMap = Object.fromEntries(
+    Object.entries(pageCountMap).filter(([filePath]) => !stalePathSet.has(normalizeEvidenceFilePath(filePath))),
+  )
+
+  await Promise.all([
+    writeEvidenceBook(casePath, nextBook),
+    writePageMap(casePath, nextPageMap),
+    writePageCountMap(casePath, nextPageCountMap),
+  ])
+  await applyPageMap(casePath)
+
+  return status.stalePaths.length
 }

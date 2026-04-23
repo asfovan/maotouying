@@ -1,12 +1,16 @@
 import { create } from "zustand"
 import { listDirectory, readFile, saveAssistantContent, writeFile } from "@/commands/fs"
-import { readDocumentAsMarkdown } from "@/commands/documents"
+import { getPdfPageCount, readDocumentAsMarkdown } from "@/commands/documents"
 import {
   addTableEntry as addTableEntryToStore,
   applyPageMap,
+  cleanupStaleEvidenceReferences,
   deleteGroup,
   deleteProofItem,
+  getEvidenceFileSyncStatus,
+  type EvidenceFileSyncStatus,
   readEvidenceBook,
+  readPageCountMap,
   readPageMap,
   removeTableEntry as removeTableEntryFromStore,
   setTableEntries,
@@ -15,6 +19,7 @@ import {
   updateTableEntry as updateTableEntryInStore,
   upsertGroup,
   upsertProofItem,
+  writePageCountMap,
   writePageMap,
 } from "@/lib/evidence-book-store"
 import { buildEvidenceTableMarkdown } from "@/lib/evidence-export"
@@ -24,6 +29,7 @@ import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
+import { showToast } from "@/stores/toast-store"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, ProofItem } from "@/types/evidence"
 
 export type EvidenceBookPhase =
@@ -61,12 +67,19 @@ export interface MatchLogEntry {
   name: string
 }
 
+interface EvidenceFileBindingTarget {
+  groupId: string
+  entryId: string
+}
+
 interface EvidenceBookState {
   casePath: string | null
   phase: EvidenceBookPhase
   activeTab: EvidenceBookTab
   previewFile: string | null
   book: EvidenceBook | null
+  fileSyncStatus: EvidenceFileSyncStatus | null
+  bindingTargetEntry: EvidenceFileBindingTarget | null
   ocrProgress: ProgressState
   matchProgress: MatchProgressState
   matchLog: MatchLogEntry[]
@@ -107,6 +120,12 @@ interface EvidenceBookActions {
   startMatching: (casePath: string, options?: StartMatchingOptions) => Promise<void>
   retryLastAction: () => Promise<void>
   cancelProcessing: () => void
+  checkFileSync: (casePath: string) => Promise<void>
+  cleanupStaleReferences: (casePath: string) => Promise<void>
+  computePageNumbers: (casePath: string) => Promise<void>
+  setBindingTargetEntry: (target: EvidenceFileBindingTarget | null) => void
+  bindEvidenceFileToTarget: (casePath: string, filePath: string) => Promise<void>
+  unbindEvidenceFileFromTarget: (casePath: string, filePath: string) => Promise<void>
   exportEvidenceTable: (casePath: string, target: "drafts" | "notes") => Promise<string | null>
   resetForNewCase: (casePath: string) => void
   setActiveTab: (tab: EvidenceBookTab) => void
@@ -131,6 +150,8 @@ const DEFAULT_STATE: EvidenceBookState = {
   activeTab: "book",
   previewFile: null,
   book: null,
+  fileSyncStatus: null,
+  bindingTargetEntry: null,
   ocrProgress: DEFAULT_OCR_PROGRESS,
   matchProgress: DEFAULT_MATCH_PROGRESS,
   matchLog: [],
@@ -156,6 +177,61 @@ function getExtension(filePath: string) {
 
 function buildOcrFilePath(casePath: string, filePath: string) {
   return joinPath(casePath, ".zhenguo/ocr", `${getFileName(filePath)}.txt`)
+}
+
+function normalizeEvidencePathForOrdering(filePath: string) {
+  const normalized = normalizePath(filePath.trim().replace(/^\.\//, "")).replace(/^\/+/, "")
+  if (!normalized) {
+    return ""
+  }
+
+  return normalized.startsWith("evidence/") ? normalized : normalizePath(`evidence/${getFileName(normalized)}`)
+}
+
+function normalizeEvidenceReference(filePath: string) {
+  const fileName = getFileName(filePath)
+  return fileName ? normalizePath(`evidence/${fileName}`) : ""
+}
+
+function normalizeEvidenceReferenceSet(filePaths: string[]) {
+  return Array.from(
+    new Set(filePaths.map(normalizeEvidenceReference).filter(Boolean)),
+  ).sort((a, b) => a.localeCompare(b, "zh-CN"))
+}
+
+function hasSameEvidenceReferenceSet(left: string[], right: string[]) {
+  const nextLeft = normalizeEvidenceReferenceSet(left)
+  const nextRight = normalizeEvidenceReferenceSet(right)
+
+  if (nextLeft.length !== nextRight.length) {
+    return false
+  }
+
+  return nextLeft.every((filePath, index) => filePath === nextRight[index])
+}
+
+function parseEvidenceCluster(filePath: string): { key: string; suffix: number } {
+  const name = getFileName(filePath).replace(/\.[^.]+$/, "")
+  const matched = name.match(/^(.*?)(\d+)$/)
+
+  return matched && matched[1]
+    ? { key: matched[1], suffix: Number.parseInt(matched[2] ?? "0", 10) }
+    : { key: name, suffix: 0 }
+}
+
+function compareEvidencePathsByCluster(a: string, b: string) {
+  const left = parseEvidenceCluster(a)
+  const right = parseEvidenceCluster(b)
+  const keyComparison = left.key.localeCompare(right.key, "zh-CN")
+  if (keyComparison !== 0) {
+    return keyComparison
+  }
+
+  if (left.suffix !== right.suffix) {
+    return left.suffix - right.suffix
+  }
+
+  return getFileName(a).localeCompare(getFileName(b), "zh-CN")
 }
 
 function parseFirstPageNumber(value: string | undefined) {
@@ -306,6 +382,21 @@ function deriveProofItemStatus(entries: EvidenceTableEntry[]): ProofItem["status
   return entries.some((entry) => !entry.isPlaceholder) ? "matched" : "unmatched"
 }
 
+function deriveEntryPlaceholderState(
+  entry: EvidenceTableEntry,
+  patch?: {
+    name?: string
+    content?: string
+    filePaths?: string[]
+  },
+) {
+  const nextName = patch?.name ?? entry.name
+  const nextContent = patch?.content ?? entry.content
+  const nextFilePaths = patch?.filePaths ?? entry.filePaths
+
+  return !(nextName && nextName !== "待补充" && nextContent.trim() && nextFilePaths.length > 0)
+}
+
 function shouldMatchProofItem(group: EvidenceGroup, proofItem: ProofItem, force: boolean) {
   if (force) {
     return true
@@ -348,6 +439,8 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     set({
       casePath,
       book,
+      fileSyncStatus: null,
+      bindingTargetEntry: null,
       phase: getRestingPhase(book, "setup"),
       error: null,
       abortController: null,
@@ -373,10 +466,16 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   removeGroup: async (casePath, groupId) => {
+    const shouldRefreshFileSync = Boolean(
+      get().book?.groups.find((group) => group.id === groupId)?.tableEntries.some((entry) => entry.filePaths.length > 0),
+    )
     await deleteGroup(casePath, groupId)
     const book = await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
     set({ casePath, book, error: null, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, "setup") })
+    if (shouldRefreshFileSync) {
+      void get().checkFileSync(casePath)
+    }
   },
 
   saveProofItem: async (casePath, groupId, draft) => {
@@ -387,10 +486,18 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   removeProofItem: async (casePath, groupId, itemId) => {
+    const shouldRefreshFileSync = Boolean(
+      get().book?.groups
+        .find((group) => group.id === groupId)
+        ?.tableEntries.some((entry) => entry.proofItemId === itemId && entry.filePaths.length > 0),
+    )
     await deleteProofItem(casePath, groupId, itemId)
     const book = await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
     set({ casePath, book, error: null, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
+    if (shouldRefreshFileSync) {
+      void get().checkFileSync(casePath)
+    }
   },
 
   updateTableEntry: async (casePath, groupId, entryId, patch) => {
@@ -398,12 +505,20 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       get().book?.groups.find((group) => group.id === groupId)?.tableEntries.find((entry) => entry.id === entryId) ??
       null
     const updatedEntry = await updateTableEntryInStore(casePath, groupId, entryId, patch)
+    const didFileBindingsChange =
+      previousEntry !== null &&
+      updatedEntry !== null &&
+      patch.filePaths !== undefined &&
+      !hasSameEvidenceReferenceSet(previousEntry.filePaths, updatedEntry.filePaths)
 
     if (
       updatedEntry &&
-      (patch.pageNumbers !== undefined || patch.filePaths !== undefined || previousEntry?.filePaths.length)
+      (patch.pageNumbers !== undefined || patch.filePaths !== undefined)
     ) {
-      const pageMap = await readPageMap(casePath)
+      const [pageMap, pageCountMap] = await Promise.all([
+        readPageMap(casePath),
+        readPageCountMap(casePath),
+      ])
       const previousFilePaths = previousEntry?.filePaths ?? []
       const nextFilePaths = updatedEntry.filePaths
 
@@ -411,6 +526,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         .filter((filePath) => !nextFilePaths.includes(filePath))
         .forEach((filePath) => {
           delete pageMap[filePath]
+          delete pageCountMap[filePath]
         })
 
       const pageNumber = parseFirstPageNumber(
@@ -420,14 +536,19 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       if (pageNumber && nextFilePaths.length > 0) {
         nextFilePaths.forEach((filePath) => {
           pageMap[filePath] = pageNumber
+          pageCountMap[filePath] = Math.max(1, pageCountMap[filePath] ?? 1)
         })
       } else if (patch.pageNumbers !== undefined) {
         nextFilePaths.forEach((filePath) => {
           delete pageMap[filePath]
+          delete pageCountMap[filePath]
         })
       }
 
-      await writePageMap(casePath, pageMap)
+      await Promise.all([
+        writePageMap(casePath, pageMap),
+        writePageCountMap(casePath, pageCountMap),
+      ])
       await applyPageMap(casePath)
     }
 
@@ -441,6 +562,9 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       matchReport: buildMatchReportOrNull(book),
       phase: getRestingPhase(book, get().phase),
     })
+    if (didFileBindingsChange) {
+      void get().checkFileSync(casePath)
+    }
   },
 
   addTableEntry: async (casePath, groupId, afterEntryId) => {
@@ -451,10 +575,18 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   removeTableEntry: async (casePath, groupId, entryId) => {
+    const shouldRefreshFileSync = Boolean(
+      get().book?.groups
+        .find((group) => group.id === groupId)
+        ?.tableEntries.find((entry) => entry.id === entryId)?.filePaths.length,
+    )
     await removeTableEntryFromStore(casePath, groupId, entryId)
     const book = await readEvidenceBook(casePath)
     useAppStore.getState().bumpDataVersion()
     set({ casePath, book, matchReport: buildMatchReportOrNull(book), phase: getRestingPhase(book, get().phase) })
+    if (shouldRefreshFileSync) {
+      void get().checkFileSync(casePath)
+    }
   },
 
   startOcr: async (casePath) => {
@@ -791,6 +923,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         abortController: null,
         error: null,
       })
+      void get().checkFileSync(casePath)
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
         const book = await readEvidenceBook(casePath).catch(() => currentBook)
@@ -836,6 +969,191 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       abortController: null,
       phase: getRestingPhase(get().book, "setup"),
       error: null,
+    })
+  },
+
+  checkFileSync: async (casePath) => {
+    try {
+      const status = await getEvidenceFileSyncStatus(casePath)
+      if (get().casePath === casePath) {
+        set({ fileSyncStatus: status })
+      }
+    } catch {
+      // 检查失败不阻断主流程
+    }
+  },
+
+  cleanupStaleReferences: async (casePath) => {
+    const cleanedCount = await cleanupStaleEvidenceReferences(casePath)
+    if (cleanedCount === 0) {
+      showToast("当前没有可清理的失效引用。", "info")
+      return
+    }
+
+    const book = await readEvidenceBook(casePath)
+    useAppStore.getState().bumpDataVersion()
+    set({
+      casePath,
+      book,
+      matchReport: buildMatchReportOrNull(book),
+      phase: getRestingPhase(book, get().phase),
+    })
+    await get().checkFileSync(casePath)
+    showToast(`已清理 ${cleanedCount} 个失效引用文件。`, "success")
+  },
+
+  computePageNumbers: async (casePath) => {
+    const book = get().book ?? (await readEvidenceBook(casePath))
+
+    const seen = new Set<string>()
+    const orderedPaths: string[] = []
+
+    for (const group of book.groups) {
+      for (const entry of group.tableEntries) {
+        for (const filePath of entry.filePaths) {
+          const normalized = normalizeEvidencePathForOrdering(filePath)
+          if (normalized && !seen.has(normalized)) {
+            seen.add(normalized)
+            orderedPaths.push(normalized)
+          }
+        }
+      }
+    }
+
+    const untrackedPaths = (await listEvidenceFiles(casePath))
+      .map((entry) => normalizePath(`evidence/${entry.name}`))
+      .filter((filePath) => !seen.has(filePath))
+      .sort(compareEvidencePathsByCluster)
+
+    for (const filePath of untrackedPaths) {
+      seen.add(filePath)
+      orderedPaths.push(filePath)
+    }
+
+    const clusterOrder: string[] = []
+    const clusterMap = new Map<string, string[]>()
+
+    for (const filePath of orderedPaths) {
+      const { key } = parseEvidenceCluster(filePath)
+      if (!clusterMap.has(key)) {
+        clusterOrder.push(key)
+        clusterMap.set(key, [])
+      }
+      clusterMap.get(key)?.push(filePath)
+    }
+
+    const sortedPaths = clusterOrder.flatMap((key) =>
+      (clusterMap.get(key) ?? []).sort(compareEvidencePathsByCluster),
+    )
+
+    const pageCounts = await Promise.all(
+      sortedPaths.map((filePath) =>
+        getPdfPageCount(joinPath(casePath, filePath)).catch(() => 1),
+      ),
+    )
+
+    const pageMap: Record<string, number> = {}
+    const pageCountMap: Record<string, number> = {}
+    let currentPage = 1
+
+    for (let index = 0; index < sortedPaths.length; index += 1) {
+      const filePath = sortedPaths[index]
+      if (!filePath) {
+        continue
+      }
+
+      const count = Math.max(1, pageCounts[index] ?? 1)
+      pageMap[filePath] = currentPage
+      pageCountMap[filePath] = count
+      currentPage += count
+    }
+
+    await Promise.all([
+      writePageMap(casePath, pageMap),
+      writePageCountMap(casePath, pageCountMap),
+    ])
+    await applyPageMap(casePath)
+
+    const nextBook = await readEvidenceBook(casePath)
+    useAppStore.getState().bumpDataVersion()
+    set({
+      casePath,
+      book: nextBook,
+      matchReport: buildMatchReportOrNull(nextBook),
+      phase: getRestingPhase(nextBook, get().phase),
+    })
+    showToast(`页码计算完成，共 ${currentPage - 1} 页。`, "success")
+  },
+
+  setBindingTargetEntry: (bindingTargetEntry) => {
+    set({ bindingTargetEntry })
+  },
+
+  bindEvidenceFileToTarget: async (casePath, filePath) => {
+    const target = get().bindingTargetEntry
+    if (!target) {
+      throw new Error("请先在证据表中选择当前目标条目。")
+    }
+
+    const book = get().book ?? (await readEvidenceBook(casePath))
+    const group = book.groups.find((item) => item.id === target.groupId)
+    const entry = group?.tableEntries.find((item) => item.id === target.entryId)
+
+    if (!group || !entry) {
+      set({ bindingTargetEntry: null })
+      throw new Error("当前目标条目已不存在，请重新选择。")
+    }
+
+    const selectedReference = normalizeEvidenceReference(filePath)
+    if (!selectedReference) {
+      throw new Error("无法识别选中的证据文件。")
+    }
+
+    let nextFilePaths = entry.filePaths.map(normalizeEvidenceReference).filter(Boolean)
+
+    if (!nextFilePaths.includes(selectedReference)) {
+      nextFilePaths = [...nextFilePaths, selectedReference]
+    }
+
+    nextFilePaths = Array.from(new Set(nextFilePaths))
+
+    await get().updateTableEntry(casePath, group.id, entry.id, {
+      filePaths: nextFilePaths,
+      isPlaceholder: deriveEntryPlaceholderState(entry, { filePaths: nextFilePaths }),
+    })
+  },
+
+  unbindEvidenceFileFromTarget: async (casePath, filePath) => {
+    const target = get().bindingTargetEntry
+    if (!target) {
+      throw new Error("请先在证据表中选择当前目标条目。")
+    }
+
+    const book = get().book ?? (await readEvidenceBook(casePath))
+    const group = book.groups.find((item) => item.id === target.groupId)
+    const entry = group?.tableEntries.find((item) => item.id === target.entryId)
+
+    if (!group || !entry) {
+      set({ bindingTargetEntry: null })
+      throw new Error("当前目标条目已不存在，请重新选择。")
+    }
+
+    const selectedReference = normalizeEvidenceReference(filePath)
+    if (!selectedReference) {
+      throw new Error("无法识别选中的证据文件。")
+    }
+
+    const nextFilePaths = entry.filePaths
+      .map(normalizeEvidenceReference)
+      .filter((item) => item && item !== selectedReference)
+
+    if (hasSameEvidenceReferenceSet(entry.filePaths, nextFilePaths)) {
+      return
+    }
+
+    await get().updateTableEntry(casePath, group.id, entry.id, {
+      filePaths: nextFilePaths,
+      isPlaceholder: deriveEntryPlaceholderState(entry, { filePaths: nextFilePaths }),
     })
   },
 

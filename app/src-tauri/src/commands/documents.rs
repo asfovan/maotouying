@@ -324,6 +324,19 @@ fn emit_progress(window: &WebviewWindow, request_id: &str, stage: &str, message:
     );
 }
 
+#[tauri::command]
+pub async fn get_pdf_page_count(path: String) -> Result<u32, String> {
+    let file_path = Path::new(&path);
+    let ext = extension(file_path);
+    if ext != "pdf" {
+        return Ok(1);
+    }
+
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
+    let doc = lopdf::Document::load_mem(&bytes).map_err(|e| format!("解析 PDF 失败：{e}"))?;
+    Ok(doc.get_pages().len() as u32)
+}
+
 fn extension(path: &Path) -> String {
     path.extension()
         .and_then(|ext| ext.to_str())
