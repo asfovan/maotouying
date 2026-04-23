@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react"
-import { File, FileText, Image, Loader2, RefreshCw } from "lucide-react"
+import { Loader2, RefreshCw } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
-import { getFileCategory } from "@/lib/file-types"
 import { joinPath } from "@/lib/path-utils"
+import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { cn } from "@/lib/utils"
 import type { FileNode } from "@/types/case"
 
@@ -11,14 +11,6 @@ interface EvidenceFileListProps {
   selectedFile: string | null
   onFileSelect: (path: string) => void
   className?: string
-}
-
-function FileIcon({ filePath }: { filePath: string }) {
-  const category = getFileCategory(filePath)
-  if (category === "image") return <Image className="h-3.5 w-3.5 shrink-0 text-green-500" />
-  if (category === "pdf") return <FileText className="h-3.5 w-3.5 shrink-0 text-red-500" />
-  if (category === "document") return <FileText className="h-3.5 w-3.5 shrink-0 text-blue-500" />
-  return <File className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
 }
 
 export function EvidenceFileList({
@@ -91,7 +83,7 @@ export function EvidenceFileList({
                   : "text-foreground hover:bg-accent",
               )}
             >
-              <FileIcon filePath={file.path} />
+              <FileTypeIcon filePath={file.path} />
               <span className="truncate">{file.name}</span>
             </button>
           ))

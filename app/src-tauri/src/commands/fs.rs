@@ -1,6 +1,8 @@
+use std::collections::hash_map::DefaultHasher;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::io::Read as IoRead;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use calamine::{Reader, open_workbook_auto, Data};
 use encoding_rs::{GBK, UTF_16BE, UTF_16LE};
@@ -165,14 +167,29 @@ fn normalize_canonical_path(path: &Path) -> String {
     }
 }
 
-fn cache_path_for(original: &Path) -> std::path::PathBuf {
-    let parent = original.parent().unwrap_or(Path::new("."));
-    let cache_dir = parent.join(".cache");
+fn cache_root_dir() -> PathBuf {
+    dirs::cache_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("zhenguo")
+        .join("preprocessed")
+}
+
+fn cache_key_for(original: &Path) -> String {
+    let resolved = fs::canonicalize(original).unwrap_or_else(|_| original.to_path_buf());
+    let normalized = normalize_canonical_path(&resolved);
+    let mut hasher = DefaultHasher::new();
+    normalized.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+fn cache_path_for(original: &Path) -> PathBuf {
     let file_name = original
         .file_name()
         .unwrap_or_default()
-        .to_string_lossy();
-    cache_dir.join(format!("{}.txt", file_name))
+        .to_string_lossy()
+        .replace(['/', '\\', ':'], "_");
+
+    cache_root_dir().join(format!("{}-{}.txt", cache_key_for(original), file_name))
 }
 
 fn read_cache(original: &Path) -> Option<String> {
@@ -193,6 +210,29 @@ fn write_cache(original: &Path, text: &str) -> Result<(), String> {
     }
     fs::write(&cache_path, text)
         .map_err(|e| format!("Failed to write cache: {}", e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cache_path_is_not_created_beside_original_file() {
+        let cache_path = cache_path_for(Path::new("E:/cases/demo/materials/contract.pdf"));
+        let normalized = cache_path.to_string_lossy().replace('\\', "/");
+
+        assert!(!normalized.contains("/materials/.cache/"));
+        assert!(normalized.contains("zhenguo/preprocessed"));
+        assert!(normalized.ends_with(".txt"));
+    }
+
+    #[test]
+    fn cache_path_is_unique_for_different_source_paths() {
+        let a = cache_path_for(Path::new("E:/cases/demo/materials/contract.pdf"));
+        let b = cache_path_for(Path::new("E:/cases/demo/evidence/contract.pdf"));
+
+        assert_ne!(a, b);
+    }
 }
 
 fn extract_pdf_text(path: &str) -> Result<String, String> {

@@ -5,7 +5,6 @@ import {
   ChevronRight,
   ChevronDown,
   Copy,
-  File,
   FileSearch,
   Folder,
   MessageSquarePlus,
@@ -15,6 +14,7 @@ import {
   Sparkles,
 } from "lucide-react"
 import { copyFile, preprocessFile, readFile } from "@/commands/fs"
+import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileCategory } from "@/lib/file-types"
@@ -109,7 +109,7 @@ function TreeNode({
       }`}
       style={{ paddingLeft: paddingLeft + 14 }}
     >
-      <File className="h-3.5 w-3.5 shrink-0" />
+      <FileTypeIcon filePath={node.path} />
       <TruncatedTextTooltip
         text={node.name}
         className="flex-1 text-left"
