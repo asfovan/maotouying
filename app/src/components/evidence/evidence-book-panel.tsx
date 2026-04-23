@@ -55,7 +55,7 @@ export function EvidenceBookPanel() {
   const startMatching = useEvidenceBookStore((state) => state.startMatching)
   const retryLastAction = useEvidenceBookStore((state) => state.retryLastAction)
   const cancelProcessing = useEvidenceBookStore((state) => state.cancelProcessing)
-  const exportMatchReport = useEvidenceBookStore((state) => state.exportMatchReport)
+  const exportEvidenceTable = useEvidenceBookStore((state) => state.exportEvidenceTable)
   const resetForNewCase = useEvidenceBookStore((state) => state.resetForNewCase)
   const setActiveTab = useEvidenceBookStore((state) => state.setActiveTab)
   const setPreviewFile = useEvidenceBookStore((state) => state.setPreviewFile)
@@ -268,9 +268,9 @@ export function EvidenceBookPanel() {
   }
 
   async function handleExport(target: "drafts" | "notes") {
-    const savedPath = await exportMatchReport(currentCase.path, target)
+    const savedPath = await exportEvidenceTable(currentCase.path, target)
     if (savedPath) {
-      showToast(`匹配报告已导出到 ${savedPath}`, "success")
+      showToast(`证据表已导出到 ${savedPath}`, "success")
     }
   }
 

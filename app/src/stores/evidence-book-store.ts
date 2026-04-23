@@ -17,6 +17,7 @@ import {
   upsertProofItem,
   writePageMap,
 } from "@/lib/evidence-book-store"
+import { buildEvidenceTableMarkdown } from "@/lib/evidence-export"
 import { matchProofItem, type EvidenceMatchDocument } from "@/lib/evidence-matching"
 import { formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence-display"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
@@ -106,7 +107,7 @@ interface EvidenceBookActions {
   startMatching: (casePath: string, options?: StartMatchingOptions) => Promise<void>
   retryLastAction: () => Promise<void>
   cancelProcessing: () => void
-  exportMatchReport: (casePath: string, target: "drafts" | "notes") => Promise<string | null>
+  exportEvidenceTable: (casePath: string, target: "drafts" | "notes") => Promise<string | null>
   resetForNewCase: (casePath: string) => void
   setActiveTab: (tab: EvidenceBookTab) => void
   setPreviewFile: (path: string | null) => void
@@ -838,17 +839,18 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     })
   },
 
-  exportMatchReport: async (casePath, target) => {
-    const report = get().matchReport
-    if (!report) {
+  exportEvidenceTable: async (casePath, target) => {
+    const book = get().book ?? (await readEvidenceBook(casePath))
+    if (!hasEvidenceTableEntries(book)) {
       return null
     }
 
+    const markdown = buildEvidenceTableMarkdown(book)
     const savedPath = await saveAssistantContent(
       casePath,
       target,
-      `evidence-match-report-${formatDateStamp()}.md`,
-      report,
+      `evidence-table-${formatDateStamp()}.md`,
+      markdown,
     )
 
     return savedPath
