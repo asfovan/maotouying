@@ -101,6 +101,10 @@ export function EvidenceBookSetup({
                   <Pencil className="h-4 w-4" />
                   编辑元信息
                 </Button>
+                <Button type="button" variant="outline" onClick={onCreateGroup}>
+                  <Plus className="h-4 w-4" />
+                  新增证据组
+                </Button>
                 <Button type="button" variant="outline" onClick={onStartOcr}>
                   <ScanSearch className="h-4 w-4" />
                   OCR 预处理
@@ -234,13 +238,6 @@ export function EvidenceBookSetup({
                 </section>
               )
             })}
-          </div>
-
-          <div className="flex justify-start">
-            <Button type="button" variant="outline" onClick={onCreateGroup}>
-              <Plus className="h-4 w-4" />
-              新增证据组
-            </Button>
           </div>
         </div>
       </div>
