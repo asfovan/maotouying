@@ -32,6 +32,8 @@ coverage/
 # Repository-local exclusions
 source/
 docs/
+rules/
+skills/
 
 # Node / frontend build artifacts
 app/node_modules/

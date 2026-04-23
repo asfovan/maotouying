@@ -7,12 +7,21 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+Set-StrictMode -Version Latest
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $CargoExe = "C:\Users\Administrator\.cargo\bin\cargo.exe"
 $CargoBin = Split-Path -Parent $CargoExe
 $CargoManifest = Join-Path $ProjectRoot "src-tauri\Cargo.toml"
 $WindowsCliPackage = Join-Path $ProjectRoot "node_modules\@tauri-apps\cli-win32-x64-msvc"
+
+function Show-Usage {
+  Write-Host "Windows bridge commands:"
+  Write-Host "  npm run bridge:windows:install"
+  Write-Host "  npm run bridge:windows:cargo:check"
+  Write-Host "  npm run bridge:windows:tauri:dev"
+  Write-Host "  npm run bridge:windows:tauri:build"
+}
 
 function Invoke-Step {
   param(
@@ -47,32 +56,39 @@ function Ensure-WindowsNodeModules {
   }
 }
 
-Set-Location $ProjectRoot
-Ensure-Cargo
+function Invoke-BridgeAction {
+  param(
+    [Parameter(Mandatory = $true)]
+    [string]$Name
+  )
 
-switch ($Action) {
-  "install" {
-    Invoke-Step -FilePath "npm.cmd" -Arguments @("install")
-  }
-  "cargo-check" {
-    $CargoArgs = @("check", "--manifest-path", $CargoManifest) + $ExtraArgs
-    Invoke-Step -FilePath $CargoExe -Arguments $CargoArgs
-  }
-  "tauri-dev" {
-    Ensure-WindowsNodeModules
-    $TauriDevArgs = @("exec", "tauri", "--", "dev") + $ExtraArgs
-    Invoke-Step -FilePath "npm.cmd" -Arguments $TauriDevArgs
-  }
-  "tauri-build" {
-    Ensure-WindowsNodeModules
-    $TauriBuildArgs = @("exec", "tauri", "--", "build") + $ExtraArgs
-    Invoke-Step -FilePath "npm.cmd" -Arguments $TauriBuildArgs
-  }
-  default {
-    Write-Host "用法:"
-    Write-Host "  npm run bridge:windows:install"
-    Write-Host "  npm run bridge:windows:cargo:check"
-    Write-Host "  npm run bridge:windows:tauri:dev"
-    Write-Host "  npm run bridge:windows:tauri:build"
+  switch ($Name) {
+    "install" {
+      Invoke-Step -FilePath "npm.cmd" -Arguments @("install")
+    }
+    "cargo-check" {
+      $CargoArgs = @("check", "--manifest-path", $CargoManifest) + $ExtraArgs
+      Invoke-Step -FilePath $CargoExe -Arguments $CargoArgs
+    }
+    "tauri-dev" {
+      Ensure-WindowsNodeModules
+      $TauriDevArgs = @("exec", "tauri", "--", "dev") + $ExtraArgs
+      Invoke-Step -FilePath "npm.cmd" -Arguments $TauriDevArgs
+    }
+    "tauri-build" {
+      Ensure-WindowsNodeModules
+      $TauriBuildArgs = @("exec", "tauri", "--", "build") + $ExtraArgs
+      Invoke-Step -FilePath "npm.cmd" -Arguments $TauriBuildArgs
+    }
+    "help" {
+      Show-Usage
+    }
+    default {
+      throw "不支持的 bridge action：$Name"
+    }
   }
 }
+
+Set-Location $ProjectRoot
+Ensure-Cargo
+Invoke-BridgeAction -Name $Action
