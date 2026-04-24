@@ -5,6 +5,7 @@ import {
   collectEvidencePathsFromBook,
   isEvidencePrintablePath,
   isEvidenceSourcePath,
+  mergeManualPageOrder,
 } from "@/lib/evidence-pagination"
 import type { EvidenceBook } from "@/types/evidence"
 
@@ -109,6 +110,50 @@ describe("evidence-pagination", () => {
         startPage: 3,
         endPage: 14,
       },
+    ])
+  })
+
+  it("uses manual page order when available and appends new files to the end", () => {
+    const orderedPaths = mergeManualPageOrder(
+      ["evidence/付款记录.pdf", "evidence/微信聊天2.jpg", "evidence/不存在.pdf", "evidence/微信聊天2.jpg"],
+      [
+        "evidence/微信聊天1.jpg",
+        "evidence/微信聊天2.jpg",
+        "evidence/微信聊天3.jpg",
+        "evidence/付款记录.pdf",
+        "evidence/收据2.jpg",
+        "evidence/收据1.jpg",
+      ],
+      collectEvidencePathsFromBook(sampleBook),
+    )
+
+    expect(orderedPaths).toEqual([
+      "evidence/付款记录.pdf",
+      "evidence/微信聊天2.jpg",
+      "evidence/收据1.jpg",
+      "evidence/收据2.jpg",
+      "evidence/微信聊天1.jpg",
+      "evidence/微信聊天3.jpg",
+    ])
+  })
+
+  it("falls back to automatic ordering when manual page order is empty", () => {
+    expect(
+      mergeManualPageOrder(
+        null,
+        [
+          "evidence/微信聊天1.jpg",
+          "evidence/微信聊天2.jpg",
+          "evidence/微信聊天3.jpg",
+          "evidence/付款记录.pdf",
+        ],
+        collectEvidencePathsFromBook(sampleBook),
+      ),
+    ).toEqual([
+      "evidence/微信聊天1.jpg",
+      "evidence/微信聊天2.jpg",
+      "evidence/微信聊天3.jpg",
+      "evidence/付款记录.pdf",
     ])
   })
 
