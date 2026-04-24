@@ -327,7 +327,7 @@ export function EvidenceBookPanel() {
 
   function handleOpenPagesTab() {
     if (!canUsePages) {
-      showToast("请先生成证据表，再进行页码装册", "info")
+      showToast("请先生成证据表，再进行装册", "info")
       return
     }
 
@@ -516,7 +516,7 @@ export function EvidenceBookPanel() {
                         : "bg-muted/70 text-muted-foreground/60",
                   )}
                 >
-                  页码
+                  装册
                 </button>
               </div>
             </div>
@@ -544,9 +544,9 @@ export function EvidenceBookPanel() {
                   ) : (
                   <div className="flex h-full items-center justify-center p-8">
                     <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
-                      <h2 className="text-2xl font-semibold tracking-tight">还不能进行页码装册</h2>
+                      <h2 className="text-2xl font-semibold tracking-tight">还不能进行装册</h2>
                       <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                        请先生成证据表。页码装册需要依据证据表中的条目与文件引用回写页码，否则没有可写回的位置。
+                        请先生成证据表。装册顺序和页码回填都依赖证据表中的文件绑定，否则没有可写回的位置。
                       </p>
                       <div className="mt-6 flex justify-center">
                         <Button type="button" onClick={() => setActiveTab("book")}>

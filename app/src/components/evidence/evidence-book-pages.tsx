@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button"
 import {
   buildEvidencePagination,
   collectEvidencePathsFromBook,
+  collectReferencedAvailableEvidencePaths,
   getEvidenceSourceExtension,
   isEvidencePrintablePath,
   isEvidenceSourcePath,
@@ -90,16 +91,36 @@ function recalculatePaginationItems(items: EvidencePaginationItem[]) {
   })
 }
 
+function buildOrderSignature(filePaths: string[]) {
+  return filePaths.join("\n")
+}
+
 interface SortablePageItemProps {
   item: EvidencePaginationItem
-  isSkipped: boolean
+  status: "ready" | "included" | "skipped" | "unsupported"
   onPreview: (filePath: string) => void
 }
 
-function SortablePageItem({ item, isSkipped, onPreview }: SortablePageItemProps) {
+function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.filePath,
   })
+  const badgeLabel =
+    status === "included"
+      ? "已纳入本次 PDF"
+      : status === "skipped"
+        ? "未纳入本次 PDF"
+        : status === "unsupported"
+          ? "不支持直接装册"
+          : "可装册"
+  const badgeClassName =
+    status === "included"
+      ? "bg-emerald-100 text-emerald-700"
+      : status === "skipped"
+        ? "bg-amber-100 text-amber-800"
+        : status === "unsupported"
+          ? "bg-slate-200 text-slate-700"
+          : "bg-primary/10 text-primary"
 
   return (
     <div
@@ -110,8 +131,8 @@ function SortablePageItem({ item, isSkipped, onPreview }: SortablePageItemProps)
       }}
       className={cn(
         "rounded-xl border transition-[box-shadow,border-color,background-color]",
-        isSkipped && "border-amber-300 bg-amber-50/70",
-        !isSkipped && "hover:border-primary/40 hover:bg-muted/20",
+        (status === "skipped" || status === "unsupported") && "border-amber-300 bg-amber-50/70",
+        status !== "skipped" && status !== "unsupported" && "hover:border-primary/40 hover:bg-muted/20",
         isDragging && "border-primary/50 bg-card shadow-lg",
       )}
     >
@@ -150,12 +171,9 @@ function SortablePageItem({ item, isSkipped, onPreview }: SortablePageItemProps)
               {item.pageCount} 页
             </span>
             <span
-              className={cn(
-                "rounded-full px-2 py-0.5",
-                isSkipped ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-700",
-              )}
+              className={cn("rounded-full px-2 py-0.5", badgeClassName)}
             >
-              {isSkipped ? "未装册" : "已装册"}
+              {badgeLabel}
             </span>
           </div>
 
@@ -170,7 +188,6 @@ function SortablePageItem({ item, isSkipped, onPreview }: SortablePageItemProps)
 }
 
 export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
-  const pageOrder = useEvidenceBookStore((state) => state.pageOrder)
   const computePageNumbers = useEvidenceBookStore((state) => state.computePageNumbers)
   const reorderPages = useEvidenceBookStore((state) => state.reorderPages)
   const resetPageOrder = useEvidenceBookStore((state) => state.resetPageOrder)
@@ -185,7 +202,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   const [savingTarget, setSavingTarget] = useState<"exports" | "save-as" | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [previewVersion, setPreviewVersion] = useState(0)
-  const [previewNeedsRefresh, setPreviewNeedsRefresh] = useState(false)
+  const [builtOrderSignature, setBuiltOrderSignature] = useState<string | null>(null)
+  const [defaultOrderSignature, setDefaultOrderSignature] = useState<string | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
 
   async function loadPaginationSnapshot() {
@@ -194,11 +212,17 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     const availablePaths = entries
       .filter((entry) => !entry.is_dir && isEvidenceSourcePath(entry.path))
       .map((entry) => normalizePath(`evidence/${entry.name}`))
+    const referencedAvailablePaths = collectReferencedAvailableEvidencePaths(book, availablePaths)
 
     const manualOrder = await readPageOrder(casePath)
+    const automaticPaths = mergeManualPageOrder(
+      null,
+      referencedAvailablePaths,
+      collectEvidencePathsFromBook(book),
+    )
     const orderedPaths = mergeManualPageOrder(
       manualOrder,
-      availablePaths,
+      referencedAvailablePaths,
       collectEvidencePathsFromBook(book),
     )
 
@@ -221,6 +245,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     }
 
     return {
+      automaticPaths,
       pagination,
       mergedPdfPath,
       mergedPdfPages,
@@ -228,7 +253,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   }
 
   useEffect(() => {
-    setPreviewNeedsRefresh(false)
+    setBuiltOrderSignature(null)
+    setDefaultOrderSignature(null)
   }, [casePath])
 
   useEffect(() => {
@@ -237,6 +263,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
       setMergedPdfPath(null)
       setMergedPdfPages(0)
       setBuildSkippedFiles([])
+      setBuiltOrderSignature(null)
       setError(null)
       setLoading(false)
       return
@@ -250,6 +277,10 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
 
       try {
         const snapshot = await loadPaginationSnapshot()
+        const snapshotSignature = buildOrderSignature(
+          snapshot.pagination.items.map((item) => item.filePath),
+        )
+        const automaticSignature = buildOrderSignature(snapshot.automaticPaths)
 
         if (cancelled) {
           return
@@ -260,6 +291,12 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
         setMergedPdfPages(snapshot.mergedPdfPages)
         setBuildSkippedFiles([])
         setPreviewVersion(Date.now())
+        setDefaultOrderSignature(automaticSignature)
+        if (snapshot.mergedPdfPath) {
+          setBuiltOrderSignature((current) => current ?? snapshotSignature)
+        } else {
+          setBuiltOrderSignature(null)
+        }
       } catch (loadError) {
         if (cancelled) {
           return
@@ -269,6 +306,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
         setMergedPdfPath(null)
         setMergedPdfPages(0)
         setBuildSkippedFiles([])
+        setBuiltOrderSignature(null)
+        setDefaultOrderSignature(null)
         setError(loadError instanceof Error ? loadError.message : String(loadError))
       } finally {
         if (!cancelled) {
@@ -294,19 +333,23 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
         })),
     [casePath, items],
   )
-  const skippedFiles = useMemo(
-    () => [...unsupportedFiles, ...buildSkippedFiles],
-    [buildSkippedFiles, unsupportedFiles],
-  )
-
-  const skippedPathSet = useMemo(
+  const unsupportedPathSet = useMemo(
     () =>
       new Set(
-        skippedFiles
+        unsupportedFiles
           .map((file) => relativePath(casePath, file.path))
           .filter((filePath): filePath is string => Boolean(filePath)),
       ),
-    [casePath, skippedFiles],
+    [casePath, unsupportedFiles],
+  )
+  const buildSkippedPathSet = useMemo(
+    () =>
+      new Set(
+        buildSkippedFiles
+          .map((file) => relativePath(casePath, file.path))
+          .filter((filePath): filePath is string => Boolean(filePath)),
+      ),
+    [buildSkippedFiles, casePath],
   )
   const printableCount = useMemo(
     () => items.filter((item) => isEvidencePrintablePath(item.filePath)).length,
@@ -314,6 +357,19 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   )
   const mergedPdfSrc = mergedPdfPath ? `${convertFileSrc(mergedPdfPath)}?v=${previewVersion}` : null
   const orderedTotalPages = items.length > 0 ? (items[items.length - 1]?.endPage ?? 0) : 0
+  const currentOrderSignature = useMemo(
+    () => buildOrderSignature(items.map((item) => item.filePath)),
+    [items],
+  )
+  const hasManualOrderOverride = Boolean(
+    defaultOrderSignature &&
+    currentOrderSignature !== defaultOrderSignature,
+  )
+  const previewNeedsRefresh = Boolean(
+    mergedPdfPath &&
+    builtOrderSignature &&
+    currentOrderSignature !== builtOrderSignature,
+  )
   const exportBaseName = `evidence-book-print-${formatDateStamp()}`
 
   async function handleBuildPdf() {
@@ -341,7 +397,9 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
       setMergedPdfPages(buildResult.totalPages)
       setBuildSkippedFiles(buildResult.skippedFiles)
       setPreviewVersion(Date.now())
-      setPreviewNeedsRefresh(false)
+      setBuiltOrderSignature(
+        buildOrderSignature(snapshot.pagination.items.map((item) => item.filePath)),
+      )
       showToast(`装册 PDF 已生成，共 ${buildResult.totalPages} 页。`, "success")
     } catch (buildError) {
       const message = buildError instanceof Error ? buildError.message : String(buildError)
@@ -414,14 +472,21 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     const reordered = arrayMove(items, oldIndex, newIndex)
     const recalculated = recalculatePaginationItems(reordered)
     setItems(recalculated)
-    setPreviewNeedsRefresh(true)
+    const recalculatedSignature = buildOrderSignature(
+      recalculated.map((item) => item.filePath),
+    )
+
+    if (defaultOrderSignature && recalculatedSignature === defaultOrderSignature) {
+      void resetPageOrder(casePath)
+      return
+    }
+
     void reorderPages(casePath, recalculated.map((item) => item.filePath))
   }
 
   async function handleResetPageOrder() {
     try {
       await resetPageOrder(casePath)
-      setPreviewNeedsRefresh(true)
       setReloadKey((current) => current + 1)
     } catch (resetError) {
       showToast(
@@ -434,70 +499,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   return (
     <div className="h-full">
       <ScrollArea className="h-full">
-        <div className="flex w-full flex-col gap-8 p-8">
-          <div className="rounded-2xl border bg-card p-6 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-2">
-                <h1 className="text-3xl font-semibold tracking-tight">页码装册</h1>
-                <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
-                  <span>源文件 {items.length}</span>
-                  <span>顺序页数 {orderedTotalPages}</span>
-                  <span>可装册 {printableCount}</span>
-                  <span>装册 PDF {mergedPdfPages}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void handleBuildPdf()}
-                  disabled={loading || building}
-                >
-                  <RefreshCw className={cn("h-4 w-4", building && "animate-spin")} />
-                  {building ? "生成中..." : "生成装册 PDF"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void handleExportToExports()}
-                  disabled={!mergedPdfPath || loading || building || savingTarget !== null}
-                >
-                  <Download className="h-4 w-4" />
-                  {savingTarget === "exports" ? "导出中..." : "导出到 exports"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => void handleSaveAs()}
-                  disabled={!mergedPdfPath || loading || building || savingTarget !== null}
-                >
-                  <SaveIcon className="h-4 w-4" />
-                  {savingTarget === "save-as" ? "保存中..." : "另存为"}
-                </Button>
-              </div>
-            </div>
-
-            {previewNeedsRefresh ? (
-              <div className="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <div>有更新！请点击“生成装册 PDF”同步页码和预览。</div>
-              </div>
-            ) : null}
-
-            {skippedFiles.length > 0 ? (
-              <div className="mt-4 flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="space-y-1">
-                  <div>有 {skippedFiles.length} 个文件未进入装册 PDF，已在左侧列表标记。</div>
-                  <div className="text-xs text-amber-700">
-                    常见原因：DOCX 暂不支持直接装册，或原文件本身损坏。
-                  </div>
-                </div>
-              </div>
-            ) : null}
-          </div>
-
+        <div className="flex w-full flex-col gap-6 p-8">
           {!loading && error ? (
             <div className="rounded-2xl border border-destructive/30 bg-destructive/5 px-5 py-4 text-sm text-destructive">
               {error}
@@ -506,15 +508,15 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
 
           {!hasTableEntries ? (
             <div className="rounded-2xl border bg-card p-10 text-center text-sm text-muted-foreground shadow-sm">
-              请先生成证据表，再进行页码装册。页码装册需要依据证据表中的条目与文件引用回写页码。
+              请先生成证据表，再进行装册。装册顺序和页码回填都依赖证据表中的文件绑定。
             </div>
           ) : loading ? (
             <div className="rounded-2xl border bg-card p-10 text-center text-sm text-muted-foreground shadow-sm">
-              正在读取页码顺序...
+              正在读取装册顺序...
             </div>
           ) : items.length === 0 ? (
             <div className="rounded-2xl border bg-card p-10 text-center text-sm text-muted-foreground shadow-sm">
-              evidence/ 目录里还没有可参与页码计算的文件。
+              证据表里还没有绑定可参与装册的文件。请先在证据表中把文件绑定到对应条目。
             </div>
           ) : (
             <div className="grid min-h-[72vh] gap-6 xl:grid-cols-[420px_minmax(0,1fr)]">
@@ -523,10 +525,10 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
                   <div>
                     <h2 className="text-lg font-semibold">装册顺序</h2>
                     <p className="mt-1 text-sm text-muted-foreground">
-                      拖动左侧手柄可调整顺序。
+                      这里只显示证据表已绑定的文件；拖动左侧手柄可调整实际装册顺序。
                     </p>
                   </div>
-                  {pageOrder !== null ? (
+                  {hasManualOrderOverride ? (
                     <Button
                       type="button"
                       variant="ghost"
@@ -548,7 +550,15 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
                           <SortablePageItem
                             key={item.filePath}
                             item={item}
-                            isSkipped={skippedPathSet.has(item.filePath)}
+                            status={
+                              unsupportedPathSet.has(item.filePath)
+                                ? "unsupported"
+                                : !mergedPdfPath || previewNeedsRefresh
+                                  ? "ready"
+                                  : buildSkippedPathSet.has(item.filePath)
+                                    ? "skipped"
+                                    : "included"
+                            }
                             onPreview={previewSourceFile}
                           />
                         ))}
@@ -559,14 +569,86 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
               </section>
 
               <section className="min-h-0 rounded-2xl border bg-card shadow-sm">
-                <div className="flex items-center justify-between border-b px-5 py-4">
-                  <div>
-                    <h2 className="text-lg font-semibold">装册 PDF 预览</h2>
-                    <p className="mt-1 text-sm text-muted-foreground">
-                      当前预览文件：{mergedPdfPath ? getFileName(mergedPdfPath) : "尚未生成"}
-                    </p>
+                <div className="border-b px-5 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-4">
+                    <div className="space-y-2">
+                      <div>
+                        <h2 className="text-lg font-semibold">证据装册</h2>
+                        <p className="mt-1 text-sm text-muted-foreground">
+                          当前预览文件：{mergedPdfPath ? getFileName(mergedPdfPath) : "尚未生成"}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+                        <span className="rounded-full bg-muted px-2.5 py-1">已绑定文件 {items.length}</span>
+                        <span className="rounded-full bg-muted px-2.5 py-1">顺序页数 {orderedTotalPages}</span>
+                        <span className="rounded-full bg-muted px-2.5 py-1">可装册 {printableCount}</span>
+                        <span className="rounded-full bg-muted px-2.5 py-1">装册 PDF {mergedPdfPages}</span>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void handleBuildPdf()}
+                        disabled={loading || building}
+                      >
+                        <RefreshCw className={cn("h-4 w-4", building && "animate-spin")} />
+                        {building ? "生成中..." : "生成装册 PDF"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void handleExportToExports()}
+                        disabled={!mergedPdfPath || loading || building || savingTarget !== null}
+                      >
+                        <Download className="h-4 w-4" />
+                        {savingTarget === "exports" ? "导出中..." : "导出到 exports"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => void handleSaveAs()}
+                        disabled={!mergedPdfPath || loading || building || savingTarget !== null}
+                      >
+                        <SaveIcon className="h-4 w-4" />
+                        {savingTarget === "save-as" ? "保存中..." : "另存为"}
+                      </Button>
+                    </div>
                   </div>
-                  <div className="text-xs text-muted-foreground">生成后可导出或另存为</div>
+
+                  <div className="mt-4 space-y-3">
+                    {previewNeedsRefresh ? (
+                      <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div>有更新！请点击“生成装册 PDF”同步页码和预览。</div>
+                      </div>
+                    ) : null}
+
+                    {unsupportedFiles.length > 0 ? (
+                      <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div className="space-y-1">
+                          <div>有 {unsupportedFiles.length} 个已绑定文件当前不支持直接装册，生成装册 PDF 时会自动跳过。</div>
+                          <div className="text-xs text-amber-700">
+                            当前仅支持 PDF 和图片直接进入装册 PDF；DOCX 仍可保留在证据表中，但不会并入装册 PDF。
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+
+                    {buildSkippedFiles.length > 0 && mergedPdfPath && !previewNeedsRefresh ? (
+                      <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                        <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div className="space-y-1">
+                          <div>上次生成时有 {buildSkippedFiles.length} 个文件未纳入装册 PDF，已在左侧列表标记。</div>
+                          <div className="text-xs text-amber-700">
+                            常见原因：文件损坏、格式异常，或底层 PDF 合并时被跳过。
+                          </div>
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 <div className="h-[72vh]">

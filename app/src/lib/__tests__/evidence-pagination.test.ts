@@ -3,6 +3,7 @@ import {
   buildEvidencePagination,
   buildOrderedEvidencePaths,
   collectEvidencePathsFromBook,
+  collectReferencedAvailableEvidencePaths,
   isEvidencePrintablePath,
   isEvidenceSourcePath,
   mergeManualPageOrder,
@@ -75,6 +76,39 @@ describe("evidence-pagination", () => {
       "evidence/付款记录.pdf",
       "evidence/收据1.jpg",
       "evidence/收据2.jpg",
+    ])
+  })
+
+  it("filters pagination sources to files both referenced in the table and present in evidence/", () => {
+    expect(
+      collectReferencedAvailableEvidencePaths(sampleBook, [
+        "evidence/微信聊天1.jpg",
+        "evidence/微信聊天2.jpg",
+        "evidence/微信聊天3.jpg",
+        "evidence/付款记录.pdf",
+        "evidence/未引用材料.jpg",
+      ]),
+    ).toEqual([
+      "evidence/微信聊天1.jpg",
+      "evidence/微信聊天2.jpg",
+      "evidence/付款记录.pdf",
+    ])
+  })
+
+  it("ignores referenced files that are no longer present in evidence/", () => {
+    expect(
+      buildOrderedEvidencePaths(
+        [...collectEvidencePathsFromBook(sampleBook), "evidence/不存在.pdf"],
+        [
+          "evidence/微信聊天1.jpg",
+          "evidence/微信聊天2.jpg",
+          "evidence/付款记录.pdf",
+        ],
+      ),
+    ).toEqual([
+      "evidence/微信聊天1.jpg",
+      "evidence/微信聊天2.jpg",
+      "evidence/付款记录.pdf",
     ])
   })
 
