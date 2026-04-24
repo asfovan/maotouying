@@ -26,6 +26,7 @@ import {
 } from "@/lib/evidence-book-store"
 import { buildEvidenceTableMarkdown } from "@/lib/evidence-export"
 import { matchProofItem, type EvidenceMatchDocument } from "@/lib/evidence-matching"
+import { buildEvidenceOcrFailureMessage } from "@/lib/evidence-processing-errors"
 import { formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence-display"
 import {
   buildEvidencePagination,
@@ -48,6 +49,8 @@ export type EvidenceBookPhase =
   | "matching"
   | "reviewing"
   | "error"
+
+export type OcrProcessingMode = "full" | "incremental"
 
 type ProcessingKind = "ocr" | "matching" | null
 type EvidenceBookTab = "book" | "table" | "pages"
@@ -97,6 +100,7 @@ interface EvidenceBookState {
   error: string | null
   abortController: AbortController | null
   lastProcessing: ProcessingKind
+  lastOcrMode: OcrProcessingMode
   lastMatchingTargetGroupId: string | null
 }
 
@@ -129,7 +133,7 @@ interface EvidenceBookActions {
   ) => Promise<void>
   addTableEntry: (casePath: string, groupId: string, afterEntryId: string) => Promise<void>
   removeTableEntry: (casePath: string, groupId: string, entryId: string) => Promise<void>
-  startOcr: (casePath: string) => Promise<void>
+  startOcr: (casePath: string, options?: { mode?: OcrProcessingMode }) => Promise<void>
   startMatching: (casePath: string, options?: StartMatchingOptions) => Promise<void>
   retryLastAction: () => Promise<void>
   cancelProcessing: () => void
@@ -176,6 +180,7 @@ const DEFAULT_STATE: EvidenceBookState = {
   error: null,
   abortController: null,
   lastProcessing: null,
+  lastOcrMode: "full",
   lastMatchingTargetGroupId: null,
 }
 
@@ -185,6 +190,10 @@ function formatDateStamp() {
 
 function buildOcrFilePath(casePath: string, filePath: string) {
   return joinPath(casePath, ".zhenguo/ocr", `${getFileName(filePath)}.txt`)
+}
+
+function buildOcrArtifactName(filePath: string) {
+  return `${getFileName(filePath)}.txt`
 }
 
 function normalizeEvidenceReference(filePath: string) {
@@ -339,6 +348,12 @@ function hasEvidenceTableEntries(book: EvidenceBook | null) {
 
 function buildMatchReportOrNull(book: EvidenceBook | null) {
   return hasEvidenceTableEntries(book) && book ? buildMatchReport(book) : null
+}
+
+function assertCanPaginateEvidenceBook(book: EvidenceBook | null) {
+  if (!hasEvidenceTableEntries(book)) {
+    throw new Error("请先生成证据表，再进行页码装册。")
+  }
 }
 
 function getRestingPhase(book: EvidenceBook | null, fallback: EvidenceBookPhase = "setup"): EvidenceBookPhase {
@@ -572,18 +587,52 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     }
   },
 
-  startOcr: async (casePath) => {
+  startOcr: async (casePath, options = {}) => {
     const controller = new AbortController()
     const ocrAvailability = getOcrAvailability()
+    const mode = options.mode ?? "full"
+    let succeededCount = 0
 
     try {
       if (!ocrAvailability.config) {
         throw new Error(ocrAvailability.message ?? "请先在设置中启用 OCR。")
       }
 
-      const files = await listEvidenceFiles(casePath)
-      if (files.length === 0) {
+      const allFiles = await listEvidenceFiles(casePath)
+      if (allFiles.length === 0) {
         throw new Error("evidence/ 目录中没有可进行 OCR 的 PDF、JPG、PNG 或 DOCX 文件。")
+      }
+
+      const existingOcrEntries =
+        mode === "incremental"
+          ? await listDirectory(joinPath(casePath, ".zhenguo/ocr")).catch(
+              () => [] as Awaited<ReturnType<typeof listDirectory>>,
+            )
+          : []
+      const existingOcrNames = new Set(
+        existingOcrEntries
+          .filter((entry) => !entry.is_dir && entry.name.endsWith(".txt"))
+          .map((entry) => entry.name),
+      )
+      const files =
+        mode === "incremental"
+          ? allFiles.filter((file) => !existingOcrNames.has(buildOcrArtifactName(file.path)))
+          : allFiles
+
+      if (files.length === 0) {
+        const book = await readEvidenceBook(casePath)
+        set({
+          casePath,
+          book,
+          phase: "ocr_done",
+          abortController: null,
+          error: null,
+          matchReport: buildMatchReportOrNull(book),
+          lastProcessing: "ocr",
+          lastOcrMode: mode,
+          ocrProgress: DEFAULT_OCR_PROGRESS,
+        })
+        return
       }
 
       set({
@@ -592,12 +641,15 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         error: null,
         abortController: controller,
         lastProcessing: "ocr",
+        lastOcrMode: mode,
         ocrProgress: {
           done: 0,
           total: files.length,
           currentFile: files[0]?.name ?? "",
         },
       })
+
+      const failures: Array<{ fileName: string; message: string }> = []
 
       for (let index = 0; index < files.length; index += 1) {
         const file = files[index]
@@ -616,21 +668,38 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           },
         }))
 
-        const result = await readDocumentAsMarkdown(file.path, ocrAvailability.config, {
-          onProgress: () => {
-            set((state) => ({
-              ocrProgress: {
-                ...state.ocrProgress,
-                currentFile: file.name,
-              },
-            }))
-          },
-        })
+        try {
+          const result = await readDocumentAsMarkdown(file.path, ocrAvailability.config, {
+            onProgress: () => {
+              set((state) => ({
+                ocrProgress: {
+                  ...state.ocrProgress,
+                  currentFile: file.name,
+                },
+              }))
+            },
+          })
 
-        await writeFile(
-          buildOcrFilePath(casePath, file.path),
-          result.markdown.trim() || "（OCR 未提取到可读文本）",
-        )
+          if (controller.signal.aborted) {
+            throw new DOMException("OCR cancelled", "AbortError")
+          }
+
+          await writeFile(
+            buildOcrFilePath(casePath, file.path),
+            result.markdown.trim() || "（OCR 未提取到可读文本）",
+          )
+
+          succeededCount += 1
+        } catch (error) {
+          if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+            throw error
+          }
+
+          failures.push({
+            fileName: file.name,
+            message: error instanceof Error ? error.message : String(error),
+          })
+        }
 
         set((state) => ({
           ocrProgress: {
@@ -642,7 +711,32 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       }
 
       const book = await readEvidenceBook(casePath)
-      useAppStore.getState().bumpDataVersion()
+      if (succeededCount > 0) {
+        useAppStore.getState().bumpDataVersion()
+      }
+
+      if (failures.length > 0) {
+        set({
+          casePath,
+          book,
+          phase: getRestingPhase(book, "setup"),
+          abortController: null,
+          error: null,
+          matchReport: buildMatchReportOrNull(book),
+          ocrProgress: DEFAULT_OCR_PROGRESS,
+        })
+
+        showToast(
+          buildEvidenceOcrFailureMessage({
+            attemptedCount: files.length,
+            succeededCount,
+            failures,
+          }),
+          "error",
+        )
+        return
+      }
+
       set({
         casePath,
         book,
@@ -650,6 +744,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         abortController: null,
         error: null,
         matchReport: buildMatchReportOrNull(book),
+        ocrProgress: DEFAULT_OCR_PROGRESS,
       })
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
@@ -930,13 +1025,13 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   retryLastAction: async () => {
-    const { casePath, lastProcessing } = get()
+    const { casePath, lastProcessing, lastOcrMode } = get()
     if (!casePath || !lastProcessing) {
       return
     }
 
     if (lastProcessing === "ocr") {
-      await get().startOcr(casePath)
+      await get().startOcr(casePath, { mode: lastOcrMode })
       return
     }
 
@@ -987,6 +1082,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
   computePageNumbers: async (casePath, options) => {
     const book = get().book ?? (await readEvidenceBook(casePath))
+    assertCanPaginateEvidenceBook(book)
     const availablePaths = (await listEvidenceFiles(casePath)).map((entry) => normalizePath(`evidence/${entry.name}`))
     const sortedPaths = mergeManualPageOrder(
       get().pageOrder,
@@ -1026,11 +1122,15 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   reorderPages: async (casePath, newOrder) => {
+    const book = get().book ?? (await readEvidenceBook(casePath))
+    assertCanPaginateEvidenceBook(book)
     await writePageOrder(casePath, newOrder)
     set({ pageOrder: newOrder })
   },
 
   resetPageOrder: async (casePath) => {
+    const book = get().book ?? (await readEvidenceBook(casePath))
+    assertCanPaginateEvidenceBook(book)
     await writePageOrder(casePath, null)
     set({ pageOrder: null })
   },
