@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
 import { listDirectory, readFile } from "@/commands/fs"
 import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progress"
+import { EvidenceBookPages } from "@/components/evidence/evidence-book-pages"
 import { EvidenceBookResults } from "@/components/evidence/evidence-book-results"
 import { EvidenceBookSetup } from "@/components/evidence/evidence-book-setup"
 import { EvidenceGroupDialog } from "@/components/evidence/evidence-group-dialog"
@@ -384,6 +385,18 @@ export function EvidenceBookPanel() {
             >
               证据表
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("pages")}
+              className={cn(
+                "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                activeTab === "pages"
+                  ? "bg-primary text-primary-foreground"
+                  : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+              )}
+            >
+              页码
+            </button>
           </div>
         </div>
 
@@ -404,6 +417,8 @@ export function EvidenceBookPanel() {
                 onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
                 onDeleteProofItem={(group, item) => void handleDeleteProofItem(group, item)}
               />
+            ) : activeTab === "pages" ? (
+              <EvidenceBookPages book={book} casePath={currentCase.path} />
             ) : hasResults ? (
               <EvidenceBookResults
                 book={book}

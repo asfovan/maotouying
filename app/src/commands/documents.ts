@@ -20,6 +20,18 @@ export interface DocumentReadProgress {
   message: string
 }
 
+export interface BuildEvidencePrintPdfSkippedFile {
+  path: string
+  reason: string
+}
+
+export interface BuildEvidencePrintPdfResult {
+  outputPath: string
+  includedCount: number
+  totalPages: number
+  skippedFiles: BuildEvidencePrintPdfSkippedFile[]
+}
+
 interface ReadDocumentOptions {
   onProgress?: (progress: DocumentReadProgress) => void
 }
@@ -68,4 +80,14 @@ export type LlmConfigForOcr = OcrConfig
 
 export async function getPdfPageCount(path: string): Promise<number> {
   return invoke<number>("get_pdf_page_count", { path })
+}
+
+export async function buildEvidencePrintPdf(
+  inputPaths: string[],
+  outputPath: string,
+): Promise<BuildEvidencePrintPdfResult> {
+  return invoke<BuildEvidencePrintPdfResult>("build_evidence_print_pdf", {
+    inputPaths,
+    outputPath,
+  })
 }

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
+import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Hash, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { EvidenceEntryEditDialog } from "@/components/evidence/evidence-entry-edit-dialog"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
@@ -449,13 +449,13 @@ export function EvidenceBookResults({
                 <Button
                   type="button"
                   variant="outline"
-                  size="sm"
                   onClick={() => {
                     if (casePath) {
                       void computePageNumbers(casePath)
                     }
                   }}
                 >
+                  <Hash className="h-4 w-4" />
                   自动计算页码
                 </Button>
                 <Button

@@ -10,6 +10,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::documents::read_document_as_markdown,
             commands::documents::get_pdf_page_count,
+            commands::documents::build_evidence_print_pdf,
             commands::fts::fts_index_case,
             commands::fts::fts_index_file,
             commands::fts::fts_search,

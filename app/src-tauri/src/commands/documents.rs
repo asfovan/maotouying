@@ -1,8 +1,10 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use lopdf::{Document, Object, ObjectId, Stream, dictionary, xobject};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{Emitter, WebviewWindow};
@@ -43,6 +45,23 @@ struct DocumentReadProgressPayload {
 struct GlmOcrResponse {
     md_results: Option<String>,
     markdown_result: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildEvidencePrintPdfSkippedFile {
+    pub path: String,
+    pub reason: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildEvidencePrintPdfResult {
+    pub output_path: String,
+    pub included_count: usize,
+    pub total_pages: usize,
+    #[serde(default)]
+    pub skipped_files: Vec<BuildEvidencePrintPdfSkippedFile>,
 }
 
 #[tauri::command]
@@ -335,6 +354,261 @@ pub async fn get_pdf_page_count(path: String) -> Result<u32, String> {
     let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败：{e}"))?;
     let doc = lopdf::Document::load_mem(&bytes).map_err(|e| format!("解析 PDF 失败：{e}"))?;
     Ok(doc.get_pages().len() as u32)
+}
+
+#[tauri::command]
+pub async fn build_evidence_print_pdf(
+    input_paths: Vec<String>,
+    output_path: String,
+) -> Result<BuildEvidencePrintPdfResult, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        build_evidence_print_pdf_sync(input_paths, output_path)
+    })
+    .await
+    .map_err(|error| format!("装册 PDF 生成线程失败：{}", error))?
+}
+
+fn build_evidence_print_pdf_sync(
+    input_paths: Vec<String>,
+    output_path: String,
+) -> Result<BuildEvidencePrintPdfResult, String> {
+    let mut documents = Vec::new();
+    let mut skipped_files = Vec::new();
+
+    for path in input_paths {
+        let file_path = Path::new(&path);
+        let ext = extension(file_path);
+
+        match ext.as_str() {
+            "pdf" => match Document::load(file_path) {
+                Ok(document) => documents.push(document),
+                Err(error) => skipped_files.push(BuildEvidencePrintPdfSkippedFile {
+                    path,
+                    reason: format!("解析 PDF 失败：{}", error),
+                }),
+            },
+            ext if is_image_extension(ext) => match build_image_pdf_document(&path) {
+                Ok(document) => documents.push(document),
+                Err(error) => skipped_files.push(BuildEvidencePrintPdfSkippedFile {
+                    path,
+                    reason: error,
+                }),
+            },
+            _ => skipped_files.push(BuildEvidencePrintPdfSkippedFile {
+                path,
+                reason: "暂不支持该类型直接装册。".to_string(),
+            }),
+        }
+    }
+
+    if documents.is_empty() {
+        return Err("当前没有可生成装册 PDF 的 PDF 或图片文件。".to_string());
+    }
+
+    let included_count = documents.len();
+    let mut document = merge_pdf_documents(documents)?;
+    let total_pages = document.get_pages().len();
+
+    if let Some(parent) = Path::new(&output_path).parent() {
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("创建装册 PDF 目录失败：{}", error))?;
+    }
+
+    document
+        .save(&output_path)
+        .map_err(|error| format!("保存装册 PDF 失败：{}", error))?;
+
+    Ok(BuildEvidencePrintPdfResult {
+        output_path,
+        included_count,
+        total_pages,
+        skipped_files,
+    })
+}
+
+fn build_image_pdf_document(path: &str) -> Result<Document, String> {
+    const PAGE_WIDTH: f32 = 595.0;
+    const PAGE_HEIGHT: f32 = 842.0;
+    const PAGE_MARGIN: f32 = 24.0;
+
+    let mut document = Document::with_version("1.5");
+    let pages_id = document.new_object_id();
+    let content_id = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+    let page_id = document.add_object(dictionary! {
+        "Type" => "Page",
+        "Parent" => pages_id,
+        "Contents" => content_id,
+        "MediaBox" => vec![0.into(), 0.into(), PAGE_WIDTH.into(), PAGE_HEIGHT.into()],
+    });
+
+    document.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! {
+            "Type" => "Pages",
+            "Kids" => vec![page_id.into()],
+            "Count" => 1,
+        }),
+    );
+
+    let catalog_id = document.add_object(dictionary! {
+        "Type" => "Catalog",
+        "Pages" => pages_id,
+    });
+    document.trailer.set("Root", catalog_id);
+
+    let image = xobject::image(path)
+        .map_err(|error| format!("读取图片失败：{}", error))?;
+    let image_width = image
+        .dict
+        .get(b"Width")
+        .and_then(Object::as_i64)
+        .map_err(|error| format!("读取图片宽度失败：{}", error))? as f32;
+    let image_height = image
+        .dict
+        .get(b"Height")
+        .and_then(Object::as_i64)
+        .map_err(|error| format!("读取图片高度失败：{}", error))? as f32;
+
+    if image_width <= 0.0 || image_height <= 0.0 {
+        return Err("图片尺寸无效，无法装册。".to_string());
+    }
+
+    let (position, size) = fit_image_into_page(
+        image_width,
+        image_height,
+        PAGE_WIDTH,
+        PAGE_HEIGHT,
+        PAGE_MARGIN,
+    );
+
+    document
+        .insert_image(page_id, image, position, size)
+        .map_err(|error| format!("写入图片页失败：{}", error))?;
+    document.compress();
+
+    Ok(document)
+}
+
+fn fit_image_into_page(
+    image_width: f32,
+    image_height: f32,
+    page_width: f32,
+    page_height: f32,
+    margin: f32,
+) -> ((f32, f32), (f32, f32)) {
+    let max_width = (page_width - margin * 2.0).max(1.0);
+    let max_height = (page_height - margin * 2.0).max(1.0);
+    let scale = (max_width / image_width)
+        .min(max_height / image_height)
+        .min(1.0);
+    let target_width = image_width * scale;
+    let target_height = image_height * scale;
+    let x = (page_width - target_width) / 2.0;
+    let y = (page_height - target_height) / 2.0;
+
+    ((x, y), (target_width, target_height))
+}
+
+fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
+    let mut max_id = 1;
+    let mut documents_pages = BTreeMap::new();
+    let mut documents_objects = BTreeMap::new();
+    let mut document = Document::with_version("1.5");
+
+    for mut source in documents {
+        source.renumber_objects_with(max_id);
+        max_id = source.max_id + 1;
+
+        let pages = source.get_pages();
+        for (_, object_id) in pages {
+            let object = source
+                .get_object(object_id)
+                .map_err(|error| format!("读取 PDF 页面失败：{}", error))?
+                .to_owned();
+            documents_pages.insert(object_id, object);
+        }
+
+        documents_objects.extend(source.objects);
+    }
+
+    let mut catalog_object: Option<(ObjectId, Object)> = None;
+    let mut pages_object: Option<(ObjectId, Object)> = None;
+
+    for (object_id, object) in documents_objects {
+        match object.type_name().unwrap_or("") {
+            "Catalog" => {
+                catalog_object = Some((
+                    catalog_object.map(|(id, _)| id).unwrap_or(object_id),
+                    object,
+                ));
+            }
+            "Pages" => {
+                if let Ok(dictionary) = object.as_dict() {
+                    let mut dictionary = dictionary.clone();
+                    if let Some((_, ref old_object)) = pages_object {
+                        if let Ok(old_dictionary) = old_object.as_dict() {
+                            dictionary.extend(old_dictionary);
+                        }
+                    }
+
+                    pages_object = Some((
+                        pages_object.map(|(id, _)| id).unwrap_or(object_id),
+                        Object::Dictionary(dictionary),
+                    ));
+                }
+            }
+            "Page" | "Outlines" | "Outline" => {}
+            _ => {
+                document.objects.insert(object_id, object);
+            }
+        }
+    }
+
+    let (pages_id, pages_object) = pages_object.ok_or_else(|| "装册 PDF 缺少 Pages 根节点。".to_string())?;
+    let (catalog_id, catalog_object) =
+        catalog_object.ok_or_else(|| "装册 PDF 缺少 Catalog 根节点。".to_string())?;
+
+    let page_ids = documents_pages.keys().copied().collect::<Vec<_>>();
+
+    for (object_id, object) in documents_pages {
+        if let Ok(dictionary) = object.as_dict() {
+            let mut dictionary = dictionary.clone();
+            dictionary.set("Parent", pages_id);
+            document.objects.insert(object_id, Object::Dictionary(dictionary));
+        }
+    }
+
+    if let Ok(dictionary) = pages_object.as_dict() {
+        let mut dictionary = dictionary.clone();
+        dictionary.set("Count", page_ids.len() as u32);
+        dictionary.set(
+            "Kids",
+            page_ids
+                .into_iter()
+                .map(Object::Reference)
+                .collect::<Vec<_>>(),
+        );
+        document.objects.insert(pages_id, Object::Dictionary(dictionary));
+    }
+
+    if let Ok(dictionary) = catalog_object.as_dict() {
+        let mut dictionary = dictionary.clone();
+        dictionary.set("Pages", pages_id);
+        dictionary.remove(b"Outlines");
+        document.objects.insert(catalog_id, Object::Dictionary(dictionary));
+    }
+
+    document.trailer.set("Root", catalog_id);
+    document.max_id = document
+        .objects
+        .keys()
+        .map(|object_id| object_id.0)
+        .max()
+        .unwrap_or(0);
+    document.renumber_objects();
+    document.compress();
+
+    Ok(document)
 }
 
 fn extension(path: &Path) -> String {

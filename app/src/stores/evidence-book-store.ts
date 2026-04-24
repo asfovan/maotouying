@@ -25,6 +25,12 @@ import {
 import { buildEvidenceTableMarkdown } from "@/lib/evidence-export"
 import { matchProofItem, type EvidenceMatchDocument } from "@/lib/evidence-matching"
 import { formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence-display"
+import {
+  buildEvidencePagination,
+  buildOrderedEvidencePaths,
+  collectEvidencePathsFromBook,
+  isEvidenceSourcePath,
+} from "@/lib/evidence-pagination"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
@@ -42,7 +48,7 @@ export type EvidenceBookPhase =
   | "error"
 
 type ProcessingKind = "ocr" | "matching" | null
-type EvidenceBookTab = "book" | "table"
+type EvidenceBookTab = "book" | "table" | "pages"
 
 interface StartMatchingOptions {
   groupId?: string
@@ -163,29 +169,12 @@ const DEFAULT_STATE: EvidenceBookState = {
   lastMatchingTargetGroupId: null,
 }
 
-const OCR_EXTENSIONS = new Set(["pdf", "jpg", "jpeg", "png", "docx"])
-
 function formatDateStamp() {
   return new Date().toISOString().slice(0, 10)
 }
 
-function getExtension(filePath: string) {
-  const fileName = getFileName(filePath)
-  const lastDot = fileName.lastIndexOf(".")
-  return lastDot >= 0 ? fileName.slice(lastDot + 1).toLowerCase() : ""
-}
-
 function buildOcrFilePath(casePath: string, filePath: string) {
   return joinPath(casePath, ".zhenguo/ocr", `${getFileName(filePath)}.txt`)
-}
-
-function normalizeEvidencePathForOrdering(filePath: string) {
-  const normalized = normalizePath(filePath.trim().replace(/^\.\//, "")).replace(/^\/+/, "")
-  if (!normalized) {
-    return ""
-  }
-
-  return normalized.startsWith("evidence/") ? normalized : normalizePath(`evidence/${getFileName(normalized)}`)
 }
 
 function normalizeEvidenceReference(filePath: string) {
@@ -208,30 +197,6 @@ function hasSameEvidenceReferenceSet(left: string[], right: string[]) {
   }
 
   return nextLeft.every((filePath, index) => filePath === nextRight[index])
-}
-
-function parseEvidenceCluster(filePath: string): { key: string; suffix: number } {
-  const name = getFileName(filePath).replace(/\.[^.]+$/, "")
-  const matched = name.match(/^(.*?)(\d+)$/)
-
-  return matched && matched[1]
-    ? { key: matched[1], suffix: Number.parseInt(matched[2] ?? "0", 10) }
-    : { key: name, suffix: 0 }
-}
-
-function compareEvidencePathsByCluster(a: string, b: string) {
-  const left = parseEvidenceCluster(a)
-  const right = parseEvidenceCluster(b)
-  const keyComparison = left.key.localeCompare(right.key, "zh-CN")
-  if (keyComparison !== 0) {
-    return keyComparison
-  }
-
-  if (left.suffix !== right.suffix) {
-    return left.suffix - right.suffix
-  }
-
-  return getFileName(a).localeCompare(getFileName(b), "zh-CN")
 }
 
 function parseFirstPageNumber(value: string | undefined) {
@@ -331,7 +296,7 @@ async function listEvidenceFiles(casePath: string) {
   const entries = await listDirectory(evidenceDir)
 
   return entries
-    .filter((entry) => !entry.is_dir && OCR_EXTENSIONS.has(getExtension(entry.path)))
+    .filter((entry) => !entry.is_dir && isEvidenceSourcePath(entry.path))
     .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
 }
 
@@ -1004,46 +969,9 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
   computePageNumbers: async (casePath) => {
     const book = get().book ?? (await readEvidenceBook(casePath))
-
-    const seen = new Set<string>()
-    const orderedPaths: string[] = []
-
-    for (const group of book.groups) {
-      for (const entry of group.tableEntries) {
-        for (const filePath of entry.filePaths) {
-          const normalized = normalizeEvidencePathForOrdering(filePath)
-          if (normalized && !seen.has(normalized)) {
-            seen.add(normalized)
-            orderedPaths.push(normalized)
-          }
-        }
-      }
-    }
-
-    const untrackedPaths = (await listEvidenceFiles(casePath))
-      .map((entry) => normalizePath(`evidence/${entry.name}`))
-      .filter((filePath) => !seen.has(filePath))
-      .sort(compareEvidencePathsByCluster)
-
-    for (const filePath of untrackedPaths) {
-      seen.add(filePath)
-      orderedPaths.push(filePath)
-    }
-
-    const clusterOrder: string[] = []
-    const clusterMap = new Map<string, string[]>()
-
-    for (const filePath of orderedPaths) {
-      const { key } = parseEvidenceCluster(filePath)
-      if (!clusterMap.has(key)) {
-        clusterOrder.push(key)
-        clusterMap.set(key, [])
-      }
-      clusterMap.get(key)?.push(filePath)
-    }
-
-    const sortedPaths = clusterOrder.flatMap((key) =>
-      (clusterMap.get(key) ?? []).sort(compareEvidencePathsByCluster),
+    const sortedPaths = buildOrderedEvidencePaths(
+      collectEvidencePathsFromBook(book),
+      (await listEvidenceFiles(casePath)).map((entry) => normalizePath(`evidence/${entry.name}`)),
     )
 
     const pageCounts = await Promise.all(
@@ -1051,26 +979,16 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         getPdfPageCount(joinPath(casePath, filePath)).catch(() => 1),
       ),
     )
-
-    const pageMap: Record<string, number> = {}
-    const pageCountMap: Record<string, number> = {}
-    let currentPage = 1
-
-    for (let index = 0; index < sortedPaths.length; index += 1) {
-      const filePath = sortedPaths[index]
-      if (!filePath) {
-        continue
-      }
-
-      const count = Math.max(1, pageCounts[index] ?? 1)
-      pageMap[filePath] = currentPage
-      pageCountMap[filePath] = count
-      currentPage += count
-    }
+    const pagination = buildEvidencePagination(
+      sortedPaths,
+      Object.fromEntries(
+        sortedPaths.map((filePath, index) => [filePath, pageCounts[index] ?? 1]),
+      ),
+    )
 
     await Promise.all([
-      writePageMap(casePath, pageMap),
-      writePageCountMap(casePath, pageCountMap),
+      writePageMap(casePath, pagination.pageMap),
+      writePageCountMap(casePath, pagination.pageCountMap),
     ])
     await applyPageMap(casePath)
 
@@ -1082,7 +1000,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       matchReport: buildMatchReportOrNull(nextBook),
       phase: getRestingPhase(nextBook, get().phase),
     })
-    showToast(`页码计算完成，共 ${currentPage - 1} 页。`, "success")
+    showToast(`页码计算完成，共 ${pagination.totalPages} 页。`, "success")
   },
 
   setBindingTargetEntry: (bindingTargetEntry) => {
