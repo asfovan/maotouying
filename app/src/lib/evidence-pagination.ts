@@ -45,6 +45,26 @@ export function collectEvidencePathsFromBook(book: EvidenceBook) {
   return book.groups.flatMap((group) => group.tableEntries.flatMap((entry) => entry.filePaths))
 }
 
+export function collectReferencedAvailableEvidencePaths(book: EvidenceBook, availablePaths: string[]) {
+  const referencedSet = new Set(
+    collectEvidencePathsFromBook(book)
+      .map(normalizeEvidencePathForOrdering)
+      .filter(Boolean),
+  )
+  const seen = new Set<string>()
+
+  return availablePaths
+    .map(normalizeEvidencePathForOrdering)
+    .filter((filePath) => {
+      if (!filePath || !referencedSet.has(filePath) || seen.has(filePath)) {
+        return false
+      }
+
+      seen.add(filePath)
+      return true
+    })
+}
+
 export function parseEvidenceCluster(filePath: string): { key: string; suffix: number } {
   const name = getFileName(filePath).replace(/\.[^.]+$/, "")
   const matched = name.match(/^(.*?)(\d+)$/)
@@ -70,12 +90,13 @@ export function compareEvidencePathsByCluster(a: string, b: string) {
 }
 
 export function buildOrderedEvidencePaths(boundPaths: string[], availablePaths: string[]) {
+  const availableSet = new Set(availablePaths.map(normalizeEvidencePathForOrdering).filter(Boolean))
   const seen = new Set<string>()
   const orderedPaths: string[] = []
 
   for (const filePath of boundPaths) {
     const normalized = normalizeEvidencePathForOrdering(filePath)
-    if (normalized && !seen.has(normalized)) {
+    if (normalized && availableSet.has(normalized) && !seen.has(normalized)) {
       seen.add(normalized)
       orderedPaths.push(normalized)
     }

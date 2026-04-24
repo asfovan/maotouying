@@ -31,6 +31,7 @@ import { formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence
 import {
   buildEvidencePagination,
   collectEvidencePathsFromBook,
+  collectReferencedAvailableEvidencePaths,
   isEvidenceSourcePath,
   mergeManualPageOrder,
 } from "@/lib/evidence-pagination"
@@ -352,7 +353,7 @@ function buildMatchReportOrNull(book: EvidenceBook | null) {
 
 function assertCanPaginateEvidenceBook(book: EvidenceBook | null) {
   if (!hasEvidenceTableEntries(book)) {
-    throw new Error("请先生成证据表，再进行页码装册。")
+    throw new Error("请先生成证据表，再进行装册。")
   }
 }
 
@@ -1084,9 +1085,13 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     const book = get().book ?? (await readEvidenceBook(casePath))
     assertCanPaginateEvidenceBook(book)
     const availablePaths = (await listEvidenceFiles(casePath)).map((entry) => normalizePath(`evidence/${entry.name}`))
+    const referencedAvailablePaths = collectReferencedAvailableEvidencePaths(book, availablePaths)
+    if (referencedAvailablePaths.length === 0) {
+      throw new Error("证据表里还没有绑定可参与装册的文件。")
+    }
     const sortedPaths = mergeManualPageOrder(
       get().pageOrder,
-      availablePaths,
+      referencedAvailablePaths,
       collectEvidencePathsFromBook(book),
     )
 

@@ -39,6 +39,7 @@ const bookStoreMocks = vi.hoisted(() => ({
 const paginationMocks = vi.hoisted(() => ({
   buildEvidencePagination: vi.fn(),
   collectEvidencePathsFromBook: vi.fn(),
+  collectReferencedAvailableEvidencePaths: vi.fn(),
   isEvidenceSourcePath: vi.fn(),
   mergeManualPageOrder: vi.fn(),
 }))
@@ -112,6 +113,7 @@ vi.mock("@/lib/evidence-display", () => ({
 vi.mock("@/lib/evidence-pagination", () => ({
   buildEvidencePagination: paginationMocks.buildEvidencePagination,
   collectEvidencePathsFromBook: paginationMocks.collectEvidencePathsFromBook,
+  collectReferencedAvailableEvidencePaths: paginationMocks.collectReferencedAvailableEvidencePaths,
   isEvidenceSourcePath: paginationMocks.isEvidenceSourcePath,
   mergeManualPageOrder: paginationMocks.mergeManualPageOrder,
 }))
@@ -139,7 +141,40 @@ const emptyBook: EvidenceBook = {
   updatedAt: "2026-04-24T00:00:00.000Z",
 }
 
-describe("evidence-book-store OCR", () => {
+const bookWithBoundFiles: EvidenceBook = {
+  groups: [
+    {
+      id: "group-1",
+      groupNumber: 1,
+      proves: "证明付款事实",
+      proofItems: [
+        {
+          id: "proof-1",
+          sequence: 1,
+          content: "证明付款事实",
+          status: "matched",
+        },
+      ],
+      tableEntries: [
+        {
+          id: "entry-1",
+          proofItemId: "proof-1",
+          number: "1.1",
+          name: "付款记录",
+          dates: [],
+          content: "付款记录",
+          filePaths: ["evidence/付款记录.pdf"],
+          pageNumbers: undefined,
+          source: "自有",
+          isPlaceholder: false,
+        },
+      ],
+    },
+  ],
+  updatedAt: "2026-04-24T00:00:00.000Z",
+}
+
+describe("evidence-book-store", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useEvidenceBookStore.getState().resetForNewCase("/cases/demo")
@@ -154,6 +189,7 @@ describe("evidence-book-store OCR", () => {
       },
     })
     paginationMocks.isEvidenceSourcePath.mockImplementation((path: string) => /\.(pdf|jpe?g|png|docx)$/i.test(path))
+    paginationMocks.collectReferencedAvailableEvidencePaths.mockImplementation((_book: EvidenceBook, availablePaths: string[]) => availablePaths)
     bookStoreMocks.readEvidenceBook.mockResolvedValue(emptyBook)
     toastMocks.showToast.mockReturnValue(1)
   })
@@ -210,5 +246,54 @@ describe("evidence-book-store OCR", () => {
       expect.stringContaining("证据2.jpg 处理失败"),
       "error",
     )
+  })
+
+  it("computes pagination only from files bound in the evidence table", async () => {
+    const paginationResult = {
+      items: [
+        {
+          filePath: "evidence/付款记录.pdf",
+          pageCount: 3,
+          startPage: 1,
+          endPage: 3,
+        },
+      ],
+      pageMap: {
+        "evidence/付款记录.pdf": 1,
+      },
+      pageCountMap: {
+        "evidence/付款记录.pdf": 3,
+      },
+      totalPages: 3,
+    }
+
+    useEvidenceBookStore.setState({
+      book: bookWithBoundFiles,
+      pageOrder: null,
+    })
+    fsMocks.listDirectory.mockResolvedValue([
+      { name: "付款记录.pdf", path: "/cases/demo/evidence/付款记录.pdf", is_dir: false },
+      { name: "未绑定材料.jpg", path: "/cases/demo/evidence/未绑定材料.jpg", is_dir: false },
+    ])
+    paginationMocks.collectReferencedAvailableEvidencePaths.mockReturnValue(["evidence/付款记录.pdf"])
+    paginationMocks.collectEvidencePathsFromBook.mockReturnValue(["evidence/付款记录.pdf"])
+    paginationMocks.mergeManualPageOrder.mockReturnValue(["evidence/付款记录.pdf"])
+    paginationMocks.buildEvidencePagination.mockReturnValue(paginationResult)
+    documentMocks.getPdfPageCount.mockResolvedValue(3)
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(bookWithBoundFiles)
+
+    await useEvidenceBookStore.getState().computePageNumbers("/cases/demo", { silent: true })
+
+    expect(paginationMocks.collectReferencedAvailableEvidencePaths).toHaveBeenCalledWith(
+      bookWithBoundFiles,
+      ["evidence/付款记录.pdf", "evidence/未绑定材料.jpg"],
+    )
+    expect(paginationMocks.mergeManualPageOrder).toHaveBeenCalledWith(
+      null,
+      ["evidence/付款记录.pdf"],
+      ["evidence/付款记录.pdf"],
+    )
+    expect(bookStoreMocks.writePageMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageMap)
+    expect(bookStoreMocks.writePageCountMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageCountMap)
   })
 })
