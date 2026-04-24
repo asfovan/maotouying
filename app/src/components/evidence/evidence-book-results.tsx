@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { formatEvidenceReferences } from "@/lib/evidence-display"
+import { getEntryEffectivePageNumbers } from "@/lib/evidence-page-numbers"
 import { cn } from "@/lib/utils"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry } from "@/types/evidence"
@@ -176,7 +177,7 @@ export function EvidenceBookResults({
     setEditingEntry({ groupId, entry })
   }
 
-  async function handleSaveDetail(patch: { content: string; pageNumbers: string | undefined }) {
+  async function handleSaveDetail(patch: { content: string; manualPageNumbers: string | undefined }) {
     if (!editingEntry) return
     const { groupId, entry } = editingEntry
     const currentEntry =
@@ -189,7 +190,7 @@ export function EvidenceBookResults({
     )
     await onUpdateEntry(groupId, entry.id, {
       content: patch.content,
-      pageNumbers: patch.pageNumbers,
+      manualPageNumbers: patch.manualPageNumbers,
       isPlaceholder: nextIsPlaceholder,
     })
   }
@@ -279,6 +280,7 @@ export function EvidenceBookResults({
               <tbody>
                 {group.tableEntries.flatMap((entry) => {
                   const draft = entryDrafts[entry.id] ?? createEntryDraft(entry)
+                  const effectivePageNumbers = getEntryEffectivePageNumbers(entry)
                   const isBindingTarget =
                     bindingTargetEntry?.groupId === group.id && bindingTargetEntry.entryId === entry.id
                   const hasStalePath = entry.filePaths.some((filePath) => stalePathSet.has(filePath))
@@ -423,9 +425,9 @@ export function EvidenceBookResults({
                           className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
                           title="点击编辑页码"
                         >
-                          {entry.pageNumbers ? (
+                          {effectivePageNumbers ? (
                             <span className="flex flex-wrap gap-1.5">
-                              {splitPageNumberSegments(entry.pageNumbers).map((segment) => (
+                              {splitPageNumberSegments(effectivePageNumbers).map((segment) => (
                                 <Badge key={segment} variant="primary">
                                   {segment}
                                 </Badge>

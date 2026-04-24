@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react"
+import {
+  getEntryEffectivePageNumbers,
+  resolveManualPageNumbersInput,
+} from "@/lib/evidence-page-numbers"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -14,7 +18,7 @@ interface EvidenceEntryEditDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   entry: EvidenceTableEntry | null
-  onSave: (patch: { content: string; pageNumbers: string | undefined }) => Promise<void>
+  onSave: (patch: { content: string; manualPageNumbers: string | undefined }) => Promise<void>
 }
 
 export function EvidenceEntryEditDialog({
@@ -30,16 +34,20 @@ export function EvidenceEntryEditDialog({
   useEffect(() => {
     if (entry) {
       setContent(entry.content)
-      setPageNumbers(entry.pageNumbers ?? "")
+      setPageNumbers(getEntryEffectivePageNumbers(entry) ?? "")
     }
-  }, [entry])
+  }, [entry?.id])
 
   async function handleSave() {
+    if (!entry) {
+      return
+    }
+
     setSaving(true)
     try {
       await onSave({
         content,
-        pageNumbers: pageNumbers.trim() || undefined,
+        manualPageNumbers: resolveManualPageNumbersInput(pageNumbers, entry.pageNumbers),
       })
       onOpenChange(false)
     } finally {

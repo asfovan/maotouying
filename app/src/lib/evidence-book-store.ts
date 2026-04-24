@@ -1,4 +1,8 @@
 import { listDirectory } from "@/commands/fs"
+import {
+  formatPageNumberList,
+  normalizePageNumberText,
+} from "@/lib/evidence-page-numbers"
 import { nextId, readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, PageMap, ProofItem } from "@/types/evidence"
@@ -18,6 +22,10 @@ function getEvidenceBookFilePath(casePath: string) {
 
 function getPageMapFilePath(casePath: string) {
   return joinPath(casePath, PAGE_MAP_FILE)
+}
+
+function getPageCountFilePath(casePath: string) {
+  return joinPath(casePath, PAGE_COUNT_FILE)
 }
 
 function trimText(value: string | undefined | null) {
@@ -41,76 +49,6 @@ function normalizeEvidenceFilePath(value: string) {
   }
 
   return normalized.startsWith("evidence/") ? normalized : `evidence/${normalized}`
-}
-
-function formatPageNumberList(values: number[]) {
-  const pages = Array.from(
-    new Set(values.filter((value) => Number.isFinite(value) && value > 0)),
-  ).sort((a, b) => a - b)
-
-  if (pages.length === 0) {
-    return undefined
-  }
-
-  const segments: string[] = []
-  let rangeStart = pages[0]!
-  let previous = pages[0]!
-
-  for (let index = 1; index < pages.length; index += 1) {
-    const current = pages[index]!
-    if (current === previous + 1) {
-      previous = current
-      continue
-    }
-
-    segments.push(rangeStart === previous ? `${rangeStart}` : `${rangeStart}-${previous}`)
-    rangeStart = current
-    previous = current
-  }
-
-  segments.push(rangeStart === previous ? `${rangeStart}` : `${rangeStart}-${previous}`)
-  return segments.join("、")
-}
-
-function normalizePageNumbers(value: string | undefined) {
-  const normalized = value?.trim()
-  if (!normalized) {
-    return undefined
-  }
-
-  const pages: number[] = []
-  const tokens = normalized
-    .split(/[、,，]+/)
-    .map((token) => token.trim())
-    .filter(Boolean)
-
-  if (tokens.length === 0) {
-    return undefined
-  }
-
-  for (const token of tokens) {
-    const rangeMatch = token.match(/^(\d+)\s*[-—–－]\s*(\d+)$/)
-    if (rangeMatch) {
-      const start = Number(rangeMatch[1])
-      const end = Number(rangeMatch[2])
-      if (!Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end < start) {
-        return normalized
-      }
-
-      for (let page = start; page <= end; page += 1) {
-        pages.push(page)
-      }
-      continue
-    }
-
-    if (!/^\d+$/.test(token)) {
-      return normalized
-    }
-
-    pages.push(Number(token))
-  }
-
-  return formatPageNumberList(pages) ?? normalized
 }
 
 function normalizeSource(value: unknown): "自有" | "第三方" | "其他" | undefined {
@@ -207,7 +145,8 @@ function hydrateTableEntries(
         dates: normalizeDates(entry.dates),
         content: trimText(entry.content),
         filePaths: normalizeDates(entry.filePaths).map(normalizeEvidenceFilePath).filter(Boolean),
-        pageNumbers: normalizePageNumbers(entry.pageNumbers),
+        pageNumbers: normalizePageNumberText(entry.pageNumbers),
+        manualPageNumbers: normalizePageNumberText(entry.manualPageNumbers),
         source: normalizeSource(entry.source),
         isPlaceholder: Boolean(entry.isPlaceholder),
       })
@@ -253,6 +192,14 @@ function normalizePageMap(map: PageMap | undefined) {
     Object.entries(map ?? {})
       .map(([filePath, pageNumber]) => [normalizeEvidenceFilePath(filePath), Number(pageNumber)] as const)
       .filter(([filePath, pageNumber]) => Boolean(filePath) && Number.isFinite(pageNumber) && pageNumber > 0),
+  )
+}
+
+function normalizePageCountMap(map: Record<string, number> | undefined) {
+  return Object.fromEntries(
+    Object.entries(map ?? {})
+      .map(([filePath, pageCount]) => [normalizeEvidenceFilePath(filePath), Number(pageCount)] as const)
+      .filter(([filePath, pageCount]) => Boolean(filePath) && Number.isFinite(pageCount) && pageCount > 0),
   )
 }
 
@@ -309,9 +256,76 @@ function deriveEntryPageNumbers(
   return formatPageNumberList(allPages)
 }
 
+function migrateLegacyEntryPageNumbers(
+  entry: EvidenceTableEntry,
+  pageMap: PageMap,
+  pageCountMap: Record<string, number>,
+) {
+  if (entry.manualPageNumbers !== undefined || entry.pageNumbers === undefined) {
+    return entry
+  }
+
+  const automaticPageNumbers = deriveEntryPageNumbers(entry.filePaths, pageMap, pageCountMap)
+  if (!automaticPageNumbers) {
+    return {
+      ...entry,
+      pageNumbers: undefined,
+      manualPageNumbers: entry.pageNumbers,
+    }
+  }
+
+  if (entry.pageNumbers === automaticPageNumbers) {
+    return {
+      ...entry,
+      pageNumbers: automaticPageNumbers,
+      manualPageNumbers: undefined,
+    }
+  }
+
+  return {
+    ...entry,
+    pageNumbers: automaticPageNumbers,
+    manualPageNumbers: entry.pageNumbers,
+  }
+}
+
+function migrateLegacyPageNumbers(
+  book: EvidenceBook,
+  pageMap: PageMap,
+  pageCountMap: Record<string, number>,
+): EvidenceBook {
+  return {
+    ...book,
+    groups: book.groups.map((group) => ({
+      ...group,
+      tableEntries: group.tableEntries.map((entry) =>
+        migrateLegacyEntryPageNumbers(entry, pageMap, pageCountMap),
+      ),
+    })),
+  }
+}
+
+async function loadEvidenceBookWithPagination(casePath: string) {
+  const [rawBook, rawPageMap, rawPageCountMap] = await Promise.all([
+    readJsonFile<EvidenceBook>(getEvidenceBookFilePath(casePath), createEmptyEvidenceBook()),
+    readJsonFile<PageMap>(getPageMapFilePath(casePath), {}),
+    readJsonFile<Record<string, number>>(getPageCountFilePath(casePath), {}),
+  ])
+
+  const pageMap = normalizePageMap(rawPageMap)
+  const pageCountMap = normalizePageCountMap(rawPageCountMap)
+  const book = migrateLegacyPageNumbers(hydrateEvidenceBook(rawBook), pageMap, pageCountMap)
+
+  return {
+    book,
+    pageMap,
+    pageCountMap,
+  }
+}
+
 export async function readEvidenceBook(casePath: string): Promise<EvidenceBook> {
-  const book = await readJsonFile<EvidenceBook>(getEvidenceBookFilePath(casePath), createEmptyEvidenceBook())
-  return hydrateEvidenceBook(book)
+  const { book } = await loadEvidenceBookWithPagination(casePath)
+  return book
 }
 
 export async function writeEvidenceBook(casePath: string, book: EvidenceBook): Promise<void> {
@@ -536,7 +550,12 @@ export async function updateTableEntry(
                 filePaths: patch.filePaths
                   ? patch.filePaths.map(normalizeEvidenceFilePath).filter(Boolean)
                   : entry.filePaths,
-                pageNumbers: patch.pageNumbers !== undefined ? normalizePageNumbers(patch.pageNumbers) : entry.pageNumbers,
+                pageNumbers:
+                  'pageNumbers' in patch ? normalizePageNumberText(patch.pageNumbers) : entry.pageNumbers,
+                manualPageNumbers:
+                  'manualPageNumbers' in patch
+                    ? normalizePageNumberText(patch.manualPageNumbers)
+                    : entry.manualPageNumbers,
                 source: 'source' in patch ? patch.source : entry.source,
                 isPlaceholder: patch.isPlaceholder ?? entry.isPlaceholder,
               }
@@ -559,23 +578,15 @@ export async function writePageMap(casePath: string, map: PageMap): Promise<void
 }
 
 export async function readPageCountMap(casePath: string): Promise<Record<string, number>> {
-  const raw = await readJsonFile<Record<string, number>>(
-    joinPath(casePath, PAGE_COUNT_FILE),
-    {},
-  )
-
-  return Object.fromEntries(
-    Object.entries(raw ?? {})
-      .map(([filePath, pageCount]) => [normalizeEvidenceFilePath(filePath), Number(pageCount)] as const)
-      .filter(([filePath, pageCount]) => Boolean(filePath) && Number.isFinite(pageCount) && pageCount > 0),
-  )
+  const raw = await readJsonFile<Record<string, number>>(getPageCountFilePath(casePath), {})
+  return normalizePageCountMap(raw)
 }
 
 export async function writePageCountMap(
   casePath: string,
   map: Record<string, number>,
 ): Promise<void> {
-  await writeJsonFile(joinPath(casePath, PAGE_COUNT_FILE), map)
+  await writeJsonFile(getPageCountFilePath(casePath), normalizePageCountMap(map))
 }
 
 export async function readPageOrder(casePath: string): Promise<string[] | null> {
@@ -658,11 +669,7 @@ export async function removeTableEntry(casePath: string, groupId: string, entryI
 }
 
 export async function applyPageMap(casePath: string): Promise<void> {
-  const [book, pageMap, pageCountMap] = await Promise.all([
-    readEvidenceBook(casePath),
-    readPageMap(casePath),
-    readPageCountMap(casePath),
-  ])
+  const { book, pageMap, pageCountMap } = await loadEvidenceBookWithPagination(casePath)
 
   await writeHydratedEvidenceBook(casePath, {
     ...book,
@@ -671,12 +678,10 @@ export async function applyPageMap(casePath: string): Promise<void> {
       tableEntries: group.tableEntries.map((entry) => {
         const pageNumbers = deriveEntryPageNumbers(entry.filePaths, pageMap, pageCountMap)
         if (!pageNumbers) {
-          return entry.filePaths.length > 0
-            ? {
-                ...entry,
-                pageNumbers: undefined,
-              }
-            : entry
+          return {
+            ...entry,
+            pageNumbers: undefined,
+          }
         }
 
         return {
