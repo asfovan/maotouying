@@ -256,76 +256,9 @@ function deriveEntryPageNumbers(
   return formatPageNumberList(allPages)
 }
 
-function migrateLegacyEntryPageNumbers(
-  entry: EvidenceTableEntry,
-  pageMap: PageMap,
-  pageCountMap: Record<string, number>,
-) {
-  if (entry.manualPageNumbers !== undefined || entry.pageNumbers === undefined) {
-    return entry
-  }
-
-  const automaticPageNumbers = deriveEntryPageNumbers(entry.filePaths, pageMap, pageCountMap)
-  if (!automaticPageNumbers) {
-    return {
-      ...entry,
-      pageNumbers: undefined,
-      manualPageNumbers: entry.pageNumbers,
-    }
-  }
-
-  if (entry.pageNumbers === automaticPageNumbers) {
-    return {
-      ...entry,
-      pageNumbers: automaticPageNumbers,
-      manualPageNumbers: undefined,
-    }
-  }
-
-  return {
-    ...entry,
-    pageNumbers: automaticPageNumbers,
-    manualPageNumbers: entry.pageNumbers,
-  }
-}
-
-function migrateLegacyPageNumbers(
-  book: EvidenceBook,
-  pageMap: PageMap,
-  pageCountMap: Record<string, number>,
-): EvidenceBook {
-  return {
-    ...book,
-    groups: book.groups.map((group) => ({
-      ...group,
-      tableEntries: group.tableEntries.map((entry) =>
-        migrateLegacyEntryPageNumbers(entry, pageMap, pageCountMap),
-      ),
-    })),
-  }
-}
-
-async function loadEvidenceBookWithPagination(casePath: string) {
-  const [rawBook, rawPageMap, rawPageCountMap] = await Promise.all([
-    readJsonFile<EvidenceBook>(getEvidenceBookFilePath(casePath), createEmptyEvidenceBook()),
-    readJsonFile<PageMap>(getPageMapFilePath(casePath), {}),
-    readJsonFile<Record<string, number>>(getPageCountFilePath(casePath), {}),
-  ])
-
-  const pageMap = normalizePageMap(rawPageMap)
-  const pageCountMap = normalizePageCountMap(rawPageCountMap)
-  const book = migrateLegacyPageNumbers(hydrateEvidenceBook(rawBook), pageMap, pageCountMap)
-
-  return {
-    book,
-    pageMap,
-    pageCountMap,
-  }
-}
-
 export async function readEvidenceBook(casePath: string): Promise<EvidenceBook> {
-  const { book } = await loadEvidenceBookWithPagination(casePath)
-  return book
+  const book = await readJsonFile<EvidenceBook>(getEvidenceBookFilePath(casePath), createEmptyEvidenceBook())
+  return hydrateEvidenceBook(book)
 }
 
 export async function writeEvidenceBook(casePath: string, book: EvidenceBook): Promise<void> {
@@ -669,7 +602,11 @@ export async function removeTableEntry(casePath: string, groupId: string, entryI
 }
 
 export async function applyPageMap(casePath: string): Promise<void> {
-  const { book, pageMap, pageCountMap } = await loadEvidenceBookWithPagination(casePath)
+  const [book, pageMap, pageCountMap] = await Promise.all([
+    readEvidenceBook(casePath),
+    readPageMap(casePath),
+    readPageCountMap(casePath),
+  ])
 
   await writeHydratedEvidenceBook(casePath, {
     ...book,
