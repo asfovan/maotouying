@@ -6,6 +6,7 @@ import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, PageMap, ProofIte
 const EVIDENCE_BOOK_FILE = ".zhenguo/evidence-book.json"
 const PAGE_MAP_FILE = ".zhenguo/page-map.json"
 const PAGE_COUNT_FILE = ".zhenguo/page-count.json"
+const PAGE_ORDER_FILE = ".zhenguo/page-order.json"
 
 function now() {
   return new Date().toISOString()
@@ -516,6 +517,30 @@ export async function writePageCountMap(
   map: Record<string, number>,
 ): Promise<void> {
   await writeJsonFile(joinPath(casePath, PAGE_COUNT_FILE), map)
+}
+
+export async function readPageOrder(casePath: string): Promise<string[] | null> {
+  const raw = await readJsonFile<string[] | null>(joinPath(casePath, PAGE_ORDER_FILE), null)
+  if (!Array.isArray(raw) || raw.length === 0) {
+    return null
+  }
+
+  const normalized = Array.from(
+    new Set(
+      raw
+        .map((filePath) => (typeof filePath === "string" ? normalizeEvidenceFilePath(filePath) : ""))
+        .filter(Boolean),
+    ),
+  )
+
+  return normalized.length > 0 ? normalized : null
+}
+
+export async function writePageOrder(casePath: string, order: string[] | null): Promise<void> {
+  const normalized = order
+    ? Array.from(new Set(order.map(normalizeEvidenceFilePath).filter(Boolean)))
+    : null
+  await writeJsonFile(joinPath(casePath, PAGE_ORDER_FILE), normalized && normalized.length > 0 ? normalized : null)
 }
 
 export async function addTableEntry(

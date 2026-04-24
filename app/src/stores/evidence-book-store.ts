@@ -12,6 +12,7 @@ import {
   readEvidenceBook,
   readPageCountMap,
   readPageMap,
+  readPageOrder,
   removeTableEntry as removeTableEntryFromStore,
   setTableEntries,
   updateEvidenceBookMeta,
@@ -21,15 +22,16 @@ import {
   upsertProofItem,
   writePageCountMap,
   writePageMap,
+  writePageOrder,
 } from "@/lib/evidence-book-store"
 import { buildEvidenceTableMarkdown } from "@/lib/evidence-export"
 import { matchProofItem, type EvidenceMatchDocument } from "@/lib/evidence-matching"
 import { formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence-display"
 import {
   buildEvidencePagination,
-  buildOrderedEvidencePaths,
   collectEvidencePathsFromBook,
   isEvidenceSourcePath,
+  mergeManualPageOrder,
 } from "@/lib/evidence-pagination"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
@@ -85,6 +87,7 @@ interface EvidenceBookState {
   previewFile: string | null
   book: EvidenceBook | null
   fileSyncStatus: EvidenceFileSyncStatus | null
+  pageOrder: string[] | null
   bindingTargetEntry: EvidenceFileBindingTarget | null
   ocrProgress: ProgressState
   matchProgress: MatchProgressState
@@ -95,6 +98,10 @@ interface EvidenceBookState {
   abortController: AbortController | null
   lastProcessing: ProcessingKind
   lastMatchingTargetGroupId: string | null
+}
+
+interface ComputePageNumbersOptions {
+  silent?: boolean
 }
 
 interface EvidenceBookActions {
@@ -128,7 +135,9 @@ interface EvidenceBookActions {
   cancelProcessing: () => void
   checkFileSync: (casePath: string) => Promise<void>
   cleanupStaleReferences: (casePath: string) => Promise<void>
-  computePageNumbers: (casePath: string) => Promise<void>
+  computePageNumbers: (casePath: string, options?: ComputePageNumbersOptions) => Promise<void>
+  reorderPages: (casePath: string, newOrder: string[]) => Promise<void>
+  resetPageOrder: (casePath: string) => Promise<void>
   setBindingTargetEntry: (target: EvidenceFileBindingTarget | null) => void
   bindEvidenceFileToTarget: (casePath: string, filePath: string) => Promise<void>
   unbindEvidenceFileFromTarget: (casePath: string, filePath: string) => Promise<void>
@@ -157,6 +166,7 @@ const DEFAULT_STATE: EvidenceBookState = {
   previewFile: null,
   book: null,
   fileSyncStatus: null,
+  pageOrder: null,
   bindingTargetEntry: null,
   ocrProgress: DEFAULT_OCR_PROGRESS,
   matchProgress: DEFAULT_MATCH_PROGRESS,
@@ -405,6 +415,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       casePath,
       book,
       fileSyncStatus: null,
+      pageOrder: null,
       bindingTargetEntry: null,
       phase: getRestingPhase(book, "setup"),
       error: null,
@@ -415,6 +426,13 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       activeTab: get().casePath === casePath ? get().activeTab : "book",
       previewFile: get().casePath === casePath ? get().previewFile : null,
     })
+    void get().checkFileSync(casePath)
+    void (async () => {
+      const order = await readPageOrder(casePath)
+      if (get().casePath === casePath) {
+        set({ pageOrder: order })
+      }
+    })()
   },
 
   saveMeta: async (casePath, patch) => {
@@ -967,11 +985,13 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     showToast(`已清理 ${cleanedCount} 个失效引用文件。`, "success")
   },
 
-  computePageNumbers: async (casePath) => {
+  computePageNumbers: async (casePath, options) => {
     const book = get().book ?? (await readEvidenceBook(casePath))
-    const sortedPaths = buildOrderedEvidencePaths(
+    const availablePaths = (await listEvidenceFiles(casePath)).map((entry) => normalizePath(`evidence/${entry.name}`))
+    const sortedPaths = mergeManualPageOrder(
+      get().pageOrder,
+      availablePaths,
       collectEvidencePathsFromBook(book),
-      (await listEvidenceFiles(casePath)).map((entry) => normalizePath(`evidence/${entry.name}`)),
     )
 
     const pageCounts = await Promise.all(
@@ -1000,7 +1020,19 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       matchReport: buildMatchReportOrNull(nextBook),
       phase: getRestingPhase(nextBook, get().phase),
     })
-    showToast(`页码计算完成，共 ${pagination.totalPages} 页。`, "success")
+    if (!options?.silent) {
+      showToast(`页码计算完成，共 ${pagination.totalPages} 页。`, "success")
+    }
+  },
+
+  reorderPages: async (casePath, newOrder) => {
+    await writePageOrder(casePath, newOrder)
+    set({ pageOrder: newOrder })
+  },
+
+  resetPageOrder: async (casePath) => {
+    await writePageOrder(casePath, null)
+    set({ pageOrder: null })
   },
 
   setBindingTargetEntry: (bindingTargetEntry) => {

@@ -141,3 +141,32 @@ export function buildEvidencePagination(
     totalPages: Math.max(0, currentPage - 1),
   }
 }
+
+export function mergeManualPageOrder(
+  manualOrder: string[] | null,
+  availablePaths: string[],
+  boundPaths: string[],
+): string[] {
+  if (!manualOrder || manualOrder.length === 0) {
+    return buildOrderedEvidencePaths(boundPaths, availablePaths)
+  }
+
+  const availableSet = new Set(availablePaths.map(normalizeEvidencePathForOrdering))
+  const seen = new Set<string>()
+  const valid = manualOrder
+    .map(normalizeEvidencePathForOrdering)
+    .filter((filePath) => {
+      if (!filePath || seen.has(filePath) || !availableSet.has(filePath)) {
+        return false
+      }
+      seen.add(filePath)
+      return true
+    })
+
+  const extras = availablePaths
+    .map(normalizeEvidencePathForOrdering)
+    .filter((filePath) => filePath && !seen.has(filePath))
+    .sort(compareEvidencePathsByCluster)
+
+  return [...valid, ...extras]
+}

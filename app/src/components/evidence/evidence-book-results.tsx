@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Hash, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
+import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { EvidenceEntryEditDialog } from "@/components/evidence/evidence-entry-edit-dialog"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
@@ -65,8 +65,6 @@ export function EvidenceBookResults({
   onRerunMatching,
   onRerunGroupMatching,
 }: EvidenceBookResultsProps) {
-  const casePath = useEvidenceBookStore((state) => state.casePath)
-  const computePageNumbers = useEvidenceBookStore((state) => state.computePageNumbers)
   const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
   const bindingTargetEntry = useEvidenceBookStore((state) => state.bindingTargetEntry)
@@ -445,18 +443,6 @@ export function EvidenceBookResults({
                 <Button type="button" variant="outline" onClick={onRerunMatching}>
                   <RefreshCw className="h-4 w-4" />
                   继续匹配
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => {
-                    if (casePath) {
-                      void computePageNumbers(casePath)
-                    }
-                  }}
-                >
-                  <Hash className="h-4 w-4" />
-                  自动计算页码
                 </Button>
                 <Button
                   type="button"
