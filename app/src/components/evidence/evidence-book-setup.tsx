@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react"
-import { AlertTriangle, ChevronDown, ChevronRight, FileSearch, Info, Pencil, Plus, ScanSearch, Trash2 } from "lucide-react"
+import { AlertTriangle, ChevronDown, ChevronRight, CircleHelp, FileSearch, Info, Pencil, Plus, ScanSearch, Trash2 } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
@@ -68,6 +69,7 @@ export function EvidenceBookSetup({
 }: EvidenceBookSetupProps) {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [cleaningStale, setCleaningStale] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
   const casePath = useEvidenceBookStore((state) => state.casePath)
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
   const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
@@ -80,6 +82,19 @@ export function EvidenceBookSetup({
     () => book.groups.reduce((sum, group) => sum + group.tableEntries.length, 0),
     [book.groups],
   )
+  const overviewStats = [
+    { label: "证据组", value: book.groups.length },
+    { label: "证明条目", value: totalProofItems },
+    { label: "证据表条目", value: totalEntries },
+  ]
+  const metaItems = [
+    { label: "案号", value: book.caseNumber || "未填写" },
+    { label: "再审申请人", value: book.petitioner || "未填写" },
+    { label: "提交日期", value: book.submissionDate || "未填写" },
+  ]
+  const sidebarInfoItems = [...overviewStats, ...metaItems]
+  const hasFileSyncNotice =
+    (fileSyncStatus?.stalePaths.length ?? 0) > 0 || (fileSyncStatus?.untrackedFiles.length ?? 0) > 0
 
   async function handleCleanupStaleReferences() {
     if (!casePath || cleaningStale) {
@@ -97,188 +112,230 @@ export function EvidenceBookSetup({
   return (
     <TooltipProvider delayDuration={250}>
       <div className="h-full overflow-y-auto p-8">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-          <div className="rounded-2xl border bg-card p-6 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-3">
-                <div>
-                  <h1 className="text-3xl font-semibold tracking-tight">证据册</h1>
-                  <p className="mt-1 text-sm text-muted-foreground">
-                    先在 `evidence/` 中放好原始材料，再录入证明对象和证明条目，系统会逐条生成证据表。
-                  </p>
-                </div>
-                <div className="flex flex-wrap gap-3 text-sm text-muted-foreground">
-                  <span>证据组 {book.groups.length}</span>
-                  <span>证明条目 {totalProofItems}</span>
-                  <span>证据表条目 {totalEntries}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <Button type="button" variant="outline" onClick={onEditMeta}>
+        <div className="grid w-full gap-6 xl:grid-cols-[18rem_minmax(0,1fr)]">
+          <div className="space-y-6 self-start xl:sticky xl:top-8">
+            <section className="rounded-2xl border bg-card p-4 shadow-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <Button type="button" size="sm" variant="outline" className="justify-start" onClick={onEditMeta}>
                   <Pencil className="h-4 w-4" />
                   编辑元信息
                 </Button>
-                <Button type="button" variant="outline" onClick={onCreateGroup}>
+                <Button type="button" size="sm" variant="outline" className="justify-start" onClick={onCreateGroup}>
                   <Plus className="h-4 w-4" />
                   新增证据组
                 </Button>
-                <Button type="button" variant="outline" onClick={onStartOcr}>
+                <Button type="button" size="sm" variant="outline" className="justify-start" onClick={onStartOcr}>
                   <ScanSearch className="h-4 w-4" />
                   OCR 预处理
                 </Button>
-                <Button type="button" onClick={onStartMatching} disabled={!canStartMatching || totalProofItems === 0}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="justify-start"
+                  onClick={onStartMatching}
+                  disabled={!canStartMatching || totalProofItems === 0}
+                >
                   <FileSearch className="h-4 w-4" />
                   生成证据表
                 </Button>
               </div>
-            </div>
 
-            <div className="mt-6 grid gap-4 rounded-2xl bg-muted/30 p-4 md:grid-cols-3">
-              <div>
-                <div className="text-xs text-muted-foreground">案号</div>
-                <div className="mt-1 min-h-6 font-medium text-foreground">{book.caseNumber || "未填写"}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">再审申请人</div>
-                <div className="mt-1 min-h-6 font-medium text-foreground">{book.petitioner || "未填写"}</div>
-              </div>
-              <div>
-                <div className="text-xs text-muted-foreground">提交日期</div>
-                <div className="mt-1 min-h-6 font-medium text-foreground">{book.submissionDate || "未填写"}</div>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            {(fileSyncStatus?.stalePaths.length ?? 0) > 0 && (
-              <div className="flex items-center justify-between gap-3 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <AlertTriangle className="h-3 w-3 shrink-0" />
-                  <span>
-                    {fileSyncStatus!.stalePaths.length} 个文件已被移除，但证据表中仍有引用
-                  </span>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  className="h-6 px-2 text-[11px] text-amber-700 hover:bg-amber-100 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:hover:text-amber-300"
-                  onClick={() => void handleCleanupStaleReferences()}
-                  disabled={cleaningStale}
-                >
-                  {cleaningStale ? "清理中..." : "一键清理"}
-                </Button>
-              </div>
-            )}
-            {(fileSyncStatus?.untrackedFiles.length ?? 0) > 0 && (
-              <div className="flex items-center gap-1.5 px-2 py-1 text-xs text-muted-foreground">
-                <Info className="h-3 w-3 shrink-0" />
-                <span>
-                  {fileSyncStatus!.untrackedFiles.length} 个文件尚未被任何证据条目引用
-                </span>
-              </div>
-            )}
-            {book.groups.map((group) => {
-              const collapsed = collapsedGroups[group.id] === true
-
-              return (
-                <section key={group.id} className="rounded-2xl border bg-card shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setCollapsedGroups((current) => ({
-                          ...current,
-                          [group.id]: !collapsed,
-                        }))
-                      }
-                      className="flex min-w-0 items-start gap-3 text-left"
-                    >
-                      <span className="mt-0.5 text-muted-foreground">
-                        {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
-                      </span>
-                      <div className="space-y-1">
-                        <div className="font-semibold text-foreground">第 {group.groupNumber} 组</div>
-                        <div className="text-sm leading-6 text-muted-foreground">
-                          {group.proves || "未填写证明对象"}
-                        </div>
+              {hasFileSyncNotice ? (
+                <div className="mt-4 space-y-3 text-sm">
+                  {(fileSyncStatus?.untrackedFiles.length ?? 0) > 0 && (
+                    <div className="rounded-xl bg-muted/30 px-3 py-3 text-muted-foreground">
+                      <div className="flex items-start gap-2">
+                        <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                        <span>{fileSyncStatus!.untrackedFiles.length} 个文件尚未被任何证据条目引用</span>
                       </div>
-                    </button>
-
-                    <div className="flex shrink-0 items-center gap-1">
-                      <EvidenceActionIconButton
-                        icon={Pencil}
-                        label="编辑证据组"
-                        onClick={() => onEditGroup(group)}
-                      />
-                      <EvidenceActionIconButton
-                        icon={FileSearch}
-                        label="重新匹配本组"
-                        onClick={() => onStartGroupMatching(group)}
-                        disabled={!canStartMatching || group.proofItems.length === 0}
-                      />
-                      <EvidenceActionIconButton
-                        icon={Plus}
-                        label="新增证明条目"
-                        onClick={() => onCreateProofItem(group)}
-                      />
-                      <EvidenceActionIconButton
-                        icon={Trash2}
-                        label="删除证据组"
-                        variant="destructive"
-                        onClick={() => onDeleteGroup(group)}
-                      />
-                    </div>
-                  </div>
-
-                  {!collapsed && (
-                    <div className="space-y-3 p-5">
-                      {group.proofItems.length > 0 ? (
-                        group.proofItems.map((item) => (
-                          <div
-                            key={item.id}
-                            className="rounded-xl border bg-muted/15 px-4 py-4"
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-3">
-                              <div className="min-w-0 flex-1 space-y-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-medium text-foreground">
-                                    {group.groupNumber}.{item.sequence}
-                                  </span>
-                                  <Badge variant={getStatusVariant(item.status)} size="md">
-                                    {getStatusLabel(item.status)}
-                                  </Badge>
-                                </div>
-                                <p className="whitespace-pre-wrap text-sm leading-6 text-foreground">{item.content}</p>
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-1">
-                                <EvidenceActionIconButton
-                                  icon={Pencil}
-                                  label="编辑证明条目"
-                                  onClick={() => onEditProofItem(group, item)}
-                                />
-                                <EvidenceActionIconButton
-                                  icon={Trash2}
-                                  label="删除证明条目"
-                                  variant="destructive"
-                                  onClick={() => onDeleteProofItem(group, item)}
-                                />
-                              </div>
-                            </div>
-                          </div>
-                        ))
-                      ) : (
-                        <div className="rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
-                          该组还没有证明条目。
-                        </div>
-                      )}
                     </div>
                   )}
-                </section>
-              )
-            })}
+                  {(fileSyncStatus?.stalePaths.length ?? 0) > 0 && (
+                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">
+                      <div className="flex items-start gap-2">
+                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                        <div className="space-y-2">
+                          <div>{fileSyncStatus!.stalePaths.length} 个文件已被移除，但证据表中仍有引用</div>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            className="h-7 justify-start px-2 text-[11px] text-amber-700 hover:bg-amber-100 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:hover:text-amber-300"
+                            onClick={() => void handleCleanupStaleReferences()}
+                            disabled={cleaningStale}
+                          >
+                            {cleaningStale ? "清理中..." : "一键清理"}
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : null}
+            </section>
+
+            <section className="rounded-2xl border bg-card p-6 shadow-sm">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between gap-3">
+                  <h1 className="text-3xl font-semibold tracking-tight">证据册</h1>
+                  <Dialog open={guideOpen} onOpenChange={setGuideOpen}>
+                    <DialogTrigger
+                      render={
+                        <Button type="button" size="sm" variant="outline" className="shrink-0 justify-start" />
+                      }
+                    >
+                      <CircleHelp className="h-4 w-4" />
+                      使用说明
+                    </DialogTrigger>
+                    <DialogContent className="sm:max-w-lg">
+                      <DialogHeader>
+                        <DialogTitle>证据册使用说明</DialogTitle>
+                        <DialogDescription>
+                          按下面顺序准备材料和录入条目，生成的证据表会更准确，也更方便后续装册。
+                        </DialogDescription>
+                      </DialogHeader>
+                      <ol className="space-y-4 text-sm leading-6 text-foreground">
+                        <li>
+                          <span className="font-medium">1. 流程顺序。</span>
+                          <div className="mt-2 space-y-1 text-muted-foreground">
+                            <div>1.1 先把原始材料放入 <code>evidence/</code> 目录。</div>
+                            <div>1.2 新增证据组，并填写该组的证明对象。</div>
+                            <div>1.3 按待证明事实逐条新增证明条目。</div>
+                            <div>1.4 点击“生成证据表”，系统会按证明条目逐条匹配并生成结果。</div>
+                          </div>
+                        </li>
+                        <li>
+                          <span className="font-medium">2. 导入前先统一文件命名。</span>
+                          <div className="mt-1 text-muted-foreground">
+                            同一组或同一主题的材料，建议使用连续且一致的名称，例如 <code>备案证明1</code>、<code>备案证明2</code>，便于自动匹配和人工复核。
+                          </div>
+                        </li>
+                        <li>
+                          <span className="font-medium">3. 多页 PDF 可直接导入。</span>
+                          <div className="mt-1 text-muted-foreground">
+                            支持包含多页内容的 PDF 文件，系统会自动分页处理，无需提前拆分。
+                          </div>
+                        </li>
+                      </ol>
+                    </DialogContent>
+                  </Dialog>
+                </div>
+                <div className="divide-y rounded-xl bg-muted/30 px-4">
+                  {sidebarInfoItems.map((item) => (
+                    <div key={item.label} className="flex items-center justify-between gap-4 py-3 text-sm">
+                      <span className="text-muted-foreground">{item.label}</span>
+                      <span className="min-w-0 text-right font-medium text-foreground">{item.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </section>
+          </div>
+
+          <div className="min-w-0 space-y-6">
+            <div className="space-y-4">
+              {book.groups.map((group) => {
+                const collapsed = collapsedGroups[group.id] === true
+
+                return (
+                  <section key={group.id} className="rounded-2xl border bg-card shadow-sm">
+                    <div className="flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setCollapsedGroups((current) => ({
+                            ...current,
+                            [group.id]: !collapsed,
+                          }))
+                        }
+                        className="flex min-w-0 items-start gap-3 text-left"
+                      >
+                        <span className="mt-0.5 text-muted-foreground">
+                          {collapsed ? <ChevronRight className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
+                        </span>
+                        <div className="space-y-1">
+                          <div className="font-semibold text-foreground">第 {group.groupNumber} 组</div>
+                          <div className="text-sm leading-6 text-muted-foreground">
+                            {group.proves || "未填写证明对象"}
+                          </div>
+                        </div>
+                      </button>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        <EvidenceActionIconButton
+                          icon={Pencil}
+                          label="编辑证据组"
+                          onClick={() => onEditGroup(group)}
+                        />
+                        <EvidenceActionIconButton
+                          icon={FileSearch}
+                          label="重新匹配本组"
+                          onClick={() => onStartGroupMatching(group)}
+                          disabled={!canStartMatching || group.proofItems.length === 0}
+                        />
+                        <EvidenceActionIconButton
+                          icon={Plus}
+                          label="新增证明条目"
+                          onClick={() => onCreateProofItem(group)}
+                        />
+                        <EvidenceActionIconButton
+                          icon={Trash2}
+                          label="删除证据组"
+                          variant="destructive"
+                          onClick={() => onDeleteGroup(group)}
+                        />
+                      </div>
+                    </div>
+
+                    {!collapsed && (
+                      <div className="space-y-3 p-5">
+                        {group.proofItems.length > 0 ? (
+                          group.proofItems.map((item) => (
+                            <div
+                              key={item.id}
+                              className="rounded-xl border bg-muted/15 px-4 py-4"
+                            >
+                              <div className="flex flex-wrap items-start justify-between gap-3">
+                                <div className="min-w-0 flex-1 space-y-2">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="font-medium text-foreground">
+                                      {group.groupNumber}.{item.sequence}
+                                    </span>
+                                    <Badge variant={getStatusVariant(item.status)} size="md">
+                                      {getStatusLabel(item.status)}
+                                    </Badge>
+                                  </div>
+                                  <p className="whitespace-pre-wrap text-sm leading-6 text-foreground">{item.content}</p>
+                                </div>
+
+                                <div className="flex shrink-0 items-center gap-1">
+                                  <EvidenceActionIconButton
+                                    icon={Pencil}
+                                    label="编辑证明条目"
+                                    onClick={() => onEditProofItem(group, item)}
+                                  />
+                                  <EvidenceActionIconButton
+                                    icon={Trash2}
+                                    label="删除证明条目"
+                                    variant="destructive"
+                                    onClick={() => onDeleteProofItem(group, item)}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+                          ))
+                        ) : (
+                          <div className="rounded-xl border border-dashed px-4 py-10 text-center text-sm text-muted-foreground">
+                            该组还没有证明条目。
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                )
+              })}
+            </div>
           </div>
         </div>
       </div>

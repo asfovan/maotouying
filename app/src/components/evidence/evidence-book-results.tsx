@@ -148,6 +148,12 @@ export function EvidenceBookResults({
   const bindingTargetStaleCount = bindingTargetLive
     ? bindingTargetLive.filePaths.filter((filePath) => stalePathSet.has(filePath)).length
     : 0
+  const summaryStats = [
+    { label: "证明条目", value: stats.total },
+    { label: "已匹配", value: stats.matched },
+    { label: "待补充", value: stats.placeholder },
+  ]
+  const sidebarInfoItems = summaryStats
 
   function updateDraft(entryId: string, updates: Partial<EntryDraft>) {
     setEntryDrafts((current) => ({
@@ -494,26 +500,28 @@ export function EvidenceBookResults({
   return (
     <TooltipProvider delayDuration={250}>
       <div className="h-full overflow-y-auto p-8">
-        <div className="mx-auto flex w-full max-w-6xl flex-col gap-6">
-          <div className="rounded-2xl border bg-card p-6 shadow-sm">
-            <div className="flex flex-wrap items-start justify-between gap-4">
-              <div className="space-y-2">
-                <h1 className="text-3xl font-semibold tracking-tight">证据表匹配结果</h1>
-                <div className="flex flex-wrap gap-4 text-sm text-muted-foreground">
-                  <span>证明条目 {stats.total}</span>
-                  <span>已匹配 {stats.matched}</span>
-                  <span>待补充 {stats.placeholder}</span>
-                </div>
-              </div>
-
-              <div className="flex flex-wrap gap-2">
-                <Button type="button" variant="outline" onClick={onRerunMatching}>
+        <div className="grid w-full gap-6 xl:grid-cols-[18rem_minmax(0,1fr)]">
+          <div className="space-y-6 self-start xl:sticky xl:top-8">
+            <section className="rounded-2xl border bg-card p-4 shadow-sm">
+              <div className="grid grid-cols-2 gap-3">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={activeTab === "report" ? "default" : "outline"}
+                  className="justify-start"
+                  onClick={() => setActiveTab((current) => (current === "report" ? "table" : "report"))}
+                >
+                  {activeTab === "report" ? "返回表格" : "匹配报告"}
+                </Button>
+                <Button type="button" size="sm" variant="outline" className="justify-start" onClick={onRerunMatching}>
                   <RefreshCw className="h-4 w-4" />
                   继续匹配
                 </Button>
                 <Button
                   type="button"
+                  size="sm"
                   variant="outline"
+                  className="justify-start"
                   onClick={() => void handleExport("drafts")}
                   disabled={exportingTarget !== null}
                 >
@@ -522,7 +530,9 @@ export function EvidenceBookResults({
                 </Button>
                 <Button
                   type="button"
+                  size="sm"
                   variant="outline"
+                  className="justify-start"
                   onClick={() => void handleExport("notes")}
                   disabled={exportingTarget !== null}
                 >
@@ -530,86 +540,100 @@ export function EvidenceBookResults({
                   {exportingTarget === "notes" ? "导出中..." : "导出到笔记"}
                 </Button>
               </div>
-            </div>
+            </section>
 
-            <div className="mt-5 flex gap-2">
-              <Button
-                type="button"
-                variant={activeTab === "table" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setActiveTab("table")}
-              >
-                证据表
-              </Button>
-              <Button
-                type="button"
-                variant={activeTab === "report" ? "default" : "outline"}
-                size="sm"
-                onClick={() => setActiveTab("report")}
-              >
-                匹配报告
-              </Button>
-            </div>
-            <div className="mt-4 rounded-xl border bg-muted/20 px-4 py-3 text-sm">
-              {bindingTargetLive ? (
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-xs text-muted-foreground">当前文件绑定目标</div>
-                    <div className="truncate font-medium text-foreground">
+            <section className="rounded-2xl border bg-card p-4 shadow-sm">
+              <div className="space-y-3 text-sm">
+                <div className="text-sm font-medium text-foreground">当前文件绑定目标</div>
+                {bindingTargetLive ? (
+                  <>
+                    <div className="break-words font-medium text-foreground">
                       {bindingTargetLive.number || "未编号"} {bindingTargetLive.name || "未命名条目"}
                     </div>
-                    <div className="mt-1 text-xs text-muted-foreground">
+                    <div className="text-xs leading-5 text-muted-foreground">
                       {bindingTargetStaleCount > 0
                         ? `包含 ${bindingTargetStaleCount} 个失效引用，建议先清理。`
                         : "左侧文件行前的加号用于绑定，减号用于移除。"}
                     </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {bindingTargetStaleCount > 0 ? (
+                    <div className="grid gap-2">
+                      {bindingTargetStaleCount > 0 ? (
+                        <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">
+                          <div className="flex items-start gap-2">
+                            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                            <div className="space-y-2">
+                              <div>当前目标包含 {bindingTargetStaleCount} 个失效引用，建议先清理。</div>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="ghost"
+                                className="h-7 justify-start px-2 text-[11px] text-amber-700 hover:bg-amber-100 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:hover:text-amber-300"
+                                onClick={() => void handleCleanupStaleReferences()}
+                                disabled={cleaningStale}
+                              >
+                                {cleaningStale ? "清理中..." : "清理全部失效引用"}
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      ) : null}
                       <Button
                         type="button"
                         size="sm"
-                        variant="outline"
-                        onClick={() => void handleCleanupStaleReferences()}
-                        disabled={cleaningStale}
+                        variant="ghost"
+                        className="justify-start"
+                        onClick={() => setBindingTargetEntry(null)}
                       >
-                        {cleaningStale ? "清理中..." : "清理全部失效引用"}
+                        清除目标
                       </Button>
-                    ) : null}
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setBindingTargetEntry(null)}
-                    >
-                      清除目标
-                    </Button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="space-y-2 text-muted-foreground">
+                    <div>未选择目标条目。</div>
+                    <div className="text-xs leading-5">左侧文件行前的加号用于绑定，减号用于移除。</div>
                   </div>
+                )}
+              </div>
+            </section>
+
+            <section className="rounded-2xl border bg-card p-6 shadow-sm">
+              <div className="space-y-4">
+                <div>
+                  <h1 className="text-3xl font-semibold tracking-tight">证据表匹配结果</h1>
+                  <p className="mt-2 text-sm leading-6 text-muted-foreground">
+                    按组复核匹配结果，补齐占位条目，并将可用材料绑定到对应证据行。
+                  </p>
                 </div>
-              ) : (
-                <div className="text-muted-foreground">
-                  在条目左侧点击准星图标后，可直接在左侧文件列表中加减绑定。
+                <div className="divide-y rounded-xl bg-muted/30 px-4">
+                  {sidebarInfoItems.map((item) => (
+                    <div key={item.label} className="flex items-center justify-between gap-4 py-3 text-sm">
+                      <span className="text-muted-foreground">{item.label}</span>
+                      <span className="min-w-0 text-right font-medium text-foreground">{item.value}</span>
+                    </div>
+                  ))}
                 </div>
-              )}
-            </div>
+              </div>
+            </section>
           </div>
 
-          {activeTab === "table" ? (
-            <div className="space-y-6">
-              <div className="rounded-2xl border bg-card px-5 py-4 text-sm text-muted-foreground shadow-sm">
-                编号、名称、日期、来源支持内联编辑；内容和页码点击对应格子弹出对话框编辑；文件绑定通过左侧文件列表完成；⚠ 为待补充占位行。
+          <div className="min-w-0 space-y-6">
+            {activeTab === "table" ? (
+              <div className="space-y-6">
+                <div className="rounded-2xl border bg-card px-5 py-4 text-sm text-muted-foreground shadow-sm">
+                  编号、名称、日期、来源支持内联编辑；内容和页码点击对应格子弹出对话框编辑；文件绑定通过左侧文件列表完成；⚠ 为待补充占位行。
+                </div>
+                {book.groups.map((group) => renderGroupTable(group))}
               </div>
-              {book.groups.map((group) => renderGroupTable(group))}
-            </div>
-          ) : (
-            <div className="rounded-2xl border bg-card p-6 shadow-sm">
-              {matchReport ? (
-                <MarkdownContent content={matchReport} />
-              ) : (
-                <div className="text-sm text-muted-foreground">还没有匹配报告。</div>
-              )}
-            </div>
-          )}
+            ) : (
+              <div className="rounded-2xl border bg-card p-6 shadow-sm">
+                {matchReport ? (
+                  <MarkdownContent content={matchReport} />
+                ) : (
+                  <div className="text-sm text-muted-foreground">还没有匹配报告。</div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
