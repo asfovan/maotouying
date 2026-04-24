@@ -1,4 +1,5 @@
 import { formatEvidenceReferences } from "@/lib/evidence-display"
+import { getEntryEffectivePageNumbers } from "@/lib/evidence-page-numbers"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry } from "@/types/evidence"
 
 function collapseWhitespace(value: string) {
@@ -32,7 +33,7 @@ function formatEntrySourceCell(entry: EvidenceTableEntry) {
 }
 
 function formatEntryPageCell(entry: EvidenceTableEntry) {
-  return entry.pageNumbers?.trim() || "—"
+  return getEntryEffectivePageNumbers(entry) ?? "—"
 }
 
 function buildGroupTable(group: EvidenceGroup) {

@@ -58,4 +58,28 @@ describe("evidence-export", () => {
     expect(markdown).toContain("- 证明对象：未填写")
     expect(markdown).toContain("该组尚未生成证据表条目。")
   })
+
+  it("uses manual page overrides when exporting", () => {
+    const markdown = buildEvidenceTableMarkdown(
+      {
+        ...sampleBook,
+        groups: [
+          {
+            ...sampleBook.groups[0]!,
+            tableEntries: [
+              {
+                ...sampleBook.groups[0]!.tableEntries[0]!,
+                pageNumbers: "3-4",
+                manualPageNumbers: "7-8",
+              },
+            ],
+          },
+          sampleBook.groups[1]!,
+        ],
+      },
+      { exportedAt: "2026-04-23 18:00:00" },
+    )
+
+    expect(markdown).toContain("| 1.1 | 委托合同\\|扫描件；文件：合同.pdf、聊天记录.png；日期：2024-01-02、2024-01-03 | 签约过程 及主要条款 | 自有 | 7-8 |")
+  })
 })

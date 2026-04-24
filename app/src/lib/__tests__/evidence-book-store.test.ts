@@ -26,6 +26,7 @@ import {
   cleanupStaleEvidenceReferences,
   getEvidenceFileSyncStatus,
   readEvidenceBook,
+  updateTableEntry,
 } from "@/lib/evidence-book-store"
 
 const sampleBook: EvidenceBook = {
@@ -213,7 +214,57 @@ describe("evidence-book-store", () => {
     )
   })
 
-  it("normalizes existing explicit page lists when reading the evidence book", async () => {
+  it("preserves manual page overrides when automatic pagination refreshes", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return {
+          ...sampleBook,
+          groups: [
+            {
+              ...sampleBook.groups[0]!,
+              tableEntries: [
+                {
+                  ...sampleBook.groups[0]!.tableEntries[0]!,
+                  pageNumbers: "46",
+                  manualPageNumbers: "47",
+                },
+              ],
+            },
+          ],
+        } satisfies EvidenceBook
+      }
+      if (path.endsWith("/.zhenguo/page-map.json")) {
+        return {
+          "evidence/二审裁定.pdf": 48,
+        }
+      }
+      if (path.endsWith("/.zhenguo/page-count.json")) {
+        return {}
+      }
+      return fallback
+    })
+
+    await applyPageMap("/cases/demo")
+
+    expect(jsonMocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/evidence-book.json",
+      expect.objectContaining({
+        groups: [
+          expect.objectContaining({
+            tableEntries: expect.arrayContaining([
+              expect.objectContaining({
+                id: "entry-1",
+                pageNumbers: "48",
+                manualPageNumbers: "47",
+              }),
+            ]),
+          }),
+        ],
+      }),
+    )
+  })
+
+  it("moves legacy page text into manual overrides when automatic pagination is unavailable", async () => {
     jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
       if (path.endsWith("/.zhenguo/evidence-book.json")) {
         return {
@@ -241,11 +292,108 @@ describe("evidence-book-store", () => {
             tableEntries: expect.arrayContaining([
               expect.objectContaining({
                 id: "entry-1",
-                pageNumbers: "16-27、36-44",
+                pageNumbers: undefined,
+                manualPageNumbers: "16-27、36-44",
               }),
             ]),
           }),
         ],
+      }),
+    )
+  })
+
+  it("migrates legacy page text into manual overrides when it differs from automatic pagination", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return {
+          ...sampleBook,
+          groups: [
+            {
+              ...sampleBook.groups[0]!,
+              tableEntries: [
+                {
+                  ...sampleBook.groups[0]!.tableEntries[0]!,
+                  pageNumbers: "46-47",
+                },
+              ],
+            },
+          ],
+        } satisfies EvidenceBook
+      }
+      if (path.endsWith("/.zhenguo/page-map.json")) {
+        return {
+          "evidence/二审裁定.pdf": 46,
+        }
+      }
+      if (path.endsWith("/.zhenguo/page-count.json")) {
+        return {}
+      }
+      return fallback
+    })
+
+    await expect(readEvidenceBook("/cases/demo")).resolves.toEqual(
+      expect.objectContaining({
+        groups: [
+          expect.objectContaining({
+            tableEntries: expect.arrayContaining([
+              expect.objectContaining({
+                id: "entry-1",
+                pageNumbers: "46",
+                manualPageNumbers: "46-47",
+              }),
+            ]),
+          }),
+        ],
+      }),
+    )
+  })
+
+  it("clears manual page overrides when manualPageNumbers is explicitly undefined", async () => {
+    let currentBook: EvidenceBook = {
+      ...sampleBook,
+      groups: [
+        {
+          ...sampleBook.groups[0]!,
+          tableEntries: [
+            {
+              ...sampleBook.groups[0]!.tableEntries[0]!,
+              pageNumbers: "46",
+              manualPageNumbers: "47",
+            },
+          ],
+        },
+      ],
+    }
+
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return currentBook
+      }
+      if (path.endsWith("/.zhenguo/page-map.json")) {
+        return {
+          "evidence/二审裁定.pdf": 46,
+        }
+      }
+      if (path.endsWith("/.zhenguo/page-count.json")) {
+        return {}
+      }
+      return fallback
+    })
+    jsonMocks.writeJsonFile.mockImplementation(async (path: string, value: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        currentBook = value as EvidenceBook
+      }
+    })
+
+    await updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      manualPageNumbers: undefined,
+    })
+
+    expect(currentBook.groups[0]!.tableEntries[0]).toEqual(
+      expect.objectContaining({
+        id: "entry-1",
+        pageNumbers: "46",
+        manualPageNumbers: undefined,
       }),
     )
   })
