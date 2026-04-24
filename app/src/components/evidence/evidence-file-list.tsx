@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react"
-import { Link2, Loader2, RefreshCw, Unlink2 } from "lucide-react"
+import { Info, Link2, Loader2, RefreshCw, Unlink2 } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { joinPath, getFileName, normalizePath } from "@/lib/path-utils"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { cn } from "@/lib/utils"
@@ -119,7 +120,22 @@ export function EvidenceFileList({
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
         <div className="min-w-0">
-          <div className="text-xs font-medium text-muted-foreground">证据文件</div>
+          <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
+            <span>证据文件</span>
+            <Tooltip>
+              <TooltipTrigger
+                render={<button type="button" className="rounded p-0.5 hover:bg-accent" aria-label="文件命名提示" />}
+              >
+                <Info className="h-3.5 w-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom" align="start" className="max-w-64">
+                导入前建议先整理文件名。相关联的材料请保持一致命名，例如“备案证明1”“备案证明2”。
+              </TooltipContent>
+            </Tooltip>
+          </div>
+          <div className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+            导入前先统一文件名，关联材料保持一致命名。
+          </div>
           {bindingTargetLive ? (
             <div className="truncate text-[11px] text-muted-foreground">
               {bindingTargetLive.number || "未编号"} {bindingTargetLive.name || "未命名条目"}

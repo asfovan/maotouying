@@ -639,6 +639,7 @@ function getSyncExtension(name: string) {
 export interface EvidenceFileSyncStatus {
   stalePaths: string[]
   untrackedFiles: string[]
+  totalFiles: number
 }
 
 export async function getEvidenceFileSyncStatus(
@@ -669,6 +670,7 @@ export async function getEvidenceFileSyncStatus(
     untrackedFiles: [...existingFiles]
       .filter((filePath) => !trackedPaths.has(filePath))
       .sort((a, b) => a.localeCompare(b, "zh-CN")),
+    totalFiles: existingFiles.size,
   }
 }
 

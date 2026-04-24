@@ -190,6 +190,7 @@ describe("evidence-book-store", () => {
     await expect(getEvidenceFileSyncStatus("/cases/demo")).resolves.toEqual({
       stalePaths: ["evidence/缺失材料.jpg"],
       untrackedFiles: ["evidence/新增线索.docx"],
+      totalFiles: 2,
     })
   })
 

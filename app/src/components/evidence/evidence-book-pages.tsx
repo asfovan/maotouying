@@ -175,6 +175,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   const reorderPages = useEvidenceBookStore((state) => state.reorderPages)
   const resetPageOrder = useEvidenceBookStore((state) => state.resetPageOrder)
   const setPreviewFile = useEvidenceBookStore((state) => state.setPreviewFile)
+  const hasTableEntries = book.groups.some((group) => group.tableEntries.length > 0)
   const [items, setItems] = useState<EvidencePaginationItem[]>([])
   const [mergedPdfPath, setMergedPdfPath] = useState<string | null>(null)
   const [mergedPdfPages, setMergedPdfPages] = useState(0)
@@ -231,6 +232,16 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   }, [casePath])
 
   useEffect(() => {
+    if (!hasTableEntries) {
+      setItems([])
+      setMergedPdfPath(null)
+      setMergedPdfPages(0)
+      setBuildSkippedFiles([])
+      setError(null)
+      setLoading(false)
+      return
+    }
+
     let cancelled = false
 
     async function loadPageOrder() {
@@ -271,7 +282,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     return () => {
       cancelled = true
     }
-  }, [book, casePath, reloadKey])
+  }, [book, casePath, hasTableEntries, reloadKey])
 
   const unsupportedFiles = useMemo(
     () =>
@@ -493,7 +504,11 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
             </div>
           ) : null}
 
-          {loading ? (
+          {!hasTableEntries ? (
+            <div className="rounded-2xl border bg-card p-10 text-center text-sm text-muted-foreground shadow-sm">
+              请先生成证据表，再进行页码装册。页码装册需要依据证据表中的条目与文件引用回写页码。
+            </div>
+          ) : loading ? (
             <div className="rounded-2xl border bg-card p-10 text-center text-sm text-muted-foreground shadow-sm">
               正在读取页码顺序...
             </div>
