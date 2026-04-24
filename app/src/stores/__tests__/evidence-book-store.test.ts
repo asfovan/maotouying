@@ -296,4 +296,135 @@ describe("evidence-book-store", () => {
     expect(bookStoreMocks.writePageMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageMap)
     expect(bookStoreMocks.writePageCountMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageCountMap)
   })
+
+  it("does not rewrite page maps when the saved page number text is unchanged", async () => {
+    const bookWithManualPageNumber: EvidenceBook = {
+      ...bookWithBoundFiles,
+      groups: [
+        {
+          ...bookWithBoundFiles.groups[0]!,
+          tableEntries: [
+            {
+              ...bookWithBoundFiles.groups[0]!.tableEntries[0]!,
+              name: "二审裁定",
+              filePaths: ["evidence/二审裁定.pdf"],
+              pageNumbers: "16",
+            },
+          ],
+        },
+      ],
+    }
+    const currentEntry = bookWithManualPageNumber.groups[0]!.tableEntries[0]!
+
+    useEvidenceBookStore.setState({ book: bookWithManualPageNumber })
+    bookStoreMocks.updateTableEntry.mockResolvedValue(currentEntry)
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(bookWithManualPageNumber)
+
+    await useEvidenceBookStore.getState().updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      pageNumbers: "16",
+    })
+
+    expect(bookStoreMocks.readPageMap).not.toHaveBeenCalled()
+    expect(bookStoreMocks.writePageMap).not.toHaveBeenCalled()
+    expect(bookStoreMocks.writePageCountMap).not.toHaveBeenCalled()
+    expect(bookStoreMocks.applyPageMap).not.toHaveBeenCalled()
+  })
+
+  it("keeps manual page text on multi-file entries without reverse-writing page maps", async () => {
+    const bookWithMultiFileEntry: EvidenceBook = {
+      ...bookWithBoundFiles,
+      groups: [
+        {
+          ...bookWithBoundFiles.groups[0]!,
+          tableEntries: [
+            {
+              ...bookWithBoundFiles.groups[0]!.tableEntries[0]!,
+              filePaths: ["evidence/合同1.jpg", "evidence/合同2.jpg"],
+              pageNumbers: "28-29",
+            },
+          ],
+        },
+      ],
+    }
+    const updatedEntry = {
+      ...bookWithMultiFileEntry.groups[0]!.tableEntries[0]!,
+      pageNumbers: "30-31",
+    }
+    const nextBook: EvidenceBook = {
+      ...bookWithMultiFileEntry,
+      groups: [
+        {
+          ...bookWithMultiFileEntry.groups[0]!,
+          tableEntries: [updatedEntry],
+        },
+      ],
+    }
+
+    useEvidenceBookStore.setState({ book: bookWithMultiFileEntry })
+    bookStoreMocks.updateTableEntry.mockResolvedValue(updatedEntry)
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(nextBook)
+
+    await useEvidenceBookStore.getState().updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      pageNumbers: "30-31",
+    })
+
+    expect(bookStoreMocks.readPageMap).not.toHaveBeenCalled()
+    expect(bookStoreMocks.writePageMap).not.toHaveBeenCalled()
+    expect(bookStoreMocks.writePageCountMap).not.toHaveBeenCalled()
+    expect(bookStoreMocks.applyPageMap).not.toHaveBeenCalled()
+  })
+
+  it("does not seed newly bound files from the entry page text", async () => {
+    const bookBeforeBinding: EvidenceBook = {
+      ...bookWithBoundFiles,
+      groups: [
+        {
+          ...bookWithBoundFiles.groups[0]!,
+          tableEntries: [
+            {
+              ...bookWithBoundFiles.groups[0]!.tableEntries[0]!,
+              filePaths: ["evidence/付款记录1.jpg"],
+              pageNumbers: "16",
+            },
+          ],
+        },
+      ],
+    }
+    const updatedEntry = {
+      ...bookBeforeBinding.groups[0]!.tableEntries[0]!,
+      filePaths: ["evidence/付款记录1.jpg", "evidence/付款记录2.jpg"],
+      pageNumbers: "16",
+    }
+    const nextBook: EvidenceBook = {
+      ...bookBeforeBinding,
+      groups: [
+        {
+          ...bookBeforeBinding.groups[0]!,
+          tableEntries: [updatedEntry],
+        },
+      ],
+    }
+
+    useEvidenceBookStore.setState({ book: bookBeforeBinding })
+    bookStoreMocks.updateTableEntry.mockResolvedValue(updatedEntry)
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(nextBook)
+    bookStoreMocks.readPageMap.mockResolvedValue({
+      "evidence/付款记录1.jpg": 16,
+    })
+    bookStoreMocks.readPageCountMap.mockResolvedValue({
+      "evidence/付款记录1.jpg": 1,
+    })
+
+    await useEvidenceBookStore.getState().updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      filePaths: updatedEntry.filePaths,
+    })
+
+    expect(bookStoreMocks.writePageMap).toHaveBeenCalledWith("/cases/demo", {
+      "evidence/付款记录1.jpg": 16,
+    })
+    expect(bookStoreMocks.writePageCountMap).toHaveBeenCalledWith("/cases/demo", {
+      "evidence/付款记录1.jpg": 1,
+    })
+    expect(bookStoreMocks.applyPageMap).toHaveBeenCalledWith("/cases/demo")
+  })
 })

@@ -43,9 +43,74 @@ function normalizeEvidenceFilePath(value: string) {
   return normalized.startsWith("evidence/") ? normalized : `evidence/${normalized}`
 }
 
+function formatPageNumberList(values: number[]) {
+  const pages = Array.from(
+    new Set(values.filter((value) => Number.isFinite(value) && value > 0)),
+  ).sort((a, b) => a - b)
+
+  if (pages.length === 0) {
+    return undefined
+  }
+
+  const segments: string[] = []
+  let rangeStart = pages[0]!
+  let previous = pages[0]!
+
+  for (let index = 1; index < pages.length; index += 1) {
+    const current = pages[index]!
+    if (current === previous + 1) {
+      previous = current
+      continue
+    }
+
+    segments.push(rangeStart === previous ? `${rangeStart}` : `${rangeStart}-${previous}`)
+    rangeStart = current
+    previous = current
+  }
+
+  segments.push(rangeStart === previous ? `${rangeStart}` : `${rangeStart}-${previous}`)
+  return segments.join("、")
+}
+
 function normalizePageNumbers(value: string | undefined) {
   const normalized = value?.trim()
-  return normalized ? normalized : undefined
+  if (!normalized) {
+    return undefined
+  }
+
+  const pages: number[] = []
+  const tokens = normalized
+    .split(/[、,，]+/)
+    .map((token) => token.trim())
+    .filter(Boolean)
+
+  if (tokens.length === 0) {
+    return undefined
+  }
+
+  for (const token of tokens) {
+    const rangeMatch = token.match(/^(\d+)\s*[-—–－]\s*(\d+)$/)
+    if (rangeMatch) {
+      const start = Number(rangeMatch[1])
+      const end = Number(rangeMatch[2])
+      if (!Number.isFinite(start) || !Number.isFinite(end) || start <= 0 || end < start) {
+        return normalized
+      }
+
+      for (let page = start; page <= end; page += 1) {
+        pages.push(page)
+      }
+      continue
+    }
+
+    if (!/^\d+$/.test(token)) {
+      return normalized
+    }
+
+    pages.push(Number(token))
+  }
+
+  return formatPageNumberList(pages) ?? normalized
 }
 
 function normalizeSource(value: unknown): "自有" | "第三方" | "其他" | undefined {
@@ -241,13 +306,7 @@ function deriveEntryPageNumbers(
     return undefined
   }
 
-  const sorted = Array.from(new Set(allPages)).sort((a, b) => a - b)
-  if (sorted.length === 1) {
-    return String(sorted[0])
-  }
-
-  const continuous = sorted.every((value, index) => index === 0 || value === sorted[index - 1] + 1)
-  return continuous ? `${sorted[0]}-${sorted[sorted.length - 1]}` : sorted.join("、")
+  return formatPageNumberList(allPages)
 }
 
 export async function readEvidenceBook(casePath: string): Promise<EvidenceBook> {

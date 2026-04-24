@@ -25,6 +25,7 @@ import {
   applyPageMap,
   cleanupStaleEvidenceReferences,
   getEvidenceFileSyncStatus,
+  readEvidenceBook,
 } from "@/lib/evidence-book-store"
 
 const sampleBook: EvidenceBook = {
@@ -152,6 +153,95 @@ describe("evidence-book-store", () => {
               expect.objectContaining({
                 id: "entry-2",
                 pageNumbers: "3-4",
+              }),
+            ]),
+          }),
+        ],
+      }),
+    )
+  })
+
+  it("compresses discontinuous page runs into segmented ranges", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return {
+          ...sampleBook,
+          groups: [
+            {
+              ...sampleBook.groups[0]!,
+              tableEntries: [
+                {
+                  ...sampleBook.groups[0]!.tableEntries[0]!,
+                  filePaths: ["evidence/二审裁定.pdf", "evidence/补充材料.pdf"],
+                },
+              ],
+            },
+          ],
+        } satisfies EvidenceBook
+      }
+      if (path.endsWith("/.zhenguo/page-map.json")) {
+        return {
+          "evidence/二审裁定.pdf": 16,
+          "evidence/补充材料.pdf": 36,
+        }
+      }
+      if (path.endsWith("/.zhenguo/page-count.json")) {
+        return {
+          "evidence/二审裁定.pdf": 12,
+          "evidence/补充材料.pdf": 9,
+        }
+      }
+      return fallback
+    })
+
+    await applyPageMap("/cases/demo")
+
+    expect(jsonMocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/evidence-book.json",
+      expect.objectContaining({
+        groups: [
+          expect.objectContaining({
+            tableEntries: expect.arrayContaining([
+              expect.objectContaining({
+                id: "entry-1",
+                pageNumbers: "16-27、36-44",
+              }),
+            ]),
+          }),
+        ],
+      }),
+    )
+  })
+
+  it("normalizes existing explicit page lists when reading the evidence book", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        return {
+          ...sampleBook,
+          groups: [
+            {
+              ...sampleBook.groups[0]!,
+              tableEntries: [
+                {
+                  ...sampleBook.groups[0]!.tableEntries[0]!,
+                  pageNumbers: "16、17、18、19、20、21、22、23、24、25、26、27、36、37、38、39、40、41、42、43、44",
+                },
+              ],
+            },
+          ],
+        } satisfies EvidenceBook
+      }
+      return fallback
+    })
+
+    await expect(readEvidenceBook("/cases/demo")).resolves.toEqual(
+      expect.objectContaining({
+        groups: [
+          expect.objectContaining({
+            tableEntries: expect.arrayContaining([
+              expect.objectContaining({
+                id: "entry-1",
+                pageNumbers: "16-27、36-44",
               }),
             ]),
           }),

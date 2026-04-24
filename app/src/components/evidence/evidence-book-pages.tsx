@@ -7,6 +7,7 @@ import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import { Download, Eye, GripVertical, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
 import { buildEvidencePrintPdf, getPdfPageCount, type BuildEvidencePrintPdfSkippedFile } from "@/commands/documents"
 import { copyFile, fileExists, listDirectory } from "@/commands/fs"
+import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import {
@@ -113,14 +114,14 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
         : status === "unsupported"
           ? "不支持直接装册"
           : "可装册"
-  const badgeClassName =
+  const badgeVariant =
     status === "included"
-      ? "bg-emerald-100 text-emerald-700"
+      ? "success"
       : status === "skipped"
-        ? "bg-amber-100 text-amber-800"
+        ? "warning"
         : status === "unsupported"
-          ? "bg-slate-200 text-slate-700"
-          : "bg-primary/10 text-primary"
+          ? "neutral"
+          : "primary"
 
   return (
     <div
@@ -158,23 +159,21 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
               <div className="truncate font-medium text-foreground">{getFileName(item.filePath)}</div>
               <div className="mt-1 text-xs text-muted-foreground">{item.filePath}</div>
             </div>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
+            <Badge variant="muted" className="text-[11px]">
               {formatFileKind(item.filePath)}
-            </span>
+            </Badge>
           </div>
 
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-            <span className="rounded-full bg-primary/10 px-2 py-0.5 text-primary">
+            <Badge variant="primary">
               页码 {formatPageRange(item)}
-            </span>
-            <span className="rounded-full bg-muted px-2 py-0.5 text-muted-foreground">
+            </Badge>
+            <Badge variant="muted">
               {item.pageCount} 页
-            </span>
-            <span
-              className={cn("rounded-full px-2 py-0.5", badgeClassName)}
-            >
+            </Badge>
+            <Badge variant={badgeVariant}>
               {badgeLabel}
-            </span>
+            </Badge>
           </div>
 
           <div className="mt-3 flex items-center gap-1 text-xs text-muted-foreground">
@@ -579,10 +578,10 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        <span className="rounded-full bg-muted px-2.5 py-1">已绑定文件 {items.length}</span>
-                        <span className="rounded-full bg-muted px-2.5 py-1">顺序页数 {orderedTotalPages}</span>
-                        <span className="rounded-full bg-muted px-2.5 py-1">可装册 {printableCount}</span>
-                        <span className="rounded-full bg-muted px-2.5 py-1">装册 PDF {mergedPdfPages}</span>
+                        <Badge variant="muted" size="md">已绑定文件 {items.length}</Badge>
+                        <Badge variant="muted" size="md">顺序页数 {orderedTotalPages}</Badge>
+                        <Badge variant="muted" size="md">可装册 {printableCount}</Badge>
+                        <Badge variant="muted" size="md">装册 PDF {mergedPdfPages}</Badge>
                       </div>
                     </div>
 

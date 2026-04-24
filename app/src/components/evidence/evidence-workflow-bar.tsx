@@ -1,4 +1,5 @@
 import { Check, Loader2 } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -314,9 +315,9 @@ export function EvidenceWorkflowBar({
                       <div className="space-y-1.5">
                         <div className="flex items-center gap-2">
                           <span className="font-medium text-background">{step.label}</span>
-                          <span className="rounded-full bg-background/10 px-1.5 py-0.5 text-[10px] text-background/80">
+                          <Badge variant="contrast" size="xs">
                             {getStatusLabel(status)}
-                          </span>
+                          </Badge>
                         </div>
                         <div className="text-[11px] text-background/70">{step.meta}</div>
                         <p className="text-[11px] leading-5 text-background/80">{step.description}</p>

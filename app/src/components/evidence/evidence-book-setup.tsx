@@ -1,9 +1,9 @@
 import { useMemo, useState } from "react"
 import { AlertTriangle, ChevronDown, ChevronRight, FileSearch, Info, Pencil, Plus, ScanSearch, Trash2 } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { TooltipProvider } from "@/components/ui/tooltip"
-import { cn } from "@/lib/utils"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
 
@@ -37,18 +37,18 @@ function getStatusLabel(status: ProofItem["status"]) {
   }
 }
 
-function getStatusClassName(status: ProofItem["status"]) {
+function getStatusVariant(status: ProofItem["status"]) {
   switch (status) {
     case "matched":
-      return "bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
+      return "success"
     case "processing":
-      return "bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300"
+      return "warning"
     case "unmatched":
-      return "bg-orange-100 text-orange-700 dark:bg-orange-950/40 dark:text-orange-300"
+      return "pending"
     case "error":
-      return "bg-red-100 text-red-700 dark:bg-red-950/40 dark:text-red-300"
+      return "destructive"
     default:
-      return "bg-muted text-muted-foreground"
+      return "muted"
   }
 }
 
@@ -246,14 +246,9 @@ export function EvidenceBookSetup({
                                   <span className="font-medium text-foreground">
                                     {group.groupNumber}.{item.sequence}
                                   </span>
-                                  <span
-                                    className={cn(
-                                      "rounded-full px-2 py-1 text-xs font-medium",
-                                      getStatusClassName(item.status),
-                                    )}
-                                  >
+                                  <Badge variant={getStatusVariant(item.status)} size="md">
                                     {getStatusLabel(item.status)}
-                                  </span>
+                                  </Badge>
                                 </div>
                                 <p className="whitespace-pre-wrap text-sm leading-6 text-foreground">{item.content}</p>
                               </div>

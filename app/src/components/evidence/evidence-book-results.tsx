@@ -3,7 +3,9 @@ import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Minus, No
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { EvidenceEntryEditDialog } from "@/components/evidence/evidence-entry-edit-dialog"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { formatEvidenceReferences } from "@/lib/evidence-display"
 import { cn } from "@/lib/utils"
@@ -11,6 +13,7 @@ import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry } from "@/types/evidence"
 
 const SOURCE_OPTIONS = ["自有", "第三方", "其他"] as const
+const SOURCE_COLUMN_WIDTH = `calc(${Math.max(...SOURCE_OPTIONS.map((option) => option.length))}em + 2.75rem)`
 type SourceOption = (typeof SOURCE_OPTIONS)[number]
 
 function isSourceOption(value: string): value is SourceOption {
@@ -21,8 +24,14 @@ interface EntryDraft {
   number: string
   name: string
   datesText: string
-  pageNumbers: string
   source: string
+}
+
+interface EntrySavePatch {
+  number: string
+  name: string
+  dates: string[]
+  source: SourceOption | undefined
 }
 
 interface EvidenceBookResultsProps {
@@ -47,9 +56,43 @@ function createEntryDraft(entry: EvidenceTableEntry): EntryDraft {
     number: entry.number,
     name: entry.name,
     datesText: entry.dates.join("、"),
-    pageNumbers: entry.pageNumbers ?? "",
     source: entry.source ?? "",
   }
+}
+
+function splitPageNumberSegments(pageNumbers: string | undefined) {
+  return (pageNumbers ?? "")
+    .split(/[、,，]+/)
+    .map((segment) => segment.trim())
+    .filter(Boolean)
+}
+
+function buildEntrySavePatch(entry: EvidenceTableEntry, draft: EntryDraft): EntrySavePatch {
+  const nextNumber = draft.number.trim() || entry.number
+  const nextDates = draft.datesText
+    .split(/[、,，]+/)
+    .map((value) => value.trim())
+    .filter(Boolean)
+
+  return {
+    number: nextNumber,
+    name: draft.name.trim(),
+    dates: nextDates,
+    source: isSourceOption(draft.source) ? draft.source : undefined,
+  }
+}
+
+function hasSameValues(left: string[], right: string[]) {
+  return left.length === right.length && left.every((value, index) => value === right[index])
+}
+
+function hasEntrySavePatchChanges(entry: EvidenceTableEntry, patch: EntrySavePatch) {
+  return (
+    patch.number !== entry.number ||
+    patch.name !== entry.name ||
+    !hasSameValues(patch.dates, entry.dates) ||
+    patch.source !== entry.source
+  )
 }
 
 const INPUT_CLS =
@@ -65,6 +108,7 @@ export function EvidenceBookResults({
   onRerunMatching,
   onRerunGroupMatching,
 }: EvidenceBookResultsProps) {
+  const casePath = useEvidenceBookStore((state) => state.casePath)
   const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
   const bindingTargetEntry = useEvidenceBookStore((state) => state.bindingTargetEntry)
@@ -113,16 +157,12 @@ export function EvidenceBookResults({
 
   async function handleSaveEntry(groupId: string, entry: EvidenceTableEntry) {
     const draft = entryDrafts[entry.id] ?? createEntryDraft(entry)
-    await onUpdateEntry(groupId, entry.id, {
-      number: draft.number,
-      name: draft.name,
-      dates: draft.datesText
-        .split(/[、,，]+/)
-        .map((s) => s.trim())
-        .filter(Boolean),
-      pageNumbers: draft.pageNumbers || undefined,
-      source: isSourceOption(draft.source) ? draft.source : undefined,
-    })
+    const patch = buildEntrySavePatch(entry, draft)
+    if (!hasEntrySavePatchChanges(entry, patch)) {
+      return
+    }
+
+    await onUpdateEntry(groupId, entry.id, patch)
   }
 
   async function handleSourceChange(groupId: string, entry: EvidenceTableEntry, value: string) {
@@ -132,7 +172,11 @@ export function EvidenceBookResults({
     })
   }
 
-  async function handleSaveDetail(patch: { content: string }) {
+  function openEntryDialog(groupId: string, entry: EvidenceTableEntry) {
+    setEditingEntry({ groupId, entry })
+  }
+
+  async function handleSaveDetail(patch: { content: string; pageNumbers: string | undefined }) {
     if (!editingEntry) return
     const { groupId, entry } = editingEntry
     const currentEntry =
@@ -145,6 +189,7 @@ export function EvidenceBookResults({
     )
     await onUpdateEntry(groupId, entry.id, {
       content: patch.content,
+      pageNumbers: patch.pageNumbers,
       isPlaceholder: nextIsPlaceholder,
     })
   }
@@ -224,9 +269,11 @@ export function EvidenceBookResults({
                 <tr>
                   <th className="px-4 py-3 whitespace-nowrap w-28">编号</th>
                   <th className="px-4 py-3 min-w-[200px]">证据名称</th>
-                  <th className="px-4 py-3 min-w-[200px]">内容及证明对象</th>
-                  <th className="px-4 py-3 whitespace-nowrap w-24">来源</th>
-                  <th className="px-4 py-3 whitespace-nowrap w-24">页码</th>
+                  <th className="px-4 py-3 min-w-[280px]">内容及证明对象</th>
+                  <th className="px-4 py-3 whitespace-nowrap" style={{ width: SOURCE_COLUMN_WIDTH }}>
+                    来源
+                  </th>
+                  <th className="px-4 py-3 min-w-[160px] w-40">页码</th>
                 </tr>
               </thead>
               <tbody>
@@ -331,12 +378,12 @@ export function EvidenceBookResults({
                       <td className="px-4 py-3">
                         <button
                           type="button"
-                          onClick={() => setEditingEntry({ groupId: group.id, entry })}
+                          onClick={() => openEntryDialog(group.id, entry)}
                           className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
-                          title="点击编辑内容"
+                          title="点击编辑内容和页码"
                         >
                           {entry.content ? (
-                            <span className="line-clamp-4 whitespace-pre-wrap text-sm leading-6 text-foreground">
+                            <span className="block whitespace-pre-wrap break-words text-sm leading-6 text-foreground">
                               {entry.content}
                             </span>
                           ) : (
@@ -350,29 +397,47 @@ export function EvidenceBookResults({
 
                       {/* 来源 */}
                       <td className="px-4 py-3">
-                        <select
+                        <Select
                           value={draft.source}
-                          onChange={(e) => void handleSourceChange(group.id, entry, e.target.value)}
-                          className="w-full rounded border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+                          onValueChange={(value) => void handleSourceChange(group.id, entry, String(value ?? ""))}
                         >
-                          <option value="">—</option>
-                          {SOURCE_OPTIONS.map((opt) => (
-                            <option key={opt} value={opt}>
-                              {opt}
-                            </option>
-                          ))}
-                        </select>
+                          <SelectTrigger className="w-full" style={{ width: SOURCE_COLUMN_WIDTH }}>
+                            <SelectValue placeholder="—" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="">—</SelectItem>
+                            {SOURCE_OPTIONS.map((opt) => (
+                              <SelectItem key={opt} value={opt}>
+                                {opt}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
                       </td>
 
                       {/* 页码 */}
                       <td className="px-4 py-3">
-                        <input
-                          value={draft.pageNumbers}
-                          onChange={(e) => updateDraft(entry.id, { pageNumbers: e.target.value })}
-                          onBlur={() => void handleSaveEntry(group.id, entry)}
-                          className={INPUT_CLS}
-                          placeholder="页码"
-                        />
+                        <button
+                          type="button"
+                          onClick={() => openEntryDialog(group.id, entry)}
+                          className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
+                          title="点击编辑页码"
+                        >
+                          {entry.pageNumbers ? (
+                            <span className="flex flex-wrap gap-1.5">
+                              {splitPageNumberSegments(entry.pageNumbers).map((segment) => (
+                                <Badge key={segment} variant="primary">
+                                  {segment}
+                                </Badge>
+                              ))}
+                            </span>
+                          ) : (
+                            <span className="flex items-center gap-1 text-xs text-muted-foreground/60">
+                              <Pencil className="h-3 w-3" />
+                              填写页码…
+                            </span>
+                          )}
+                        </button>
                       </td>
                     </tr>,
 
@@ -530,7 +595,7 @@ export function EvidenceBookResults({
           {activeTab === "table" ? (
             <div className="space-y-6">
               <div className="rounded-2xl border bg-card px-5 py-4 text-sm text-muted-foreground shadow-sm">
-                编号、名称、日期、来源、页码支持内联编辑；内容点击对应格子弹出对话框编辑；文件绑定通过左侧文件列表完成；⚠ 为待补充占位行。
+                编号、名称、日期、来源支持内联编辑；内容和页码点击对应格子弹出对话框编辑；文件绑定通过左侧文件列表完成；⚠ 为待补充占位行。
               </div>
               {book.groups.map((group) => renderGroupTable(group))}
             </div>

@@ -233,6 +233,35 @@ function parseFirstPageNumber(value: string | undefined) {
   return Number.isFinite(pageNumber) && pageNumber > 0 ? pageNumber : null
 }
 
+function normalizeManualPageNumbers(value: string | undefined) {
+  const normalized = value?.trim()
+  return normalized ? normalized : undefined
+}
+
+function parseManualPageAssignment(
+  value: string | undefined,
+): { startPage: number; pageCount?: number } | null {
+  const normalized = normalizeManualPageNumbers(value)
+  if (!normalized) {
+    return null
+  }
+
+  const rangeMatch = normalized.match(/^(\d+)\s*[-—–－]\s*(\d+)$/)
+  if (rangeMatch) {
+    const startPage = Number(rangeMatch[1])
+    const endPage = Number(rangeMatch[2])
+    if (Number.isFinite(startPage) && Number.isFinite(endPage) && startPage > 0 && endPage >= startPage) {
+      return {
+        startPage,
+        pageCount: endPage - startPage + 1,
+      }
+    }
+  }
+
+  const startPage = parseFirstPageNumber(normalized)
+  return startPage ? { startPage } : null
+}
+
 function buildEntryNumber(groupNumber: number, proofSequence: number, index: number, total: number) {
   if (total <= 1) {
     return `${groupNumber}.${proofSequence}`
@@ -504,16 +533,25 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       get().book?.groups.find((group) => group.id === groupId)?.tableEntries.find((entry) => entry.id === entryId) ??
       null
     const updatedEntry = await updateTableEntryInStore(casePath, groupId, entryId, patch)
+    const normalizedPatchedPageNumbers =
+      patch.pageNumbers !== undefined ? normalizeManualPageNumbers(patch.pageNumbers) : undefined
+    const didPageNumbersChange =
+      patch.pageNumbers !== undefined &&
+      normalizedPatchedPageNumbers !== (previousEntry?.pageNumbers ?? undefined)
     const didFileBindingsChange =
       previousEntry !== null &&
       updatedEntry !== null &&
       patch.filePaths !== undefined &&
       !hasSameEvidenceReferenceSet(previousEntry.filePaths, updatedEntry.filePaths)
 
-    if (
+    const shouldSyncSingleFilePageMap = Boolean(
       updatedEntry &&
-      (patch.pageNumbers !== undefined || patch.filePaths !== undefined)
-    ) {
+      didPageNumbersChange &&
+      updatedEntry.filePaths.length === 1 &&
+      (normalizedPatchedPageNumbers === undefined || parseManualPageAssignment(normalizedPatchedPageNumbers)),
+    )
+
+    if (updatedEntry && (didFileBindingsChange || shouldSyncSingleFilePageMap)) {
       const [pageMap, pageCountMap] = await Promise.all([
         readPageMap(casePath),
         readPageCountMap(casePath),
@@ -528,20 +566,17 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           delete pageCountMap[filePath]
         })
 
-      const pageNumber = parseFirstPageNumber(
-        patch.pageNumbers !== undefined ? patch.pageNumbers : updatedEntry.pageNumbers,
-      )
+      if (shouldSyncSingleFilePageMap) {
+        const targetFilePath = nextFilePaths[0]
+        const manualPageAssignment = parseManualPageAssignment(normalizedPatchedPageNumbers)
 
-      if (pageNumber && nextFilePaths.length > 0) {
-        nextFilePaths.forEach((filePath) => {
-          pageMap[filePath] = pageNumber
-          pageCountMap[filePath] = Math.max(1, pageCountMap[filePath] ?? 1)
-        })
-      } else if (patch.pageNumbers !== undefined) {
-        nextFilePaths.forEach((filePath) => {
-          delete pageMap[filePath]
-          delete pageCountMap[filePath]
-        })
+        if (manualPageAssignment && targetFilePath) {
+          pageMap[targetFilePath] = manualPageAssignment.startPage
+          pageCountMap[targetFilePath] = manualPageAssignment.pageCount ?? Math.max(1, pageCountMap[targetFilePath] ?? 1)
+        } else if (targetFilePath) {
+          delete pageMap[targetFilePath]
+          delete pageCountMap[targetFilePath]
+        }
       }
 
       await Promise.all([
