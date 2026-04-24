@@ -93,8 +93,8 @@ export function EvidenceBookSetup({
     { label: "提交日期", value: book.submissionDate || "未填写" },
   ]
   const sidebarInfoItems = [...overviewStats, ...metaItems]
-  const hasFileSyncNotice =
-    (fileSyncStatus?.stalePaths.length ?? 0) > 0 || (fileSyncStatus?.untrackedFiles.length ?? 0) > 0
+  const hasStalePaths = (fileSyncStatus?.stalePaths.length ?? 0) > 0
+  const hasUntrackedFiles = (fileSyncStatus?.untrackedFiles.length ?? 0) > 0
 
   async function handleCleanupStaleReferences() {
     if (!casePath || cleaningStale) {
@@ -141,17 +141,15 @@ export function EvidenceBookSetup({
                 </Button>
               </div>
 
-              {hasFileSyncNotice ? (
+              {hasUntrackedFiles || hasStalePaths ? (
                 <div className="mt-4 space-y-3 text-sm">
-                  {(fileSyncStatus?.untrackedFiles.length ?? 0) > 0 && (
-                    <div className="rounded-xl bg-muted/30 px-3 py-3 text-muted-foreground">
-                      <div className="flex items-start gap-2">
-                        <Info className="mt-0.5 h-4 w-4 shrink-0" />
-                        <span>{fileSyncStatus!.untrackedFiles.length} 个文件尚未被任何证据条目引用</span>
-                      </div>
+                  {hasUntrackedFiles ? (
+                    <div className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
+                      <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{fileSyncStatus!.untrackedFiles.length} 个文件尚未被任何证据条目引用</span>
                     </div>
-                  )}
-                  {(fileSyncStatus?.stalePaths.length ?? 0) > 0 && (
+                  ) : null}
+                  {hasStalePaths ? (
                     <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">
                       <div className="flex items-start gap-2">
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -170,7 +168,7 @@ export function EvidenceBookSetup({
                         </div>
                       </div>
                     </div>
-                  )}
+                  ) : null}
                 </div>
               ) : null}
             </section>

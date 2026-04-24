@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react"
-import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
+import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Info, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { EvidenceEntryEditDialog } from "@/components/evidence/evidence-entry-edit-dialog"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
@@ -120,6 +120,7 @@ export function EvidenceBookResults({
   const [exportingTarget, setExportingTarget] = useState<"drafts" | "notes" | null>(null)
   const [editingEntry, setEditingEntry] = useState<{ groupId: string; entry: EvidenceTableEntry } | null>(null)
   const [cleaningStale, setCleaningStale] = useState(false)
+  const [untrackedFilesExpanded, setUntrackedFilesExpanded] = useState(false)
 
   useEffect(() => {
     setEntryDrafts(
@@ -148,6 +149,7 @@ export function EvidenceBookResults({
   const bindingTargetStaleCount = bindingTargetLive
     ? bindingTargetLive.filePaths.filter((filePath) => stalePathSet.has(filePath)).length
     : 0
+  const hasUntrackedFiles = (fileSyncStatus?.untrackedFiles.length ?? 0) > 0
   const summaryStats = [
     { label: "证明条目", value: stats.total },
     { label: "已匹配", value: stats.matched },
@@ -553,7 +555,7 @@ export function EvidenceBookResults({
                     <div className="text-xs leading-5 text-muted-foreground">
                       {bindingTargetStaleCount > 0
                         ? `包含 ${bindingTargetStaleCount} 个失效引用，建议先清理。`
-                        : "左侧文件行前的加号用于绑定，减号用于移除。"}
+                        : "点击左侧文件行前的图标按钮，可绑定文件或将其移除。"}
                     </div>
                     <div className="grid gap-2">
                       {bindingTargetStaleCount > 0 ? (
@@ -590,11 +592,41 @@ export function EvidenceBookResults({
                 ) : (
                   <div className="space-y-2 text-muted-foreground">
                     <div>未选择目标条目。</div>
-                    <div className="text-xs leading-5">左侧文件行前的加号用于绑定，减号用于移除。</div>
+                    <div className="text-xs leading-5">点击左侧文件行前的图标按钮，可绑定文件或将其移除。</div>
                   </div>
                 )}
               </div>
             </section>
+
+            {hasUntrackedFiles ? (
+              <section className="rounded-2xl border bg-card p-4 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setUntrackedFilesExpanded((current) => !current)}
+                  className="flex w-full items-start gap-2 text-left text-xs leading-5 text-muted-foreground"
+                >
+                  <Info className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    {fileSyncStatus!.untrackedFiles.length} 个文件尚未被任何证据条目引用
+                  </span>
+                  <span className="mt-0.5 shrink-0 text-muted-foreground">
+                    {untrackedFilesExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  </span>
+                </button>
+
+                {untrackedFilesExpanded ? (
+                  <div className="mt-3 border-t pt-3">
+                    <div className="space-y-1">
+                      {fileSyncStatus!.untrackedFiles.map((filePath) => (
+                        <div key={filePath} className="font-mono text-xs leading-5 text-muted-foreground">
+                          {filePath}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
 
             <section className="rounded-2xl border bg-card p-6 shadow-sm">
               <div className="space-y-4">
