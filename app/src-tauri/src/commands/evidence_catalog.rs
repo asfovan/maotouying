@@ -286,7 +286,7 @@ fn build_catalog_typst_source(book: &EvidenceCatalogBook) -> String {
       [#align(right)[#({header_right})]],
     )
   ],
-  numbering: "1",
+  numbering: "1 / 1",
   number-align: center + bottom,
 )
 #set text(font: ("Microsoft YaHei", "微软雅黑"), lang: "zh", size: 10pt)

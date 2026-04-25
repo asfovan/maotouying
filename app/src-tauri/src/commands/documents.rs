@@ -17,6 +17,9 @@ const DEFAULT_GLM_OCR_API_URL: &str = "https://api.z.ai/api/paas/v4/layout_parsi
 const DEFAULT_GLM_OCR_MODEL: &str = "glm-ocr";
 const OCR_CONNECT_TIMEOUT_SECONDS: u64 = 20;
 const OCR_REQUEST_TIMEOUT_SECONDS: u64 = 180;
+const PDF_PAGE_FOOTER_HEIGHT: f64 = 32.0;
+const PDF_PAGE_FOOTER_FONT_SIZE: f64 = 11.0;
+const PDF_PAGE_FOOTER_BASELINE_OFFSET: f64 = 10.0;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct OcrConfig {
@@ -552,36 +555,170 @@ fn add_pdf_page_numbers(document: &mut Document) -> Result<(), String> {
         "BaseFont" => "Helvetica",
     });
     let page_ids = document.get_pages().into_values().collect::<Vec<_>>();
+    let total_pages = page_ids.len();
 
     for (index, page_id) in page_ids.iter().enumerate() {
         ensure_page_font_resource(document, *page_id, font_id, &font_name)?;
 
-        let (_, _, page_width, _) = get_page_media_box(document, *page_id)?;
-        let page_label = (index + 1).to_string();
-        let x = ((page_width / 2.0) - (page_label.chars().count() as f64 * 3.2)).round() as i64;
-        let y = 18_i64;
-
-        let content = Content {
+        let (left, bottom, right, _) =
+            expand_page_for_footer(document, *page_id, PDF_PAGE_FOOTER_HEIGHT)?;
+        let page_width = right - left;
+        let page_label = format!("{} / {}", index + 1, total_pages);
+        let label_width =
+            estimate_footer_label_width(&page_label, PDF_PAGE_FOOTER_FONT_SIZE);
+        let x = left + ((page_width - label_width) / 2.0).max(0.0);
+        let y = bottom + PDF_PAGE_FOOTER_BASELINE_OFFSET;
+        let footer_content = Content {
             operations: vec![
                 Operation::new("BT", vec![]),
-                Operation::new("Tf", vec![Object::Name(font_name.clone()), 11.into()]),
-                Operation::new("Td", vec![x.into(), y.into()]),
-                Operation::new("Tj", vec![Object::string_literal(page_label)]),
+                Operation::new(
+                    "Tf",
+                    vec![
+                        Object::Name(font_name.clone()),
+                        Object::Real(PDF_PAGE_FOOTER_FONT_SIZE as f32),
+                    ],
+                ),
+                Operation::new(
+                    "Td",
+                    vec![Object::Real(x as f32), Object::Real(y as f32)],
+                ),
+                Operation::new(
+                    "Tj",
+                    vec![Object::string_literal(page_label)],
+                ),
                 Operation::new("ET", vec![]),
             ],
-        };
-
-        document
-            .add_page_contents(
-                *page_id,
-                content
-                    .encode()
-                    .map_err(|error| format!("生成页脚内容失败：{}", error))?,
-            )
-            .map_err(|error| format!("写入页脚页码失败：{}", error))?;
+        }
+        .encode()
+        .map_err(|error| format!("生成页脚内容失败：{}", error))?;
+        let footer_content_id =
+            document.add_object(Object::Stream(Stream::new(Dictionary::new(), footer_content)));
+        wrap_page_contents_for_footer(
+            document,
+            *page_id,
+            PDF_PAGE_FOOTER_HEIGHT,
+            footer_content_id,
+        )?;
     }
 
     Ok(())
+}
+
+fn expand_page_for_footer(
+    document: &mut Document,
+    page_id: ObjectId,
+    footer_height: f64,
+) -> Result<(f64, f64, f64, f64), String> {
+    let (left, bottom, right, top) = get_page_media_box(document, page_id)?;
+    let expanded_top = top + footer_height.max(1.0);
+    set_page_box(document, page_id, "MediaBox", left, bottom, right, expanded_top)?;
+    set_page_box(document, page_id, "CropBox", left, bottom, right, expanded_top)?;
+    Ok((left, bottom, right, expanded_top))
+}
+
+fn wrap_page_contents_for_footer(
+    document: &mut Document,
+    page_id: ObjectId,
+    footer_height: f64,
+    footer_content_id: ObjectId,
+) -> Result<(), String> {
+    let translate_content = Content {
+        operations: vec![
+            Operation::new("q", vec![]),
+            Operation::new(
+                "cm",
+                vec![
+                    1.into(),
+                    0.into(),
+                    0.into(),
+                    1.into(),
+                    Object::Real(0.0_f32),
+                    Object::Real(footer_height as f32),
+                ],
+            ),
+        ],
+    }
+    .encode()
+    .map_err(|error| format!("生成正文平移内容失败：{}", error))?;
+    let restore_content = Content {
+        operations: vec![Operation::new("Q", vec![])],
+    }
+    .encode()
+    .map_err(|error| format!("生成正文恢复内容失败：{}", error))?;
+
+    let translate_id =
+        document.add_object(Object::Stream(Stream::new(Dictionary::new(), translate_content)));
+    let restore_id =
+        document.add_object(Object::Stream(Stream::new(Dictionary::new(), restore_content)));
+    let existing_contents = collect_page_content_references(document, page_id)?;
+    let mut wrapped_contents = Vec::with_capacity(existing_contents.len() + 3);
+    wrapped_contents.push(Object::Reference(translate_id));
+    wrapped_contents.extend(existing_contents.into_iter().map(Object::Reference));
+    wrapped_contents.push(Object::Reference(restore_id));
+    wrapped_contents.push(Object::Reference(footer_content_id));
+
+    let page = document
+        .get_dictionary_mut(page_id)
+        .map_err(|error| format!("写入页面内容失败：{}", error))?;
+    page.set("Contents", Object::Array(wrapped_contents));
+    Ok(())
+}
+
+fn collect_page_content_references(
+    document: &Document,
+    page_id: ObjectId,
+) -> Result<Vec<ObjectId>, String> {
+    let page = document
+        .get_dictionary(page_id)
+        .map_err(|error| format!("读取页面内容失败：{}", error))?;
+
+    match page.get(b"Contents") {
+        Ok(Object::Reference(id)) => Ok(vec![*id]),
+        Ok(Object::Array(items)) => items
+            .iter()
+            .map(|item| {
+                item.as_reference()
+                    .map_err(|error| format!("页面内容引用无效：{}", error))
+            })
+            .collect(),
+        Err(_) => Ok(Vec::new()),
+        Ok(_) => Ok(Vec::new()),
+    }
+}
+
+fn set_page_box(
+    document: &mut Document,
+    page_id: ObjectId,
+    box_name: &str,
+    left: f64,
+    bottom: f64,
+    right: f64,
+    top: f64,
+) -> Result<(), String> {
+    let page = document
+        .get_dictionary_mut(page_id)
+        .map_err(|error| format!("写入页面边界失败：{}", error))?;
+    page.set(
+        box_name,
+        vec![
+            Object::Real(left as f32),
+            Object::Real(bottom as f32),
+            Object::Real(right as f32),
+            Object::Real(top as f32),
+        ],
+    );
+    Ok(())
+}
+
+fn estimate_footer_label_width(text: &str, font_size: f64) -> f64 {
+    text.chars()
+        .map(|ch| match ch {
+            '0'..='9' => font_size * 0.56,
+            '/' => font_size * 0.32,
+            ' ' => font_size * 0.28,
+            _ => font_size,
+        })
+        .sum()
 }
 
 fn ensure_page_font_resource(
@@ -911,7 +1048,14 @@ mod tests {
         add_pdf_page_numbers(&mut document).expect("page numbers should be written");
 
         let page_contents = document.get_page_contents(page_id);
-        assert!(page_contents.len() >= 2);
+        assert!(page_contents.len() >= 4);
+        let media_box = get_page_media_box(&document, page_id).expect("page size should be readable");
+        assert_eq!(media_box.1, 0.0);
+        assert_eq!(media_box.3, 842.0 + PDF_PAGE_FOOTER_HEIGHT);
+        let extracted = document
+            .extract_text(&[1])
+            .expect("footer text should be extractable");
+        assert!(extracted.contains("1 / 1"));
     }
 }
 
