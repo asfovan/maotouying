@@ -9,6 +9,7 @@ import { CaseOverview } from "@/components/case/case-overview"
 import { SkillsPanel } from "@/components/skills/skills-panel"
 import { PreviewPanel } from "@/components/layout/preview-panel"
 import { EvidenceBookPanel } from "@/components/evidence/evidence-book-panel"
+import { OcrCachePanel } from "@/components/ocr-cache/ocr-cache-panel"
 import { TimelinePanel } from "@/components/timeline/timeline-panel"
 import { TemplatesPanel } from "@/components/templates/templates-panel"
 import { SettingsView } from "@/components/settings/settings-view"
@@ -116,6 +117,8 @@ export function ContentArea() {
       return <EvidenceBookPanel />
     case "timeline":
       return <TimelinePanel />
+    case "ocr-cache":
+      return <OcrCachePanel />
     case "templates":
       return <TemplatesPanel />
     case "contract-review":

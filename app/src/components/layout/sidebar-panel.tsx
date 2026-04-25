@@ -5,6 +5,7 @@ import { useAppStore } from "@/stores/app-store"
 import { Button } from "@/components/ui/button"
 import { ImportMaterialsDialog } from "@/components/case/import-materials-dialog"
 import { EvidenceFileList } from "@/components/evidence/evidence-file-list"
+import { OcrCacheSidebar } from "@/components/ocr-cache/ocr-cache-sidebar"
 import { showToast } from "@/stores/toast-store"
 import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
 import { SettingsNav } from "@/components/settings/settings-nav"
@@ -114,6 +115,10 @@ export function SidebarPanel() {
 
   if (activeView === "settings") {
     return <SettingsNav />
+  }
+
+  if (activeView === "ocr-cache") {
+    return <OcrCacheSidebar />
   }
 
   return (

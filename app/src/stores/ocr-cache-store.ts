@@ -1,0 +1,172 @@
+import { create } from "zustand"
+import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
+import {
+  getOcrDirectoryStats,
+  runOcrCache,
+  type OcrRunProgress,
+} from "@/lib/ocr-cache"
+import { useAppStore } from "@/stores/app-store"
+import type { OcrProcessingMode } from "@/stores/evidence-book-store"
+
+export type OcrCachePhase = "idle" | "scanning" | "processing" | "done" | "error"
+
+interface OcrCacheState {
+  phase: OcrCachePhase
+  targetDir: string
+  progress: OcrRunProgress | null
+  abortController: AbortController | null
+  lastMode: OcrProcessingMode
+  error: string | null
+  totalFiles: number
+  incrementalFiles: number
+}
+
+interface OcrCacheActions {
+  setTargetDir: (dir: string) => void
+  scanDir: (casePath: string, targetDir: string) => Promise<void>
+  startOcr: (casePath: string, mode: OcrProcessingMode) => Promise<void>
+  cancelOcr: () => void
+  reset: () => void
+}
+
+const DEFAULT_STATE: OcrCacheState = {
+  phase: "idle",
+  targetDir: "",
+  progress: null,
+  abortController: null,
+  lastMode: "full",
+  error: null,
+  totalFiles: 0,
+  incrementalFiles: 0,
+}
+
+let scanRequestToken = 0
+
+export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, get) => ({
+  ...DEFAULT_STATE,
+
+  setTargetDir: (targetDir) => set({ targetDir }),
+
+  scanDir: async (casePath, targetDir) => {
+    const requestToken = ++scanRequestToken
+
+    set({
+      phase: "scanning",
+      targetDir,
+      progress: null,
+      abortController: null,
+      error: null,
+    })
+
+    try {
+      const stats = await getOcrDirectoryStats(targetDir, casePath)
+
+      if (requestToken !== scanRequestToken) {
+        return
+      }
+
+      set({
+        phase: "idle",
+        targetDir,
+        totalFiles: stats.totalFiles,
+        incrementalFiles: stats.incrementalFiles,
+        error: null,
+      })
+    } catch (error) {
+      if (requestToken !== scanRequestToken) {
+        return
+      }
+
+      set({
+        phase: "error",
+        targetDir,
+        progress: null,
+        abortController: null,
+        totalFiles: 0,
+        incrementalFiles: 0,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  },
+
+  startOcr: async (casePath, mode) => {
+    const { targetDir } = get()
+    if (!targetDir) {
+      set({
+        phase: "error",
+        error: "请先选择要执行 OCR 预处理的目录。",
+      })
+      return
+    }
+
+    const ocrAvailability = getOcrAvailability()
+    if (!ocrAvailability.config) {
+      set({
+        phase: "error",
+        error: ocrAvailability.message ?? "请先在设置中完成 OCR 配置。",
+      })
+      return
+    }
+
+    const controller = new AbortController()
+
+    set({
+      phase: "processing",
+      progress: {
+        done: 0,
+        total: 0,
+        currentFile: "",
+        failures: [],
+      },
+      abortController: controller,
+      lastMode: mode,
+      error: null,
+    })
+
+    try {
+      const result = await runOcrCache(casePath, targetDir, ocrAvailability.config, {
+        mode,
+        signal: controller.signal,
+        onProgress: (progress) => {
+          set({ progress })
+        },
+      })
+      const stats = await getOcrDirectoryStats(targetDir, casePath)
+
+      if (result.succeededCount > 0) {
+        useAppStore.getState().bumpDataVersion()
+      }
+
+      set({
+        phase: "done",
+        abortController: null,
+        totalFiles: stats.totalFiles,
+        incrementalFiles: stats.incrementalFiles,
+      })
+    } catch (error) {
+      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+        set({
+          phase: "idle",
+          progress: null,
+          abortController: null,
+          error: null,
+        })
+        return
+      }
+
+      set({
+        phase: "error",
+        abortController: null,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    }
+  },
+
+  cancelOcr: () => {
+    get().abortController?.abort()
+  },
+
+  reset: () => {
+    set(DEFAULT_STATE)
+  },
+}))

@@ -249,9 +249,23 @@ fn extract_office_text(path: &str, ext: &str) -> Result<String, String> {
         return extract_spreadsheet(path);
     }
 
-    // DOCX: use docx-rs library for proper parsing
+    // DOCX: prefer docx-rs, then fall back to ZIP/XML extraction for incompatible files.
     if ext == "docx" {
-        return extract_docx_with_library(path);
+        return match extract_docx_with_library(path) {
+            Ok(markdown) => Ok(markdown),
+            Err(primary_error) => {
+                let file = fs::File::open(path)
+                    .map_err(|e| format!("Failed to open DOCX '{}' for fallback extraction: {}", path, e))?;
+                let mut archive = zip::ZipArchive::new(file)
+                    .map_err(|e| format!("Failed to read DOCX ZIP archive '{}': {}", path, e))?;
+                extract_docx_markdown(&mut archive).map_err(|fallback_error| {
+                    format!(
+                        "DOCX parsing failed: {}; fallback XML extraction also failed: {}",
+                        primary_error, fallback_error
+                    )
+                })
+            }
+        };
     }
 
     // PPTX and ODF: use ZIP-based parsing

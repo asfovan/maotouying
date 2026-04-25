@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react"
 import { X } from "lucide-react"
-import { listDirectory, readFile } from "@/commands/fs"
+import { readFile } from "@/commands/fs"
 import { EvidenceOcrModeDialog } from "@/components/evidence/evidence-ocr-mode-dialog"
 import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progress"
 import { EvidenceBookPages } from "@/components/evidence/evidence-book-pages"
@@ -13,8 +13,8 @@ import { EvidenceMetaDialog } from "@/components/evidence/evidence-meta-dialog"
 import { EvidenceProofItemDialog } from "@/components/evidence/evidence-proof-item-dialog"
 import { FilePreview } from "@/components/editor/file-preview"
 import { Button } from "@/components/ui/button"
-import { isEvidenceSourcePath } from "@/lib/evidence-pagination"
 import { isLikelySettingsErrorMessage } from "@/lib/evidence-processing-errors"
+import { getOcrDirectoryStats } from "@/lib/ocr-cache"
 import { cn } from "@/lib/utils"
 import { isTextReadable, getFileCategory } from "@/lib/file-types"
 import { joinPath, getFileName } from "@/lib/path-utils"
@@ -40,25 +40,15 @@ interface OcrModeStats {
 }
 
 async function getOcrModeStats(casePath: string): Promise<OcrModeStats> {
-  const [evidenceEntries, ocrEntries] = await Promise.all([
-    listDirectory(joinPath(casePath, "evidence")).catch(
-      () => [] as Awaited<ReturnType<typeof listDirectory>>,
-    ),
-    listDirectory(joinPath(casePath, ".zhenguo/ocr")).catch(
-      () => [] as Awaited<ReturnType<typeof listDirectory>>,
-    ),
-  ])
-
-  const evidenceFiles = evidenceEntries.filter((entry) => !entry.is_dir && isEvidenceSourcePath(entry.path))
-  const existingOcrNames = new Set(
-    ocrEntries
-      .filter((entry) => !entry.is_dir && entry.name.endsWith(".txt"))
-      .map((entry) => entry.name),
-  )
+  const stats = await getOcrDirectoryStats(joinPath(casePath, "evidence"), casePath).catch(() => ({
+    totalFiles: 0,
+    incrementalFiles: 0,
+    cachedFiles: 0,
+  }))
 
   return {
-    totalFiles: evidenceFiles.length,
-    incrementalFiles: evidenceFiles.filter((file) => !existingOcrNames.has(`${file.name}.txt`)).length,
+    totalFiles: stats.totalFiles,
+    incrementalFiles: stats.incrementalFiles,
   }
 }
 
@@ -133,15 +123,9 @@ export function EvidenceBookPanel() {
     let cancelled = false
 
     async function checkOcrArtifacts() {
-      try {
-        const entries = await listDirectory(joinPath(currentCase.path, ".zhenguo/ocr"))
-        if (!cancelled) {
-          setHasOcrArtifacts(entries.some((entry) => !entry.is_dir && entry.name.endsWith(".txt")))
-        }
-      } catch {
-        if (!cancelled) {
-          setHasOcrArtifacts(false)
-        }
+      const stats = await getOcrModeStats(currentCase.path)
+      if (!cancelled) {
+        setHasOcrArtifacts(stats.totalFiles - stats.incrementalFiles > 0)
       }
     }
 

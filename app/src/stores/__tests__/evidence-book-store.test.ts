@@ -13,6 +13,13 @@ const documentMocks = vi.hoisted(() => ({
   readDocumentAsMarkdown: vi.fn(),
 }))
 
+const ocrCacheMocks = vi.hoisted(() => ({
+  filterUncachedFiles: vi.fn(),
+  listOcrCandidates: vi.fn(),
+  readGlobalOcrCache: vi.fn(),
+  writeGlobalOcrCache: vi.fn(),
+}))
+
 const bookStoreMocks = vi.hoisted(() => ({
   addTableEntry: vi.fn(),
   applyPageMap: vi.fn(),
@@ -48,12 +55,22 @@ const ocrMocks = vi.hoisted(() => ({
   getOcrAvailability: vi.fn(),
 }))
 
+const matchingMocks = vi.hoisted(() => ({
+  matchProofItem: vi.fn(),
+}))
+
 const toastMocks = vi.hoisted(() => ({
   showToast: vi.fn(),
 }))
 
 const appStoreState = vi.hoisted(() => ({
   bumpDataVersion: vi.fn(),
+  llmConfig: {
+    provider: "openai-compatible",
+    model: "test-model",
+    apiKey: "test-key",
+    apiUrl: "https://example.com/v1",
+  },
 }))
 
 const useAppStoreMock = vi.hoisted(() =>
@@ -72,6 +89,13 @@ vi.mock("@/commands/fs", () => ({
 vi.mock("@/commands/documents", () => ({
   getPdfPageCount: documentMocks.getPdfPageCount,
   readDocumentAsMarkdown: documentMocks.readDocumentAsMarkdown,
+}))
+
+vi.mock("@/lib/ocr-cache", () => ({
+  filterUncachedFiles: ocrCacheMocks.filterUncachedFiles,
+  listOcrCandidates: ocrCacheMocks.listOcrCandidates,
+  readGlobalOcrCache: ocrCacheMocks.readGlobalOcrCache,
+  writeGlobalOcrCache: ocrCacheMocks.writeGlobalOcrCache,
 }))
 
 vi.mock("@/lib/evidence-book-store", () => ({
@@ -102,7 +126,7 @@ vi.mock("@/lib/evidence-export", () => ({
 }))
 
 vi.mock("@/lib/evidence-matching", () => ({
-  matchProofItem: vi.fn(),
+  matchProofItem: matchingMocks.matchProofItem,
 }))
 
 vi.mock("@/lib/evidence-display", () => ({
@@ -188,29 +212,33 @@ describe("evidence-book-store", () => {
         model: "glm-ocr",
       },
     })
-    paginationMocks.isEvidenceSourcePath.mockImplementation((path: string) => /\.(pdf|jpe?g|png|docx)$/i.test(path))
+    ocrCacheMocks.filterUncachedFiles.mockImplementation(async (files: unknown[]) => files)
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([])
+    ocrCacheMocks.readGlobalOcrCache.mockResolvedValue(null)
+    ocrCacheMocks.writeGlobalOcrCache.mockResolvedValue(undefined)
     paginationMocks.collectReferencedAvailableEvidencePaths.mockImplementation((_book: EvidenceBook, availablePaths: string[]) => availablePaths)
     bookStoreMocks.readEvidenceBook.mockResolvedValue(emptyBook)
+    bookStoreMocks.updateProofItemStatus.mockResolvedValue(undefined)
+    bookStoreMocks.setTableEntries.mockResolvedValue(undefined)
+    bookStoreMocks.applyPageMap.mockResolvedValue(undefined)
     toastMocks.showToast.mockReturnValue(1)
   })
 
   it("keeps the evidence book in setup mode when one OCR file fails mid-run", async () => {
-    const ocrArtifacts: Array<{ name: string; path: string; is_dir: boolean }> = []
-
-    fsMocks.listDirectory.mockImplementation(async (path: string) => {
-      if (path.endsWith("/evidence")) {
-        return [
-          { name: "证据1.pdf", path: "/cases/demo/evidence/证据1.pdf", is_dir: false },
-          { name: "证据2.jpg", path: "/cases/demo/evidence/证据2.jpg", is_dir: false },
-        ]
-      }
-
-      if (path.endsWith("/.zhenguo/ocr")) {
-        return ocrArtifacts
-      }
-
-      return []
-    })
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([
+      {
+        absolutePath: "/cases/demo/evidence/证据1.pdf",
+        relativePath: "evidence/证据1.pdf",
+        name: "证据1.pdf",
+        sizeBytes: 1,
+      },
+      {
+        absolutePath: "/cases/demo/evidence/证据2.jpg",
+        relativePath: "evidence/证据2.jpg",
+        name: "证据2.jpg",
+        sizeBytes: 1,
+      },
+    ])
 
     documentMocks.readDocumentAsMarkdown
       .mockResolvedValueOnce({
@@ -220,18 +248,16 @@ describe("evidence-book-store", () => {
       })
       .mockRejectedValueOnce(new Error("GLM-OCR 请求超时（180 秒）。请稍后重试。"))
 
-    fsMocks.writeFile.mockImplementation(async (path: string) => {
-      ocrArtifacts.push({
-        name: path.split("/").pop() ?? "unknown.txt",
-        path,
-        is_dir: false,
-      })
-    })
-
     await useEvidenceBookStore.getState().startOcr("/cases/demo")
 
     expect(documentMocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(2)
-    expect(fsMocks.writeFile).toHaveBeenCalledTimes(1)
+    expect(ocrCacheMocks.writeGlobalOcrCache).toHaveBeenCalledTimes(1)
+    expect(ocrCacheMocks.writeGlobalOcrCache).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/evidence/证据1.pdf",
+      "第一页 OCR 文本",
+    )
+    expect(fsMocks.writeFile).not.toHaveBeenCalled()
     expect(useEvidenceBookStore.getState()).toMatchObject({
       phase: "setup",
       error: null,
@@ -246,6 +272,94 @@ describe("evidence-book-store", () => {
       expect.stringContaining("证据2.jpg 处理失败"),
       "error",
     )
+  })
+
+  it("filters incremental OCR work through the shared cache module", async () => {
+    const evidenceFiles = [
+      {
+        absolutePath: "/cases/demo/evidence/证据1.pdf",
+        relativePath: "evidence/证据1.pdf",
+        name: "证据1.pdf",
+        sizeBytes: 1,
+      },
+      {
+        absolutePath: "/cases/demo/evidence/证据2.jpg",
+        relativePath: "evidence/证据2.jpg",
+        name: "证据2.jpg",
+        sizeBytes: 1,
+      },
+    ]
+
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue(evidenceFiles)
+    ocrCacheMocks.filterUncachedFiles.mockResolvedValue([evidenceFiles[1]])
+    documentMocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "增量 OCR 文本",
+      usedOcr: true,
+      warnings: [],
+    })
+
+    await useEvidenceBookStore.getState().startOcr("/cases/demo", { mode: "incremental" })
+
+    expect(ocrCacheMocks.filterUncachedFiles).toHaveBeenCalledWith(evidenceFiles, "/cases/demo")
+    expect(documentMocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(1)
+    expect(documentMocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/evidence/证据2.jpg",
+      expect.any(Object),
+      expect.any(Object),
+    )
+    expect(ocrCacheMocks.writeGlobalOcrCache).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/evidence/证据2.jpg",
+      "增量 OCR 文本",
+    )
+    expect(fsMocks.writeFile).not.toHaveBeenCalled()
+  })
+
+  it("reads matching OCR text through the shared cache module", async () => {
+    const bookNeedingMatch: EvidenceBook = {
+      groups: [
+        {
+          id: "group-1",
+          groupNumber: 1,
+          proves: "证明付款事实",
+          proofItems: [
+            {
+              id: "proof-1",
+              sequence: 1,
+              content: "证明付款事实",
+              status: "pending",
+            },
+          ],
+          tableEntries: [],
+        },
+      ],
+      updatedAt: "2026-04-24T00:00:00.000Z",
+    }
+
+    useEvidenceBookStore.setState({ book: bookNeedingMatch, casePath: "/cases/demo" })
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([
+      {
+        absolutePath: "/cases/demo/evidence/付款记录.pdf",
+        relativePath: "evidence/付款记录.pdf",
+        name: "付款记录.pdf",
+        sizeBytes: 1,
+      },
+    ])
+    ocrCacheMocks.readGlobalOcrCache.mockResolvedValue(null)
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(bookNeedingMatch)
+
+    await useEvidenceBookStore.getState().startMatching("/cases/demo")
+
+    expect(ocrCacheMocks.readGlobalOcrCache).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/evidence/付款记录.pdf",
+    )
+    expect(fsMocks.readFile).not.toHaveBeenCalled()
+    expect(matchingMocks.matchProofItem).not.toHaveBeenCalled()
+    expect(useEvidenceBookStore.getState()).toMatchObject({
+      phase: "error",
+      error: "尚未找到可用于匹配的 OCR 文本，请先执行 OCR 预处理。",
+    })
   })
 
   it("computes pagination only from files bound in the evidence table", async () => {
@@ -271,9 +385,19 @@ describe("evidence-book-store", () => {
       book: bookWithBoundFiles,
       pageOrder: null,
     })
-    fsMocks.listDirectory.mockResolvedValue([
-      { name: "付款记录.pdf", path: "/cases/demo/evidence/付款记录.pdf", is_dir: false },
-      { name: "未绑定材料.jpg", path: "/cases/demo/evidence/未绑定材料.jpg", is_dir: false },
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([
+      {
+        absolutePath: "/cases/demo/evidence/付款记录.pdf",
+        relativePath: "evidence/付款记录.pdf",
+        name: "付款记录.pdf",
+        sizeBytes: 1,
+      },
+      {
+        absolutePath: "/cases/demo/evidence/未绑定材料.jpg",
+        relativePath: "evidence/未绑定材料.jpg",
+        name: "未绑定材料.jpg",
+        sizeBytes: 1,
+      },
     ])
     paginationMocks.collectReferencedAvailableEvidencePaths.mockReturnValue(["evidence/付款记录.pdf"])
     paginationMocks.collectEvidencePathsFromBook.mockReturnValue(["evidence/付款记录.pdf"])

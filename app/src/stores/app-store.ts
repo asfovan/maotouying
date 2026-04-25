@@ -28,6 +28,7 @@ type ActiveView =
   | "commands"
   | "evidence"
   | "timeline"
+  | "ocr-cache"
   | "templates"
   | "knowledge"
   | "contract-review"

@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import { listDirectory, readFile, saveAssistantContent, writeFile } from "@/commands/fs"
+import { saveAssistantContent } from "@/commands/fs"
 import { getPdfPageCount, readDocumentAsMarkdown } from "@/commands/documents"
 import {
   addTableEntry as addTableEntryToStore,
@@ -32,11 +32,17 @@ import {
   buildEvidencePagination,
   collectEvidencePathsFromBook,
   collectReferencedAvailableEvidencePaths,
-  isEvidenceSourcePath,
   mergeManualPageOrder,
 } from "@/lib/evidence-pagination"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
+import {
+  filterUncachedFiles,
+  listOcrCandidates,
+  readGlobalOcrCache,
+  writeGlobalOcrCache,
+  type OcrFileEntry,
+} from "@/lib/ocr-cache"
 import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
@@ -189,14 +195,6 @@ function formatDateStamp() {
   return new Date().toISOString().slice(0, 10)
 }
 
-function buildOcrFilePath(casePath: string, filePath: string) {
-  return joinPath(casePath, ".zhenguo/ocr", `${getFileName(filePath)}.txt`)
-}
-
-function buildOcrArtifactName(filePath: string) {
-  return `${getFileName(filePath)}.txt`
-}
-
 function normalizeEvidenceReference(filePath: string) {
   const fileName = getFileName(filePath)
   return fileName ? normalizePath(`evidence/${fileName}`) : ""
@@ -297,22 +295,18 @@ function buildMatchReport(book: EvidenceBook) {
   ].join("\n")
 }
 
-async function listEvidenceFiles(casePath: string) {
+async function listEvidenceFiles(casePath: string): Promise<OcrFileEntry[]> {
   const evidenceDir = joinPath(casePath, "evidence")
-  const entries = await listDirectory(evidenceDir)
-
-  return entries
-    .filter((entry) => !entry.is_dir && isEvidenceSourcePath(entry.path))
-    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"))
+  return listOcrCandidates(evidenceDir, casePath).catch(() => [] as OcrFileEntry[])
 }
 
 async function loadEvidenceDocuments(casePath: string) {
   const files = await listEvidenceFiles(casePath)
   const documents = await Promise.all(
     files.map(async (file) => {
-      const ocrText = await readFile(buildOcrFilePath(casePath, file.path)).catch(() => "")
+      const ocrText = (await readGlobalOcrCache(casePath, file.absolutePath)) ?? ""
       return {
-        filePath: normalizePath(`evidence/${file.name}`),
+        filePath: file.relativePath,
         fileName: file.name,
         ocrText,
       } satisfies EvidenceMatchDocument
@@ -571,21 +565,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         throw new Error("evidence/ 目录中没有可进行 OCR 的 PDF、JPG、PNG 或 DOCX 文件。")
       }
 
-      const existingOcrEntries =
-        mode === "incremental"
-          ? await listDirectory(joinPath(casePath, ".zhenguo/ocr")).catch(
-              () => [] as Awaited<ReturnType<typeof listDirectory>>,
-            )
-          : []
-      const existingOcrNames = new Set(
-        existingOcrEntries
-          .filter((entry) => !entry.is_dir && entry.name.endsWith(".txt"))
-          .map((entry) => entry.name),
-      )
-      const files =
-        mode === "incremental"
-          ? allFiles.filter((file) => !existingOcrNames.has(buildOcrArtifactName(file.path)))
-          : allFiles
+      const files = mode === "incremental" ? await filterUncachedFiles(allFiles, casePath) : allFiles
 
       if (files.length === 0) {
         const book = await readEvidenceBook(casePath)
@@ -613,7 +593,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         ocrProgress: {
           done: 0,
           total: files.length,
-          currentFile: files[0]?.name ?? "",
+          currentFile: files[0]?.relativePath ?? "",
         },
       })
 
@@ -632,17 +612,17 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         set((state) => ({
           ocrProgress: {
             ...state.ocrProgress,
-            currentFile: file.name,
+            currentFile: file.relativePath,
           },
         }))
 
         try {
-          const result = await readDocumentAsMarkdown(file.path, ocrAvailability.config, {
+          const result = await readDocumentAsMarkdown(file.absolutePath, ocrAvailability.config, {
             onProgress: () => {
               set((state) => ({
                 ocrProgress: {
                   ...state.ocrProgress,
-                  currentFile: file.name,
+                  currentFile: file.relativePath,
                 },
               }))
             },
@@ -652,8 +632,9 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
             throw new DOMException("OCR cancelled", "AbortError")
           }
 
-          await writeFile(
-            buildOcrFilePath(casePath, file.path),
+          await writeGlobalOcrCache(
+            casePath,
+            file.absolutePath,
             result.markdown.trim() || "（OCR 未提取到可读文本）",
           )
 
@@ -673,7 +654,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           ocrProgress: {
             ...state.ocrProgress,
             done: index + 1,
-            currentFile: file.name,
+            currentFile: file.relativePath,
           },
         }))
       }
@@ -1051,7 +1032,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   computePageNumbers: async (casePath, options) => {
     const book = get().book ?? (await readEvidenceBook(casePath))
     assertCanPaginateEvidenceBook(book)
-    const availablePaths = (await listEvidenceFiles(casePath)).map((entry) => normalizePath(`evidence/${entry.name}`))
+    const availablePaths = (await listEvidenceFiles(casePath)).map((entry) => entry.relativePath)
     const referencedAvailablePaths = collectReferencedAvailableEvidencePaths(book, availablePaths)
     if (referencedAvailablePaths.length === 0) {
       throw new Error("证据表里还没有绑定可参与装册的文件。")

@@ -5,6 +5,7 @@ import {
   FolderOpen,
   LayoutDashboard,
   MessageSquare,
+  ScanText,
   Search,
   Settings,
   Terminal,
@@ -27,6 +28,7 @@ const NAV_ITEMS: {
   { view: "commands", icon: Terminal, label: "技能" },
   { view: "evidence", icon: BriefcaseBusiness, label: "证据册" },
   { view: "timeline", icon: Timer, label: "时间线" },
+  { view: "ocr-cache", icon: ScanText, label: "OCR 预处理" },
 ]
 
 interface IconSidebarProps {
