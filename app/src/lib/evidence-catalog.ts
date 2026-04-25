@@ -33,9 +33,8 @@ export function countEvidenceCatalogMissingPages(book: EvidenceBook) {
 
 export function buildEvidenceCatalogSignature(book: EvidenceBook) {
   return JSON.stringify({
-    petitioner: normalizeText(book.petitioner),
-    caseNumber: normalizeText(book.caseNumber),
-    submissionDate: normalizeText(book.submissionDate),
+    headerLeft: normalizeText(book.headerLeft),
+    headerRight: normalizeText(book.headerRight),
     groups: book.groups.map((group) => ({
       groupNumber: group.groupNumber,
       proves: normalizeText(group.proves),

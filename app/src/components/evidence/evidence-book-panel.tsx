@@ -216,7 +216,7 @@ export function EvidenceBookPanel() {
   const totalProofItems = book.groups.reduce((sum, group) => sum + group.proofItems.length, 0)
   const shouldOpenSettingsFromError = isLikelySettingsErrorMessage(error)
 
-  async function handleSaveMeta(value: { petitioner?: string; caseNumber?: string; submissionDate?: string }) {
+  async function handleSaveMeta(value: { headerLeft?: string; headerRight?: string }) {
     try {
       await saveMeta(currentCase.path, value)
       showToast("证据册元信息已保存", "success")

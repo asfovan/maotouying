@@ -188,9 +188,8 @@ function buildMessages({
 
   const userPrompt = [
     "证据册元信息：",
-    `- 案号：${book.caseNumber ?? "未填写"}`,
-    `- 再审申请人：${book.petitioner ?? "未填写"}`,
-    `- 提交日期：${book.submissionDate ?? "未填写"}`,
+    `- 页眉（左）：${book.headerLeft ?? "未填写"}`,
+    `- 页眉（右）：${book.headerRight ?? "未填写"}`,
     "",
     `当前证据组：第 ${group.groupNumber} 组`,
     `组级证明对象：${group.proves || "未填写"}`,

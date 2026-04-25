@@ -3,9 +3,8 @@ import { buildEvidenceTableMarkdown } from "@/lib/evidence-export"
 import type { EvidenceBook } from "@/types/evidence"
 
 const sampleBook: EvidenceBook = {
-  petitioner: "张三",
-  caseNumber: "(2026)京01民再1号",
-  submissionDate: "2026-04-23",
+  headerLeft: "(2026)京01民再1号",
+  headerRight: "张三",
   updatedAt: "2026-04-23T10:00:00.000Z",
   groups: [
     {

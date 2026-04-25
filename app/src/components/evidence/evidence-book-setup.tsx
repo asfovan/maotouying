@@ -88,9 +88,8 @@ export function EvidenceBookSetup({
     { label: "证据表条目", value: totalEntries },
   ]
   const metaItems = [
-    { label: "案号", value: book.caseNumber || "未填写" },
-    { label: "再审申请人", value: book.petitioner || "未填写" },
-    { label: "提交日期", value: book.submissionDate || "未填写" },
+    { label: "页眉（左）", value: book.headerLeft || "未填写" },
+    { label: "页眉（右）", value: book.headerRight || "未填写" },
   ]
   const sidebarInfoItems = [...overviewStats, ...metaItems]
   const hasStalePaths = (fileSyncStatus?.stalePaths.length ?? 0) > 0

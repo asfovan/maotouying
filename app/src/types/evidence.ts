@@ -35,9 +35,8 @@ export interface EvidenceGroup {
 }
 
 export interface EvidenceBook {
-  petitioner?: string
-  caseNumber?: string
-  submissionDate?: string
+  headerLeft?: string
+  headerRight?: string
   groups: EvidenceGroup[]
   updatedAt: string
 }

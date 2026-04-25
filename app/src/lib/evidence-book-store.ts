@@ -2,10 +2,16 @@ import { listDirectory } from "@/commands/fs"
 import {
   formatPageNumberList,
   normalizePageNumberText,
+  resolveManualPageNumbersInput,
 } from "@/lib/evidence-page-numbers"
 import { nextId, readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, PageMap, ProofItem } from "@/types/evidence"
+
+interface LegacyEvidenceBookMeta {
+  caseNumber?: string
+  petitioner?: string
+}
 
 const EVIDENCE_BOOK_FILE = ".zhenguo/evidence-book.json"
 const PAGE_MAP_FILE = ".zhenguo/page-map.json"
@@ -178,10 +184,11 @@ function hydrateGroups(groups: EvidenceGroup[] | undefined) {
 }
 
 function hydrateEvidenceBook(book: EvidenceBook | null | undefined): EvidenceBook {
+  const legacyBook = book as (EvidenceBook & LegacyEvidenceBookMeta) | null | undefined
+
   return {
-    petitioner: trimText(book?.petitioner) || undefined,
-    caseNumber: trimText(book?.caseNumber) || undefined,
-    submissionDate: trimText(book?.submissionDate) || undefined,
+    headerLeft: trimText(book?.headerLeft ?? legacyBook?.caseNumber) || undefined,
+    headerRight: trimText(book?.headerRight ?? legacyBook?.petitioner) || undefined,
     groups: hydrateGroups(book?.groups),
     updatedAt: trimText(book?.updatedAt) || now(),
   }
@@ -256,9 +263,58 @@ function deriveEntryPageNumbers(
   return formatPageNumberList(allPages)
 }
 
+function migrateEntryPageNumbers(
+  entry: EvidenceTableEntry,
+  pageMap: PageMap,
+  pageCountMap: Record<string, number>,
+): EvidenceTableEntry {
+  const automaticPageNumbers = deriveEntryPageNumbers(entry.filePaths, pageMap, pageCountMap)
+
+  if (entry.manualPageNumbers) {
+    return {
+      ...entry,
+      pageNumbers: automaticPageNumbers,
+      manualPageNumbers: resolveManualPageNumbersInput(entry.manualPageNumbers, automaticPageNumbers),
+    }
+  }
+
+  if (!entry.pageNumbers) {
+    return {
+      ...entry,
+      pageNumbers: automaticPageNumbers,
+    }
+  }
+
+  if (!automaticPageNumbers) {
+    return {
+      ...entry,
+      pageNumbers: undefined,
+      manualPageNumbers: entry.pageNumbers,
+    }
+  }
+
+  return {
+    ...entry,
+    pageNumbers: automaticPageNumbers,
+    manualPageNumbers: resolveManualPageNumbersInput(entry.pageNumbers, automaticPageNumbers),
+  }
+}
+
 export async function readEvidenceBook(casePath: string): Promise<EvidenceBook> {
-  const book = await readJsonFile<EvidenceBook>(getEvidenceBookFilePath(casePath), createEmptyEvidenceBook())
-  return hydrateEvidenceBook(book)
+  const [rawBook, pageMap, pageCountMap] = await Promise.all([
+    readJsonFile<EvidenceBook>(getEvidenceBookFilePath(casePath), createEmptyEvidenceBook()),
+    readPageMap(casePath),
+    readPageCountMap(casePath),
+  ])
+  const book = hydrateEvidenceBook(rawBook)
+
+  return {
+    ...book,
+    groups: book.groups.map((group) => ({
+      ...group,
+      tableEntries: group.tableEntries.map((entry) => migrateEntryPageNumbers(entry, pageMap, pageCountMap)),
+    })),
+  }
 }
 
 export async function writeEvidenceBook(casePath: string, book: EvidenceBook): Promise<void> {
@@ -267,13 +323,12 @@ export async function writeEvidenceBook(casePath: string, book: EvidenceBook): P
 
 export async function updateEvidenceBookMeta(
   casePath: string,
-  patch: Pick<EvidenceBook, "petitioner" | "caseNumber" | "submissionDate">,
+  patch: Pick<EvidenceBook, "headerLeft" | "headerRight">,
 ): Promise<EvidenceBook> {
   return updateEvidenceBook(casePath, (book) => ({
     ...book,
-    petitioner: trimText(patch.petitioner) || undefined,
-    caseNumber: trimText(patch.caseNumber) || undefined,
-    submissionDate: trimText(patch.submissionDate) || undefined,
+    headerLeft: trimText(patch.headerLeft) || undefined,
+    headerRight: trimText(patch.headerRight) || undefined,
   }))
 }
 

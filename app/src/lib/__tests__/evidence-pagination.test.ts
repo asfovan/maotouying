@@ -11,9 +11,8 @@ import {
 import type { EvidenceBook } from "@/types/evidence"
 
 const sampleBook: EvidenceBook = {
-  petitioner: "张三",
-  caseNumber: "(2026)京01民初1号",
-  submissionDate: "2026-04-24",
+  headerLeft: "(2026)京01民初1号",
+  headerRight: "张三",
   updatedAt: "2026-04-24T10:00:00.000Z",
   groups: [
     {

@@ -15,9 +15,9 @@ import type { EvidenceBook } from "@/types/evidence"
 interface EvidenceMetaDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  initialValue?: Pick<EvidenceBook, "petitioner" | "caseNumber" | "submissionDate">
+  initialValue?: Pick<EvidenceBook, "headerLeft" | "headerRight">
   onSave: (
-    value: Pick<EvidenceBook, "petitioner" | "caseNumber" | "submissionDate">,
+    value: Pick<EvidenceBook, "headerLeft" | "headerRight">,
   ) => Promise<void> | void
 }
 
@@ -28,9 +28,8 @@ export function EvidenceMetaDialog({
   onSave,
 }: EvidenceMetaDialogProps) {
   const [form, setForm] = useState({
-    petitioner: "",
-    caseNumber: "",
-    submissionDate: "",
+    headerLeft: "",
+    headerRight: "",
   })
 
   useEffect(() => {
@@ -39,9 +38,8 @@ export function EvidenceMetaDialog({
     }
 
     setForm({
-      petitioner: initialValue?.petitioner ?? "",
-      caseNumber: initialValue?.caseNumber ?? "",
-      submissionDate: initialValue?.submissionDate ?? "",
+      headerLeft: initialValue?.headerLeft ?? "",
+      headerRight: initialValue?.headerRight ?? "",
     })
   }, [initialValue, open])
 
@@ -60,27 +58,19 @@ export function EvidenceMetaDialog({
 
         <div className="grid gap-4">
           <div className="space-y-2">
-            <Label>再审申请人</Label>
+            <Label>页眉（左）</Label>
             <Input
-              value={form.petitioner}
-              onChange={(event) => setForm((current) => ({ ...current, petitioner: event.target.value }))}
-              placeholder="请输入再审申请人"
+              value={form.headerLeft}
+              onChange={(event) => setForm((current) => ({ ...current, headerLeft: event.target.value }))}
+              placeholder="请输入页眉左侧内容"
             />
           </div>
           <div className="space-y-2">
-            <Label>案号</Label>
+            <Label>页眉（右）</Label>
             <Input
-              value={form.caseNumber}
-              onChange={(event) => setForm((current) => ({ ...current, caseNumber: event.target.value }))}
-              placeholder="请输入案号"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>提交日期</Label>
-            <Input
-              value={form.submissionDate}
-              onChange={(event) => setForm((current) => ({ ...current, submissionDate: event.target.value }))}
-              placeholder="请输入提交日期"
+              value={form.headerRight}
+              onChange={(event) => setForm((current) => ({ ...current, headerRight: event.target.value }))}
+              placeholder="请输入页眉右侧内容"
             />
           </div>
         </div>

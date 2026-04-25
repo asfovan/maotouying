@@ -30,9 +30,8 @@ import {
 } from "@/lib/evidence-book-store"
 
 const sampleBook: EvidenceBook = {
-  petitioner: "张三",
-  caseNumber: "(2026)京01民再1号",
-  submissionDate: "2026-04-23",
+  headerLeft: "(2026)京01民再1号",
+  headerRight: "张三",
   updatedAt: "2026-04-23T10:00:00.000Z",
   groups: [
     {

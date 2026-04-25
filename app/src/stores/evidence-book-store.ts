@@ -113,7 +113,7 @@ interface EvidenceBookActions {
   loadBook: (casePath: string) => Promise<void>
   saveMeta: (
     casePath: string,
-    patch: Pick<EvidenceBook, "petitioner" | "caseNumber" | "submissionDate">,
+    patch: Pick<EvidenceBook, "headerLeft" | "headerRight">,
   ) => Promise<void>
   saveGroup: (
     casePath: string,

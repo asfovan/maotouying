@@ -15,9 +15,8 @@ use typst_kit::fonts::{FontSearcher, FontSlot};
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidenceCatalogBook {
-    pub petitioner: Option<String>,
-    pub case_number: Option<String>,
-    pub submission_date: Option<String>,
+    pub header_left: Option<String>,
+    pub header_right: Option<String>,
     #[serde(default)]
     pub groups: Vec<EvidenceCatalogGroup>,
 }
@@ -170,15 +169,10 @@ impl World for EvidenceCatalogWorld {
 }
 
 fn build_catalog_typst_source(book: &EvidenceCatalogBook) -> String {
-    let petitioner = typst_string(
-        &normalize_text(book.petitioner.as_deref()).unwrap_or_else(|| "未填写".to_string()),
-    );
-    let case_number = typst_string(
-        &normalize_text(book.case_number.as_deref()).unwrap_or_else(|| "未填写".to_string()),
-    );
-    let submission_date = typst_string(
-        &normalize_text(book.submission_date.as_deref()).unwrap_or_else(|| "未填写".to_string()),
-    );
+    let header_left =
+        typst_string(&normalize_text(book.header_left.as_deref()).unwrap_or_default());
+    let header_right =
+        typst_string(&normalize_text(book.header_right.as_deref()).unwrap_or_default());
 
     let group_blocks = book
         .groups
@@ -196,7 +190,7 @@ fn build_catalog_typst_source(book: &EvidenceCatalogBook) -> String {
                     let content = normalize_text(Some(item.content.as_str()))
                         .unwrap_or_else(|| "未填写".to_string());
                     let line = typst_string(&format!("{}. {}", item.sequence, content));
-                    format!("    \\\n    #({line})")
+                    format!("    \\\n    #text(weight: \"bold\")[#({line})]")
                 })
                 .collect::<Vec<_>>()
                 .join("\n");
@@ -220,7 +214,7 @@ fn build_catalog_typst_source(book: &EvidenceCatalogBook) -> String {
                             String::new()
                         } else {
                             let dates = typst_string(&dates);
-                            format!("\n    \\\n    #text(size: 9pt, fill: luma(55%))[#({dates})]")
+                            format!("\n    \\\n    #text(size: 9pt)[#({dates})]")
                         };
                         let content = typst_string(
                             &normalize_text(Some(entry.content.as_str()))
@@ -242,28 +236,36 @@ fn build_catalog_typst_source(book: &EvidenceCatalogBook) -> String {
             };
 
             let spacing = if index + 1 < book.groups.len() {
-                "\n#v(10pt)"
+                "\n#v(12pt)"
             } else {
                 ""
             };
 
             format!(
-                r#"#table(
+                r##"#table(
   columns: (1.7cm, 5.2cm, auto, 2.2cm),
   stroke: 0.6pt + black,
-  inset: 6pt,
+  inset: (x: 6pt, y: 7pt),
   table.header(
-    [*编号*],
-    [*证据名称*],
-    [*证据主要内容及证明对象*],
-    [*页码*],
+    table.cell(fill: rgb("#3B466A"))[
+      #align(center)[#text(weight: "bold", fill: white)[编号]]
+    ],
+    table.cell(fill: rgb("#3B466A"))[
+      #align(center)[#text(weight: "bold", fill: white)[证据名称]]
+    ],
+    table.cell(fill: rgb("#3B466A"))[
+      #align(center)[#text(weight: "bold", fill: white)[证据主要内容及证明对象]]
+    ],
+    table.cell(fill: rgb("#3B466A"))[
+      #align(center)[#text(weight: "bold", fill: white)[页码]]
+    ],
   ),
-  table.cell(colspan: 4)[#align(center)[*第 {group_number} 组证据*]],
-  table.cell(colspan: 4)[
-    *证明对象：* #({proves}){proof_lines}
+  table.cell(colspan: 4)[#align(center)[#text(weight: "bold")[第 {group_number} 组证据]]],
+  table.cell(colspan: 4, fill: rgb("#DAE3F3"))[
+    #text(weight: "bold")[证明对象：#({proves})]{proof_lines}
   ],
 {entries_block}
-){spacing}"#,
+){spacing}"##,
                 group_number = group.group_number,
             )
         })
@@ -271,34 +273,34 @@ fn build_catalog_typst_source(book: &EvidenceCatalogBook) -> String {
         .join("\n\n");
 
     format!(
-        r#"#set page(
+        r##"#set page(
   paper: "a4",
-  margin: (top: 18mm, bottom: 18mm, left: 16mm, right: 16mm),
+  margin: (top: 24mm, bottom: 18mm, left: 16mm, right: 16mm),
+  header: [
+    #set text(size: 9pt)
+    #table(
+      columns: (1fr, 1fr),
+      stroke: none,
+      inset: 0pt,
+      [#({header_left})],
+      [#align(right)[#({header_right})]],
+    )
+  ],
   numbering: "1",
   number-align: center + bottom,
 )
-#set text(font: ("Noto Serif SC", "Noto Sans SC"), lang: "zh", size: 10pt)
+#set text(font: ("Microsoft YaHei", "微软雅黑"), lang: "zh", size: 10pt)
 #set par(justify: false, leading: 1.45em)
 
 #align(center)[
   #text(size: 16pt, weight: "bold")[证据目录]
 ]
 
-#v(8pt)
+#v(10pt)
 
-案号：#({case_number})
-\
-再审申请人：#({petitioner})
-\
-提交日期：#({submission_date})
-
-#v(12pt)
-
-{group_blocks}
-"#,
-        petitioner = petitioner,
-        case_number = case_number,
-        submission_date = submission_date,
+{group_blocks}"##,
+        header_left = header_left,
+        header_right = header_right,
         group_blocks = group_blocks,
     )
 }
@@ -388,9 +390,8 @@ mod tests {
 
     fn sample_book() -> EvidenceCatalogBook {
         EvidenceCatalogBook {
-            petitioner: Some("汤冬梅".to_string()),
-            case_number: Some("（2025）鄂10行终91号".to_string()),
-            submission_date: Some("2026年4月1日".to_string()),
+            header_left: Some("（2025）鄂10行终91号".to_string()),
+            header_right: Some("汤冬梅".to_string()),
             groups: vec![EvidenceCatalogGroup {
                 group_number: 1,
                 proves: "申请人已经达到立案和实体审理标准。".to_string(),
