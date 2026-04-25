@@ -3,7 +3,6 @@ import { parseSkill, SkillParseError } from "@/lib/skill-parser"
 import type { Skill } from "@/lib/skills-registry"
 import summarizeFileDefinition from "./summarize-file"
 import summarizeFolderDefinition from "./summarize-folder"
-import extractTimelineDefinition from "./extract-timeline"
 import draftFromTemplateDefinition from "./draft-from-template"
 
 interface BuiltInSkillDefinition {
@@ -15,7 +14,6 @@ interface BuiltInSkillDefinition {
 const DEFINITIONS: BuiltInSkillDefinition[] = [
   summarizeFileDefinition,
   summarizeFolderDefinition,
-  extractTimelineDefinition,
   draftFromTemplateDefinition,
 ]
 

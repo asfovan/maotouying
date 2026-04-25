@@ -16,8 +16,8 @@ describe("skills-registry", () => {
     resetExternalSkills()
   })
 
-  it("registers all four built-in skills", () => {
-    expect(BUILT_IN_SKILLS).toHaveLength(4)
+  it("registers all three built-in skills", () => {
+    expect(BUILT_IN_SKILLS).toHaveLength(3)
     expect(BUILT_IN_SKILLS.every((skill) => skill.iconComponent)).toBe(true)
     expect(getSkill("summarize_file")?.name).toBe("总结当前文件")
     expect(getSkill("draft_from_template")?.name).toBe("按模板起草")
@@ -26,7 +26,7 @@ describe("skills-registry", () => {
   it("groups skills in the planned order", () => {
     const groups = getSkillGroups()
 
-    expect(groups.map((group) => group.label)).toEqual(["文档摘要", "事实整理", "文书起草"])
+    expect(groups.map((group) => group.label)).toEqual(["文档摘要", "文书起草"])
     expect(groups[0]?.skills.map((skill) => skill.id)).toEqual([
       "summarize_file",
       "summarize_folder",
@@ -40,7 +40,6 @@ describe("skills-registry", () => {
     ])
     expect(getSkillsForKind("directory").map((skill) => skill.id)).toEqual([
       "summarize_folder",
-      "extract_timeline",
       "draft_from_template",
     ])
   })
@@ -96,24 +95,12 @@ describe("skills-registry", () => {
       } else if (skill.contextType === "folder") {
         expect(rendered).toContain("@evidence/")
       }
-      if (skill.id !== "draft_from_template" && skill.id !== "extract_timeline") {
+      if (skill.id !== "draft_from_template") {
         expect(rendered).toContain("一、")
         expect(rendered).toContain("风险提示")
         expect(rendered).toContain("需律师复核")
       }
     }
-  })
-
-  it("keeps extract timeline date regex patterns single-escaped", () => {
-    const prompt = getSkill("extract_timeline")?.userPromptTemplate
-
-    expect(prompt).toContain("\\d{4}年\\d{1,2}月\\d{1,2}日")
-    expect(prompt).toContain("\\d{4}-\\d{1,2}-\\d{1,2}")
-    expect(prompt).toContain("\\d{4}/\\d{1,2}/\\d{1,2}")
-
-    expect(prompt).not.toContain("\\\\d{4}年\\\\d{1,2}月\\\\d{1,2}日")
-    expect(prompt).not.toContain("\\\\d{4}-\\\\d{1,2}-\\\\d{1,2}")
-    expect(prompt).not.toContain("\\\\d{4}/\\\\d{1,2}/\\\\d{1,2}")
   })
 
   it("keeps unknown placeholders as literals during template rendering", () => {

@@ -38,7 +38,7 @@ export type StreamEvent =
   | null
 
 export interface BuildBodyOptions {
-  toolChoice?: "auto" | "none"
+  toolChoice?: "auto" | "none" | "required"
   tools?: ToolDefinition[]
 }
 
@@ -249,7 +249,9 @@ function buildAnthropicMessagesBody(
   }
 
   if (options.toolChoice && options.tools?.length) {
-    body.tool_choice = { type: options.toolChoice }
+    body.tool_choice = {
+      type: options.toolChoice === "required" ? "any" : options.toolChoice,
+    }
   }
 
   if (config.zhenguoReasoningEffort === "high") {

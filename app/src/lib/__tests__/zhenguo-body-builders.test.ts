@@ -72,13 +72,13 @@ describe("zhenguo body builders", () => {
     const provider = getProviderConfig(makeConfig("claude"))
     const body = provider.buildBody(mixedMessages, {
       tools: [testTool],
-      toolChoice: "none",
+      toolChoice: "required",
     }) as Record<string, unknown>
 
     expect(body.model).toBe("claude-opus-4-7")
     expect(body.system).toBe("System prompt A\n\nSystem prompt B")
     expect(body.max_tokens).toBe(25600)
-    expect(body.tool_choice).toEqual({ type: "none" })
+    expect(body.tool_choice).toEqual({ type: "any" })
     expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 16000 })
     expect(body.tools).toEqual([
       {
@@ -129,13 +129,13 @@ describe("zhenguo body builders", () => {
     const provider = getProviderConfig(makeConfig("openai"))
     const body = provider.buildBody(mixedMessages, {
       tools: [testTool],
-      toolChoice: "none",
+      toolChoice: "required",
     }) as Record<string, unknown>
 
     expect(body.model).toBe("gpt-5.4")
     expect(body.store).toBe(false)
     expect(body.reasoning).toEqual({ effort: "high" })
-    expect(body.tool_choice).toBe("none")
+    expect(body.tool_choice).toBe("required")
     expect(body.instructions).toBe("System prompt A\n\nSystem prompt B")
     expect(body.tools).toEqual([
       {

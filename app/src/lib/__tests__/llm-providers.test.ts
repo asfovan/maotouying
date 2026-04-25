@@ -43,11 +43,11 @@ describe("MiniMax provider", () => {
     const cfg = getProviderConfig(makeConfig())
     const body = cfg.buildBody(
       [{ role: "user", content: "read @contract.pdf" }],
-      { tools: [testTool], toolChoice: "none" },
+      { tools: [testTool], toolChoice: "required" },
     ) as Record<string, unknown>
 
     expect(body.tools).toEqual([testTool])
-    expect(body.tool_choice).toBe("none")
+    expect(body.tool_choice).toBe("required")
     expect(body.temperature).toBe(1)
   })
 

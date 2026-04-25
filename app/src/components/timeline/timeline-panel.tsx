@@ -1,24 +1,35 @@
 import { useEffect, useMemo, useRef, useState } from "react"
 import {
   CalendarDays,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   CircleAlert,
   Edit3,
   Loader2,
+  RefreshCw,
   Save,
+  Sparkles,
+  X,
 } from "lucide-react"
 import ReactMarkdown from "react-markdown"
+import { listDirectory } from "@/commands/fs"
 import type { MilkdownEditorHandle } from "@/components/editor/milkdown-editor"
 import { LazyMilkdownEditor } from "@/components/editor/lazy-milkdown-editor"
 import { PlainTextEditor } from "@/components/editor/plain-text-editor"
 import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { generateTimeline, type TimelineGenerationProgress } from "@/lib/timeline-generator"
+import { relativePath } from "@/lib/path-utils"
 import { parseTimelineMarkdown, type TimelineTreeNode } from "@/lib/timeline-parser"
 import { normalizeTimelineMarkdown, readTimeline, writeTimeline } from "@/lib/timeline-store"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
+import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { showToast } from "@/stores/toast-store"
+import type { FileNode } from "@/types/case"
 
 type MarkdownEditMode = "rich" | "source"
 type TimelineRowTone = "default" | "muted" | "warning"
@@ -35,6 +46,12 @@ interface TimelineMonthGroup {
   label: string
   rows: TimelineEntryRow[]
   eventCount: number
+}
+
+interface TimelineDirectoryOption {
+  label: string
+  summaryLabel: string
+  value: string
 }
 
 function buildNodeKey(parentKey: string, node: Pick<TimelineTreeNode, "level" | "label">): string {
@@ -235,6 +252,74 @@ function TimelineCompactStat({
   )
 }
 
+function buildTimelineTargetDirLabel(casePath: string, targetDir: string) {
+  const pathLabel = relativePath(casePath, targetDir)
+  if (!pathLabel) {
+    return "根目录"
+  }
+
+  return `${pathLabel}/`
+}
+
+function collectTopLevelDirectoryOptions(casePath: string, nodes: FileNode[]): TimelineDirectoryOption[] {
+  return nodes
+    .filter((node) => node.is_dir && node.name !== ".zhenguo")
+    .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
+    .map((directory) => {
+      const nextRelativePath = relativePath(casePath, directory.path) ?? directory.name
+      const normalizedLabel = nextRelativePath.replace(/\/+$/, "")
+
+      return {
+        label: normalizedLabel || directory.name,
+        summaryLabel: normalizedLabel ? `${normalizedLabel}/` : `${directory.name}/`,
+        value: directory.path,
+      }
+    })
+}
+
+function getGenerationStatusLabel(status: TimelineGenerationProgress["status"]) {
+  switch (status) {
+    case "scanning":
+      return "正在扫描文件"
+    case "extracting":
+      return "正在提取事件"
+    case "merging":
+      return "正在合并已有时间线"
+    case "writing":
+      return "正在写入 timeline.md"
+    case "done":
+      return "已完成"
+    case "error":
+      return "生成失败"
+    default:
+      return "就绪"
+  }
+}
+
+function getGenerationProgressValue(progress: TimelineGenerationProgress) {
+  if (progress.status === "done") {
+    return 100
+  }
+
+  if (progress.status === "writing") {
+    return 98
+  }
+
+  if (progress.status === "merging") {
+    return 92
+  }
+
+  if (progress.status === "scanning") {
+    return 8
+  }
+
+  if (progress.totalFiles <= 0) {
+    return 0
+  }
+
+  return (progress.processedFiles / progress.totalFiles) * 100
+}
+
 function TimelineMonthGroupSection({ group }: { group: TimelineMonthGroup }) {
   return (
     <section className="grid gap-2 md:grid-cols-[76px_1fr] md:gap-3">
@@ -350,10 +435,16 @@ function TimelineYearSection({
 
 export function TimelinePanel() {
   const currentCase = useAppStore((state) => state.currentCase)
+  const llmConfig = useAppStore((state) => state.llmConfig)
   const dataVersion = useAppStore((state) => state.dataVersion)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
+  const progress = useTimelineGenerationStore((state) => state.progress)
+  const setProgress = useTimelineGenerationStore((state) => state.setProgress)
+  const targetDirectory = useTimelineGenerationStore((state) => state.targetDirectory)
+  const setTargetDirectory = useTimelineGenerationStore((state) => state.setTargetDirectory)
   const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
   const yearSectionRefs = useRef(new Map<string, HTMLElement>())
+  const timelineAbortControllerRef = useRef<AbortController | null>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [markdownEditMode, setMarkdownEditMode] = useState<MarkdownEditMode>("rich")
   const [savedMarkdown, setSavedMarkdown] = useState("")
@@ -362,13 +453,23 @@ export function TimelinePanel() {
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(false)
   const [saving, setSaving] = useState(false)
+  const [directoryOptions, setDirectoryOptions] = useState<TimelineDirectoryOption[]>([])
+  const [directoryOptionsLoading, setDirectoryOptionsLoading] = useState(false)
+  const [generatorExpanded, setGeneratorExpanded] = useState(true)
 
   useEffect(() => {
     if (!currentCase) {
+      timelineAbortControllerRef.current?.abort()
+      timelineAbortControllerRef.current = null
       setSavedMarkdown("")
       setDraftMarkdown("")
       setIsEditing(false)
       setLoading(false)
+      setDirectoryOptions([])
+      setDirectoryOptionsLoading(false)
+      setGeneratorExpanded(true)
+      setProgress(null)
+      setTargetDirectory("")
       milkdownHandleRef.current = null
       yearSectionRefs.current.clear()
       return
@@ -399,6 +500,59 @@ export function TimelinePanel() {
     }
   }, [currentCase, dataVersion])
 
+  useEffect(() => {
+    if (!currentCase) {
+      return
+    }
+
+    let cancelled = false
+
+    timelineAbortControllerRef.current?.abort()
+    timelineAbortControllerRef.current = null
+    setProgress(null)
+    setTargetDirectory(currentCase.path)
+    setDirectoryOptionsLoading(true)
+    setGeneratorExpanded(true)
+
+    listDirectory(currentCase.path)
+      .then((entries) => {
+        if (cancelled) {
+          return
+        }
+
+        setDirectoryOptions([
+          {
+            label: "全部材料（根目录）",
+            summaryLabel: "根目录",
+            value: currentCase.path,
+          },
+          ...collectTopLevelDirectoryOptions(currentCase.path, entries),
+        ])
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setDirectoryOptions([
+            {
+              label: "全部材料（根目录）",
+              summaryLabel: "根目录",
+              value: currentCase.path,
+            },
+          ])
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setDirectoryOptionsLoading(false)
+        }
+      })
+
+    return () => {
+      cancelled = true
+      timelineAbortControllerRef.current?.abort()
+      timelineAbortControllerRef.current = null
+    }
+  }, [currentCase, setProgress, setTargetDirectory])
+
   const parsedTimeline = useMemo(() => parseTimelineMarkdown(draftMarkdown), [draftMarkdown])
   const yearCount = useMemo(() => parsedTimeline.roots.length, [parsedTimeline])
   const monthCount = useMemo(() => countNodesByLevel(parsedTimeline.roots, 2), [parsedTimeline])
@@ -406,6 +560,18 @@ export function TimelinePanel() {
   const unknownEventCount = parsedTimeline.unknown.length
   const totalEventCount = knownEventCount + unknownEventCount
   const dirty = draftMarkdown !== savedMarkdown
+  const selectedTargetDirectory = currentCase ? targetDirectory || currentCase.path : ""
+  const selectedDirectoryOption = directoryOptions.find((option) => option.value === selectedTargetDirectory)
+  const generationRunning =
+    progress !== null &&
+    progress.status !== "done" &&
+    progress.status !== "error"
+  const generationStatusText = progress ? getGenerationStatusLabel(progress.status) : "待生成"
+  const generationProgressValue = progress ? getGenerationProgressValue(progress) : 0
+  const generationDirectorySummary =
+    currentCase && selectedTargetDirectory
+      ? buildTimelineTargetDirLabel(currentCase.path, selectedTargetDirectory)
+      : ""
 
   useEffect(() => {
     const validKeys = new Set(collectAllExpandedKeys(parsedTimeline.roots))
@@ -488,6 +654,72 @@ export function TimelinePanel() {
     } finally {
       setSaving(false)
     }
+  }
+
+  async function handleGenerate() {
+    if (!currentCase) {
+      return
+    }
+
+    if (!selectedTargetDirectory) {
+      showToast("请选择要扫描的目录。", "error")
+      return
+    }
+
+    if (generationRunning) {
+      return
+    }
+
+    timelineAbortControllerRef.current?.abort()
+    const controller = new AbortController()
+    timelineAbortControllerRef.current = controller
+    setGeneratorExpanded(true)
+
+    try {
+      await generateTimeline({
+        casePath: currentCase.path,
+        targetDirectory: selectedTargetDirectory,
+        config: llmConfig,
+        signal: controller.signal,
+        onProgress: setProgress,
+      })
+
+      if (controller.signal.aborted) {
+        setProgress(null)
+        showToast("已取消时间线生成。", "info")
+        return
+      }
+
+      const finalProgress = useTimelineGenerationStore.getState().progress
+      bumpDataVersion()
+      showToast(
+        `时间线已更新：从 ${finalProgress?.totalFiles ?? 0} 个文件提取 ${finalProgress?.extractedEvents ?? 0} 条事件。`,
+        "success",
+      )
+    } catch (error) {
+      if (controller.signal.aborted) {
+        setProgress(null)
+        showToast("已取消时间线生成。", "info")
+        return
+      }
+
+      showToast(
+        `生成时间线失败：${error instanceof Error ? error.message : String(error)}`,
+        "error",
+      )
+    } finally {
+      if (timelineAbortControllerRef.current === controller) {
+        timelineAbortControllerRef.current = null
+      }
+    }
+  }
+
+  function handleCancelGeneration() {
+    timelineAbortControllerRef.current?.abort()
+  }
+
+  function handleRetryGeneration() {
+    void handleGenerate()
   }
 
   function toggleExpanded(key: string) {
@@ -611,6 +843,160 @@ export function TimelinePanel() {
       </div>
 
       <div className="flex min-h-0 flex-1 flex-col p-4">
+        <div className="mb-4 rounded-2xl border bg-card shadow-sm">
+          <button
+            type="button"
+            onClick={() => setGeneratorExpanded((value) => !value)}
+            className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-muted/20"
+          >
+            <div className="flex min-w-0 items-center gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                <Sparkles className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold text-foreground">生成事实时间线</div>
+                <div className="text-xs text-muted-foreground">
+                  {progress
+                    ? `${generationStatusText}${generationDirectorySummary ? ` · ${generationDirectorySummary}` : ""}`
+                    : "从所选目录抽取事实事件并写入 timeline.md"}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2 text-xs text-muted-foreground">
+              {progress?.status === "done" ? (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/10 px-2.5 py-1 text-emerald-700">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  已完成
+                </span>
+              ) : null}
+              {generationRunning ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+              {generatorExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+            </div>
+          </button>
+
+          {generatorExpanded ? (
+            <div className="space-y-4 border-t px-4 py-4">
+              {progress === null ? (
+                <>
+                  <div className="grid gap-3 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end">
+                    <div className="space-y-2">
+                      <div className="text-xs text-muted-foreground">扫描目录</div>
+                      <Select value={selectedTargetDirectory} onValueChange={setTargetDirectory}>
+                        <SelectTrigger className="h-10 w-full" disabled={directoryOptionsLoading}>
+                          <SelectValue placeholder="请选择目录">
+                            {selectedDirectoryOption?.label ?? "全部材料（根目录）"}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent>
+                          {directoryOptions.map((option) => (
+                            <SelectItem key={option.value} value={option.value}>
+                              {option.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <Button
+                      type="button"
+                      className="h-10 gap-2"
+                      onClick={() => void handleGenerate()}
+                      disabled={directoryOptionsLoading || !selectedTargetDirectory}
+                    >
+                      <Sparkles className="h-4 w-4" />
+                      开始生成
+                    </Button>
+                  </div>
+
+                  <div className="text-xs text-muted-foreground">
+                    当前目标：{selectedDirectoryOption?.summaryLabel || generationDirectorySummary || "根目录"}
+                  </div>
+                </>
+              ) : generationRunning ? (
+                <>
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium text-foreground">{generationStatusText}</div>
+                      <div className="text-xs text-muted-foreground">
+                        {progress.currentFile
+                          ? `正在处理：${progress.currentFile}`
+                          : generationDirectorySummary
+                            ? `扫描范围：${generationDirectorySummary}`
+                            : "正在准备任务"}
+                      </div>
+                    </div>
+
+                    <Button type="button" variant="outline" size="sm" onClick={handleCancelGeneration}>
+                      <X className="h-4 w-4" />
+                      取消
+                    </Button>
+                  </div>
+
+                  <Progress value={generationProgressValue} className="h-2" />
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
+                    <span>
+                      {progress.totalFiles > 0
+                        ? `${progress.processedFiles} / ${progress.totalFiles} 个文件`
+                        : "正在统计文件"}
+                    </span>
+                    <span>已提取 {progress.extractedEvents} 条事件</span>
+                  </div>
+                </>
+              ) : progress.status === "done" ? (
+                <div className="space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600">
+                      <CheckCircle2 className="h-5 w-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium text-foreground">
+                        已完成，从 {progress.totalFiles} 个文件提取 {progress.extractedEvents} 条事件
+                      </div>
+                      <div className="text-xs text-muted-foreground">
+                        写入位置：timeline.md
+                        {generationDirectorySummary ? ` · 扫描范围：${generationDirectorySummary}` : ""}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button type="button" onClick={() => void handleGenerate()} className="gap-2">
+                      <RefreshCw className="h-4 w-4" />
+                      重新生成
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-4">
+                  <div className="flex items-start gap-3">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
+                      <CircleAlert className="h-5 w-5" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-sm font-medium text-foreground">生成失败</div>
+                      <div className="text-xs text-muted-foreground">
+                        {progress.error ?? "时间线生成过程中出现异常。"}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button type="button" onClick={handleRetryGeneration} className="gap-2">
+                      <RefreshCw className="h-4 w-4" />
+                      重试
+                    </Button>
+                    <Button type="button" variant="outline" onClick={() => setProgress(null)}>
+                      清除状态
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </div>
+
         {loading ? (
           <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border bg-background text-sm text-muted-foreground">
             <div className="flex items-center gap-2">
@@ -642,7 +1028,7 @@ export function TimelinePanel() {
           )
         ) : totalEventCount === 0 ? (
           <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed px-8 text-center text-sm text-muted-foreground">
-            暂无时间线事件。开启编辑后可直接维护 `timeline.md`，或使用「生成事实时间线」技能自动提取。
+            暂无时间线事件。开启编辑后可直接维护 `timeline.md`，或使用上方生成功能自动提取。
           </div>
         ) : (
           <div className="min-h-0 flex-1 overflow-y-auto pr-1">

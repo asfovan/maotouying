@@ -8,7 +8,6 @@ import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
 import type { ChatMessage as LLMMessage } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
-import { writeTimeline } from "@/lib/timeline-store"
 import { useAppStore } from "@/stores/app-store"
 import {
   chatMessagesToLLM,
@@ -16,7 +15,6 @@ import {
   type MessageReference,
   type AddMessageOptions,
 } from "@/stores/chat-store"
-import { showToast } from "@/stores/toast-store"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -121,36 +119,12 @@ export function useChatSend() {
   const updateMessageToolCall = useChatStore((state) => state.updateMessageToolCall)
   const createConversation = useChatStore((state) => state.createConversation)
   const maxHistoryMessages = useChatStore((state) => state.maxHistoryMessages)
-  const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
 
   const finalizeAssistantResponse = useCallback(
-    async (
-      content: string,
-      options: SendMessageOptions,
-      conversationId?: string | null,
-      autoSyncTimeline = true,
-    ) => {
-      if (
-        autoSyncTimeline &&
-        currentCase &&
-        options.skillMeta?.skillId === "extract_timeline" &&
-        content.trim()
-      ) {
-        try {
-          await writeTimeline(currentCase.path, content.trim())
-          bumpDataVersion()
-          showToast("事实时间线已自动写入 timeline.md", "success")
-        } catch (error) {
-          showToast(
-            `自动写入时间线失败：${error instanceof Error ? error.message : String(error)}`,
-            "error",
-          )
-        }
-      }
-
+    async (content: string, options: SendMessageOptions, conversationId?: string | null) => {
       finalizeStream(content, { skillMeta: options.skillMeta }, conversationId)
     },
-    [bumpDataVersion, currentCase, finalizeStream],
+    [finalizeStream],
   )
 
   const sendMessage = useCallback(
@@ -297,7 +271,7 @@ export function useChatSend() {
 
         if (controller.signal.aborted) {
           if (finalContent.trim()) {
-            await finalizeAssistantResponse(finalContent, options, conversationId, false)
+            await finalizeAssistantResponse(finalContent, options, conversationId)
           } else {
             clearStreamingStatusText()
             clearStreamingContent()
@@ -318,7 +292,7 @@ export function useChatSend() {
       } catch (error) {
         if (controller.signal.aborted) {
           if (finalContent.trim()) {
-            await finalizeAssistantResponse(finalContent, options, conversationId, false)
+            await finalizeAssistantResponse(finalContent, options, conversationId)
           } else {
             clearStreamingStatusText()
             clearStreamingContent()
