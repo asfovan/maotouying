@@ -6,6 +6,7 @@ import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progre
 import { EvidenceBookPages } from "@/components/evidence/evidence-book-pages"
 import { EvidenceBookResults } from "@/components/evidence/evidence-book-results"
 import { EvidenceBookSetup } from "@/components/evidence/evidence-book-setup"
+import { EvidenceBookCatalog } from "@/components/evidence/evidence-book-catalog"
 import { EvidenceWorkflowBar } from "@/components/evidence/evidence-workflow-bar"
 import { EvidenceGroupDialog } from "@/components/evidence/evidence-group-dialog"
 import { EvidenceMetaDialog } from "@/components/evidence/evidence-meta-dialog"
@@ -334,6 +335,15 @@ export function EvidenceBookPanel() {
     setActiveTab("pages")
   }
 
+  function handleOpenCatalogTab() {
+    if (!hasResults) {
+      showToast("请先生成证据表，再查看目录", "info")
+      return
+    }
+
+    setActiveTab("catalog")
+  }
+
   async function handleStartGroupMatching(group: EvidenceGroup) {
     try {
       await startMatching(currentCase.path, { groupId: group.id, force: true })
@@ -506,6 +516,20 @@ export function EvidenceBookPanel() {
                 </button>
                 <button
                   type="button"
+                  onClick={handleOpenCatalogTab}
+                  className={cn(
+                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                    activeTab === "catalog"
+                      ? "bg-primary text-primary-foreground"
+                      : hasResults
+                        ? "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                        : "bg-muted/70 text-muted-foreground/60",
+                  )}
+                >
+                  目录
+                </button>
+                <button
+                  type="button"
                   onClick={handleOpenPagesTab}
                   className={cn(
                     "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
@@ -538,6 +562,51 @@ export function EvidenceBookPanel() {
                     onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
                     onDeleteProofItem={(group, item) => void handleDeleteProofItem(group, item)}
                   />
+                ) : activeTab === "table" ? (
+                  hasResults ? (
+                    <EvidenceBookResults
+                      book={book}
+                      matchReport={matchReport}
+                      onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
+                      onAddEntry={(groupId, afterEntryId) => handleAddEntry(groupId, afterEntryId)}
+                      onRemoveEntry={(groupId, entryId) => handleRemoveEntry(groupId, entryId)}
+                      onExport={handleExport}
+                      onRerunMatching={() => void handleStartMatching()}
+                      onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
+                    />
+                  ) : (
+                    <div className="flex h-full items-center justify-center p-8">
+                      <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
+                        <h2 className="text-2xl font-semibold tracking-tight">还没有证据表结果</h2>
+                        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                          先在“证据册”页完成 OCR 和证明条目录入，再点击“生成证据表”。
+                        </p>
+                        <div className="mt-6 flex justify-center">
+                          <Button type="button" onClick={() => setActiveTab("book")}>
+                            打开证据册
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )
+                ) : activeTab === "catalog" ? (
+                  hasResults ? (
+                    <EvidenceBookCatalog book={book} casePath={currentCase.path} />
+                  ) : (
+                    <div className="flex h-full items-center justify-center p-8">
+                      <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
+                        <h2 className="text-2xl font-semibold tracking-tight">还没有目录可预览</h2>
+                        <p className="mt-3 text-sm leading-6 text-muted-foreground">
+                          请先生成证据表，目录页会基于证据表条目和正文页码生成。
+                        </p>
+                        <div className="mt-6 flex justify-center">
+                          <Button type="button" onClick={() => setActiveTab("book")}>
+                            打开证据册
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )
                 ) : activeTab === "pages" ? (
                   canUsePages ? (
                     <EvidenceBookPages book={book} casePath={currentCase.path} />
@@ -556,17 +625,6 @@ export function EvidenceBookPanel() {
                     </div>
                   </div>
                   )
-                ) : hasResults ? (
-                  <EvidenceBookResults
-                    book={book}
-                    matchReport={matchReport}
-                    onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
-                    onAddEntry={(groupId, afterEntryId) => handleAddEntry(groupId, afterEntryId)}
-                    onRemoveEntry={(groupId, entryId) => handleRemoveEntry(groupId, entryId)}
-                    onExport={handleExport}
-                    onRerunMatching={() => void handleStartMatching()}
-                    onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
-                  />
                 ) : (
                   <div className="flex h-full items-center justify-center p-8">
                     <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">

@@ -4,7 +4,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use lopdf::{Document, Object, ObjectId, Stream, dictionary, xobject};
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, xobject, Dictionary, Document, Object, ObjectId, Stream};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{Emitter, WebviewWindow};
@@ -79,7 +80,8 @@ pub async fn read_document_as_markdown(
         return Err(format!("路径不是文件：{}", path));
     }
 
-    let request_id = request_id.unwrap_or_else(|| format!("document-read-{}", chrono::Utc::now().timestamp_millis()));
+    let request_id = request_id
+        .unwrap_or_else(|| format!("document-read-{}", chrono::Utc::now().timestamp_millis()));
     let ext = extension(file_path);
 
     match ext.as_str() {
@@ -87,7 +89,14 @@ pub async fn read_document_as_markdown(
         "pdf" => read_pdf_as_markdown(&window, &request_id, path, ocr_config).await,
         ext if is_image_extension(ext) => {
             let config = require_glm_ocr_config(ocr_config)?;
-            perform_glm_ocr(&window, &request_id, path, &config, "正在提交图片到 GLM-OCR...").await
+            perform_glm_ocr(
+                &window,
+                &request_id,
+                path,
+                &config,
+                "正在提交图片到 GLM-OCR...",
+            )
+            .await
         }
         _ => Err(format!("暂不支持该文档类型：.{}", ext)),
     }
@@ -98,13 +107,21 @@ async fn read_docx_as_markdown(
     request_id: &str,
     path: String,
 ) -> Result<DocumentReadResult, String> {
-    emit_progress(window, request_id, "docx-structured", "正在解析 DOCX 正文结构...");
+    emit_progress(
+        window,
+        request_id,
+        "docx-structured",
+        "正在解析 DOCX 正文结构...",
+    );
     let markdown = extract_structured_markdown(path)
         .await
         .map_err(|error| format!("DOCX 结构化解析失败：{}", error))?;
 
     if !has_usable_markdown(&markdown) {
-        return Err("DOCX 未提取到可用正文，请检查文件是否损坏或版式是否超出当前结构化解析范围。".to_string());
+        return Err(
+            "DOCX 未提取到可用正文，请检查文件是否损坏或版式是否超出当前结构化解析范围。"
+                .to_string(),
+        );
     }
 
     emit_progress(window, request_id, "completed", "DOCX 结构化解析完成。");
@@ -121,7 +138,12 @@ async fn read_pdf_as_markdown(
     path: String,
     ocr_config: Option<OcrConfig>,
 ) -> Result<DocumentReadResult, String> {
-    emit_progress(window, request_id, "pdf-text-layer", "正在检查 PDF 是否带有可提取文字层...");
+    emit_progress(
+        window,
+        request_id,
+        "pdf-text-layer",
+        "正在检查 PDF 是否带有可提取文字层...",
+    );
 
     match extract_structured_markdown(path.clone()).await {
         Ok(markdown) if has_usable_markdown(&markdown) => {
@@ -145,7 +167,10 @@ async fn read_pdf_as_markdown(
         }
         Err(error) => {
             let config = require_glm_ocr_config(ocr_config).map_err(|_| {
-                format!("PDF 文字层提取失败：{}；同时当前未启用可用的 GLM-OCR 引擎。", error)
+                format!(
+                    "PDF 文字层提取失败：{}；同时当前未启用可用的 GLM-OCR 引擎。",
+                    error
+                )
             })?;
             perform_glm_ocr(
                 window,
@@ -167,7 +192,9 @@ async fn extract_structured_markdown(path: String) -> Result<String, String> {
 
 fn has_usable_markdown(markdown: &str) -> bool {
     let trimmed = markdown.trim();
-    !trimmed.is_empty() && trimmed != "no preprocessing needed" && !is_extraction_placeholder(trimmed)
+    !trimmed.is_empty()
+        && trimmed != "no preprocessing needed"
+        && !is_extraction_placeholder(trimmed)
 }
 
 fn is_extraction_placeholder(markdown: &str) -> bool {
@@ -222,11 +249,21 @@ async fn perform_glm_ocr(
     start_message: &str,
 ) -> Result<DocumentReadResult, String> {
     emit_progress(window, request_id, "ocr-start", start_message);
-    emit_progress(window, request_id, "ocr-encode", "正在编码文件并准备请求 GLM-OCR...");
+    emit_progress(
+        window,
+        request_id,
+        "ocr-encode",
+        "正在编码文件并准备请求 GLM-OCR...",
+    );
 
     let data_uri = encode_file_as_data_uri(path).await?;
 
-    emit_progress(window, request_id, "ocr-request", "文件已提交，正在等待 GLM-OCR 返回结果...");
+    emit_progress(
+        window,
+        request_id,
+        "ocr-request",
+        "文件已提交，正在等待 GLM-OCR 返回结果...",
+    );
 
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(OCR_CONNECT_TIMEOUT_SECONDS))
@@ -284,8 +321,7 @@ async fn perform_glm_ocr(
 async fn encode_file_as_data_uri(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let file_path = Path::new(&path);
-        let bytes = fs::read(file_path)
-            .map_err(|error| format!("读取文件失败：{}", error))?;
+        let bytes = fs::read(file_path).map_err(|error| format!("读取文件失败：{}", error))?;
         let mime_type = match extension(file_path).as_str() {
             "pdf" => "application/pdf",
             "jpg" | "jpeg" => "image/jpeg",
@@ -407,11 +443,11 @@ fn build_evidence_print_pdf_sync(
 
     let included_count = documents.len();
     let mut document = merge_pdf_documents(documents)?;
+    add_pdf_page_numbers(&mut document)?;
     let total_pages = document.get_pages().len();
 
     if let Some(parent) = Path::new(&output_path).parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("创建装册 PDF 目录失败：{}", error))?;
+        fs::create_dir_all(parent).map_err(|error| format!("创建装册 PDF 目录失败：{}", error))?;
     }
 
     document
@@ -456,8 +492,7 @@ fn build_image_pdf_document(path: &str) -> Result<Document, String> {
     });
     document.trailer.set("Root", catalog_id);
 
-    let image = xobject::image(path)
-        .map_err(|error| format!("读取图片失败：{}", error))?;
+    let image = xobject::image(path).map_err(|error| format!("读取图片失败：{}", error))?;
     let image_width = image
         .dict
         .get(b"Width")
@@ -507,6 +542,230 @@ fn fit_image_into_page(
     let y = (page_height - target_height) / 2.0;
 
     ((x, y), (target_width, target_height))
+}
+
+fn add_pdf_page_numbers(document: &mut Document) -> Result<(), String> {
+    let font_name = b"PgNumF1".to_vec();
+    let font_id = document.add_object(dictionary! {
+        "Type" => "Font",
+        "Subtype" => "Type1",
+        "BaseFont" => "Helvetica",
+    });
+    let page_ids = document.get_pages().into_values().collect::<Vec<_>>();
+
+    for (index, page_id) in page_ids.iter().enumerate() {
+        ensure_page_font_resource(document, *page_id, font_id, &font_name)?;
+
+        let (_, _, page_width, _) = get_page_media_box(document, *page_id)?;
+        let page_label = (index + 1).to_string();
+        let x = ((page_width / 2.0) - (page_label.chars().count() as f64 * 3.2)).round() as i64;
+        let y = 18_i64;
+
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec![Object::Name(font_name.clone()), 11.into()]),
+                Operation::new("Td", vec![x.into(), y.into()]),
+                Operation::new("Tj", vec![Object::string_literal(page_label)]),
+                Operation::new("ET", vec![]),
+            ],
+        };
+
+        document
+            .add_page_contents(
+                *page_id,
+                content
+                    .encode()
+                    .map_err(|error| format!("生成页脚内容失败：{}", error))?,
+            )
+            .map_err(|error| format!("写入页脚页码失败：{}", error))?;
+    }
+
+    Ok(())
+}
+
+fn ensure_page_font_resource(
+    document: &mut Document,
+    page_id: ObjectId,
+    font_id: ObjectId,
+    font_name: &[u8],
+) -> Result<(), String> {
+    let local_resources = document
+        .get_dictionary(page_id)
+        .map_err(|error| format!("读取页面资源失败：{}", error))?
+        .get(b"Resources")
+        .ok()
+        .cloned();
+
+    match local_resources {
+        Some(Object::Reference(resources_id)) => {
+            insert_font_into_resource_dict(document, resources_id, font_id, font_name)
+        }
+        Some(Object::Dictionary(_)) => {
+            insert_font_into_inline_page_resources(document, page_id, font_id, font_name)
+        }
+        _ => {
+            let (_, resource_ids) = document
+                .get_page_resources(page_id)
+                .map_err(|error| format!("读取继承页面资源失败：{}", error))?;
+
+            if let Some(resources_id) = resource_ids.first().copied() {
+                insert_font_into_resource_dict(document, resources_id, font_id, font_name)
+            } else {
+                let page = document
+                    .get_dictionary_mut(page_id)
+                    .map_err(|error| format!("写入页面资源失败：{}", error))?;
+                let mut fonts = Dictionary::new();
+                fonts.set(font_name, Object::Reference(font_id));
+                let mut resources = Dictionary::new();
+                resources.set("Font", Object::Dictionary(fonts));
+                page.set("Resources", Object::Dictionary(resources));
+                Ok(())
+            }
+        }
+    }
+}
+
+fn insert_font_into_resource_dict(
+    document: &mut Document,
+    resources_id: ObjectId,
+    font_id: ObjectId,
+    font_name: &[u8],
+) -> Result<(), String> {
+    let existing_font_object = document
+        .get_dictionary(resources_id)
+        .map_err(|error| format!("读取 PDF 资源字典失败：{}", error))?
+        .get(b"Font")
+        .ok()
+        .cloned();
+
+    match existing_font_object {
+        Some(Object::Reference(fonts_id)) => {
+            let fonts = document
+                .get_dictionary_mut(fonts_id)
+                .map_err(|error| format!("写入 PDF 字体资源失败：{}", error))?;
+            fonts.set(font_name, Object::Reference(font_id));
+            Ok(())
+        }
+        Some(Object::Dictionary(_)) => {
+            let resources = document
+                .get_dictionary_mut(resources_id)
+                .map_err(|error| format!("写入 PDF 资源字典失败：{}", error))?;
+            let fonts = resources
+                .get_mut(b"Font")
+                .map_err(|error| format!("读取 PDF 字体资源失败：{}", error))?
+                .as_dict_mut()
+                .map_err(|error| format!("字体资源格式无效：{}", error))?;
+            fonts.set(font_name, Object::Reference(font_id));
+            Ok(())
+        }
+        _ => {
+            let resources = document
+                .get_dictionary_mut(resources_id)
+                .map_err(|error| format!("写入 PDF 资源字典失败：{}", error))?;
+            let mut fonts = Dictionary::new();
+            fonts.set(font_name, Object::Reference(font_id));
+            resources.set("Font", Object::Dictionary(fonts));
+            Ok(())
+        }
+    }
+}
+
+fn insert_font_into_inline_page_resources(
+    document: &mut Document,
+    page_id: ObjectId,
+    font_id: ObjectId,
+    font_name: &[u8],
+) -> Result<(), String> {
+    let existing_font_object = {
+        let page = document
+            .get_dictionary(page_id)
+            .map_err(|error| format!("读取页面资源失败：{}", error))?;
+        let resources = page
+            .get(b"Resources")
+            .map_err(|error| format!("读取页面资源失败：{}", error))?
+            .as_dict()
+            .map_err(|error| format!("页面资源格式无效：{}", error))?;
+
+        resources.get(b"Font").ok().cloned()
+    };
+
+    match existing_font_object {
+        Some(Object::Reference(fonts_id)) => {
+            let fonts = document
+                .get_dictionary_mut(fonts_id)
+                .map_err(|error| format!("写入 PDF 字体资源失败：{}", error))?;
+            fonts.set(font_name, Object::Reference(font_id));
+            Ok(())
+        }
+        Some(Object::Dictionary(_)) => {
+            let page = document
+                .get_dictionary_mut(page_id)
+                .map_err(|error| format!("写入页面资源失败：{}", error))?;
+            let resources = page
+                .get_mut(b"Resources")
+                .map_err(|error| format!("读取页面资源失败：{}", error))?
+                .as_dict_mut()
+                .map_err(|error| format!("页面资源格式无效：{}", error))?;
+            let fonts = resources
+                .get_mut(b"Font")
+                .map_err(|error| format!("读取页面字体资源失败：{}", error))?
+                .as_dict_mut()
+                .map_err(|error| format!("页面字体资源格式无效：{}", error))?;
+            fonts.set(font_name, Object::Reference(font_id));
+            Ok(())
+        }
+        _ => {
+            let page = document
+                .get_dictionary_mut(page_id)
+                .map_err(|error| format!("写入页面资源失败：{}", error))?;
+            let resources = page
+                .get_mut(b"Resources")
+                .map_err(|error| format!("读取页面资源失败：{}", error))?
+                .as_dict_mut()
+                .map_err(|error| format!("页面资源格式无效：{}", error))?;
+            let mut fonts = Dictionary::new();
+            fonts.set(font_name, Object::Reference(font_id));
+            resources.set("Font", Object::Dictionary(fonts));
+            Ok(())
+        }
+    }
+}
+
+fn get_page_media_box(
+    document: &Document,
+    page_id: ObjectId,
+) -> Result<(f64, f64, f64, f64), String> {
+    let mut current = Some(page_id);
+
+    while let Some(object_id) = current {
+        let page = document
+            .get_dictionary(object_id)
+            .map_err(|error| format!("读取页面尺寸失败：{}", error))?;
+
+        if let Ok(media_box) = page.get(b"MediaBox").and_then(Object::as_array) {
+            if media_box.len() == 4 {
+                return Ok((
+                    object_to_f64(&media_box[0])?,
+                    object_to_f64(&media_box[1])?,
+                    object_to_f64(&media_box[2])?,
+                    object_to_f64(&media_box[3])?,
+                ));
+            }
+        }
+
+        current = page.get(b"Parent").and_then(Object::as_reference).ok();
+    }
+
+    Ok((0.0, 0.0, 595.0, 842.0))
+}
+
+fn object_to_f64(object: &Object) -> Result<f64, String> {
+    match object {
+        Object::Integer(value) => Ok(*value as f64),
+        Object::Real(value) => Ok(*value as f64),
+        _ => Err("PDF 页面尺寸格式无效。".to_string()),
+    }
 }
 
 fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
@@ -564,7 +823,8 @@ fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
         }
     }
 
-    let (pages_id, pages_object) = pages_object.ok_or_else(|| "装册 PDF 缺少 Pages 根节点。".to_string())?;
+    let (pages_id, pages_object) =
+        pages_object.ok_or_else(|| "装册 PDF 缺少 Pages 根节点。".to_string())?;
     let (catalog_id, catalog_object) =
         catalog_object.ok_or_else(|| "装册 PDF 缺少 Catalog 根节点。".to_string())?;
 
@@ -574,7 +834,9 @@ fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
         if let Ok(dictionary) = object.as_dict() {
             let mut dictionary = dictionary.clone();
             dictionary.set("Parent", pages_id);
-            document.objects.insert(object_id, Object::Dictionary(dictionary));
+            document
+                .objects
+                .insert(object_id, Object::Dictionary(dictionary));
         }
     }
 
@@ -588,14 +850,18 @@ fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
                 .map(Object::Reference)
                 .collect::<Vec<_>>(),
         );
-        document.objects.insert(pages_id, Object::Dictionary(dictionary));
+        document
+            .objects
+            .insert(pages_id, Object::Dictionary(dictionary));
     }
 
     if let Ok(dictionary) = catalog_object.as_dict() {
         let mut dictionary = dictionary.clone();
         dictionary.set("Pages", pages_id);
         dictionary.remove(b"Outlines");
-        document.objects.insert(catalog_id, Object::Dictionary(dictionary));
+        document
+            .objects
+            .insert(catalog_id, Object::Dictionary(dictionary));
     }
 
     document.trailer.set("Root", catalog_id);
@@ -609,6 +875,44 @@ fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
     document.compress();
 
     Ok(document)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn adds_footer_page_numbers_to_blank_pdf() {
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let content_id = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+
+        add_pdf_page_numbers(&mut document).expect("page numbers should be written");
+
+        let page_contents = document.get_page_contents(page_id);
+        assert!(page_contents.len() >= 2);
+    }
 }
 
 fn extension(path: &Path) -> String {

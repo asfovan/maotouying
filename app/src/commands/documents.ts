@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen } from "@tauri-apps/api/event"
+import type { EvidenceBook } from "@/types/evidence"
 
 export interface OcrConfig {
   engine: "glm"
@@ -30,6 +31,11 @@ export interface BuildEvidencePrintPdfResult {
   includedCount: number
   totalPages: number
   skippedFiles: BuildEvidencePrintPdfSkippedFile[]
+}
+
+export interface BuildEvidenceCatalogPdfResult {
+  outputPath: string
+  totalPages: number
 }
 
 interface ReadDocumentOptions {
@@ -88,6 +94,16 @@ export async function buildEvidencePrintPdf(
 ): Promise<BuildEvidencePrintPdfResult> {
   return invoke<BuildEvidencePrintPdfResult>("build_evidence_print_pdf", {
     inputPaths,
+    outputPath,
+  })
+}
+
+export async function buildEvidenceCatalogPdf(
+  book: EvidenceBook,
+  outputPath: string,
+): Promise<BuildEvidenceCatalogPdfResult> {
+  return invoke<BuildEvidenceCatalogPdfResult>("build_evidence_catalog_pdf", {
+    book,
     outputPath,
   })
 }

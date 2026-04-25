@@ -54,7 +54,7 @@ export type EvidenceBookPhase =
 export type OcrProcessingMode = "full" | "incremental"
 
 type ProcessingKind = "ocr" | "matching" | null
-type EvidenceBookTab = "book" | "table" | "pages"
+type EvidenceBookTab = "book" | "table" | "catalog" | "pages"
 
 interface StartMatchingOptions {
   groupId?: string

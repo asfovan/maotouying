@@ -11,6 +11,7 @@ pub fn run() {
             commands::documents::read_document_as_markdown,
             commands::documents::get_pdf_page_count,
             commands::documents::build_evidence_print_pdf,
+            commands::evidence_catalog::build_evidence_catalog_pdf,
             commands::fts::fts_index_case,
             commands::fts::fts_index_file,
             commands::fts::fts_search,
@@ -64,7 +65,11 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { has_visible_windows, .. } = event {
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows,
+                ..
+            } = event
+            {
                 if !has_visible_windows {
                     use tauri::Manager;
                     if let Some(window) = app.get_webview_window("main") {
