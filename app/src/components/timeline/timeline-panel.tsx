@@ -21,8 +21,11 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
-import { generateTimeline, type TimelineGenerationProgress } from "@/lib/timeline-generator"
-import { relativePath } from "@/lib/path-utils"
+import {
+  TIMELINE_SUPPORTED_EXTENSIONS,
+  type TimelineGenerationProgress,
+} from "@/lib/timeline-generator"
+import { dirname, relativePath } from "@/lib/path-utils"
 import { parseTimelineMarkdown, type TimelineTreeNode } from "@/lib/timeline-parser"
 import { normalizeTimelineMarkdown, readTimeline, writeTimeline } from "@/lib/timeline-store"
 import { cn } from "@/lib/utils"
@@ -283,10 +286,6 @@ function getGenerationStatusLabel(status: TimelineGenerationProgress["status"]) 
       return "正在扫描文件"
     case "extracting":
       return "正在提取事件"
-    case "merging":
-      return "正在合并已有时间线"
-    case "writing":
-      return "正在写入 timeline.md"
     case "done":
       return "已完成"
     case "error":
@@ -299,14 +298,6 @@ function getGenerationStatusLabel(status: TimelineGenerationProgress["status"]) 
 function getGenerationProgressValue(progress: TimelineGenerationProgress) {
   if (progress.status === "done") {
     return 100
-  }
-
-  if (progress.status === "writing") {
-    return 98
-  }
-
-  if (progress.status === "merging") {
-    return 92
   }
 
   if (progress.status === "scanning") {
@@ -439,12 +430,17 @@ export function TimelinePanel() {
   const dataVersion = useAppStore((state) => state.dataVersion)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
   const progress = useTimelineGenerationStore((state) => state.progress)
-  const setProgress = useTimelineGenerationStore((state) => state.setProgress)
   const targetDirectory = useTimelineGenerationStore((state) => state.targetDirectory)
   const setTargetDirectory = useTimelineGenerationStore((state) => state.setTargetDirectory)
+  const pendingGenerationTarget = useTimelineGenerationStore((state) => state.pendingGenerationTarget)
+  const setPendingGenerationTarget = useTimelineGenerationStore((state) => state.setPendingGenerationTarget)
+  const abortController = useTimelineGenerationStore((state) => state.abortController)
+  const initializeForCase = useTimelineGenerationStore((state) => state.initializeForCase)
+  const startGeneration = useTimelineGenerationStore((state) => state.startGeneration)
+  const cancelGeneration = useTimelineGenerationStore((state) => state.cancelGeneration)
+  const clearProgress = useTimelineGenerationStore((state) => state.clearProgress)
   const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
   const yearSectionRefs = useRef(new Map<string, HTMLElement>())
-  const timelineAbortControllerRef = useRef<AbortController | null>(null)
   const [isEditing, setIsEditing] = useState(false)
   const [markdownEditMode, setMarkdownEditMode] = useState<MarkdownEditMode>("rich")
   const [savedMarkdown, setSavedMarkdown] = useState("")
@@ -458,9 +454,11 @@ export function TimelinePanel() {
   const [generatorExpanded, setGeneratorExpanded] = useState(true)
 
   useEffect(() => {
+    initializeForCase(currentCase?.path ?? null)
+  }, [currentCase?.path, initializeForCase])
+
+  useEffect(() => {
     if (!currentCase) {
-      timelineAbortControllerRef.current?.abort()
-      timelineAbortControllerRef.current = null
       setSavedMarkdown("")
       setDraftMarkdown("")
       setIsEditing(false)
@@ -468,8 +466,6 @@ export function TimelinePanel() {
       setDirectoryOptions([])
       setDirectoryOptionsLoading(false)
       setGeneratorExpanded(true)
-      setProgress(null)
-      setTargetDirectory("")
       milkdownHandleRef.current = null
       yearSectionRefs.current.clear()
       return
@@ -507,10 +503,6 @@ export function TimelinePanel() {
 
     let cancelled = false
 
-    timelineAbortControllerRef.current?.abort()
-    timelineAbortControllerRef.current = null
-    setProgress(null)
-    setTargetDirectory(currentCase.path)
     setDirectoryOptionsLoading(true)
     setGeneratorExpanded(true)
 
@@ -548,10 +540,8 @@ export function TimelinePanel() {
 
     return () => {
       cancelled = true
-      timelineAbortControllerRef.current?.abort()
-      timelineAbortControllerRef.current = null
     }
-  }, [currentCase, setProgress, setTargetDirectory])
+  }, [currentCase, setTargetDirectory])
 
   const parsedTimeline = useMemo(() => parseTimelineMarkdown(draftMarkdown), [draftMarkdown])
   const yearCount = useMemo(() => parsedTimeline.roots.length, [parsedTimeline])
@@ -562,10 +552,7 @@ export function TimelinePanel() {
   const dirty = draftMarkdown !== savedMarkdown
   const selectedTargetDirectory = currentCase ? targetDirectory || currentCase.path : ""
   const selectedDirectoryOption = directoryOptions.find((option) => option.value === selectedTargetDirectory)
-  const generationRunning =
-    progress !== null &&
-    progress.status !== "done" &&
-    progress.status !== "error"
+  const generationRunning = abortController !== null
   const generationStatusText = progress ? getGenerationStatusLabel(progress.status) : "待生成"
   const generationProgressValue = progress ? getGenerationProgressValue(progress) : 0
   const generationDirectorySummary =
@@ -586,6 +573,16 @@ export function TimelinePanel() {
       return new Set(collectInitialExpandedKeys(parsedTimeline.roots))
     })
   }, [parsedTimeline.roots])
+
+  useEffect(() => {
+    if (!pendingGenerationTarget || !currentCase) {
+      return
+    }
+
+    const target = pendingGenerationTarget
+    setPendingGenerationTarget(null)
+    void triggerGenerationForPath(target)
+  }, [pendingGenerationTarget, currentCase])
 
   if (!currentCase) {
     return null
@@ -670,52 +667,35 @@ export function TimelinePanel() {
       return
     }
 
-    timelineAbortControllerRef.current?.abort()
-    const controller = new AbortController()
-    timelineAbortControllerRef.current = controller
     setGeneratorExpanded(true)
+    await startGeneration({
+      casePath: currentCase.path,
+      targetDirectory: selectedTargetDirectory,
+      config: llmConfig,
+    })
+  }
 
-    try {
-      await generateTimeline({
-        casePath: currentCase.path,
-        targetDirectory: selectedTargetDirectory,
-        config: llmConfig,
-        signal: controller.signal,
-        onProgress: setProgress,
-      })
-
-      if (controller.signal.aborted) {
-        setProgress(null)
-        showToast("已取消时间线生成。", "info")
-        return
-      }
-
-      const finalProgress = useTimelineGenerationStore.getState().progress
-      bumpDataVersion()
-      showToast(
-        `时间线已更新：从 ${finalProgress?.totalFiles ?? 0} 个文件提取 ${finalProgress?.extractedEvents ?? 0} 条事件。`,
-        "success",
-      )
-    } catch (error) {
-      if (controller.signal.aborted) {
-        setProgress(null)
-        showToast("已取消时间线生成。", "info")
-        return
-      }
-
-      showToast(
-        `生成时间线失败：${error instanceof Error ? error.message : String(error)}`,
-        "error",
-      )
-    } finally {
-      if (timelineAbortControllerRef.current === controller) {
-        timelineAbortControllerRef.current = null
-      }
+  async function triggerGenerationForPath(targetPath: string) {
+    if (!currentCase || generationRunning) {
+      return
     }
+
+    const ext = (targetPath.split(".").pop() ?? "").toLowerCase()
+    const isFile = TIMELINE_SUPPORTED_EXTENSIONS.has(ext)
+    const nextTargetDirectory = isFile ? dirname(targetPath) : targetPath
+
+    setTargetDirectory(nextTargetDirectory)
+    setGeneratorExpanded(true)
+    await startGeneration({
+      casePath: currentCase.path,
+      targetDirectory: nextTargetDirectory,
+      targetFile: isFile ? targetPath : undefined,
+      config: llmConfig,
+    })
   }
 
   function handleCancelGeneration() {
-    timelineAbortControllerRef.current?.abort()
+    cancelGeneration()
   }
 
   function handleRetryGeneration() {
@@ -987,7 +967,7 @@ export function TimelinePanel() {
                       <RefreshCw className="h-4 w-4" />
                       重试
                     </Button>
-                    <Button type="button" variant="outline" onClick={() => setProgress(null)}>
+                    <Button type="button" variant="outline" onClick={clearProgress}>
                       清除状态
                     </Button>
                   </div>

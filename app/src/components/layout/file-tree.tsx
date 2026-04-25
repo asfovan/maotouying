@@ -12,16 +12,19 @@ import {
   RefreshCw,
   Save as SaveIcon,
   Sparkles,
+  Timer,
 } from "lucide-react"
 import { copyFile, preprocessFile, readFile } from "@/commands/fs"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileCategory } from "@/lib/file-types"
+import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
 import { getFileName } from "@/lib/path-utils"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import { getSkillsForKind } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
+import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { showToast } from "@/stores/toast-store"
 import type { FileNode } from "@/types/case"
 
@@ -211,6 +214,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
+  const setPendingGenerationTarget = useTimelineGenerationStore((s) => s.setPendingGenerationTarget)
   const { runSkill } = useRunSkill()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
@@ -332,6 +336,24 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                     <MessageSquarePlus className="h-4 w-4" />
                     问 AI
                   </button>
+                  {TIMELINE_SUPPORTED_EXTENSIONS.has(
+                    (menu.node.path.split(".").pop() ?? "").toLowerCase(),
+                  ) && (
+                    <button
+                      type="button"
+                      onMouseEnter={closeSkillMenu}
+                      onFocus={closeSkillMenu}
+                      onClick={() => {
+                        setMenu(null)
+                        setPendingGenerationTarget(menu.node.path)
+                        setActiveView("timeline")
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                    >
+                      <Timer className="h-4 w-4" />
+                      生成时间线
+                    </button>
+                  )}
                   {isContractFile(menu.node.path) && (
                     <button
                       type="button"
@@ -441,6 +463,20 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                   >
                     <MessageSquarePlus className="h-4 w-4" />
                     问 AI
+                  </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={() => {
+                      setMenu(null)
+                      setPendingGenerationTarget(menu.node.path)
+                      setActiveView("timeline")
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <Timer className="h-4 w-4" />
+                    生成时间线
                   </button>
                   <button
                     type="button"

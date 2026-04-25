@@ -9,6 +9,7 @@ import { OcrCacheSidebar } from "@/components/ocr-cache/ocr-cache-sidebar"
 import { showToast } from "@/stores/toast-store"
 import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
 import { SettingsNav } from "@/components/settings/settings-nav"
+import { TimelineStatusSidebar } from "@/components/timeline/timeline-status-sidebar"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { SearchPanel } from "@/components/search/search-panel"
 import { FileTree } from "./file-tree"
@@ -119,6 +120,10 @@ export function SidebarPanel() {
 
   if (activeView === "ocr-cache") {
     return <OcrCacheSidebar />
+  }
+
+  if (activeView === "timeline") {
+    return <TimelineStatusSidebar />
   }
 
   return (

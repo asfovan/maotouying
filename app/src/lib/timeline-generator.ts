@@ -12,6 +12,7 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import { upsertTimelineRecord } from "@/lib/timeline-index"
 import { dirname, normalizePath, relativePath } from "@/lib/path-utils"
 import { parseTimelineMarkdown } from "@/lib/timeline-parser"
 import { readTimeline, writeTimeline } from "@/lib/timeline-store"
@@ -29,8 +30,15 @@ export interface TimelineGenerationProgress {
   processedFiles: number
   currentFile: string
   extractedEvents: number
-  status: "scanning" | "extracting" | "merging" | "writing" | "done" | "error"
+  status: "scanning" | "extracting" | "done" | "error"
   error?: string
+}
+
+export function getTimelineGenerationConfigError(config: LlmConfig): string | null {
+  const ocrAvailability = getOcrAvailabilityFromConfig(config)
+  return ocrAvailability.config
+    ? null
+    : (ocrAvailability.message ?? "请先完成 OCR 配置后再生成时间线。")
 }
 
 const TIMELINE_EXTRACT_SYSTEM = `你是法律助理，负责从文档 OCR 文本中提取时间节点。
@@ -41,7 +49,7 @@ const TIMELINE_EXTRACT_SYSTEM = `你是法律助理，负责从文档 OCR 文本
 4. 同一文档内多个事件分开输出
 5. 必须调用 submit_timeline_events 工具返回结果，不输出任何其他文本`
 
-const TIMELINE_SUPPORTED_EXTENSIONS = new Set(["pdf", "docx", "xlsx", "txt", "md"])
+export const TIMELINE_SUPPORTED_EXTENSIONS = new Set(["pdf", "docx", "xlsx", "txt", "md"])
 
 const SUBMIT_EVENTS_TOOL: ToolDefinition = {
   type: "function",
@@ -594,11 +602,12 @@ async function collectTimelineFiles(targetDirectory: string, casePath: string): 
 export async function generateTimeline(params: {
   casePath: string
   targetDirectory: string
+  targetFile?: string
   config: LlmConfig
   signal?: AbortSignal
   onProgress: (progress: TimelineGenerationProgress) => void
 }): Promise<void> {
-  const { casePath, targetDirectory, config, signal, onProgress } = params
+  const { casePath, targetDirectory, targetFile, config, signal, onProgress } = params
 
   const reportProgress = (progress: TimelineGenerationProgress) => {
     onProgress(progress)
@@ -613,7 +622,15 @@ export async function generateTimeline(params: {
       status: "scanning",
     })
 
-    const files = await collectTimelineFiles(targetDirectory, casePath)
+    const files: TimelineFileEntry[] = targetFile
+      ? (() => {
+          const abs = targetFile
+          const rel = normalizePath(relativePath(casePath, abs) ?? abs).replace(/^\/+/, "")
+          return TIMELINE_SUPPORTED_EXTENSIONS.has(getFileExtension(abs))
+            ? [{ absolutePath: abs, relativePath: rel }]
+            : []
+        })()
+      : await collectTimelineFiles(targetDirectory, casePath)
 
     reportProgress({
       totalFiles: files.length,
@@ -625,93 +642,99 @@ export async function generateTimeline(params: {
 
     throwIfAborted(signal)
 
-    const extractedEvents: TimelineEvent[] = []
     let processedFiles = 0
     let extractedCount = 0
     let nextIndex = 0
+    let writeChain = Promise.resolve()
 
     const runWorker = async () => {
       while (nextIndex < files.length) {
-        throwIfAborted(signal)
-
-        const file = files[nextIndex]
-        nextIndex += 1
-
-        if (!file) {
-          continue
-        }
+        let file: TimelineFileEntry | undefined
+        let countAsProcessed = false
 
         try {
-          const ocrText = await getOcrText(file.absolutePath, casePath, config, signal)
           throwIfAborted(signal)
 
-          if (!ocrText) {
+          file = files[nextIndex]
+          nextIndex += 1
+
+          if (!file) {
             continue
           }
 
-          const events = await extractEventsFromDocument(
-            ocrText,
-            file.relativePath,
-            config,
-            signal,
-          )
+          const ocrText = await getOcrText(file.absolutePath, casePath, config, signal)
+          throwIfAborted(signal)
 
-          if (events.length > 0) {
-            extractedEvents.push(...events)
-            extractedCount += events.length
+          let events: TimelineEvent[] = []
+          if (ocrText) {
+            events = await extractEventsFromDocument(
+              ocrText,
+              file.relativePath,
+              config,
+              signal,
+            )
           }
+
+          const capturedEvents = [...events]
+          const capturedRelPath = file.relativePath
+
+          writeChain = writeChain.then(async () => {
+            if (capturedEvents.length > 0) {
+              const existingTimeline = await readTimeline(casePath)
+              const merged = [...parseExistingTimeline(existingTimeline), ...capturedEvents]
+              const deduped = Array.from(
+                new Map(merged.map((event) => [createEventDedupKey(event), event])).values(),
+              ).sort(compareTimelineEvents)
+
+              await writeTimeline(casePath, serializeTimelineMarkdown(deduped))
+            }
+
+            await upsertTimelineRecord(casePath, {
+              relativePath: capturedRelPath,
+              processedAt: new Date().toISOString(),
+              eventsExtracted: capturedEvents.length,
+            })
+          })
+
+          if (capturedEvents.length > 0) {
+            extractedCount += capturedEvents.length
+          }
+
+          countAsProcessed = true
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError") {
-            throw error
+            return
           }
 
-          console.warn(
-            `[timeline] failed to extract events from ${file.relativePath}:`,
-            error instanceof Error ? error.message : String(error),
-          )
+          if (file) {
+            console.warn(
+              `[timeline] failed to extract events from ${file.relativePath}:`,
+              error instanceof Error ? error.message : String(error),
+            )
+            countAsProcessed = true
+          }
         } finally {
-          processedFiles += 1
-          reportProgress({
-            totalFiles: files.length,
-            processedFiles,
-            currentFile: file.relativePath,
-            extractedEvents: extractedCount,
-            status: "extracting",
-          })
+          if (file && countAsProcessed) {
+            processedFiles += 1
+            reportProgress({
+              totalFiles: files.length,
+              processedFiles,
+              currentFile: file.relativePath,
+              extractedEvents: extractedCount,
+              status: "extracting",
+            })
+          }
         }
       }
     }
 
     const workers = Array.from({ length: Math.min(3, files.length || 1) }, () => runWorker())
     await Promise.all(workers)
-    throwIfAborted(signal)
+    await writeChain
 
-    reportProgress({
-      totalFiles: files.length,
-      processedFiles,
-      currentFile: "",
-      extractedEvents: extractedCount,
-      status: "merging",
-    })
-
-    const existingTimeline = await readTimeline(casePath)
-    const merged = [...parseExistingTimeline(existingTimeline), ...extractedEvents]
-    const deduped = Array.from(
-      new Map(merged.map((event) => [createEventDedupKey(event), event])).values(),
-    ).sort(compareTimelineEvents)
-
-    throwIfAborted(signal)
-
-    reportProgress({
-      totalFiles: files.length,
-      processedFiles,
-      currentFile: "",
-      extractedEvents: extractedCount,
-      status: "writing",
-    })
-
-    await writeTimeline(casePath, serializeTimelineMarkdown(deduped))
-    throwIfAborted(signal)
+    if (signal?.aborted) {
+      return
+    }
 
     reportProgress({
       totalFiles: files.length,
