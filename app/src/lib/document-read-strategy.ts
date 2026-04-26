@@ -8,6 +8,7 @@ const EXTRACTION_PLACEHOLDERS = new Set([
   "[Unsupported format]",
   "[Could not extract text from this file]",
   "[Could not extract data from spreadsheet]",
+  "（扫描件，需要 OCR 才能提取文字）",
 ])
 
 export const IMAGE_OCR_EXTENSIONS = new Set(IMAGE_OCR_EXTENSION_VALUES)

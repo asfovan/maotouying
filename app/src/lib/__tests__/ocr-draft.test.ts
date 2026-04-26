@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
 
-import { buildLegacyDocumentSidecarPath, buildOcrDraftPath } from "@/lib/ocr-draft"
+import { buildDocumentDraftPath, buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
 
-describe("ocr draft helpers", () => {
-  it("builds a draft path under drafts using the source filename stem", () => {
+describe("document draft helpers", () => {
+  it("builds a draft path under drafts using the source filename", () => {
     expect(
-      buildOcrDraftPath("E:/cases/demo", "E:\\cases\\demo\\contract.pdf"),
-    ).toBe("E:/cases/demo/drafts/OCR-contract.pdf.md")
+      buildDocumentDraftPath("E:/cases/demo", "E:\\cases\\demo\\contract.pdf"),
+    ).toBe("E:/cases/demo/drafts/整理 - contract.pdf.md")
   })
 
   it("builds the legacy sidecar path next to the source file", () => {

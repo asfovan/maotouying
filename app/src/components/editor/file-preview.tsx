@@ -13,16 +13,25 @@ import {
 import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
 import { DocxPreview } from "@/components/editor/docx-preview"
-import { getFileName } from "@/lib/path-utils"
+import { type DocumentReadProgress } from "@/commands/documents"
+import { getFileName, relativePath } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { deleteFile, fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getDocumentReadExtension, isImageOcrExtension } from "@/lib/document-read-strategy"
-import { buildLegacyDocumentSidecarPath, buildOcrDraftPath } from "@/lib/ocr-draft"
+import {
+  buildDocumentOrganizationMessages,
+  ensureOrganizableDocumentText,
+  normalizeOrganizedDocumentMarkdown,
+} from "@/lib/document-organizer"
+import { validateChatLlmConfig } from "@/lib/llm-config"
+import { type ChatMessage, streamChat } from "@/lib/llm-client"
+import { buildDocumentDraftPath, buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
 import { readCaseDocumentText } from "@/lib/document-text"
 import { useAppStore } from "@/stores/app-store"
+import type { LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { showToast } from "@/stores/toast-store"
 
@@ -32,11 +41,78 @@ interface FilePreviewProps {
   hideContentHeader?: boolean
 }
 
+async function collectModelResponse(
+  config: LlmConfig,
+  messages: ChatMessage[],
+  signal: AbortSignal,
+): Promise<string> {
+  let response = ""
+  let streamError: Error | null = null
+
+  await streamChat(
+    config,
+    messages,
+    {
+      onToken: (token) => {
+        response += token
+      },
+      onDone: () => {},
+      onError: (error) => {
+        streamError = error
+      },
+    },
+    { signal },
+  )
+
+  if (streamError) {
+    throw streamError
+  }
+
+  return response.trim()
+}
+
+function getExtractionTaskProgress(progress: DocumentReadProgress) {
+  switch (progress.stage) {
+    case "docx-structured":
+    case "pdf-text-layer":
+      return {
+        progress: "正在提取正文...",
+        progressRatio: 0.35,
+      }
+    case "ocr-start":
+      return {
+        progress: "正在 OCR...",
+        progressRatio: 0.45,
+      }
+    case "ocr-encode":
+      return {
+        progress: "正在 OCR（准备文件）...",
+        progressRatio: 0.5,
+      }
+    case "ocr-request":
+      return {
+        progress: "正在 OCR（等待识别结果）...",
+        progressRatio: 0.6,
+      }
+    case "completed":
+      return {
+        progress: progress.message.includes("OCR") ? "OCR 完成，正在整理正文..." : "正文提取完成，正在整理正文...",
+        progressRatio: 0.65,
+      }
+    default:
+      return {
+        progress: progress.message,
+        progressRatio: 0.35,
+      }
+  }
+}
+
 export function FilePreview({ filePath, textContent, hideContentHeader = false }: FilePreviewProps) {
   const category = getFileCategory(filePath)
   const fileName = getFileName(filePath)
   const currentCase = useAppStore((state) => state.currentCase)
   const setFileTree = useAppStore((state) => state.setFileTree)
+  const llmConfig = useAppStore((state) => state.llmConfig)
   const [extractionError, setExtractionError] = useState<string | null>(null)
   const [docxFallback, setDocxFallback] = useState(false)
   const prevFileRef = useRef(filePath)
@@ -74,7 +150,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
     }
 
     for (let duplicateIndex = 0; duplicateIndex < 100; duplicateIndex += 1) {
-      const candidate = buildOcrDraftPath(currentCase.path, sourcePath, duplicateIndex)
+      const candidate = buildDocumentDraftPath(currentCase.path, sourcePath, duplicateIndex)
       if (!(await fileExists(candidate))) {
         return candidate
       }
@@ -98,7 +174,15 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
       return
     }
 
-    const taskId = `ocr-${Date.now()}`
+    const configError = validateChatLlmConfig(llmConfig)
+    if (configError) {
+      const message = `整理正文前需先完成 LLM 设置。${configError}`
+      setExtractionError(message)
+      showToast(message, "error")
+      return
+    }
+
+    const taskId = `extract-${Date.now()}`
     const controller = new AbortController()
 
     addTask({
@@ -125,12 +209,12 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
         bumpDataVersion: true,
         onCacheMiss: () => {
           updateTask(taskId, {
-            progress: "未命中缓存，开始提取正文...",
+            progress: "未命中缓存，正在提取正文...",
             progressRatio: 0.2,
           })
         },
         onProgress: (progress) => {
-          updateTask(taskId, { progress: progress.message })
+          updateTask(taskId, getExtractionTaskProgress(progress))
         },
       })
       if (controller.signal.aborted) {
@@ -138,13 +222,36 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
         return
       }
 
+      const sourceText = ensureOrganizableDocumentText(draftResult.text)
+
       if (draftResult.source === "cache") {
         updateTask(taskId, {
-          progress: "已命中全局缓存，正在导出到 drafts\\...",
-          progressRatio: 0.7,
+          progress: "已命中正文缓存，正在整理正文...",
+          progressRatio: 0.65,
+        })
+      } else {
+        updateTask(taskId, {
+          progress: "正文提取完成，正在整理正文...",
+          progressRatio: 0.65,
         })
       }
-      const draftContent = draftResult.text
+
+      if (controller.signal.aborted) {
+        removeTask(taskId)
+        return
+      }
+
+      const fileLabel = relativePath(currentCase.path, filePath) ?? getFileName(filePath)
+      const organizedDraftContent = normalizeOrganizedDocumentMarkdown(
+        await collectModelResponse(
+          llmConfig,
+          buildDocumentOrganizationMessages(fileLabel, sourceText),
+          controller.signal,
+        ),
+      )
+      if (!organizedDraftContent) {
+        throw new Error("LLM 未返回可用的整理结果，请重试。")
+      }
 
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -153,21 +260,21 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
 
       const targetDraftPath = await resolveTargetDraftPath(filePath)
       updateTask(taskId, {
-        progress: "正在写入 OCR 草稿...",
+        progress: "正在导出整理稿到 drafts\\...",
         progressRatio: 0.9,
       })
-      await writeFile(targetDraftPath, draftContent)
+      await writeFile(targetDraftPath, organizedDraftContent)
       await deleteFile(buildLegacyDocumentSidecarPath(filePath)).catch(() => {})
       updateTask(taskId, {
         status: "done",
-        progress: "OCR 草稿已导出到 drafts\\",
+        progress: "整理稿已导出到 drafts\\",
         progressRatio: 1,
       })
 
       await refreshCaseTree()
-      openGeneratedDraft(targetDraftPath, draftContent)
+      openGeneratedDraft(targetDraftPath, organizedDraftContent)
 
-      showToast(`已导出 OCR 草稿：${getFileName(targetDraftPath)}`, "success")
+      showToast(`已导出整理稿：${getFileName(targetDraftPath)}`, "success")
     } catch (error) {
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -263,7 +370,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
               <span className="text-xs text-destructive">{extractionError}</span>
             ) : (
               <span className="text-xs text-muted-foreground">
-                优先读取全局正文缓存；未命中时按文件类型自动选择原生解析或 OCR，完成后导出到 drafts\OCR-文件名.md
+                优先读取全局正文缓存；未命中时按文件类型自动选择原生解析或 OCR，整理后导出到 drafts\整理 - 文件名.md
               </span>
             )}
           </div>
@@ -394,7 +501,7 @@ function PdfNativePreview({ filePath, fileName }: { filePath: string; fileName: 
           <FileText className="h-12 w-12 text-muted-foreground/30" />
           <p className="text-sm font-medium">{fileName}</p>
           <p className="text-sm text-muted-foreground">浏览器无法内嵌预览此 PDF</p>
-          <p className="text-xs text-muted-foreground/60">点击上方"OCR 处理"按钮可读取或生成正文缓存</p>
+          <p className="text-xs text-muted-foreground/60">点击上方"提取正文"按钮可读取或生成正文缓存</p>
         </div>
       </object>
     </div>

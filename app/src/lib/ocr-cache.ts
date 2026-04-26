@@ -92,7 +92,7 @@ const SHARED_OCR_OWNER_LABELS: Record<SharedOcrOwner, string> = {
   "evidence-book": "证据册 OCR",
   assistant: "AI 对话",
   "contract-review": "合同审查",
-  "file-preview": "OCR 处理",
+  "file-preview": "提取正文",
   print: "打印",
   timeline: "时间线",
 }
