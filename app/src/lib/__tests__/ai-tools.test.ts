@@ -3,11 +3,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   canonicalizePath: vi.fn(),
   listDirectory: vi.fn(),
-  preprocessFile: vi.fn(),
+  readCaseDocumentText: vi.fn(),
   readFile: vi.fn(),
-  ensureSharedOcrText: vi.fn(),
-  isOcrConflictErrorMessage: vi.fn(),
-  readGlobalOcrCache: vi.fn(),
   searchInDirectory: vi.fn(),
   getLlmConfigForOcr: vi.fn(),
 }))
@@ -15,7 +12,6 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/commands/fs", () => ({
   canonicalizePath: mocks.canonicalizePath,
   listDirectory: mocks.listDirectory,
-  preprocessFile: mocks.preprocessFile,
   readFile: mocks.readFile,
   searchInDirectory: mocks.searchInDirectory,
 }))
@@ -24,10 +20,9 @@ vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
   getLlmConfigForOcr: mocks.getLlmConfigForOcr,
 }))
 
-vi.mock("@/lib/ocr-cache", () => ({
-  ensureSharedOcrText: mocks.ensureSharedOcrText,
-  isOcrConflictErrorMessage: mocks.isOcrConflictErrorMessage,
-  readGlobalOcrCache: mocks.readGlobalOcrCache,
+vi.mock("@/lib/document-text", () => ({
+  UNIFIED_DOCUMENT_READ_EXTENSIONS: new Set(["pdf", "docx", "doc", "xls", "xlsx", "jpg", "jpeg", "png"]),
+  readCaseDocumentText: mocks.readCaseDocumentText,
 }))
 
 import { useChatStore } from "@/stores/chat-store"
@@ -44,13 +39,10 @@ describe("ai-tools", () => {
       apiKey: "test-key",
       model: "glm-ocr",
     })
-    mocks.ensureSharedOcrText.mockResolvedValue({
+    mocks.readCaseDocumentText.mockResolvedValue({
       text: "markdown result",
-      documentResult: null,
-      fromCache: false,
+      source: "ocr",
     })
-    mocks.isOcrConflictErrorMessage.mockReturnValue(false)
-    mocks.readGlobalOcrCache.mockResolvedValue(null)
   })
 
   it("rejects paths outside the current case", async () => {
@@ -61,9 +53,7 @@ describe("ai-tools", () => {
     await expect(assertWithinCase("/cases/demo/link.txt", "/cases/demo")).rejects.toThrow("路径越权")
   })
 
-  it("uses shared OCR orchestration for OCR-capable document extensions", async () => {
-    mocks.canonicalizePath.mockImplementation(async (path: string) => path)
-
+  it("uses the unified document reader for OCR-capable document extensions", async () => {
     await expect(
       executeToolCall(
         {
@@ -76,7 +66,7 @@ describe("ai-tools", () => {
       ),
     ).resolves.toContain("markdown result")
 
-    expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith({
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith({
       absoluteFilePath: "/cases/demo/materials/contract.pdf",
       bumpDataVersion: true,
       casePath: "/cases/demo",
@@ -87,14 +77,16 @@ describe("ai-tools", () => {
         model: "glm-ocr",
       },
       owner: "assistant",
-      preferOcr: true,
+      onCacheMiss: expect.any(Function),
     })
-    expect(mocks.preprocessFile).not.toHaveBeenCalled()
     expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
-  it("uses the global OCR cache before calling OCR again", async () => {
-    mocks.readGlobalOcrCache.mockResolvedValue("cached markdown")
+  it("surfaces cache hits without triggering another read path", async () => {
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "cached markdown",
+      source: "cache",
+    })
 
     await expect(
       executeToolCall(
@@ -108,19 +100,14 @@ describe("ai-tools", () => {
       ),
     ).resolves.toContain("cached markdown")
 
-    expect(mocks.readGlobalOcrCache).toHaveBeenCalledWith(
-      "/cases/demo",
-      "/cases/demo/materials/contract.pdf",
-    )
     expect(useChatStore.getState().streamingStatusText).toBe("已命中 OCR 缓存：contract.pdf")
-    expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledTimes(1)
   })
 
-  it("clears OCR progress after a successful first OCR read", async () => {
-    mocks.ensureSharedOcrText.mockResolvedValue({
+  it("clears OCR progress after a successful first document read", async () => {
+    mocks.readCaseDocumentText.mockResolvedValue({
       text: "  markdown result  ",
-      documentResult: null,
-      fromCache: false,
+      source: "native",
     })
 
     await expect(
@@ -128,7 +115,7 @@ describe("ai-tools", () => {
         {
           function: {
             name: "read_file",
-            arguments: JSON.stringify({ path: "/cases/demo/materials/contract.pdf" }),
+            arguments: JSON.stringify({ path: "/cases/demo/materials/contract.docx" }),
           },
         },
         "/cases/demo",
@@ -138,8 +125,8 @@ describe("ai-tools", () => {
     expect(useChatStore.getState().ocrCachingFile).toBeNull()
   })
 
-  it("does not fall back to preprocess_file when direct OCR fails for pdf/docx", async () => {
-    mocks.ensureSharedOcrText.mockRejectedValue(new Error("wrapper failed"))
+  it("does not fall back to plain file reads when unified document extraction fails", async () => {
+    mocks.readCaseDocumentText.mockRejectedValue(new Error("wrapper failed"))
 
     await expect(
       executeToolCall(
@@ -153,11 +140,14 @@ describe("ai-tools", () => {
       ),
     ).rejects.toThrow("wrapper failed")
 
-    expect(mocks.preprocessFile).not.toHaveBeenCalled()
+    expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
-  it("still uses preprocess_file for legacy office-like extensions", async () => {
-    mocks.preprocessFile.mockResolvedValue("sheet result")
+  it("routes XLSX through the unified document reader instead of preprocess-only logic", async () => {
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "sheet result",
+      source: "native",
+    })
 
     await expect(
       executeToolCall(
@@ -171,8 +161,11 @@ describe("ai-tools", () => {
       ),
     ).resolves.toContain("sheet result")
 
-    expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/table.xlsx")
-    expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        absoluteFilePath: "/cases/demo/materials/table.xlsx",
+      }),
+    )
   })
 
   it("resolves case-relative paths before reading files", async () => {

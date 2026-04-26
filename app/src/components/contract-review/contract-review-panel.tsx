@@ -1,14 +1,14 @@
 import { useEffect, useState } from "react"
 import { FileSearch, RefreshCw } from "lucide-react"
-import { fileExists, listDirectory, preprocessFile, readFile, writeFile } from "@/commands/fs"
+import { fileExists, listDirectory, readFile, writeFile } from "@/commands/fs"
 import {
   appendContractReviewRecord,
   type ContractReviewHistoryRecord,
 } from "@/lib/contract-review-history"
 import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import {
-  CACHE_FIRST_DIRECT_OCR_EXTENSIONS,
-  readCaseDocumentTextFromCacheOrSharedOcr,
+  readCaseDocumentText,
+  UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
@@ -198,16 +198,15 @@ export function ContractReviewPanel() {
   async function readContractContent(filePath: string) {
     const lowerPath = filePath.toLowerCase()
     const extension = lowerPath.split(".").pop() ?? ""
-    const canUseDirectOcr = CACHE_FIRST_DIRECT_OCR_EXTENSIONS.has(extension)
+    const canUseUnifiedDocumentRead = UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)
 
-    if (currentCase && canUseDirectOcr) {
+    if (currentCase && canUseUnifiedDocumentRead) {
       try {
-        const result = await readCaseDocumentTextFromCacheOrSharedOcr({
+        const result = await readCaseDocumentText({
           casePath: currentCase.path,
           absoluteFilePath: filePath,
           ocrConfig: ocrAvailability.config,
           owner: "contract-review",
-          preferOcr: true,
           bumpDataVersion: true,
           onProgress: (progress) => reviewStore.setProgressMessage(progress.message),
         })
@@ -224,20 +223,8 @@ export function ContractReviewPanel() {
 
         const detail = error instanceof Error ? error.message : String(error)
         throw new Error(
-          `未命中 OCR 缓存，且当前无法直接 OCR。请先检查 OCR 配置或稍后重试。${detail ? ` ${detail}` : ""}`,
+          `未能提取合同正文。请确认文件包含可读文本；图片或扫描件需先启用 OCR。${detail ? ` ${detail}` : ""}`,
         )
-      }
-    }
-
-    if (lowerPath.endsWith(".doc")) {
-      const extracted = (await preprocessFile(filePath)).trim()
-      if (
-        extracted &&
-        extracted !== "no preprocessing needed" &&
-        !extracted.startsWith("[Document:") &&
-        !extracted.startsWith("[Binary file:")
-      ) {
-        return extracted
       }
     }
 

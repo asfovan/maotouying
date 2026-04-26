@@ -1,16 +1,14 @@
 import {
   canonicalizePath,
   listDirectory,
-  preprocessFile,
   readFile,
   searchInDirectory,
   type SearchDirectoryResult,
 } from "@/commands/fs"
 import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
 import {
-  CACHE_FIRST_DIRECT_OCR_EXTENSIONS,
-  LEGACY_PREPROCESS_EXTENSIONS,
-  readCaseDocumentTextFromCacheOrSharedOcr,
+  readCaseDocumentText,
+  UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
 import type { FileNode } from "@/types/case"
 import {
@@ -41,7 +39,7 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     type: "function",
     function: {
       name: "read_file",
-      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / JPG / PNG / XLSX 会按能力自动提取正文。大文件可通过 offset + limit 分段读取。",
+      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / DOC / XLS / XLSX / JPG / PNG 会按能力自动提取正文。大文件可通过 offset + limit 分段读取。",
       parameters: {
         type: "object",
         properties: {
@@ -361,11 +359,9 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   const offset = clampInteger(args.offset, 0, 0, Number.MAX_SAFE_INTEGER)
   const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
   const ext = getExtension(path).slice(1)
-  const content = CACHE_FIRST_DIRECT_OCR_EXTENSIONS.has(ext)
+  const content = UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext)
     ? await readDocumentContent(path, casePath)
-    : LEGACY_PREPROCESS_EXTENSIONS.has(ext)
-      ? await preprocessFile(path)
-      : await readFile(path)
+    : await readFile(path)
   const sliced = sliceTextByBytes(content, offset, limit)
 
   if (sliced.nextOffset < sliced.totalBytes) {
@@ -379,12 +375,11 @@ async function readDocumentContent(path: string, casePath: string): Promise<stri
   const fileName = getFileName(path)
   const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
   try {
-    const result = await readCaseDocumentTextFromCacheOrSharedOcr({
+    const result = await readCaseDocumentText({
       casePath,
       absoluteFilePath: path,
       ocrConfig: getLlmConfigForOcr(),
       owner: "assistant",
-      preferOcr: true,
       bumpDataVersion: true,
       onCacheMiss: () => {
         setOcrCachingFile(fileName)

@@ -2,37 +2,49 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   ensureSharedOcrText: vi.fn(),
+  persistGlobalOcrCacheArtifact: vi.fn(),
+  preprocessFile: vi.fn(),
   readGlobalOcrCache: vi.fn(),
+}))
+
+vi.mock("@/commands/fs", () => ({
+  preprocessFile: mocks.preprocessFile,
 }))
 
 vi.mock("@/lib/ocr-cache", () => ({
   ensureSharedOcrText: mocks.ensureSharedOcrText,
+  persistGlobalOcrCacheArtifact: mocks.persistGlobalOcrCacheArtifact,
   readGlobalOcrCache: mocks.readGlobalOcrCache,
 }))
 
-import { readCaseDocumentTextFromCacheOrSharedOcr } from "@/lib/document-text"
+import { readCaseDocumentText, readCaseDocumentTextFromCacheOrSharedOcr } from "@/lib/document-text"
 
 describe("document-text", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.readGlobalOcrCache.mockResolvedValue(null)
+    mocks.preprocessFile.mockResolvedValue("native text")
+    mocks.persistGlobalOcrCacheArtifact.mockResolvedValue(undefined)
     mocks.ensureSharedOcrText.mockResolvedValue({
       text: "ocr text",
-      documentResult: null,
+      documentResult: {
+        markdown: "ocr text",
+        usedOcr: true,
+        warnings: [],
+      },
       fromCache: false,
     })
   })
 
-  it("returns the shared OCR cache before starting OCR", async () => {
+  it("returns the shared cache before starting a new read", async () => {
     mocks.readGlobalOcrCache.mockResolvedValue("cached text")
     const onCacheMiss = vi.fn()
 
     await expect(
-      readCaseDocumentTextFromCacheOrSharedOcr({
+      readCaseDocumentText({
         casePath: "/cases/demo",
         absoluteFilePath: "/cases/demo/materials/contract.pdf",
         owner: "assistant",
-        preferOcr: true,
         onCacheMiss,
       }),
     ).resolves.toEqual({
@@ -42,13 +54,22 @@ describe("document-text", () => {
 
     expect(onCacheMiss).not.toHaveBeenCalled()
     expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()
+    expect(mocks.preprocessFile).not.toHaveBeenCalled()
   })
 
-  it("passes preferOcr through to the shared OCR reader on cache miss", async () => {
-    const onCacheMiss = vi.fn()
+  it("keeps PDF on the smart shared-read path with preferOcr disabled", async () => {
+    mocks.ensureSharedOcrText.mockResolvedValue({
+      text: "pdf text",
+      documentResult: {
+        markdown: "pdf text",
+        usedOcr: false,
+        warnings: [],
+      },
+      fromCache: false,
+    })
 
     await expect(
-      readCaseDocumentTextFromCacheOrSharedOcr({
+      readCaseDocumentText({
         casePath: "/cases/demo",
         absoluteFilePath: "/cases/demo/materials/contract.pdf",
         owner: "timeline",
@@ -58,16 +79,13 @@ describe("document-text", () => {
           apiKey: "test-key",
           model: "glm-ocr",
         },
-        preferOcr: true,
         bumpDataVersion: true,
-        onCacheMiss,
       }),
     ).resolves.toEqual({
-      text: "ocr text",
-      source: "ocr",
+      text: "pdf text",
+      source: "native",
     })
 
-    expect(onCacheMiss).toHaveBeenCalledTimes(1)
     expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith({
       casePath: "/cases/demo",
       absoluteFilePath: "/cases/demo/materials/contract.pdf",
@@ -78,18 +96,45 @@ describe("document-text", () => {
         model: "glm-ocr",
       },
       owner: "timeline",
-      preferOcr: true,
+      preferOcr: false,
       emptyTextFallback: undefined,
       bumpDataVersion: true,
       onProgress: undefined,
     })
+    expect(mocks.preprocessFile).not.toHaveBeenCalled()
   })
 
-  it("keeps preferOcr disabled for shared OCR consumers that stay on the legacy strategy", async () => {
-    await readCaseDocumentTextFromCacheOrSharedOcr({
+  it("routes DOCX to native preprocess and persists the shared cache", async () => {
+    await expect(
+      readCaseDocumentText({
+        casePath: "/cases/demo",
+        absoluteFilePath: "/cases/demo/materials/contract.docx",
+        owner: "contract-review",
+        bumpDataVersion: true,
+      }),
+    ).resolves.toEqual({
+      text: "native text",
+      source: "native",
+    })
+
+    expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/contract.docx")
+    expect(mocks.persistGlobalOcrCacheArtifact).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/materials/contract.docx",
+      "native text",
+      {
+        reindex: true,
+        bumpDataVersion: true,
+      },
+    )
+    expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()
+  })
+
+  it("forces images onto OCR when the shared cache misses", async () => {
+    await readCaseDocumentText({
       casePath: "/cases/demo",
-      absoluteFilePath: "/cases/demo/materials/table.xlsx",
-      owner: "timeline",
+      absoluteFilePath: "/cases/demo/evidence/photo.jpg",
+      owner: "assistant",
       ocrConfig: {
         engine: "glm",
         apiUrl: "https://api.example.com/layout_parsing",
@@ -100,18 +145,40 @@ describe("document-text", () => {
 
     expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith({
       casePath: "/cases/demo",
-      absoluteFilePath: "/cases/demo/materials/table.xlsx",
+      absoluteFilePath: "/cases/demo/evidence/photo.jpg",
       ocrConfig: {
         engine: "glm",
         apiUrl: "https://api.example.com/layout_parsing",
         apiKey: "test-key",
         model: "glm-ocr",
       },
-      owner: "timeline",
-      preferOcr: false,
+      owner: "assistant",
+      preferOcr: true,
       emptyTextFallback: undefined,
       bumpDataVersion: false,
       onProgress: undefined,
     })
+  })
+
+  it("keeps the legacy helper name compatible while ignoring direct-OCR overrides", async () => {
+    await readCaseDocumentTextFromCacheOrSharedOcr({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      owner: "assistant",
+      ocrConfig: {
+        engine: "glm",
+        apiUrl: "https://api.example.com/layout_parsing",
+        apiKey: "test-key",
+        model: "glm-ocr",
+      },
+      preferOcr: true,
+    })
+
+    expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        absoluteFilePath: "/cases/demo/materials/contract.pdf",
+        preferOcr: false,
+      }),
+    )
   })
 })

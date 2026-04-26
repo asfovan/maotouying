@@ -20,6 +20,7 @@ const OCR_REQUEST_TIMEOUT_SECONDS: u64 = 180;
 const PDF_PAGE_FOOTER_HEIGHT: f64 = 32.0;
 const PDF_PAGE_FOOTER_FONT_SIZE: f64 = 11.0;
 const PDF_PAGE_FOOTER_BASELINE_OFFSET: f64 = 10.0;
+const PDF_OCR_REQUIRED_PLACEHOLDER: &str = "（扫描件，需要 OCR 才能提取文字）";
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct OcrConfig {
@@ -188,15 +189,34 @@ async fn read_pdf_as_markdown(
             })
         }
         Ok(_) => {
-            let config = require_glm_ocr_config(ocr_config)?;
-            perform_glm_ocr(
-                window,
-                request_id,
-                path,
-                &config,
-                "未检测到稳定文字层，正在切换到 GLM-OCR...",
-            )
-            .await
+            match require_glm_ocr_config(ocr_config) {
+                Ok(config) => {
+                    perform_glm_ocr(
+                        window,
+                        request_id,
+                        path,
+                        &config,
+                        "未检测到稳定文字层，正在切换到 GLM-OCR...",
+                    )
+                    .await
+                }
+                Err(_) => {
+                    emit_progress(
+                        window,
+                        request_id,
+                        "completed",
+                        "未检测到稳定文字层，当前未启用 OCR，已返回扫描件提示。",
+                    );
+                    Ok(DocumentReadResult {
+                        markdown: PDF_OCR_REQUIRED_PLACEHOLDER.to_string(),
+                        used_ocr: false,
+                        warnings: vec![
+                            "未检测到稳定文字层，且当前未启用 OCR；已返回扫描件提示。"
+                                .to_string(),
+                        ],
+                    })
+                }
+            }
         }
         Err(error) => {
             let config = require_glm_ocr_config(ocr_config).map_err(|_| {

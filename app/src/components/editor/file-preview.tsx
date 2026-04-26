@@ -19,8 +19,9 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { deleteFile, fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
+import { getDocumentReadExtension, isImageOcrExtension } from "@/lib/document-read-strategy"
 import { buildLegacyDocumentSidecarPath, buildOcrDraftPath } from "@/lib/ocr-draft"
-import { ensureSharedOcrText, readGlobalOcrCache } from "@/lib/ocr-cache"
+import { readCaseDocumentText } from "@/lib/document-text"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { showToast } from "@/stores/toast-store"
@@ -103,7 +104,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
     addTask({
       id: taskId,
       taskType: "ocr",
-      label: `OCR 处理 ${getFileName(filePath)}`,
+      label: `正文提取 ${getFileName(filePath)}`,
       sourceFilePath: filePath,
       abort: () => controller.abort(),
     })
@@ -116,36 +117,34 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
         progressRatio: 0.1,
       })
 
-      let draftContent = await readGlobalOcrCache(currentCase.path, filePath)
+      const draftResult = await readCaseDocumentText({
+        casePath: currentCase.path,
+        absoluteFilePath: filePath,
+        ocrConfig: ocrAvailability.config,
+        owner: "file-preview",
+        bumpDataVersion: true,
+        onCacheMiss: () => {
+          updateTask(taskId, {
+            progress: "未命中缓存，开始提取正文...",
+            progressRatio: 0.2,
+          })
+        },
+        onProgress: (progress) => {
+          updateTask(taskId, { progress: progress.message })
+        },
+      })
       if (controller.signal.aborted) {
         removeTask(taskId)
         return
       }
 
-      if (draftContent) {
+      if (draftResult.source === "cache") {
         updateTask(taskId, {
           progress: "已命中全局缓存，正在导出到 drafts\\...",
           progressRatio: 0.7,
         })
-      } else {
-        updateTask(taskId, {
-          progress: "未命中缓存，开始直接 OCR...",
-          progressRatio: 0.2,
-        })
-
-        const shared = await ensureSharedOcrText({
-          casePath: currentCase.path,
-          absoluteFilePath: filePath,
-          ocrConfig: ocrAvailability.config,
-          owner: "file-preview",
-          preferOcr: true,
-          bumpDataVersion: true,
-          onProgress: (progress) => {
-            updateTask(taskId, { progress: progress.message })
-          },
-        })
-        draftContent = shared.text
       }
+      const draftContent = draftResult.text
 
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -259,12 +258,12 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
               {getExtractButtonLabel()}
             </Button>
             {activeTask?.status === "running" ? (
-              <span className="text-xs text-muted-foreground">{activeTask.progress ?? "OCR 处理中..."}</span>
+              <span className="text-xs text-muted-foreground">{activeTask.progress ?? "正文提取中..."}</span>
             ) : extractionError ? (
               <span className="text-xs text-destructive">{extractionError}</span>
             ) : (
               <span className="text-xs text-muted-foreground">
-                优先读取全局 OCR 缓存；未命中时直接 OCR，完成后导出到 drafts\OCR-文件名.md
+                优先读取全局正文缓存；未命中时按文件类型自动选择原生解析或 OCR，完成后导出到 drafts\OCR-文件名.md
               </span>
             )}
           </div>
@@ -439,14 +438,22 @@ function isExtractionSupported(filePath: string) {
 }
 
 function getExtractButtonLabel() {
-  return "OCR 处理"
+  return "提取正文"
 }
 
 function getExtractionHint(filePath: string, availability: OcrAvailability) {
-  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const extension = getDocumentReadExtension(filePath)
 
-  if (["pdf", "docx", "jpg", "jpeg", "png"].includes(ext) && !availability.config) {
-    return `${availability.message ?? "请先完成 OCR 设置。"} 若该文件尚无全局缓存，本次无法继续。`
+  if (isImageOcrExtension(extension) && !availability.config) {
+    return `${availability.message ?? "请先完成 OCR 设置。"} 图片文件无原生提取能力，若该文件尚无全局缓存，本次无法继续。`
+  }
+
+  if (extension === "pdf" && !availability.config) {
+    return "无缓存时会先尝试提取 PDF 文字层；扫描件仍需完成 OCR 设置后才能识别正文。"
+  }
+
+  if (extension === "docx" && !availability.config) {
+    return "无缓存时会直接使用本地 DOCX 解析，不依赖 OCR。"
   }
 
   return null

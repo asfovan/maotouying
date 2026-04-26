@@ -1,40 +1,50 @@
 import type { DocumentReadProgress } from "@/commands/documents"
+import { preprocessFile } from "@/commands/fs"
 import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
+  getDocumentReadExtension,
+  isImageOcrExtension,
+  isNativeParseExtension,
+  isOcrPathExtension,
+  normalizeExtractedDocumentText,
+} from "@/lib/document-read-strategy"
+import {
   ensureSharedOcrText,
+  persistGlobalOcrCacheArtifact,
   readGlobalOcrCache,
   type SharedOcrOwner,
 } from "@/lib/ocr-cache"
 
-export const CACHE_FIRST_DIRECT_OCR_EXTENSIONS = new Set(["pdf", "docx", "jpg", "jpeg", "png"])
-export const LEGACY_PREPROCESS_EXTENSIONS = new Set(["xlsx", "doc"])
+export {
+  NATIVE_PARSE_EXTENSIONS,
+  OCR_PATH_EXTENSIONS,
+  UNIFIED_DOCUMENT_READ_EXTENSIONS,
+} from "@/lib/document-read-strategy"
 
 export interface CaseDocumentTextReadResult {
   text: string
-  source: "cache" | "ocr"
+  source: "cache" | "native" | "ocr"
 }
 
-interface ReadCaseDocumentTextFromCacheOrSharedOcrOptions {
+export interface ReadCaseDocumentTextOptions {
   casePath: string
   absoluteFilePath: string
   ocrConfig?: OcrAvailabilityConfig
   owner: SharedOcrOwner
-  preferOcr?: boolean
   emptyTextFallback?: string
   bumpDataVersion?: boolean
   onCacheMiss?: () => void
   onProgress?: (progress: DocumentReadProgress) => void
 }
 
-export async function readCaseDocumentTextFromCacheOrSharedOcr(
-  options: ReadCaseDocumentTextFromCacheOrSharedOcrOptions,
+export async function readCaseDocumentText(
+  options: ReadCaseDocumentTextOptions,
 ): Promise<CaseDocumentTextReadResult> {
   const {
     casePath,
     absoluteFilePath,
     ocrConfig,
     owner,
-    preferOcr = false,
     emptyTextFallback,
     bumpDataVersion = false,
     onCacheMiss,
@@ -51,12 +61,38 @@ export async function readCaseDocumentTextFromCacheOrSharedOcr(
 
   onCacheMiss?.()
 
+  const extension = getDocumentReadExtension(absoluteFilePath)
+
+  if (isNativeParseExtension(extension)) {
+    const parsed = normalizeExtractedDocumentText(
+      await preprocessFile(absoluteFilePath),
+      emptyTextFallback,
+    )
+    if (!parsed) {
+      throw new Error(`${extension.toUpperCase()} 原生解析未提取到可读文本。`)
+    }
+
+    await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, parsed, {
+      reindex: true,
+      bumpDataVersion,
+    })
+
+    return {
+      text: parsed,
+      source: "native",
+    }
+  }
+
+  if (!isOcrPathExtension(extension)) {
+    throw new Error(`当前文件类型不在统一文档读取策略内：.${extension || "unknown"}`)
+  }
+
   const result = await ensureSharedOcrText({
     casePath,
     absoluteFilePath,
     ocrConfig,
     owner,
-    preferOcr,
+    preferOcr: isImageOcrExtension(extension),
     emptyTextFallback,
     bumpDataVersion,
     onProgress,
@@ -64,6 +100,17 @@ export async function readCaseDocumentTextFromCacheOrSharedOcr(
 
   return {
     text: result.text,
-    source: result.fromCache ? "cache" : "ocr",
+    source: result.fromCache ? "cache" : result.documentResult?.usedOcr ? "ocr" : "native",
   }
+}
+
+interface ReadCaseDocumentTextFromCacheOrSharedOcrOptions extends ReadCaseDocumentTextOptions {
+  preferOcr?: boolean
+}
+
+export async function readCaseDocumentTextFromCacheOrSharedOcr(
+  options: ReadCaseDocumentTextFromCacheOrSharedOcrOptions,
+): Promise<CaseDocumentTextReadResult> {
+  const { preferOcr: _preferOcr, ...nextOptions } = options
+  return readCaseDocumentText(nextOptions)
 }

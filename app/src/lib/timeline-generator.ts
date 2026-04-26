@@ -1,6 +1,6 @@
 import { listDirectory, readFile } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
-import { readCaseDocumentTextFromCacheOrSharedOcr } from "@/lib/document-text"
+import { readCaseDocumentText } from "@/lib/document-text"
 import {
   streamChat,
   type ChatMessage,
@@ -281,24 +281,11 @@ async function getOcrText(
 
   const ocrConfig = getOcrAvailabilityFromConfig(config).config
 
-  if (extension === "xlsx") {
-    const result = await readCaseDocumentTextFromCacheOrSharedOcr({
-      casePath,
-      absoluteFilePath,
-      ocrConfig,
-      owner: "timeline",
-      emptyTextFallback: "（OCR 未提取到可读文本）",
-      bumpDataVersion: true,
-    })
-    return result.text.trim() || null
-  }
-
-  const result = await readCaseDocumentTextFromCacheOrSharedOcr({
+  const result = await readCaseDocumentText({
     casePath,
     absoluteFilePath,
     ocrConfig,
     owner: "timeline",
-    preferOcr: true,
     emptyTextFallback: "（OCR 未提取到可读文本）",
     bumpDataVersion: true,
   })
