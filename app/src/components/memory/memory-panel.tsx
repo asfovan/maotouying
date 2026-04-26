@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/dialog"
 import { MemoryKindField } from "@/components/memory/memory-kind-field"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { Textarea } from "@/components/ui/textarea"
 import { MEMORY_KIND_DEFINITIONS } from "@/lib/memory-kind"
 import { addMemoryItem, deleteMemoryItem, readMemory, updateMemoryItem } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
@@ -56,11 +57,10 @@ function MemoryFormDialog(props: {
           <MemoryKindField kind={kind} onChange={setKind} label="类型" />
           <div className="space-y-2">
             <label className="text-sm font-medium">内容</label>
-            <textarea
+            <Textarea
               value={content}
               onChange={(event) => setContent(event.target.value)}
               rows={8}
-              className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
             />
           </div>
         </div>

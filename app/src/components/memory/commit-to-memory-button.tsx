@@ -10,6 +10,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Textarea } from "@/components/ui/textarea"
 import { MemoryKindField } from "@/components/memory/memory-kind-field"
 import { addMemoryItem } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
@@ -56,11 +57,10 @@ export function CommitToMemoryButton({ casePath, content }: CommitToMemoryButton
             <MemoryKindField kind={kind} onChange={setKind} />
             <div className="space-y-2">
               <label className="text-sm font-medium">内容</label>
-              <textarea
+              <Textarea
                 value={value}
                 onChange={(event) => setValue(event.target.value)}
                 rows={10}
-                className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
               />
             </div>
           </div>

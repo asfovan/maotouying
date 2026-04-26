@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
+import { joinPath, normalizePath } from "@/lib/path-utils"
 import { readTimelineIndex, type TimelineFileRecord } from "@/lib/timeline-index"
+import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 
-export function TimelineStatusSidebar() {
+interface Props {
+  selectedFile: string | null
+  onFileSelect: (path: string) => void
+}
+
+export function TimelineStatusSidebar({ selectedFile, onFileSelect }: Props) {
   const currentCase = useAppStore((state) => state.currentCase)
   const progress = useTimelineGenerationStore((state) => state.progress)
   const [records, setRecords] = useState<TimelineFileRecord[]>([])
@@ -57,28 +64,42 @@ export function TimelineStatusSidebar() {
       ) : (
         <ScrollArea className="flex-1">
           <div className="space-y-px p-2">
-            {records.map((record) => (
-              <div key={record.relativePath} className="rounded-md px-2 py-2 hover:bg-accent/50">
-                <TruncatedTextTooltip
-                  text={record.relativePath}
-                  className="text-xs font-medium text-foreground"
-                  tooltipClassName="max-w-md"
-                  side="right"
-                />
-                <div className="mt-0.5 flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">
-                    {record.processedAt.replace("T", " ").slice(0, 16)}
-                  </span>
-                  <span
-                    className={`text-xs ${
-                      record.eventsExtracted === 0 ? "text-muted-foreground" : "text-foreground"
-                    }`}
-                  >
-                    {record.eventsExtracted} 条
-                  </span>
-                </div>
-              </div>
-            ))}
+            {records.map((record) => {
+              const absolutePath = normalizePath(joinPath(currentCase.path, record.relativePath))
+              const isSelected = selectedFile === absolutePath
+
+              return (
+                <button
+                  key={record.relativePath}
+                  type="button"
+                  onClick={() => onFileSelect(absolutePath)}
+                  className={cn(
+                    "w-full rounded-md px-2 py-2 text-left transition-colors hover:bg-accent/50",
+                    isSelected && "bg-accent",
+                  )}
+                >
+                  <TruncatedTextTooltip
+                    text={record.relativePath}
+                    className="text-xs font-medium text-foreground"
+                    tooltipClassName="max-w-md"
+                    side="right"
+                  />
+                  <div className="mt-0.5 flex items-center justify-between gap-2">
+                    <span className="text-xs text-muted-foreground">
+                      {record.processedAt.replace("T", " ").slice(0, 16)}
+                    </span>
+                    <span
+                      className={cn(
+                        "text-xs",
+                        record.eventsExtracted === 0 ? "text-muted-foreground" : "text-foreground",
+                      )}
+                    >
+                      {record.eventsExtracted} 条
+                    </span>
+                  </div>
+                </button>
+              )
+            })}
           </div>
         </ScrollArea>
       )}

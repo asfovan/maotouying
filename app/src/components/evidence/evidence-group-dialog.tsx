@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import type { EvidenceGroup } from "@/types/evidence"
 
 interface EvidenceGroupDialogProps {
@@ -55,11 +56,10 @@ export function EvidenceGroupDialog({
 
         <div className="space-y-2">
           <Label>证明对象</Label>
-          <textarea
+          <Textarea
             value={proves}
             onChange={(event) => setProves(event.target.value)}
             rows={8}
-            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
             placeholder="如：申请人已经达到行政诉讼起诉和立案的标准……"
           />
         </div>

@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import type { ProofItem } from "@/types/evidence"
 
 interface EvidenceProofItemDialogProps {
@@ -59,11 +60,10 @@ export function EvidenceProofItemDialog({
 
         <div className="space-y-2">
           <Label>条目内容</Label>
-          <textarea
+          <Textarea
             value={content}
             onChange={(event) => setContent(event.target.value)}
             rows={6}
-            className="w-full rounded-lg border border-input bg-background px-3 py-2 text-sm outline-none"
             placeholder="如：申请人与原审第三人就十三套房产签订商品房买卖合同……"
           />
         </div>

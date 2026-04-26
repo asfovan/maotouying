@@ -12,3 +12,8 @@ export interface TimelineEvent {
   updatedAt: string
   skillOrigin?: string
 }
+
+export interface TimelineData {
+  events: TimelineEvent[]
+  updatedAt: string
+}

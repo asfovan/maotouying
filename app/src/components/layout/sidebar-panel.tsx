@@ -11,6 +11,7 @@ import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
 import { SettingsNav } from "@/components/settings/settings-nav"
 import { TimelineStatusSidebar } from "@/components/timeline/timeline-status-sidebar"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
+import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { SearchPanel } from "@/components/search/search-panel"
 import { FileTree } from "./file-tree"
 
@@ -20,6 +21,8 @@ export function SidebarPanel() {
   const setFileTree = useAppStore((s) => s.setFileTree)
   const previewFile = useEvidenceBookStore((s) => s.previewFile)
   const setPreviewFile = useEvidenceBookStore((s) => s.setPreviewFile)
+  const timelinePreviewFile = useTimelineEventsStore((s) => s.previewFile)
+  const setTimelinePreviewFile = useTimelineEventsStore((s) => s.setPreviewFile)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
 
@@ -123,7 +126,12 @@ export function SidebarPanel() {
   }
 
   if (activeView === "timeline") {
-    return <TimelineStatusSidebar />
+    return (
+      <TimelineStatusSidebar
+        selectedFile={timelinePreviewFile}
+        onFileSelect={setTimelinePreviewFile}
+      />
+    )
   }
 
   return (

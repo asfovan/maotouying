@@ -12,14 +12,13 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import { mergeGeneratedTimelineEvents } from "@/lib/timeline-events-persistence"
 import { upsertTimelineRecord } from "@/lib/timeline-index"
 import { dirname, normalizePath, relativePath } from "@/lib/path-utils"
-import { parseTimelineMarkdown } from "@/lib/timeline-parser"
-import { readTimeline, writeTimeline } from "@/lib/timeline-store"
 import type { LlmConfig } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
-export interface TimelineEvent {
+interface ExtractedTimelineEvent {
   date: string
   event: string
   source: string
@@ -193,7 +192,10 @@ function buildDocumentMessages(ocrText: string, relativeFilePath: string): ChatM
   ]
 }
 
-function parseTimelineToolPayload(toolCalls: ToolCallRequest[], relativeFilePath: string): TimelineEvent[] {
+function parseTimelineToolPayload(
+  toolCalls: ToolCallRequest[],
+  relativeFilePath: string,
+): ExtractedTimelineEvent[] {
   const toolCall = toolCalls.find((call) => call.function.name === SUBMIT_EVENTS_TOOL.function.name)
   if (!toolCall) {
     return []
@@ -224,9 +226,9 @@ function parseTimelineToolPayload(toolCalls: ToolCallRequest[], relativeFilePath
         date: normalizeTimelineDate(asString(record.date)),
         event,
         source: source === normalizedPath ? source : normalizedPath,
-      } satisfies TimelineEvent
+      } satisfies ExtractedTimelineEvent
     })
-    .filter((event): event is TimelineEvent => Boolean(event))
+    .filter((event): event is ExtractedTimelineEvent => Boolean(event))
 }
 
 async function extractEventsFromDocument(
@@ -234,7 +236,7 @@ async function extractEventsFromDocument(
   relativeFilePath: string,
   config: LlmConfig,
   signal?: AbortSignal,
-): Promise<TimelineEvent[]> {
+): Promise<ExtractedTimelineEvent[]> {
   const excerpt = ocrText.trim().slice(0, 1500)
   if (!excerpt) {
     return []
@@ -303,280 +305,6 @@ async function getOcrText(
   await writeGlobalOcrCache(casePath, absoluteFilePath, markdown)
 
   return markdown
-}
-
-function parseYearLabel(label: string) {
-  const matched = label.trim().match(/^(\d{4})年$/)
-  return matched?.[1] ?? null
-}
-
-function parseMonthLabel(label: string) {
-  const matched = label.trim().match(/^(\d{1,2})月$/)
-  return matched?.[1] ?? null
-}
-
-function parseDayLabel(label: string) {
-  const matched = label.trim().match(/^(?:(\d{1,2})月)?(\d{1,2})日$/)
-  return {
-    month: matched?.[1] ?? null,
-    day: matched?.[2] ?? null,
-  }
-}
-
-function parseExistingTimeline(markdown: string): TimelineEvent[] {
-  const parsed = parseTimelineMarkdown(markdown)
-  const events: TimelineEvent[] = []
-
-  for (const yearNode of parsed.roots) {
-    const year = parseYearLabel(yearNode.label)
-    if (!year) {
-      continue
-    }
-
-    yearNode.events.forEach((event) => {
-      events.push({ date: year, event, source: "" })
-    })
-
-    for (const monthNode of yearNode.children) {
-      const month = parseMonthLabel(monthNode.label)
-      if (!month) {
-        continue
-      }
-
-      const monthDate = `${year}-${normalizeDateSegment(month)}`
-      monthNode.events.forEach((event) => {
-        events.push({ date: monthDate, event, source: "" })
-      })
-
-      for (const dayNode of monthNode.children) {
-        const parsedDay = parseDayLabel(dayNode.label)
-        if (!parsedDay.day) {
-          continue
-        }
-
-        const dayDate = `${year}-${normalizeDateSegment(parsedDay.month ?? month)}-${normalizeDateSegment(parsedDay.day)}`
-        dayNode.events.forEach((event) => {
-          events.push({ date: dayDate, event, source: "" })
-        })
-      }
-    }
-  }
-
-  parsed.unknown.forEach((event) => {
-    events.push({ date: "unknown", event, source: "" })
-  })
-
-  return events
-}
-
-function renderTimelineEventContent(event: TimelineEvent) {
-  const [firstLine = "", ...restLines] = event.event.trim().split(/\r?\n/)
-  const normalizedSource = event.source.trim()
-  const renderedFirstLine =
-    normalizedSource && !firstLine.includes("（依据：")
-      ? `${firstLine}（依据：${normalizedSource}）`
-      : firstLine
-
-  return [renderedFirstLine, ...restLines].filter((line, index) => index === 0 || line.length > 0).join("\n")
-}
-
-function createEventDedupKey(event: TimelineEvent) {
-  return `${event.date}::${renderTimelineEventContent(event).replace(/\r/g, "").trim()}`
-}
-
-function parseSortableDate(date: string) {
-  if (date === "unknown") {
-    return null
-  }
-
-  const exact = date.match(/^(\d{4})-(\d{2})-(\d{2})$/)
-  if (exact) {
-    return {
-      year: Number.parseInt(exact[1], 10),
-      month: Number.parseInt(exact[2], 10),
-      day: Number.parseInt(exact[3], 10),
-      precision: 2,
-    }
-  }
-
-  const monthOnly = date.match(/^(\d{4})-(\d{2})$/)
-  if (monthOnly) {
-    return {
-      year: Number.parseInt(monthOnly[1], 10),
-      month: Number.parseInt(monthOnly[2], 10),
-      day: 0,
-      precision: 1,
-    }
-  }
-
-  const yearOnly = date.match(/^(\d{4})$/)
-  if (yearOnly) {
-    return {
-      year: Number.parseInt(yearOnly[1], 10),
-      month: 0,
-      day: 0,
-      precision: 0,
-    }
-  }
-
-  return null
-}
-
-function compareTimelineEvents(left: TimelineEvent, right: TimelineEvent) {
-  const leftDate = parseSortableDate(left.date)
-  const rightDate = parseSortableDate(right.date)
-
-  if (!leftDate && !rightDate) {
-    return renderTimelineEventContent(left).localeCompare(renderTimelineEventContent(right), "zh-CN")
-  }
-
-  if (!leftDate) {
-    return 1
-  }
-
-  if (!rightDate) {
-    return -1
-  }
-
-  if (leftDate.year !== rightDate.year) {
-    return leftDate.year - rightDate.year
-  }
-
-  if (leftDate.month !== rightDate.month) {
-    return leftDate.month - rightDate.month
-  }
-
-  if (leftDate.day !== rightDate.day) {
-    return leftDate.day - rightDate.day
-  }
-
-  if (leftDate.precision !== rightDate.precision) {
-    return leftDate.precision - rightDate.precision
-  }
-
-  return renderTimelineEventContent(left).localeCompare(renderTimelineEventContent(right), "zh-CN")
-}
-
-function serializeEventLines(content: string) {
-  const [firstLine = "", ...restLines] = content.split(/\r?\n/)
-  return [
-    `- ${firstLine}`,
-    ...restLines.map((line) => {
-      if (!line) {
-        return ""
-      }
-
-      if (/^\s/.test(line)) {
-        return line
-      }
-
-      return `  ${line}`
-    }),
-  ]
-}
-
-function serializeTimelineMarkdown(events: TimelineEvent[]) {
-  type MonthBucket = { monthEvents: string[]; days: Map<string, string[]> }
-  type YearBucket = { yearEvents: string[]; months: Map<string, MonthBucket> }
-
-  const years = new Map<string, YearBucket>()
-  const unknownEvents: string[] = []
-
-  for (const event of events) {
-    const rendered = renderTimelineEventContent(event)
-
-    if (event.date === "unknown") {
-      unknownEvents.push(rendered)
-      continue
-    }
-
-    const exact = event.date.match(/^(\d{4})-(\d{2})-(\d{2})$/)
-    if (exact) {
-      const [, year, month, day] = exact
-      const yearBucket = years.get(year) ?? { yearEvents: [], months: new Map<string, MonthBucket>() }
-      const monthBucket = yearBucket.months.get(month) ?? { monthEvents: [], days: new Map<string, string[]>() }
-      const dayEvents = monthBucket.days.get(day) ?? []
-      dayEvents.push(rendered)
-      monthBucket.days.set(day, dayEvents)
-      yearBucket.months.set(month, monthBucket)
-      years.set(year, yearBucket)
-      continue
-    }
-
-    const monthOnly = event.date.match(/^(\d{4})-(\d{2})$/)
-    if (monthOnly) {
-      const [, year, month] = monthOnly
-      const yearBucket = years.get(year) ?? { yearEvents: [], months: new Map<string, MonthBucket>() }
-      const monthBucket = yearBucket.months.get(month) ?? { monthEvents: [], days: new Map<string, string[]>() }
-      monthBucket.monthEvents.push(rendered)
-      yearBucket.months.set(month, monthBucket)
-      years.set(year, yearBucket)
-      continue
-    }
-
-    const yearOnly = event.date.match(/^(\d{4})$/)
-    if (yearOnly) {
-      const year = yearOnly[1]
-      const yearBucket = years.get(year) ?? { yearEvents: [], months: new Map<string, MonthBucket>() }
-      yearBucket.yearEvents.push(rendered)
-      years.set(year, yearBucket)
-      continue
-    }
-
-    unknownEvents.push(rendered)
-  }
-
-  const sections: string[] = []
-  const yearEntries = [...years.entries()].sort((left, right) => left[0].localeCompare(right[0], "zh-CN"))
-
-  for (const [year, yearBucket] of yearEntries) {
-    const lines: string[] = [`# ${year}年`]
-
-    if (yearBucket.yearEvents.length > 0) {
-      lines.push("")
-      yearBucket.yearEvents.forEach((event) => {
-        lines.push(...serializeEventLines(event))
-      })
-    }
-
-    const monthEntries = [...yearBucket.months.entries()].sort((left, right) => left[0].localeCompare(right[0], "zh-CN"))
-
-    for (const [month, monthBucket] of monthEntries) {
-      lines.push("")
-      lines.push(`## ${Number.parseInt(month, 10)}月`)
-
-      if (monthBucket.monthEvents.length > 0) {
-        lines.push("")
-        monthBucket.monthEvents.forEach((event) => {
-          lines.push(...serializeEventLines(event))
-        })
-      }
-
-      const dayEntries = [...monthBucket.days.entries()].sort((left, right) => left[0].localeCompare(right[0], "zh-CN"))
-      for (const [day, dayEvents] of dayEntries) {
-        lines.push("")
-        lines.push(`### ${Number.parseInt(month, 10)}月${Number.parseInt(day, 10)}日`)
-        lines.push("")
-        dayEvents.forEach((event) => {
-          lines.push(...serializeEventLines(event))
-        })
-      }
-    }
-
-    sections.push(lines.join("\n").replace(/\n{3,}/g, "\n\n").trim())
-  }
-
-  if (unknownEvents.length > 0) {
-    sections.push(
-      [
-        "# 日期不明",
-        "",
-        ...unknownEvents.flatMap((event) => serializeEventLines(event)),
-      ].join("\n"),
-    )
-  }
-
-  return sections.join("\n\n").trim()
 }
 
 async function collectTimelineFiles(targetDirectory: string, casePath: string): Promise<TimelineFileEntry[]> {
@@ -665,7 +393,7 @@ export async function generateTimeline(params: {
           const ocrText = await getOcrText(file.absolutePath, casePath, config, signal)
           throwIfAborted(signal)
 
-          let events: TimelineEvent[] = []
+          let events: ExtractedTimelineEvent[] = []
           if (ocrText) {
             events = await extractEventsFromDocument(
               ocrText,
@@ -679,14 +407,10 @@ export async function generateTimeline(params: {
           const capturedRelPath = file.relativePath
 
           writeChain = writeChain.then(async () => {
-            if (capturedEvents.length > 0) {
-              const existingTimeline = await readTimeline(casePath)
-              const merged = [...parseExistingTimeline(existingTimeline), ...capturedEvents]
-              const deduped = Array.from(
-                new Map(merged.map((event) => [createEventDedupKey(event), event])).values(),
-              ).sort(compareTimelineEvents)
+            throwIfAborted(signal)
 
-              await writeTimeline(casePath, serializeTimelineMarkdown(deduped))
+            if (capturedEvents.length > 0) {
+              await mergeGeneratedTimelineEvents(casePath, capturedEvents)
             }
 
             await upsertTimelineRecord(casePath, {

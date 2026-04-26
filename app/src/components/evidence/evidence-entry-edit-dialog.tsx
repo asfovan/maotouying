@@ -11,7 +11,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Textarea } from "@/components/ui/textarea"
 import type { EvidenceTableEntry } from "@/types/evidence"
 
 interface EvidenceEntryEditDialogProps {
@@ -65,22 +67,21 @@ export function EvidenceEntryEditDialog({
         <div className="grid gap-4 py-2">
           <div className="space-y-2">
             <Label htmlFor="evidence-entry-page-numbers">页码</Label>
-            <input
+            <Input
               id="evidence-entry-page-numbers"
               value={pageNumbers}
               onChange={(e) => setPageNumbers(e.target.value)}
-              className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
               placeholder="如 16 或 16-27"
             />
           </div>
           <div className="space-y-2">
             <Label htmlFor="evidence-entry-content">内容及证明对象</Label>
-            <textarea
+            <Textarea
               id="evidence-entry-content"
               value={content}
               onChange={(e) => setContent(e.target.value)}
               rows={7}
-              className="w-full resize-none rounded-md border border-input bg-background px-3 py-2 text-sm outline-none focus:ring-1 focus:ring-ring"
+              className="resize-none"
               placeholder="证据主要内容及证明对象"
             />
           </div>
