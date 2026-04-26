@@ -40,6 +40,7 @@ export interface BuildEvidenceCatalogPdfResult {
 
 interface ReadDocumentOptions {
   onProgress?: (progress: DocumentReadProgress) => void
+  preferOcr?: boolean
 }
 
 function createRequestId() {
@@ -68,6 +69,7 @@ export async function readDocumentAsMarkdown(
     return await invoke<DocumentReadResult>("read_document_as_markdown", {
       path,
       requestId,
+      preferOcr: options.preferOcr ?? false,
       ocrConfig: ocrConfig
         ? {
             engine: ocrConfig.engine,

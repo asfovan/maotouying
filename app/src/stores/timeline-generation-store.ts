@@ -1,9 +1,5 @@
 import { create } from "zustand"
-import {
-  generateTimeline,
-  getTimelineGenerationConfigError,
-  type TimelineGenerationProgress,
-} from "@/lib/timeline-generator"
+import { generateTimeline, type TimelineGenerationProgress } from "@/lib/timeline-generator"
 import type { LlmConfig } from "@/stores/app-store"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
@@ -74,24 +70,6 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
       }
     }),
   startGeneration: async ({ casePath, targetDirectory, targetFile, config }) => {
-    const configError = getTimelineGenerationConfigError(config)
-    if (configError) {
-      set({
-        casePath,
-        targetDirectory,
-        progress: {
-          totalFiles: 0,
-          processedFiles: 0,
-          currentFile: "",
-          extractedEvents: 0,
-          status: "error",
-          error: configError,
-        },
-      })
-      showToast(configError, "error")
-      return false
-    }
-
     const existingController = useTimelineGenerationStore.getState().abortController
     if (existingController) {
       return false

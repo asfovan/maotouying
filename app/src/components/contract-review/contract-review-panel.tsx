@@ -5,7 +5,11 @@ import {
   appendContractReviewRecord,
   type ContractReviewHistoryRecord,
 } from "@/lib/contract-review-history"
-import { ensureSharedOcrText, isOcrConflictErrorMessage, readGlobalOcrCache } from "@/lib/ocr-cache"
+import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
+import {
+  CACHE_FIRST_DIRECT_OCR_EXTENSIONS,
+  readCaseDocumentTextFromCacheOrSharedOcr,
+} from "@/lib/document-text"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
 import { sanitizeFilename } from "@/lib/file-name"
@@ -193,32 +197,23 @@ export function ContractReviewPanel() {
 
   async function readContractContent(filePath: string) {
     const lowerPath = filePath.toLowerCase()
-    const canUseSharedOcr =
-      lowerPath.endsWith(".pdf") ||
-      lowerPath.endsWith(".docx") ||
-      lowerPath.endsWith(".jpg") ||
-      lowerPath.endsWith(".jpeg") ||
-      lowerPath.endsWith(".png")
+    const extension = lowerPath.split(".").pop() ?? ""
+    const canUseDirectOcr = CACHE_FIRST_DIRECT_OCR_EXTENSIONS.has(extension)
 
-    if (canUseSharedOcr) {
-      if (currentCase) {
-        const cached = await readGlobalOcrCache(currentCase.path, filePath)
-        if (cached) {
-          return cached
-        }
-      }
-    }
-
-    if (currentCase && canUseSharedOcr) {
+    if (currentCase && canUseDirectOcr) {
       try {
-        const result = await ensureSharedOcrText({
+        const result = await readCaseDocumentTextFromCacheOrSharedOcr({
           casePath: currentCase.path,
           absoluteFilePath: filePath,
           ocrConfig: ocrAvailability.config,
           owner: "contract-review",
+          preferOcr: true,
           bumpDataVersion: true,
           onProgress: (progress) => reviewStore.setProgressMessage(progress.message),
         })
+        if (result.source === "cache") {
+          reviewStore.setProgressMessage("已命中 OCR 缓存，正在准备合同正文...")
+        }
         if (result.text.trim()) {
           return result.text
         }
@@ -227,15 +222,14 @@ export function ContractReviewPanel() {
           throw error
         }
 
-        if (!(lowerPath.endsWith(".pdf") || lowerPath.endsWith(".docx"))) {
-          throw error
-        }
-
-        // Fall through to legacy extraction.
+        const detail = error instanceof Error ? error.message : String(error)
+        throw new Error(
+          `未命中 OCR 缓存，且当前无法直接 OCR。请先检查 OCR 配置或稍后重试。${detail ? ` ${detail}` : ""}`,
+        )
       }
     }
 
-    if (lowerPath.endsWith(".pdf") || lowerPath.endsWith(".docx") || lowerPath.endsWith(".xlsx") || lowerPath.endsWith(".doc")) {
+    if (lowerPath.endsWith(".doc")) {
       const extracted = (await preprocessFile(filePath)).trim()
       if (
         extracted &&

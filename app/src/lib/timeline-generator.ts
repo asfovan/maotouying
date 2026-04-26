@@ -1,10 +1,6 @@
 import { listDirectory, readFile } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
-import {
-  ensureSharedOcrText,
-  isOcrConflictErrorMessage,
-  readGlobalOcrCache,
-} from "@/lib/ocr-cache"
+import { readCaseDocumentTextFromCacheOrSharedOcr } from "@/lib/document-text"
 import {
   streamChat,
   type ChatMessage,
@@ -30,13 +26,6 @@ export interface TimelineGenerationProgress {
   extractedEvents: number
   status: "scanning" | "extracting" | "done" | "error"
   error?: string
-}
-
-export function getTimelineGenerationConfigError(config: LlmConfig): string | null {
-  const ocrAvailability = getOcrAvailabilityFromConfig(config)
-  return ocrAvailability.config
-    ? null
-    : (ocrAvailability.message ?? "请先完成 OCR 配置后再生成时间线。")
 }
 
 const TIMELINE_EXTRACT_SYSTEM = `你是法律助理，负责从文档 OCR 文本中提取时间节点。
@@ -290,21 +279,30 @@ async function getOcrText(
     return null
   }
 
-  const cached = await readGlobalOcrCache(casePath, absoluteFilePath)
-  if (cached) {
-    return cached
+  const ocrConfig = getOcrAvailabilityFromConfig(config).config
+
+  if (extension === "xlsx") {
+    const result = await readCaseDocumentTextFromCacheOrSharedOcr({
+      casePath,
+      absoluteFilePath,
+      ocrConfig,
+      owner: "timeline",
+      emptyTextFallback: "（OCR 未提取到可读文本）",
+      bumpDataVersion: true,
+    })
+    return result.text.trim() || null
   }
 
-  const ocrConfig = getOcrAvailabilityFromConfig(config).config
-  const result = await ensureSharedOcrText({
+  const result = await readCaseDocumentTextFromCacheOrSharedOcr({
     casePath,
     absoluteFilePath,
     ocrConfig,
     owner: "timeline",
+    preferOcr: true,
     emptyTextFallback: "（OCR 未提取到可读文本）",
     bumpDataVersion: true,
   })
-  return result.text
+  return result.text.trim() || null
 }
 
 async function collectTimelineFiles(targetDirectory: string, casePath: string): Promise<TimelineFileEntry[]> {

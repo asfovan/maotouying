@@ -24,7 +24,7 @@ describe("OCR config helpers", () => {
     expect(getLlmConfigForOcr()).toBeUndefined()
     expect(getOcrAvailability()).toEqual({
       engine: "disabled",
-      message: "当前未启用 OCR 引擎。扫描 PDF 和图片不会调用 OCR。",
+      message: "当前未启用 OCR 引擎。PDF / DOCX / 图片不会调用 OCR。",
     })
   })
 

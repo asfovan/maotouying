@@ -4,7 +4,7 @@ export type BackgroundTaskStatus = "running" | "done" | "error"
 
 export interface BackgroundTask {
   id: string
-  taskType: "polish" | "extract" | "index"
+  taskType: "ocr" | "index"
   label: string
   sourceFilePath: string
   status: BackgroundTaskStatus

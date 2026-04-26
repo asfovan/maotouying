@@ -7,7 +7,11 @@ import {
   type SearchDirectoryResult,
 } from "@/commands/fs"
 import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
-import { ensureSharedOcrText, isOcrConflictErrorMessage, readGlobalOcrCache } from "@/lib/ocr-cache"
+import {
+  CACHE_FIRST_DIRECT_OCR_EXTENSIONS,
+  LEGACY_PREPROCESS_EXTENSIONS,
+  readCaseDocumentTextFromCacheOrSharedOcr,
+} from "@/lib/document-text"
 import type { FileNode } from "@/types/case"
 import {
   dirname,
@@ -27,8 +31,6 @@ const LIST_MAX_ENTRIES = 500
 const SEARCH_DEFAULT_MAX_RESULTS = 50
 const SEARCH_MAX_RESULTS = 200
 const DIRECTORY_PREVIEW_LIMIT = 20
-const DOCUMENT_MARKDOWN_EXTENSIONS = new Set(["pdf", "docx", "jpg", "jpeg", "png"])
-const PREPROCESS_EXTENSIONS = new Set(["xlsx", "doc"])
 const FILE_PATH_WITH_EXTENSION = /^(.*?\.[A-Za-z0-9]{1,8})(?:[\s\u3000].*)?$/
 
 const textEncoder = new TextEncoder()
@@ -359,9 +361,9 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   const offset = clampInteger(args.offset, 0, 0, Number.MAX_SAFE_INTEGER)
   const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
   const ext = getExtension(path).slice(1)
-  const content = DOCUMENT_MARKDOWN_EXTENSIONS.has(ext)
-    ? await readDocumentContent(path, ext, casePath)
-    : PREPROCESS_EXTENSIONS.has(ext)
+  const content = CACHE_FIRST_DIRECT_OCR_EXTENSIONS.has(ext)
+    ? await readDocumentContent(path, casePath)
+    : LEGACY_PREPROCESS_EXTENSIONS.has(ext)
       ? await preprocessFile(path)
       : await readFile(path)
   const sliced = sliceTextByBytes(content, offset, limit)
@@ -373,35 +375,27 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   return sliced.text
 }
 
-async function readDocumentContent(path: string, ext: string, casePath: string): Promise<string> {
+async function readDocumentContent(path: string, casePath: string): Promise<string> {
   const fileName = getFileName(path)
   const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
-  const cached = await readGlobalOcrCache(casePath, path)
-  if (cached) {
-    setStreamingStatusText(`已命中 OCR 缓存：${fileName}`)
-    return cached
-  }
-
-  setOcrCachingFile(fileName)
-
   try {
-    const result = await ensureSharedOcrText({
+    const result = await readCaseDocumentTextFromCacheOrSharedOcr({
       casePath,
       absoluteFilePath: path,
       ocrConfig: getLlmConfigForOcr(),
       owner: "assistant",
+      preferOcr: true,
       bumpDataVersion: true,
+      onCacheMiss: () => {
+        setOcrCachingFile(fileName)
+      },
     })
-    return result.text
-  } catch (error) {
-    if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
-      throw error
+
+    if (result.source === "cache") {
+      setStreamingStatusText(`已命中 OCR 缓存：${fileName}`)
     }
 
-    if (ext === "pdf" || ext === "docx") {
-      return preprocessFile(path)
-    }
-    throw error
+    return result.text
   } finally {
     setOcrCachingFile(null)
   }

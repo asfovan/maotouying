@@ -17,19 +17,12 @@ import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import type { DocumentReadResult } from "@/commands/documents"
 import { deleteFile, fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
-import {
-  buildDocumentDraftPath,
-  buildDocumentSidecarPath,
-  buildRawExtractionSidecar,
-  rewriteExtractedDocumentToMarkdown,
-  DOCUMENT_MARKDOWN_RAW_HEADER,
-} from "@/lib/document-sidecar"
-import { ensureSharedOcrText } from "@/lib/ocr-cache"
+import { buildLegacyDocumentSidecarPath, buildOcrDraftPath } from "@/lib/ocr-draft"
+import { ensureSharedOcrText, readGlobalOcrCache } from "@/lib/ocr-cache"
 import { useAppStore } from "@/stores/app-store"
-import { useBackgroundTaskStore, type BackgroundTask } from "@/stores/background-task-store"
+import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { showToast } from "@/stores/toast-store"
 
 interface FilePreviewProps {
@@ -42,9 +35,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
   const category = getFileCategory(filePath)
   const fileName = getFileName(filePath)
   const currentCase = useAppStore((state) => state.currentCase)
-  const llmConfig = useAppStore((state) => state.llmConfig)
   const setFileTree = useAppStore((state) => state.setFileTree)
-  const [extracted, setExtracted] = useState<DocumentReadResult | null>(null)
   const [extractionError, setExtractionError] = useState<string | null>(null)
   const [docxFallback, setDocxFallback] = useState(false)
   const prevFileRef = useRef(filePath)
@@ -53,18 +44,15 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
     if (docxFallback) setDocxFallback(false)
   }
   const handleDocxFallback = useCallback(() => setDocxFallback(true), [])
-  const rewriteAbortRef = useRef<AbortController | null>(null)
   const { addTask, updateTask, removeTask, getTaskForFile } = useBackgroundTaskStore()
   const activeTask = getTaskForFile(filePath)
 
-  const isRawSidecar = category === "markdown" && textContent.startsWith(DOCUMENT_MARKDOWN_RAW_HEADER)
   const supportsExtraction = isExtractionSupported(filePath)
   const ocrAvailability = useOcrAvailability()
   const extractionHint = supportsExtraction
     ? getExtractionHint(filePath, ocrAvailability)
     : null
-  const disableExtract = activeTask?.status === "running" || (category === "image" && !ocrAvailability.config)
-  const extractRunningHint = "正在整理（第 1/1 段）..."
+  const disableExtract = activeTask?.status === "running"
 
   async function refreshCaseTree() {
     if (!currentCase) {
@@ -85,7 +73,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
     }
 
     for (let duplicateIndex = 0; duplicateIndex < 100; duplicateIndex += 1) {
-      const candidate = buildDocumentDraftPath(currentCase.path, sourcePath, duplicateIndex)
+      const candidate = buildOcrDraftPath(currentCase.path, sourcePath, duplicateIndex)
       if (!(await fileExists(candidate))) {
         return candidate
       }
@@ -109,137 +97,55 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
       return
     }
 
-    const taskId = `extract-${Date.now()}`
+    const taskId = `ocr-${Date.now()}`
     const controller = new AbortController()
-    const targetSidecarPath = buildDocumentSidecarPath(filePath)
-    const isImage = ["jpg", "jpeg", "png"].includes(
-      filePath.split(".").pop()?.toLowerCase() ?? "",
-    )
 
-    rewriteAbortRef.current = controller
     addTask({
       id: taskId,
-      taskType: "extract",
-      label: `${isImage ? "识别" : "提取"} ${getFileName(filePath)}`,
+      taskType: "ocr",
+      label: `OCR 处理 ${getFileName(filePath)}`,
       sourceFilePath: filePath,
       abort: () => controller.abort(),
     })
 
-    let extractedResult: DocumentReadResult | null = null
     setExtractionError(null)
 
     try {
       updateTask(taskId, {
-        progress: isImage ? "识别中..." : "提取中...",
-        progressRatio: 0,
+        progress: "正在读取全局缓存...",
+        progressRatio: 0.1,
       })
 
-      const shared = await ensureSharedOcrText({
-        casePath: currentCase.path,
-        absoluteFilePath: filePath,
-        ocrConfig: ocrAvailability.config,
-        owner: "file-preview",
-        force: true,
-        bumpDataVersion: true,
-        onProgress: (progress) => {
-          updateTask(taskId, { progress: progress.message })
-        },
-      })
-      const result = shared.documentResult ?? {
-        markdown: shared.text,
-        usedOcr: true,
-        warnings: [],
-      }
-      extractedResult = result
-      setExtracted(result)
-
-      await writeFile(targetSidecarPath, buildRawExtractionSidecar(result.markdown))
-
-      await refreshCaseTree()
-
+      let draftContent = await readGlobalOcrCache(currentCase.path, filePath)
       if (controller.signal.aborted) {
         removeTask(taskId)
         return
       }
 
-      const rewrittenMarkdown = await rewriteExtractedDocumentToMarkdown({
-        config: llmConfig,
-        filePath,
-        extractedContent: result.markdown,
-        signal: controller.signal,
-        onProgress: (message, ratio) => {
-          updateTask(taskId, { progress: message, progressRatio: 0.2 + ratio * 0.75 })
-        },
-      })
-
-      if (controller.signal.aborted) {
-        removeTask(taskId)
-        return
-      }
-
-      const targetDraftPath = await resolveTargetDraftPath(filePath)
-      await writeFile(targetDraftPath, rewrittenMarkdown)
-      await deleteFile(targetSidecarPath).catch(() => {})
-      updateTask(taskId, { status: "done", progressRatio: 1 })
-
-      await refreshCaseTree()
-      openGeneratedDraft(targetDraftPath, rewrittenMarkdown)
-
-      showToast(`已完成整理，已保存：${getFileName(targetDraftPath)}`, "success")
-    } catch (error) {
-      if (controller.signal.aborted) {
-        removeTask(taskId)
-        return
-      }
-
-      const message = error instanceof Error ? error.message : String(error)
-      if (extractedResult) {
-        updateTask(taskId, { status: "error", error: `提取成功，整理失败：${message}` })
-        showToast(`提取成功，但整理失败：${message}`, "error")
+      if (draftContent) {
+        updateTask(taskId, {
+          progress: "已命中全局缓存，正在导出到 drafts\\...",
+          progressRatio: 0.7,
+        })
       } else {
-        updateTask(taskId, { status: "error", error: message })
-        setExtractionError(message)
-        showToast(message, "error")
+        updateTask(taskId, {
+          progress: "未命中缓存，开始直接 OCR...",
+          progressRatio: 0.2,
+        })
+
+        const shared = await ensureSharedOcrText({
+          casePath: currentCase.path,
+          absoluteFilePath: filePath,
+          ocrConfig: ocrAvailability.config,
+          owner: "file-preview",
+          preferOcr: true,
+          bumpDataVersion: true,
+          onProgress: (progress) => {
+            updateTask(taskId, { progress: progress.message })
+          },
+        })
+        draftContent = shared.text
       }
-    } finally {
-      if (rewriteAbortRef.current === controller) {
-        rewriteAbortRef.current = null
-      }
-      globalThis.setTimeout(() => removeTask(taskId), 5000)
-    }
-  }
-
-  async function handlePolishRawSidecar() {
-    const rawContent = textContent.replace(DOCUMENT_MARKDOWN_RAW_HEADER, "").trim()
-    if (!rawContent) return
-    if (getTaskForFile(filePath)?.status === "running") return
-    if (!currentCase) {
-      showToast("未打开案件，无法导出到 drafts\\", "error")
-      return
-    }
-
-    const taskId = `polish-${Date.now()}`
-    const controller = new AbortController()
-    rewriteAbortRef.current = controller
-
-    addTask({
-      id: taskId,
-      taskType: "polish",
-      label: `整理 ${getFileName(filePath)}`,
-      sourceFilePath: filePath,
-      abort: () => controller.abort(),
-    })
-
-    try {
-      const rewrittenMarkdown = await rewriteExtractedDocumentToMarkdown({
-        config: llmConfig,
-        filePath,
-        extractedContent: rawContent,
-        signal: controller.signal,
-        onProgress: (message, ratio) => {
-          updateTask(taskId, { progress: message, progressRatio: ratio })
-        },
-      })
 
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -247,14 +153,22 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
       }
 
       const targetDraftPath = await resolveTargetDraftPath(filePath)
-      await writeFile(targetDraftPath, rewrittenMarkdown)
-      await deleteFile(filePath).catch(() => {})
-      updateTask(taskId, { status: "done", progressRatio: 1 })
+      updateTask(taskId, {
+        progress: "正在写入 OCR 草稿...",
+        progressRatio: 0.9,
+      })
+      await writeFile(targetDraftPath, draftContent)
+      await deleteFile(buildLegacyDocumentSidecarPath(filePath)).catch(() => {})
+      updateTask(taskId, {
+        status: "done",
+        progress: "OCR 草稿已导出到 drafts\\",
+        progressRatio: 1,
+      })
 
       await refreshCaseTree()
-      openGeneratedDraft(targetDraftPath, rewrittenMarkdown)
+      openGeneratedDraft(targetDraftPath, draftContent)
 
-      showToast(`整理完成：${getFileName(targetDraftPath)}`, "success")
+      showToast(`已导出 OCR 草稿：${getFileName(targetDraftPath)}`, "success")
     } catch (error) {
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -263,111 +177,71 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
 
       const message = error instanceof Error ? error.message : String(error)
       updateTask(taskId, { status: "error", error: message })
-      showToast(`整理失败：${message}`, "error")
+      setExtractionError(message)
+      showToast(message, "error")
     } finally {
-      if (rewriteAbortRef.current === controller) {
-        rewriteAbortRef.current = null
-      }
       globalThis.setTimeout(() => removeTask(taskId), 5000)
     }
   }
 
   let previewContent: ReactNode
 
-  if (extracted) {
-    previewContent = (
-      <TextPreview
-        filePath={filePath}
-        content={extracted.markdown}
-        label="提取文本"
-        noteTag={getExtractionNoteTag(extracted)}
-        isMarkdownContent
-        hideHeader={hideContentHeader}
-      />
-    )
-  } else {
-    switch (category) {
-      case "image":
-        previewContent = <ImagePreview filePath={filePath} fileName={fileName} />
-        break
-      case "video":
-        previewContent = <VideoPreview filePath={filePath} fileName={fileName} />
-        break
-      case "audio":
-        previewContent = <AudioPreview filePath={filePath} fileName={fileName} />
-        break
-      case "pdf":
-        previewContent = <PdfNativePreview filePath={filePath} fileName={fileName} />
-        break
-      case "markdown":
+  switch (category) {
+    case "image":
+      previewContent = <ImagePreview filePath={filePath} fileName={fileName} />
+      break
+    case "video":
+      previewContent = <VideoPreview filePath={filePath} fileName={fileName} />
+      break
+    case "audio":
+      previewContent = <AudioPreview filePath={filePath} fileName={fileName} />
+      break
+    case "pdf":
+      previewContent = <PdfNativePreview filePath={filePath} fileName={fileName} />
+      break
+    case "markdown":
+      previewContent = (
+        <TextPreview
+          filePath={filePath}
+          content={textContent}
+          label="Markdown"
+          isMarkdownContent
+          hideHeader={hideContentHeader}
+        />
+      )
+      break
+    case "code":
+      previewContent = <CodePreview filePath={filePath} content={textContent} hideHeader={hideContentHeader} />
+      break
+    case "data":
+      previewContent = <CodePreview filePath={filePath} content={textContent} hideHeader={hideContentHeader} />
+      break
+    case "text":
+      previewContent = (
+        <TextPreview
+          filePath={filePath}
+          content={textContent}
+          label="文本"
+          hideHeader={hideContentHeader}
+        />
+      )
+      break
+    case "document":
+      if (!docxFallback && filePath.toLowerCase().endsWith(".docx")) {
         previewContent = (
-          <TextPreview
-            filePath={filePath}
-            content={textContent}
-            label="Markdown"
-            isMarkdownContent
-            hideHeader={hideContentHeader}
-          />
+          <DocxPreview filePath={filePath} fileName={fileName} onFallback={handleDocxFallback} />
         )
-        break
-      case "code":
-        previewContent = <CodePreview filePath={filePath} content={textContent} hideHeader={hideContentHeader} />
-        break
-      case "data":
-        previewContent = <CodePreview filePath={filePath} content={textContent} hideHeader={hideContentHeader} />
-        break
-      case "text":
-        previewContent = (
-          <TextPreview
-            filePath={filePath}
-            content={textContent}
-            label="文本"
-            hideHeader={hideContentHeader}
-          />
-        )
-        break
-      case "document":
-        if (!docxFallback && filePath.toLowerCase().endsWith(".docx")) {
-          previewContent = (
-            <DocxPreview filePath={filePath} fileName={fileName} onFallback={handleDocxFallback} />
-          )
-        } else {
-          previewContent = <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
-        }
-        break
-      default:
+      } else {
         previewContent = <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
-        break
-    }
+      }
+      break
+    default:
+      previewContent = <BinaryPlaceholder filePath={filePath} fileName={fileName} category={category} />
+      break
   }
 
   return (
     <div className="flex h-full flex-col">
-      {isRawSidecar && (
-        <div className="space-y-2 border-b px-4 py-2.5">
-        <div className="flex items-center gap-3">
-          <Button
-            onClick={handlePolishRawSidecar}
-            variant="outline"
-            size="sm"
-            disabled={activeTask?.status === "running"}
-          >
-            <RefreshCw className={activeTask?.status === "running" ? "animate-spin" : ""} />
-            {activeTask?.status === "running" ? "正在整理..." : "整理文档"}
-          </Button>
-          {activeTask?.status === "running" && activeTask.progress ? (
-            <span className="text-xs text-muted-foreground">{activeTask.progress}</span>
-          ) : null}
-        </div>
-          {activeTask?.status === "running" ? (
-            <Progress value={activeTask.progressRatio * 100} className="w-full" />
-          ) : activeTask?.status === "error" ? (
-            <p className="text-xs text-destructive">{activeTask.error}</p>
-          ) : (
-            <p className="text-xs text-muted-foreground">已识别原始内容，点击整理为规范格式</p>
-          )}
-        </div>
-      )}
       {supportsExtraction && (
         <div className="space-y-2 border-b px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-3">
@@ -382,15 +256,15 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
               ) : (
                 <ScanText />
               )}
-              {getExtractButtonLabel(filePath, activeTask, Boolean(extracted))}
+              {getExtractButtonLabel()}
             </Button>
             {activeTask?.status === "running" ? (
-              <span className="text-xs text-muted-foreground">{extractRunningHint}</span>
+              <span className="text-xs text-muted-foreground">{activeTask.progress ?? "OCR 处理中..."}</span>
             ) : extractionError ? (
               <span className="text-xs text-destructive">{extractionError}</span>
             ) : (
               <span className="text-xs text-muted-foreground">
-                提取后会先生成“整理 - 文件名.md”，整理完成后再导出“草稿 - 文件名.md”到 drafts\
+                优先读取全局 OCR 缓存；未命中时直接 OCR，完成后导出到 drafts\OCR-文件名.md
               </span>
             )}
           </div>
@@ -398,7 +272,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
             <Progress value={activeTask.progressRatio * 100} className="w-full" />
           ) : activeTask?.status === "error" ? (
             <p className="text-xs text-destructive">{activeTask.error}</p>
-          ) : !extracted && !activeTask && extractionHint ? (
+          ) : !activeTask && extractionHint ? (
             <p className="text-xs text-muted-foreground">{extractionHint}</p>
           ) : null}
         </div>
@@ -485,14 +359,12 @@ function TextPreview({
   filePath,
   content,
   label,
-  noteTag,
   isMarkdownContent = false,
   hideHeader = false,
 }: {
   filePath: string
   content: string
   label: string
-  noteTag?: string
   isMarkdownContent?: boolean
   hideHeader?: boolean
 }) {
@@ -502,11 +374,6 @@ function TextPreview({
         <div className="mb-2 flex items-center gap-2 text-xs text-muted-foreground">
           <span>{filePath}</span>
           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{label}</span>
-          {noteTag ? (
-            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800 dark:bg-amber-500/20 dark:text-amber-200">
-              {noteTag}
-            </span>
-          ) : null}
         </div>
       ) : null}
       <MarkdownContent content={content} preserveSoftBreaks={!isMarkdownContent} />
@@ -528,7 +395,7 @@ function PdfNativePreview({ filePath, fileName }: { filePath: string; fileName: 
           <FileText className="h-12 w-12 text-muted-foreground/30" />
           <p className="text-sm font-medium">{fileName}</p>
           <p className="text-sm text-muted-foreground">浏览器无法内嵌预览此 PDF</p>
-          <p className="text-xs text-muted-foreground/60">点击上方"提取文本"按钮可读取正文</p>
+          <p className="text-xs text-muted-foreground/60">点击上方"OCR 处理"按钮可读取或生成正文缓存</p>
         </div>
       </object>
     </div>
@@ -571,50 +438,16 @@ function isExtractionSupported(filePath: string) {
   return ["pdf", "docx", "jpg", "jpeg", "png"].includes(ext)
 }
 
-function getExtractButtonLabel(
-  filePath: string,
-  task: BackgroundTask | undefined,
-  hasExtracted: boolean,
-) {
-  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
-  const isImage = ext === "jpg" || ext === "jpeg" || ext === "png"
-
-  if (task?.status === "running") {
-    return isImage ? "识别文字" : "提取文本"
-  }
-  if (hasExtracted) return isImage ? "重新识别" : "重新提取"
-
-  return isImage ? "识别文字" : "提取文本"
+function getExtractButtonLabel() {
+  return "OCR 处理"
 }
 
 function getExtractionHint(filePath: string, availability: OcrAvailability) {
   const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
 
-  if (ext === "jpg" || ext === "jpeg" || ext === "png") {
-    if (!availability.config) {
-      return availability.message ?? "请先在设置中配置文字识别功能，方可读取图片内容。"
-    }
-    return null
-  }
-
-  if (ext === "pdf" && !availability.config) {
-    return "扫描版 PDF 可能无法读取正文，建议在设置中配置文字识别功能。"
+  if (["pdf", "docx", "jpg", "jpeg", "png"].includes(ext) && !availability.config) {
+    return `${availability.message ?? "请先完成 OCR 设置。"} 若该文件尚无全局缓存，本次无法继续。`
   }
 
   return null
-}
-
-function getDocumentWarningText(warnings: string[]) {
-  if (warnings.includes("ocr_timeout")) {
-    return "识别超时，请重试。"
-  }
-
-  return null
-}
-
-function getExtractionNoteTag(result: DocumentReadResult) {
-  if (result.warnings.includes("ocr_timeout")) {
-    return "识别超时"
-  }
-  return undefined
 }

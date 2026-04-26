@@ -18,7 +18,7 @@ export function getOcrAvailabilityFromConfig(llmConfig: LlmConfig): OcrAvailabil
   if (llmConfig.ocrEngine !== "glm") {
     return {
       engine: "disabled",
-      message: "当前未启用 OCR 引擎。扫描 PDF 和图片不会调用 OCR。",
+      message: "当前未启用 OCR 引擎。PDF / DOCX / 图片不会调用 OCR。",
     }
   }
 

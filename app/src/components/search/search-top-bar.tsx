@@ -96,7 +96,7 @@ export function SearchTopBar() {
             {!searchDisabled && (indexStatus?.needs_ocr ?? 0) > 0 ? (
               <div className="max-w-3xl leading-relaxed">
                 这里只统计搜索索引仍缺少文本的扫描 PDF / 图片，不等同于“OCR 文档预处理”面板的待整理数量。
-                补齐 OCR 缓存后，搜索状态会自动刷新；如需手动处理，也可在文件树中右键选择「提取文本」。
+                补齐 OCR 缓存后，搜索状态会自动刷新；如需手动处理，可先选中文件，再在右侧预览区点击「OCR 处理」。
               </div>
             ) : null}
           </div>

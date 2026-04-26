@@ -74,6 +74,7 @@ pub async fn read_document_as_markdown(
     path: String,
     request_id: Option<String>,
     ocr_config: Option<OcrConfig>,
+    prefer_ocr: Option<bool>,
 ) -> Result<DocumentReadResult, String> {
     let file_path = Path::new(&path);
     if !file_path.exists() {
@@ -86,10 +87,39 @@ pub async fn read_document_as_markdown(
     let request_id = request_id
         .unwrap_or_else(|| format!("document-read-{}", chrono::Utc::now().timestamp_millis()));
     let ext = extension(file_path);
+    let prefer_ocr = prefer_ocr.unwrap_or(false);
 
     match ext.as_str() {
-        "docx" => read_docx_as_markdown(&window, &request_id, path).await,
-        "pdf" => read_pdf_as_markdown(&window, &request_id, path, ocr_config).await,
+        "docx" => {
+            if prefer_ocr {
+                let config = require_glm_ocr_config(ocr_config)?;
+                perform_glm_ocr(
+                    &window,
+                    &request_id,
+                    path,
+                    &config,
+                    "正在直接提交 DOCX 到 GLM-OCR...",
+                )
+                .await
+            } else {
+                read_docx_as_markdown(&window, &request_id, path).await
+            }
+        }
+        "pdf" => {
+            if prefer_ocr {
+                let config = require_glm_ocr_config(ocr_config)?;
+                perform_glm_ocr(
+                    &window,
+                    &request_id,
+                    path,
+                    &config,
+                    "正在直接提交 PDF 到 GLM-OCR...",
+                )
+                .await
+            } else {
+                read_pdf_as_markdown(&window, &request_id, path, ocr_config).await
+            }
+        }
         ext if is_image_extension(ext) => {
             let config = require_glm_ocr_config(ocr_config)?;
             perform_glm_ocr(
@@ -212,7 +242,7 @@ fn is_extraction_placeholder(markdown: &str) -> bool {
 
 fn require_glm_ocr_config(ocr_config: Option<OcrConfig>) -> Result<OcrConfig, String> {
     let config = ocr_config.ok_or_else(|| {
-        "当前未启用 OCR 引擎。请先在设置中选择“GLM-OCR API”，再重试扫描 PDF 或图片。".to_string()
+        "当前未启用 OCR 引擎。请先在设置中选择“GLM-OCR API”，再重试 OCR 处理。".to_string()
     })?;
 
     if config.engine.trim() != "glm" {
@@ -327,6 +357,7 @@ async fn encode_file_as_data_uri(path: String) -> Result<String, String> {
         let bytes = fs::read(file_path).map_err(|error| format!("读取文件失败：{}", error))?;
         let mime_type = match extension(file_path).as_str() {
             "pdf" => "application/pdf",
+            "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
             "jpg" | "jpeg" => "image/jpeg",
             "png" => "image/png",
             _ => "application/octet-stream",

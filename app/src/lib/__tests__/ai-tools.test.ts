@@ -87,6 +87,7 @@ describe("ai-tools", () => {
         model: "glm-ocr",
       },
       owner: "assistant",
+      preferOcr: true,
     })
     expect(mocks.preprocessFile).not.toHaveBeenCalled()
     expect(mocks.readFile).not.toHaveBeenCalled()
@@ -137,9 +138,8 @@ describe("ai-tools", () => {
     expect(useChatStore.getState().ocrCachingFile).toBeNull()
   })
 
-  it("falls back to preprocess_file when markdown extraction fails for pdf/docx", async () => {
+  it("does not fall back to preprocess_file when direct OCR fails for pdf/docx", async () => {
     mocks.ensureSharedOcrText.mockRejectedValue(new Error("wrapper failed"))
-    mocks.preprocessFile.mockResolvedValue("fallback result")
 
     await expect(
       executeToolCall(
@@ -151,9 +151,9 @@ describe("ai-tools", () => {
         },
         "/cases/demo",
       ),
-    ).resolves.toContain("fallback result")
+    ).rejects.toThrow("wrapper failed")
 
-    expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/contract.pdf")
+    expect(mocks.preprocessFile).not.toHaveBeenCalled()
   })
 
   it("still uses preprocess_file for legacy office-like extensions", async () => {

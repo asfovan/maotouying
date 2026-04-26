@@ -29,7 +29,13 @@ import { copyFile, deleteFile, preprocessFile, readFile } from "@/commands/fs"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
+import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getCaseFolderInfo } from "@/lib/case-folders"
+import {
+  CACHE_FIRST_DIRECT_OCR_EXTENSIONS,
+  LEGACY_PREPROCESS_EXTENSIONS,
+  readCaseDocumentTextFromCacheOrSharedOcr,
+} from "@/lib/document-text"
 import { getFileCategory } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
 import { getFileName, normalizePath, relativePath } from "@/lib/path-utils"
@@ -166,7 +172,14 @@ function isContractFile(path: string): boolean {
   return ext === "pdf" || ext === "docx" || ext === "doc"
 }
 
-async function printFile(node: FileNode) {
+async function printFile(
+  node: FileNode,
+  options: {
+    casePath?: string | null
+    ocrConfig?: ReturnType<typeof useOcrAvailability>["config"]
+  },
+) {
+  const { casePath, ocrConfig } = options
   const category = getFileCategory(node.path)
   const title = getFileName(node.path)
 
@@ -200,14 +213,27 @@ async function printFile(node: FileNode) {
   }
 
   let content = ""
-  if (category === "pdf" || category === "document") {
-    try {
-      await preprocessFile(node.path)
-    } catch {
-      // Best effort; fall back to direct read.
+  const extension = node.path.split(".").pop()?.toLowerCase() ?? ""
+
+  if (CACHE_FIRST_DIRECT_OCR_EXTENSIONS.has(extension)) {
+    if (!casePath) {
+      throw new Error("未打开案件，无法打印当前文件正文。")
     }
+
+    const result = await readCaseDocumentTextFromCacheOrSharedOcr({
+      casePath,
+      absoluteFilePath: node.path,
+      ocrConfig,
+      owner: "print",
+      preferOcr: true,
+      bumpDataVersion: true,
+    })
+    content = result.text
+  } else if (LEGACY_PREPROCESS_EXTENSIONS.has(extension)) {
+    content = await preprocessFile(node.path)
+  } else {
+    content = await readFile(node.path)
   }
-  content = await readFile(node.path)
 
   const printWindow = window.open("", "_blank", "width=960,height=720")
   if (!printWindow) {
@@ -252,6 +278,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const pendingGenerationTarget = useTimelineGenerationStore((s) => s.pendingGenerationTarget)
   const setPendingGenerationTarget = useTimelineGenerationStore((s) => s.setPendingGenerationTarget)
   const { runSkill } = useRunSkill()
+  const ocrAvailability = useOcrAvailability()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
   const [menuWidth, setMenuWidth] = useState(0)
@@ -571,7 +598,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     onClick={async () => {
                       setMenu(null)
                       try {
-                        await printFile(menu.node)
+                        await printFile(menu.node, {
+                          casePath: currentCase?.path,
+                          ocrConfig: ocrAvailability.config,
+                        })
                       } catch (error) {
                         showToast(`打印失败：${String(error)}`, "error")
                       }

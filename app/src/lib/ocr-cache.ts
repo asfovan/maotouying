@@ -22,6 +22,7 @@ export type SharedOcrOwner =
   | "assistant"
   | "contract-review"
   | "file-preview"
+  | "print"
   | "timeline"
 
 export type SharedOcrBatchOwner = Extract<SharedOcrOwner, "ocr-cache" | "evidence-book">
@@ -69,6 +70,7 @@ interface EnsureSharedOcrTextOptions {
   owner: SharedOcrOwner
   batch?: SharedOcrBatchHandle | null
   force?: boolean
+  preferOcr?: boolean
   emptyTextFallback?: string
   bumpDataVersion?: boolean
   onProgress?: (progress: DocumentReadProgress) => void
@@ -84,7 +86,8 @@ const SHARED_OCR_OWNER_LABELS: Record<SharedOcrOwner, string> = {
   "evidence-book": "证据册 OCR",
   assistant: "AI 对话",
   "contract-review": "合同审查",
-  "file-preview": "提取文本",
+  "file-preview": "OCR 处理",
+  print: "打印",
   timeline: "时间线",
 }
 
@@ -267,6 +270,7 @@ export async function ensureSharedOcrText(
     owner,
     batch = null,
     force = false,
+    preferOcr = false,
     emptyTextFallback,
     bumpDataVersion = false,
     onProgress,
@@ -306,11 +310,14 @@ export async function ensureSharedOcrText(
       }
     }
 
-    if (!ocrConfig) {
+    if (preferOcr && !ocrConfig) {
       throw new Error("当前未启用 OCR，引导先完成 OCR 设置后再试。")
     }
 
-    const result = await readDocumentAsMarkdown(absoluteFilePath, ocrConfig, { onProgress })
+    const result = await readDocumentAsMarkdown(absoluteFilePath, ocrConfig, {
+      onProgress,
+      preferOcr,
+    })
     const text = result.markdown.trim() || emptyTextFallback?.trim() || ""
     if (!text) {
       throw new Error("提取结果为空")
