@@ -4,6 +4,7 @@ import { listDirectory } from "@/commands/fs"
 import { useAppStore } from "@/stores/app-store"
 import { Button } from "@/components/ui/button"
 import { ImportMaterialsDialog } from "@/components/case/import-materials-dialog"
+import { ContractReviewHistorySidebar } from "@/components/contract-review/contract-review-history-sidebar"
 import { EvidenceFileList } from "@/components/evidence/evidence-file-list"
 import { OcrCacheSidebar } from "@/components/ocr-cache/ocr-cache-sidebar"
 import { showToast } from "@/stores/toast-store"
@@ -132,6 +133,10 @@ export function SidebarPanel() {
         onFileSelect={setTimelinePreviewFile}
       />
     )
+  }
+
+  if (activeView === "contract-review") {
+    return <ContractReviewHistorySidebar />
   }
 
   return (

@@ -2,6 +2,10 @@ import { useEffect, useState } from "react"
 import { FileSearch, RefreshCw } from "lucide-react"
 import { fileExists, listDirectory, preprocessFile, readFile, writeFile } from "@/commands/fs"
 import { readDocumentAsMarkdown } from "@/commands/documents"
+import {
+  appendContractReviewRecord,
+  type ContractReviewHistoryRecord,
+} from "@/lib/contract-review-history"
 import { readGlobalOcrCache, writeGlobalOcrCache } from "@/lib/ocr-cache"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
@@ -24,7 +28,7 @@ import {
 } from "@/lib/contract-review-prompts"
 import { getFileName, getFileStem, joinPath, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
-import { useContractReviewStore, isAnalyzingPhase } from "@/stores/contract-review-store"
+import { useContractReviewStore } from "@/stores/contract-review-store"
 import { showToast } from "@/stores/toast-store"
 import { Button } from "@/components/ui/button"
 import { ContractReviewConfig as ContractReviewConfigView } from "./contract-review-config"
@@ -371,8 +375,25 @@ export function ContractReviewPanel() {
         controller.signal,
       )
       const summary = normalizeSummary(parseJsonObject(summaryResponse))
+      const reviewedAt = new Date()
+      const reviewResult = { elements, risks, summary }
+      reviewStore.setResult(reviewResult, reviewedAt)
 
-      reviewStore.setResult({ elements, risks, summary }, new Date())
+      if (currentCase) {
+        const record: ContractReviewHistoryRecord = {
+          id: crypto.randomUUID(),
+          contractFilePath: contractReviewFile,
+          contractFileName: fileLabel,
+          contractType: config.contractType,
+          perspective: config.perspective,
+          reviewedAt: reviewedAt.toISOString(),
+          overallAssessment: summary.overall_assessment,
+          riskCount: risks.length,
+          config,
+          result: reviewResult,
+        }
+        appendContractReviewRecord(currentCase.path, record).catch(() => {})
+      }
     } catch (reviewError) {
       if (controller.signal.aborted) {
         // User cancelled — go back to config instead of error state

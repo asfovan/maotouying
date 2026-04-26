@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import type { ContractReviewPhase } from "@/components/contract-review/contract-review-progress"
+import type { ContractReviewHistoryRecord } from "@/lib/contract-review-history"
 import {
   DEFAULT_CONTRACT_REVIEW_CONFIG,
   type ContractReviewConfig,
@@ -28,6 +29,7 @@ interface ContractReviewActions {
   setResult: (result: ContractReviewResult, reviewedAt: Date) => void
   setError: (error: string) => void
   setAbortController: (controller: AbortController | null) => void
+  loadFromHistory: (record: ContractReviewHistoryRecord) => void
   cancel: () => void
   resetForNewFile: (filePath: string) => void
   retryFromConfig: () => void
@@ -56,6 +58,18 @@ export const useContractReviewStore = create<ContractReviewState & ContractRevie
     set({ result, reviewedAt, phase: "done", progressMessage: "合同审查已完成", abortController: null }),
   setError: (error) => set({ error, phase: "error", abortController: null }),
   setAbortController: (abortController) => set({ abortController }),
+  loadFromHistory: (record) =>
+    set({
+      reviewFilePath: record.contractFilePath,
+      phase: "done",
+      config: record.config,
+      result: record.result,
+      reviewedAt: new Date(record.reviewedAt),
+      error: null,
+      progressMessage: "",
+      sourceText: "",
+      abortController: null,
+    }),
 
   cancel: () => {
     get().abortController?.abort()
