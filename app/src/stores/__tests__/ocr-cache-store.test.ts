@@ -150,4 +150,34 @@ describe("ocr-cache-store", () => {
       },
     })
   })
+
+  it("does not rescan over an active OCR task for the same case even if another directory is requested", async () => {
+    useOcrCacheStore.setState({
+      casePath: "/cases/demo",
+      phase: "processing",
+      targetDir: "/cases/demo/materials",
+      progress: {
+        done: 2,
+        total: 6,
+        currentFile: "materials/合同.pdf",
+        failures: [],
+      },
+      abortController: new AbortController(),
+    })
+
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo")
+
+    expect(mocks.getOcrDirectoryStats).not.toHaveBeenCalled()
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      casePath: "/cases/demo",
+      phase: "processing",
+      targetDir: "/cases/demo/materials",
+      progress: {
+        done: 2,
+        total: 6,
+        currentFile: "materials/合同.pdf",
+        failures: [],
+      },
+    })
+  })
 })

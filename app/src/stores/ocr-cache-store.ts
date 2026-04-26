@@ -79,11 +79,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
 
   scanDir: async (casePath, targetDir) => {
     const currentState = get()
-    if (
-      currentState.phase === "processing"
-      && currentState.casePath === casePath
-      && currentState.targetDir === targetDir
-    ) {
+    if (currentState.phase === "processing" && currentState.casePath === casePath) {
       return
     }
 

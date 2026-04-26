@@ -264,6 +264,7 @@ export function OcrCachePanel() {
     [casePath, directoryTree],
   )
   const isScanning = phase === "scanning"
+  const isProcessing = phase === "processing"
   const canStart = Boolean(casePath) && Boolean(selectedTargetDir) && !directoryOptionsLoading
   const canStartFull = canStart && !isScanning && totalFiles > 0
   const canStartIncremental = canStartFull && incrementalFiles > 0
@@ -314,22 +315,22 @@ export function OcrCachePanel() {
   }, [casePath, initializeForCase, reset])
 
   useEffect(() => {
-    if (!casePath || directoryOptionsLoading || !selectedTargetDir) {
+    if (!casePath || directoryOptionsLoading || !selectedTargetDir || isProcessing) {
       return
     }
 
     if (!allDirectoryValues.has(selectedTargetDir)) {
       setTargetDir(casePath)
     }
-  }, [allDirectoryValues, casePath, directoryOptionsLoading, selectedTargetDir, setTargetDir])
+  }, [allDirectoryValues, casePath, directoryOptionsLoading, isProcessing, selectedTargetDir, setTargetDir])
 
   useEffect(() => {
-    if (!casePath || !selectedTargetDir) {
+    if (!casePath || !selectedTargetDir || isProcessing) {
       return
     }
 
     void scanDir(casePath, selectedTargetDir)
-  }, [casePath, scanDir, selectedTargetDir])
+  }, [casePath, isProcessing, scanDir, selectedTargetDir])
 
   useEffect(() => {
     if (!directoryPickerOpen) {
@@ -429,7 +430,7 @@ export function OcrCachePanel() {
     setDirectoryPickerOpen(false)
   }
 
-  if (phase === "processing") {
+  if (isProcessing) {
     return (
       <EvidenceBookProgress
         type="ocr"
