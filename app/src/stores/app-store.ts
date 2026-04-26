@@ -29,7 +29,6 @@ type ActiveView =
   | "evidence"
   | "timeline"
   | "ocr-cache"
-  | "templates"
   | "knowledge"
   | "contract-review"
   | "settings"
@@ -40,6 +39,7 @@ interface AppState {
   fileTree: FileNode[]
   selectedFile: string | null
   fileContent: string
+  leftPanelCollapsed: boolean
   pendingChatMentions: MessageReference[]
   rightPanelCollapsed: boolean
   activeView: ActiveView
@@ -56,6 +56,7 @@ interface AppState {
   setFileTree: (tree: FileNode[]) => void
   setSelectedFile: (path: string | null) => void
   setFileContent: (content: string) => void
+  setLeftPanelCollapsed: (collapsed: boolean) => void
   addPendingChatMention: (mention: MessageReference) => void
   removePendingChatMention: (path: string) => void
   clearPendingChatMentions: () => void
@@ -93,6 +94,7 @@ export const useAppStore = create<AppState>((set) => ({
   fileTree: [],
   selectedFile: null,
   fileContent: "",
+  leftPanelCollapsed: false,
   pendingChatMentions: [],
   rightPanelCollapsed: false,
   activeView: "overview",
@@ -110,6 +112,7 @@ export const useAppStore = create<AppState>((set) => ({
   setFileTree: (fileTree) => set({ fileTree }),
   setSelectedFile: (selectedFile) => set({ selectedFile }),
   setFileContent: (fileContent) => set({ fileContent }),
+  setLeftPanelCollapsed: (leftPanelCollapsed) => set({ leftPanelCollapsed }),
   addPendingChatMention: (mention) =>
     set((state) => ({
       pendingChatMentions: state.pendingChatMentions.some((item) => item.path === mention.path)

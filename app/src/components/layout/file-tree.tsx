@@ -31,6 +31,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getCaseFolderInfo } from "@/lib/case-folders"
+import { shouldAutoExpandTreeNode } from "@/lib/material-import"
 import {
   readCaseDocumentText,
   UNIFIED_DOCUMENT_READ_EXTENSIONS,
@@ -81,7 +82,14 @@ function TreeNode({
   casePath: string
   onOpenMenu: (event: React.MouseEvent, target: "file" | "dir", node: FileNode) => void
 }) {
-  const [expanded, setExpanded] = useState(depth < 1)
+  const activeView = useAppStore((s) => s.activeView)
+  const [expanded, setExpanded] = useState(() =>
+    shouldAutoExpandTreeNode({
+      activeView,
+      depth,
+      node,
+    }),
+  )
   const selectedFile = useAppStore((s) => s.selectedFile)
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
 

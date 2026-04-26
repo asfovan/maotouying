@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react"
+import { saveLeftPanelCollapsed } from "@/lib/project-store"
 import { useAppStore } from "@/stores/app-store"
 import { listDirectory } from "@/commands/fs"
 import { normalizePath } from "@/lib/path-utils"
@@ -16,6 +17,8 @@ interface AppLayoutProps {
 export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   const currentCase = useAppStore((s) => s.currentCase)
   const activeView = useAppStore((s) => s.activeView)
+  const leftPanelCollapsed = useAppStore((s) => s.leftPanelCollapsed)
+  const setLeftPanelCollapsed = useAppStore((s) => s.setLeftPanelCollapsed)
   const setFileTree = useAppStore((s) => s.setFileTree)
   const setActiveView = useAppStore((s) => s.setActiveView)
   const [leftWidth, setLeftWidth] = useState(220)
@@ -92,17 +95,27 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   )
 
   const showLeftPanel = activeView !== "assistant"
+  const showCollapsibleLeftPanel = showLeftPanel && !leftPanelCollapsed
   const showRightPanel =
     activeView !== "assistant" &&
     activeView !== "settings" &&
     activeView !== "contract-review"
 
+  const handleToggleLeftPanel = useCallback(() => {
+    const nextCollapsed = !leftPanelCollapsed
+    setLeftPanelCollapsed(nextCollapsed)
+    void saveLeftPanelCollapsed(nextCollapsed)
+  }, [leftPanelCollapsed, setLeftPanelCollapsed])
+
   return (
     <div className="flex h-screen bg-background text-foreground">
-      <IconSidebar onSwitchCase={onSwitchCase} />
+      <IconSidebar
+        onSwitchCase={onSwitchCase}
+        onToggleLeftPanel={handleToggleLeftPanel}
+      />
       <div ref={containerRef} className="flex min-w-0 flex-1 overflow-hidden">
         <SearchViewProvider>
-          {showLeftPanel && (
+          {showCollapsibleLeftPanel && (
             <>
               <div
                 className="flex shrink-0 flex-col overflow-hidden border-r"

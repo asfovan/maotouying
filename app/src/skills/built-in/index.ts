@@ -3,7 +3,6 @@ import { parseSkill, SkillParseError } from "@/lib/skill-parser"
 import type { Skill } from "@/lib/skills-registry"
 import summarizeFileDefinition from "./summarize-file"
 import summarizeFolderDefinition from "./summarize-folder"
-import draftFromTemplateDefinition from "./draft-from-template"
 
 interface BuiltInSkillDefinition {
   raw: string
@@ -14,7 +13,6 @@ interface BuiltInSkillDefinition {
 const DEFINITIONS: BuiltInSkillDefinition[] = [
   summarizeFileDefinition,
   summarizeFolderDefinition,
-  draftFromTemplateDefinition,
 ]
 
 export const BUILT_IN_SKILL_LOAD_ERRORS: SkillParseError[] = []
