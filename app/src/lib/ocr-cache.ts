@@ -1,4 +1,4 @@
-import { listDirectory, readFile, writeFile } from "@/commands/fs"
+import { deleteFile, fileExists, listDirectory, readFile, writeFile } from "@/commands/fs"
 import { readDocumentAsMarkdown } from "@/commands/documents"
 import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
 import { getFileName, joinPath, normalizePath, relativePath } from "@/lib/path-utils"
@@ -30,6 +30,7 @@ export interface OcrDirectoryStats {
   totalFiles: number
   incrementalFiles: number
   cachedFiles: number
+  staleCacheFiles: number
 }
 
 function getFileExtension(filePath: string) {
@@ -105,6 +106,107 @@ export async function writeGlobalOcrCache(
   await writeFile(buildGlobalOcrCachePath(casePath, absoluteFilePath), text)
 }
 
+/**
+ * 删除指定文件的全局 OCR 缓存条目。
+ * 若缓存不存在则静默忽略。
+ */
+export async function deleteGlobalOcrCache(
+  casePath: string,
+  absoluteFilePath: string,
+): Promise<void> {
+  const cachePath = buildGlobalOcrCachePath(casePath, absoluteFilePath)
+  await deleteFile(cachePath).catch(() => {})
+}
+
+/**
+ * 清除目录内所有 OCR 候选文件的全局缓存。
+ * 若目录为空或缓存文件不存在，静默忽略。
+ */
+export async function clearGlobalOcrCacheForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<{ deletedCount: number }> {
+  const candidates = await listOcrCandidates(absoluteTargetDir, casePath)
+  let deletedCount = 0
+
+  for (const file of candidates) {
+    const cachePath = buildGlobalOcrCachePath(casePath, file.absolutePath)
+    const existed = await hasGlobalOcrCache(casePath, file.absolutePath)
+    if (existed) {
+      await deleteFile(cachePath).catch(() => {})
+      deletedCount += 1
+    }
+  }
+
+  return { deletedCount }
+}
+
+interface GlobalOcrCacheEntry {
+  absoluteCachePath: string
+  relativeSourcePath: string
+  absoluteSourcePath: string
+}
+
+function isPathWithinDirectory(directoryPath: string, targetPath: string): boolean {
+  return relativePath(directoryPath, targetPath) !== null
+}
+
+async function listGlobalOcrCacheEntries(casePath: string): Promise<GlobalOcrCacheEntry[]> {
+  const cacheRoot = joinPath(casePath, ".zhenguo/ocr")
+  const entries = flattenFileTree(await listDirectory(cacheRoot).catch(() => [] as FileNode[]))
+
+  return entries
+    .filter((entry) => !entry.is_dir && entry.name.toLowerCase().endsWith(".txt"))
+    .map((entry) => {
+      const relativeCachePath = relativePath(cacheRoot, entry.path)
+      if (relativeCachePath === null) {
+        return null
+      }
+
+      const relativeSourcePath = normalizePath(relativeCachePath).replace(/\.txt$/i, "")
+      return {
+        absoluteCachePath: entry.path,
+        relativeSourcePath,
+        absoluteSourcePath: joinPath(casePath, relativeSourcePath),
+      }
+    })
+    .filter((entry): entry is GlobalOcrCacheEntry => entry !== null)
+}
+
+async function listInvalidGlobalOcrCacheEntriesForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<GlobalOcrCacheEntry[]> {
+  const entries = await listGlobalOcrCacheEntries(casePath)
+  const scopedEntries = entries.filter((entry) =>
+    isPathWithinDirectory(absoluteTargetDir, entry.absoluteSourcePath),
+  )
+  const invalidEntries = await Promise.all(
+    scopedEntries.map(async (entry) =>
+      (await fileExists(entry.absoluteSourcePath)) ? null : entry,
+    ),
+  )
+
+  return invalidEntries.filter((entry): entry is GlobalOcrCacheEntry => entry !== null)
+}
+
+/**
+ * 清除目录内所有无效 OCR 缓存。
+ * 无效缓存指其源文件已不存在，但缓存文件仍残留。
+ */
+export async function clearInvalidGlobalOcrCacheForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<{ deletedCount: number }> {
+  const invalidEntries = await listInvalidGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir)
+
+  for (const entry of invalidEntries) {
+    await deleteFile(entry.absoluteCachePath).catch(() => {})
+  }
+
+  return { deletedCount: invalidEntries.length }
+}
+
 export async function listOcrCandidates(
   targetDir: string,
   casePath: string,
@@ -142,11 +244,13 @@ export async function getOcrDirectoryStats(
   const files = await listOcrCandidates(targetDir, casePath)
   const uncached = await filterUncachedFiles(files, casePath)
   const cachedFiles = Math.max(0, files.length - uncached.length)
+  const staleCacheEntries = await listInvalidGlobalOcrCacheEntriesForDirectory(casePath, targetDir)
 
   return {
     totalFiles: files.length,
     incrementalFiles: uncached.length,
     cachedFiles,
+    staleCacheFiles: staleCacheEntries.length,
   }
 }
 

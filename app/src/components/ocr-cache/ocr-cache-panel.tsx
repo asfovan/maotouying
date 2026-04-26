@@ -2,6 +2,16 @@ import { useEffect, useMemo, useState } from "react"
 import { CheckCircle2, Loader2, RefreshCw, ScanText, TriangleAlert } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
 import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progress"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
@@ -96,14 +106,19 @@ export function OcrCachePanel() {
   const error = useOcrCacheStore((state) => state.error)
   const totalFiles = useOcrCacheStore((state) => state.totalFiles)
   const incrementalFiles = useOcrCacheStore((state) => state.incrementalFiles)
+  const staleCacheFiles = useOcrCacheStore((state) => state.staleCacheFiles)
   const setTargetDir = useOcrCacheStore((state) => state.setTargetDir)
   const scanDir = useOcrCacheStore((state) => state.scanDir)
+  const clearCacheForDir = useOcrCacheStore((state) => state.clearCacheForDir)
+  const clearInvalidCacheForDir = useOcrCacheStore((state) => state.clearInvalidCacheForDir)
   const startOcr = useOcrCacheStore((state) => state.startOcr)
   const cancelOcr = useOcrCacheStore((state) => state.cancelOcr)
   const reset = useOcrCacheStore((state) => state.reset)
 
   const [directoryOptions, setDirectoryOptions] = useState<DirectoryOption[]>([])
   const [directoryOptionsLoading, setDirectoryOptionsLoading] = useState(false)
+  const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
+  const [clearInvalidConfirmOpen, setClearInvalidConfirmOpen] = useState(false)
 
   const casePath = currentCase?.path ?? ""
   const selectedTargetDir = casePath ? targetDir || casePath : ""
@@ -204,6 +219,48 @@ export function OcrCachePanel() {
     await startOcr(casePath, mode)
   }
 
+  async function handleClearCache() {
+    if (!currentCase) {
+      return
+    }
+
+    try {
+      if (
+        !window.confirm(
+          `请再次确认：这会清除「${selectedOption?.summaryLabel ?? directorySummary}」目录下 ${cachedCount} 个已缓存文件，下次预处理将重新 OCR。`,
+        )
+      ) {
+        return
+      }
+      const result = await clearCacheForDir(currentCase.path)
+      setClearConfirmOpen(false)
+      showToast(`已清除 ${result.deletedCount} 个 OCR 缓存文件。`, "success")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
+  async function handleClearInvalidCache() {
+    if (!currentCase) {
+      return
+    }
+
+    try {
+      if (
+        !window.confirm(
+          `请再次确认：这会清除「${selectedOption?.summaryLabel ?? directorySummary}」目录下 ${staleCacheFiles} 个无效缓存文件。对应源文件已经不存在。`,
+        )
+      ) {
+        return
+      }
+      const result = await clearInvalidCacheForDir(currentCase.path)
+      setClearInvalidConfirmOpen(false)
+      showToast(`已清除 ${result.deletedCount} 个无效 OCR 缓存文件。`, "success")
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
+  }
+
   function handleRetry() {
     void scanDir(casePath, selectedTargetDir)
   }
@@ -222,6 +279,41 @@ export function OcrCachePanel() {
 
   return (
     <div className="h-full overflow-y-auto p-8">
+      <AlertDialog open={clearConfirmOpen} onOpenChange={setClearConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>清除 OCR 缓存</AlertDialogTitle>
+            <AlertDialogDescription>
+              即将清除「{selectedOption?.summaryLabel ?? directorySummary}」目录下 {cachedCount} 个已缓存文件。
+              清除后下次预处理将重新 OCR 所有文件。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleClearCache()}>
+              确认清除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+      <AlertDialog open={clearInvalidConfirmOpen} onOpenChange={setClearInvalidConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>清除无效 OCR 缓存</AlertDialogTitle>
+            <AlertDialogDescription>
+              即将清除「{selectedOption?.summaryLabel ?? directorySummary}」目录下 {staleCacheFiles} 个无效缓存文件。
+              这些缓存对应的源文件已经不存在，建议清理以释放空间并避免误读旧 OCR 文本。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction onClick={() => void handleClearInvalidCache()}>
+              确认清除
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
         <div className="rounded-2xl border bg-card p-6 shadow-sm">
           <div className="flex items-start gap-4">
@@ -302,20 +394,42 @@ export function OcrCachePanel() {
                   {selectedOption?.summaryLabel ?? directorySummary}
                 </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => void scanDir(casePath, selectedTargetDir)}
-                disabled={isScanning}
-              >
-                <RefreshCw className={`h-4 w-4 ${isScanning ? "animate-spin" : ""}`} />
-                刷新统计
-              </Button>
+              <div className="flex items-center gap-2">
+                {(cachedCount > 0 && phase === "idle") && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setClearConfirmOpen(true)}
+                  >
+                    清除缓存
+                  </Button>
+                )}
+                {(staleCacheFiles > 0 && phase === "idle") && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setClearInvalidConfirmOpen(true)}
+                  >
+                    清除无效缓存
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => void scanDir(casePath, selectedTargetDir)}
+                  disabled={isScanning}
+                >
+                  <RefreshCw className={`h-4 w-4 ${isScanning ? "animate-spin" : ""}`} />
+                  刷新统计
+                </Button>
+              </div>
             </div>
           </div>
 
-          <div className="grid gap-3 sm:grid-cols-3">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <div className="rounded-xl border bg-card p-4">
               <div className="text-xs text-muted-foreground">支持文件</div>
               <div className="mt-2 text-2xl font-semibold text-foreground">{totalFiles}</div>
@@ -327,6 +441,10 @@ export function OcrCachePanel() {
             <div className="rounded-xl border bg-card p-4">
               <div className="text-xs text-muted-foreground">待整理</div>
               <div className="mt-2 text-2xl font-semibold text-foreground">{incrementalFiles}</div>
+            </div>
+            <div className="rounded-xl border bg-card p-4">
+              <div className="text-xs text-muted-foreground">无效缓存</div>
+              <div className="mt-2 text-2xl font-semibold text-foreground">{staleCacheFiles}</div>
             </div>
           </div>
 

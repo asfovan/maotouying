@@ -121,6 +121,7 @@ export function EvidenceBookResults({
   const [editingEntry, setEditingEntry] = useState<{ groupId: string; entry: EvidenceTableEntry } | null>(null)
   const [cleaningStale, setCleaningStale] = useState(false)
   const [untrackedFilesExpanded, setUntrackedFilesExpanded] = useState(false)
+  const [stalePathsExpanded, setStalePathsExpanded] = useState(false)
 
   useEffect(() => {
     setEntryDrafts(
@@ -149,6 +150,7 @@ export function EvidenceBookResults({
   const bindingTargetStaleCount = bindingTargetLive
     ? bindingTargetLive.filePaths.filter((filePath) => stalePathSet.has(filePath)).length
     : 0
+  const hasStalePaths = (fileSyncStatus?.stalePaths.length ?? 0) > 0
   const hasUntrackedFiles = (fileSyncStatus?.untrackedFiles.length ?? 0) > 0
   const summaryStats = [
     { label: "证明条目", value: stats.total },
@@ -622,6 +624,48 @@ export function EvidenceBookResults({
                           {filePath}
                         </div>
                       ))}
+                    </div>
+                  </div>
+                ) : null}
+              </section>
+            ) : null}
+
+            {hasStalePaths ? (
+              <section className="rounded-2xl border bg-card p-4 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => setStalePathsExpanded((current) => !current)}
+                  className="flex w-full items-start gap-2 text-left text-xs leading-5 text-amber-700 dark:text-amber-400"
+                >
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span className="min-w-0 flex-1">
+                    {fileSyncStatus!.stalePaths.length} 个文件已被移除，但证据表中仍有引用
+                  </span>
+                  <span className="mt-0.5 shrink-0 text-muted-foreground">
+                    {stalePathsExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
+                  </span>
+                </button>
+
+                {stalePathsExpanded ? (
+                  <div className="mt-3 border-t pt-3">
+                    <div className="space-y-3">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 justify-start px-2 text-[11px] text-amber-700 hover:bg-amber-100 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:hover:text-amber-300"
+                        onClick={() => void handleCleanupStaleReferences()}
+                        disabled={cleaningStale}
+                      >
+                        {cleaningStale ? "清理中..." : "一键清理"}
+                      </Button>
+                      <div className="space-y-1">
+                        {fileSyncStatus!.stalePaths.map((filePath) => (
+                          <div key={filePath} className="font-mono text-xs leading-5 text-muted-foreground">
+                            {filePath}
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 ) : null}

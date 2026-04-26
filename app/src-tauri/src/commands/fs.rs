@@ -192,6 +192,72 @@ fn cache_path_for(original: &Path) -> PathBuf {
     cache_root_dir().join(format!("{}-{}.txt", cache_key_for(original), file_name))
 }
 
+fn is_global_ocr_supported_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .map(|ext| ext.to_ascii_lowercase())
+        .map(|ext| matches!(ext.as_str(), "pdf" | "docx" | "xlsx" | "jpg" | "jpeg" | "png"))
+        .unwrap_or(false)
+}
+
+fn find_case_root(path: &Path) -> Option<PathBuf> {
+    let start = if path.is_dir() {
+        path
+    } else {
+        path.parent()?
+    };
+
+    start
+        .ancestors()
+        .find(|ancestor| ancestor.join(".zhenguo").join("case.json").is_file())
+        .map(Path::to_path_buf)
+}
+
+fn case_relative_path(case_root: &Path, target_path: &Path) -> Option<String> {
+    let relative = target_path.strip_prefix(case_root).ok()?;
+    if relative.as_os_str().is_empty() {
+        return None;
+    }
+
+    let first_component = relative.components().next()?.as_os_str().to_string_lossy();
+    if first_component == ".zhenguo" {
+        return None;
+    }
+
+    Some(relative.to_string_lossy().replace('\\', "/"))
+}
+
+fn build_global_ocr_cache_path_for_target(case_root: &Path, target_path: &Path) -> Option<PathBuf> {
+    let relative = case_relative_path(case_root, target_path)?;
+    Some(case_root.join(".zhenguo").join("ocr").join(format!("{relative}.txt")))
+}
+
+fn build_global_ocr_cache_dir_for_target(case_root: &Path, target_path: &Path) -> Option<PathBuf> {
+    let relative = case_relative_path(case_root, target_path)?;
+    Some(case_root.join(".zhenguo").join("ocr").join(relative))
+}
+
+fn cleanup_global_ocr_cache_for_deleted_path(target_path: &Path, deleted_dir: bool) {
+    let Some(case_root) = find_case_root(target_path) else {
+        return;
+    };
+
+    if deleted_dir {
+        if let Some(cache_dir) = build_global_ocr_cache_dir_for_target(&case_root, target_path) {
+            let _ = fs::remove_dir_all(cache_dir);
+        }
+        return;
+    }
+
+    if !is_global_ocr_supported_path(target_path) {
+        return;
+    }
+
+    if let Some(cache_path) = build_global_ocr_cache_path_for_target(&case_root, target_path) {
+        let _ = fs::remove_file(cache_path);
+    }
+}
+
 fn read_cache(original: &Path) -> Option<String> {
     let cache_path = cache_path_for(original);
     let original_modified = fs::metadata(original).ok()?.modified().ok()?;
@@ -920,10 +986,14 @@ pub fn delete_file(path: String) -> Result<(), String> {
     let p = Path::new(&path);
     if p.is_dir() {
         fs::remove_dir_all(&path)
-            .map_err(|e| format!("Failed to delete directory '{}': {}", path, e))
+            .map_err(|e| format!("Failed to delete directory '{}': {}", path, e))?;
+        cleanup_global_ocr_cache_for_deleted_path(p, true);
+        Ok(())
     } else {
         fs::remove_file(&path)
-            .map_err(|e| format!("Failed to delete file '{}': {}", path, e))
+            .map_err(|e| format!("Failed to delete file '{}': {}", path, e))?;
+        cleanup_global_ocr_cache_for_deleted_path(p, false);
+        Ok(())
     }
 }
 

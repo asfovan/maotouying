@@ -1,6 +1,8 @@
 import { create } from "zustand"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import {
+  clearGlobalOcrCacheForDirectory,
+  clearInvalidGlobalOcrCacheForDirectory,
   getOcrDirectoryStats,
   runOcrCache,
   type OcrRunProgress,
@@ -19,11 +21,14 @@ interface OcrCacheState {
   error: string | null
   totalFiles: number
   incrementalFiles: number
+  staleCacheFiles: number
 }
 
 interface OcrCacheActions {
   setTargetDir: (dir: string) => void
   scanDir: (casePath: string, targetDir: string) => Promise<void>
+  clearCacheForDir: (casePath: string) => Promise<{ deletedCount: number }>
+  clearInvalidCacheForDir: (casePath: string) => Promise<{ deletedCount: number }>
   startOcr: (casePath: string, mode: OcrProcessingMode) => Promise<void>
   cancelOcr: () => void
   reset: () => void
@@ -38,6 +43,7 @@ const DEFAULT_STATE: OcrCacheState = {
   error: null,
   totalFiles: 0,
   incrementalFiles: 0,
+  staleCacheFiles: 0,
 }
 
 let scanRequestToken = 0
@@ -70,6 +76,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         targetDir,
         totalFiles: stats.totalFiles,
         incrementalFiles: stats.incrementalFiles,
+        staleCacheFiles: stats.staleCacheFiles,
         error: null,
       })
     } catch (error) {
@@ -84,9 +91,24 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         abortController: null,
         totalFiles: 0,
         incrementalFiles: 0,
+        staleCacheFiles: 0,
         error: error instanceof Error ? error.message : String(error),
       })
     }
+  },
+
+  clearCacheForDir: async (casePath) => {
+    const { targetDir } = get()
+    const result = await clearGlobalOcrCacheForDirectory(casePath, targetDir)
+    await get().scanDir(casePath, targetDir)
+    return result
+  },
+
+  clearInvalidCacheForDir: async (casePath) => {
+    const { targetDir } = get()
+    const result = await clearInvalidGlobalOcrCacheForDirectory(casePath, targetDir)
+    await get().scanDir(casePath, targetDir)
+    return result
   },
 
   startOcr: async (casePath, mode) => {
@@ -142,6 +164,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         abortController: null,
         totalFiles: stats.totalFiles,
         incrementalFiles: stats.incrementalFiles,
+        staleCacheFiles: stats.staleCacheFiles,
       })
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
@@ -149,6 +172,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
           phase: "idle",
           progress: null,
           abortController: null,
+          staleCacheFiles: get().staleCacheFiles,
           error: null,
         })
         return

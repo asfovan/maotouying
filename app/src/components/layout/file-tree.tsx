@@ -2,6 +2,16 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import {
   ChevronRight,
   ChevronDown,
   Copy,
@@ -13,18 +23,22 @@ import {
   Save as SaveIcon,
   Sparkles,
   Timer,
+  Trash2,
 } from "lucide-react"
-import { copyFile, preprocessFile, readFile } from "@/commands/fs"
+import { copyFile, deleteFile, preprocessFile, readFile } from "@/commands/fs"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
+import { getCaseFolderInfo } from "@/lib/case-folders"
 import { getFileCategory } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
-import { getFileName } from "@/lib/path-utils"
+import { getFileName, normalizePath, relativePath } from "@/lib/path-utils"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import { getSkillsForKind } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
+import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
+import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { showToast } from "@/stores/toast-store"
 import type { FileNode } from "@/types/case"
 
@@ -36,6 +50,20 @@ interface ContextMenuState {
 }
 
 const SUBMENU_OFFSET = 4
+
+function isPathAffected(targetPath: string, candidatePath: string | null | undefined) {
+  if (!candidatePath) {
+    return false
+  }
+
+  const normalizedTarget = normalizePath(targetPath).replace(/\/+$/, "")
+  const normalizedCandidate = normalizePath(candidatePath).replace(/\/+$/, "")
+
+  return (
+    normalizedCandidate === normalizedTarget ||
+    normalizedCandidate.startsWith(`${normalizedTarget}/`)
+  )
+}
 
 function TreeNode({
   node,
@@ -206,19 +234,29 @@ async function printFile(node: FileNode) {
   printWindow.document.close()
 }
 
-export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
+export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void> }) {
   const fileTree = useAppStore((s) => s.fileTree)
   const currentCase = useAppStore((s) => s.currentCase)
+  const selectedFile = useAppStore((s) => s.selectedFile)
   const addPendingChatMention = useAppStore((s) => s.addPendingChatMention)
   const setRightPanelCollapsed = useAppStore((s) => s.setRightPanelCollapsed)
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
+  const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const contractReviewFile = useAppStore((s) => s.contractReviewFile)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
+  const evidencePreviewFile = useEvidenceBookStore((s) => s.previewFile)
+  const setEvidencePreviewFile = useEvidenceBookStore((s) => s.setPreviewFile)
+  const timelinePreviewFile = useTimelineEventsStore((s) => s.previewFile)
+  const setTimelinePreviewFile = useTimelineEventsStore((s) => s.setPreviewFile)
+  const pendingGenerationTarget = useTimelineGenerationStore((s) => s.pendingGenerationTarget)
   const setPendingGenerationTarget = useTimelineGenerationStore((s) => s.setPendingGenerationTarget)
   const { runSkill } = useRunSkill()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
   const [menuWidth, setMenuWidth] = useState(0)
+  const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const menuRef = useRef<HTMLDivElement | null>(null)
 
   function closeSkillMenu() {
@@ -254,6 +292,81 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
     setMenuWidth(menuRef.current?.getBoundingClientRect().width ?? 0)
   }, [menu, skillSubmenuTop])
 
+  function isProtectedCaseDirectory(node: FileNode) {
+    if (!currentCase || !node.is_dir) {
+      return false
+    }
+
+    const relativeNodePath = relativePath(currentCase.path, node.path)
+    return Boolean(getCaseFolderInfo(relativeNodePath))
+  }
+
+  function clearDeletedPathState(targetPath: string) {
+    if (isPathAffected(targetPath, selectedFile)) {
+      setSelectedFile(null)
+      setFileContent("")
+    }
+
+    if (isPathAffected(targetPath, contractReviewFile)) {
+      setContractReviewFile(null)
+    }
+
+    if (isPathAffected(targetPath, evidencePreviewFile)) {
+      setEvidencePreviewFile(null)
+    }
+
+    if (isPathAffected(targetPath, timelinePreviewFile)) {
+      setTimelinePreviewFile(null)
+    }
+
+    if (isPathAffected(targetPath, pendingGenerationTarget)) {
+      setPendingGenerationTarget(null)
+    }
+
+    useAppStore.setState((state) => ({
+      pendingChatMentions: state.pendingChatMentions.filter(
+        (mention) => !isPathAffected(targetPath, mention.path),
+      ),
+    }))
+  }
+
+  function requestDelete(node: FileNode) {
+    setMenu(null)
+    closeSkillMenu()
+
+    if (isProtectedCaseDirectory(node)) {
+      showToast("系统内置目录不可删除。", "error")
+      return
+    }
+
+    setDeleteTarget(node)
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) {
+      return
+    }
+
+    setDeleting(true)
+
+    try {
+      await deleteFile(deleteTarget.path)
+      clearDeletedPathState(deleteTarget.path)
+      await onRefresh?.()
+      showToast(
+        deleteTarget.is_dir
+          ? `已删除文件夹：${deleteTarget.name}`
+          : `已删除文件：${deleteTarget.name}`,
+        "success",
+      )
+      setDeleteTarget(null)
+    } catch (error) {
+      showToast(`删除失败：${error instanceof Error ? error.message : String(error)}`, "error")
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   if (!currentCase) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
@@ -263,46 +376,72 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
   }
 
   return (
-    <ScrollArea
-      className="h-full min-w-0 overflow-hidden"
-      onContextMenu={openBlankMenu}
-    >
-      <div
-        className="relative min-h-full p-2"
+    <>
+      <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => {
+        if (!open && !deleting) {
+          setDeleteTarget(null)
+        }
+      }}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {deleteTarget?.is_dir ? "删除文件夹" : "删除文件"}
+            </AlertDialogTitle>
+            <AlertDialogDescription>
+              {deleteTarget?.is_dir
+                ? `即将删除「${deleteTarget.name}」及其内部全部内容。此操作不可撤销。`
+                : `即将删除文件「${deleteTarget?.name ?? ""}」。此操作不可撤销。`}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogAction disabled={deleting} onClick={() => void handleConfirmDelete()}>
+              {deleting ? "删除中..." : "确认删除"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <ScrollArea
+        className="h-full min-w-0 overflow-hidden"
+        onContextMenu={openBlankMenu}
       >
-        <TruncatedTextTooltip
-          text={currentCase.name}
-          className="mb-2 px-2 text-xs font-semibold uppercase text-muted-foreground"
-          tooltipClassName="max-w-md"
-          side="right"
-          align="start"
-        />
-        {fileTree.map((node) => (
-          <TreeNode
-            key={node.path}
-            node={node}
-            depth={0}
-            casePath={currentCase.path}
-            onOpenMenu={(event, target, targetNode) => {
-              event.preventDefault()
-              event.stopPropagation()
-              setMenu({
-                x: event.clientX,
-                y: event.clientY,
-                target,
-                node: targetNode,
-              })
-              closeSkillMenu()
-            }}
+        <div
+          className="relative min-h-full p-2"
+        >
+          <TruncatedTextTooltip
+            text={currentCase.name}
+            className="mb-2 px-2 text-xs font-semibold uppercase text-muted-foreground"
+            tooltipClassName="max-w-md"
+            side="right"
+            align="start"
           />
-        ))}
-        {menu && (
-          <>
-            <div
-              ref={menuRef}
-              className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
-              style={{ top: menu.y, left: menu.x }}
-            >
+          {fileTree.map((node) => (
+            <TreeNode
+              key={node.path}
+              node={node}
+              depth={0}
+              casePath={currentCase.path}
+              onOpenMenu={(event, target, targetNode) => {
+                event.preventDefault()
+                event.stopPropagation()
+                setMenu({
+                  x: event.clientX,
+                  y: event.clientY,
+                  target,
+                  node: targetNode,
+                })
+                closeSkillMenu()
+              }}
+            />
+          ))}
+          {menu && (
+            <>
+              <div
+                ref={menuRef}
+                className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
+                style={{ top: menu.y, left: menu.x }}
+              >
               <button
                 type="button"
                 onMouseEnter={closeSkillMenu}
@@ -442,6 +581,16 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                     <Printer className="h-4 w-4" />
                     打印
                   </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={() => requestDelete(menu.node)}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-destructive hover:bg-destructive/10"
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    删除
+                  </button>
                 </>
               )}
               {menu.target === "dir" && menu.node && (
@@ -508,43 +657,60 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void }) {
                     <Copy className="h-4 w-4" />
                     复制路径
                   </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={() => requestDelete(menu.node)}
+                    disabled={isProtectedCaseDirectory(menu.node)}
+                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm ${
+                      isProtectedCaseDirectory(menu.node)
+                        ? "cursor-not-allowed text-muted-foreground opacity-50"
+                        : "text-destructive hover:bg-destructive/10"
+                    }`}
+                    title={isProtectedCaseDirectory(menu.node) ? "系统内置目录不可删除" : "删除"}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    删除
+                  </button>
                 </>
               )}
-            </div>
-            {skillSubmenuTop !== null && menu.node && menu.target !== "blank" && (
-              <div
-                className="fixed z-[91] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
-                style={{
-                  top: skillSubmenuTop,
-                  left: menu.x + menuWidth + SUBMENU_OFFSET,
-                }}
-              >
-                {getSkillsForKind(menu.target === "file" ? "file" : "directory").map((skill) => (
-                  <button
-                    key={skill.id}
-                    type="button"
-                    onClick={() => {
-                      const targetPath = menu.node?.path
-                      setMenu(null)
-                      closeSkillMenu()
-                      if (!targetPath) {
-                        return
-                      }
-                      setSelectedFile(targetPath)
-                      setRightPanelCollapsed(false)
-                      void runSkill(skill.id)
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <skill.iconComponent className="h-4 w-4" />
-                    {skill.name}
-                  </button>
-                ))}
               </div>
-            )}
-          </>
-        )}
-      </div>
-    </ScrollArea>
+              {skillSubmenuTop !== null && menu.node && menu.target !== "blank" && (
+                <div
+                  className="fixed z-[91] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
+                  style={{
+                    top: skillSubmenuTop,
+                    left: menu.x + menuWidth + SUBMENU_OFFSET,
+                  }}
+                >
+                  {getSkillsForKind(menu.target === "file" ? "file" : "directory").map((skill) => (
+                    <button
+                      key={skill.id}
+                      type="button"
+                      onClick={() => {
+                        const targetPath = menu.node?.path
+                        setMenu(null)
+                        closeSkillMenu()
+                        if (!targetPath) {
+                          return
+                        }
+                        setSelectedFile(targetPath)
+                        setRightPanelCollapsed(false)
+                        void runSkill(skill.id)
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                    >
+                      <skill.iconComponent className="h-4 w-4" />
+                      {skill.name}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
+        </div>
+      </ScrollArea>
+    </>
   )
 }

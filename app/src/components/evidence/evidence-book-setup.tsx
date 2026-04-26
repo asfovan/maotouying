@@ -68,12 +68,9 @@ export function EvidenceBookSetup({
   onDeleteProofItem,
 }: EvidenceBookSetupProps) {
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
-  const [cleaningStale, setCleaningStale] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
-  const casePath = useEvidenceBookStore((state) => state.casePath)
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
   const ocrStatus = useEvidenceBookStore((state) => state.ocrStatus)
-  const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
 
   const totalProofItems = useMemo(
     () => book.groups.reduce((sum, group) => sum + group.proofItems.length, 0),
@@ -95,19 +92,6 @@ export function EvidenceBookSetup({
   const sidebarInfoItems = [...overviewStats, ...metaItems]
   const hasStalePaths = (fileSyncStatus?.stalePaths.length ?? 0) > 0
   const hasUntrackedFiles = (fileSyncStatus?.untrackedFiles.length ?? 0) > 0
-
-  async function handleCleanupStaleReferences() {
-    if (!casePath || cleaningStale) {
-      return
-    }
-
-    setCleaningStale(true)
-    try {
-      await cleanupStaleReferences(casePath)
-    } finally {
-      setCleaningStale(false)
-    }
-  }
 
   return (
     <TooltipProvider delayDuration={250}>
@@ -166,23 +150,9 @@ export function EvidenceBookSetup({
                     </div>
                   ) : null}
                   {hasStalePaths ? (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">
-                      <div className="flex items-start gap-2">
-                        <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                        <div className="space-y-2">
-                          <div>{fileSyncStatus!.stalePaths.length} 个文件已被移除，但证据表中仍有引用</div>
-                          <Button
-                            type="button"
-                            size="sm"
-                            variant="ghost"
-                            className="h-7 justify-start px-2 text-[11px] text-amber-700 hover:bg-amber-100 hover:text-amber-800 dark:text-amber-400 dark:hover:bg-amber-900/40 dark:hover:text-amber-300"
-                            onClick={() => void handleCleanupStaleReferences()}
-                            disabled={cleaningStale}
-                          >
-                            {cleaningStale ? "清理中..." : "一键清理"}
-                          </Button>
-                        </div>
-                      </div>
+                    <div className="flex items-start gap-2 text-xs leading-5 text-amber-700 dark:text-amber-400">
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{fileSyncStatus!.stalePaths.length} 个文件已被移除，但证据表中仍有引用</span>
                     </div>
                   ) : null}
                 </div>

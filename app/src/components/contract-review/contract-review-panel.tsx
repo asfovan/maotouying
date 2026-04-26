@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { FileSearch, RefreshCw } from "lucide-react"
 import { fileExists, listDirectory, preprocessFile, readFile, writeFile } from "@/commands/fs"
 import { readDocumentAsMarkdown } from "@/commands/documents"
+import { readGlobalOcrCache, writeGlobalOcrCache } from "@/lib/ocr-cache"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
 import { sanitizeFilename } from "@/lib/file-name"
@@ -190,13 +191,32 @@ export function ContractReviewPanel() {
   async function readContractContent(filePath: string) {
     const lowerPath = filePath.toLowerCase()
 
+    if (
+      lowerPath.endsWith(".pdf") ||
+      lowerPath.endsWith(".docx") ||
+      lowerPath.endsWith(".jpg") ||
+      lowerPath.endsWith(".jpeg") ||
+      lowerPath.endsWith(".png")
+    ) {
+      if (currentCase) {
+        const cached = await readGlobalOcrCache(currentCase.path, filePath)
+        if (cached) {
+          return cached
+        }
+      }
+    }
+
     if (lowerPath.endsWith(".pdf") || lowerPath.endsWith(".docx")) {
       try {
         const result = await readDocumentAsMarkdown(filePath, ocrAvailability.config, {
           onProgress: (progress) => reviewStore.setProgressMessage(progress.message),
         })
         if (result.markdown.trim()) {
-          return result.markdown.trim()
+          const trimmed = result.markdown.trim()
+          if (currentCase) {
+            await writeGlobalOcrCache(currentCase.path, filePath, trimmed).catch(() => {})
+          }
+          return trimmed
         }
       } catch {
         // Fall through to legacy extraction.
