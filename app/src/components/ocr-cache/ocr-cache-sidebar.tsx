@@ -1,12 +1,12 @@
 import { Loader2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { relativePath } from "@/lib/path-utils"
+import { basename, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useOcrCacheStore, type OcrCachePhase } from "@/stores/ocr-cache-store"
 
 function getTargetDirLabel(casePath: string, targetDir: string) {
   const nextRelativePath = relativePath(casePath, targetDir)
-  return nextRelativePath ? `${nextRelativePath}/` : "根目录"
+  return nextRelativePath ? `${basename(targetDir)}/` : "案件根目录"
 }
 
 function getPhaseMeta(phase: OcrCachePhase) {
@@ -47,20 +47,19 @@ export function OcrCacheSidebar() {
   const attemptedFiles = progress?.done ?? 0
   const failureCount = progress?.failures.length ?? 0
   const successCount = Math.max(0, attemptedFiles - failureCount)
-  const currentFile = progress?.currentFile ?? ""
   const phaseMeta = getPhaseMeta(phase)
   const targetDirLabel = getTargetDirLabel(currentCase.path, targetDir || currentCase.path)
 
   return (
     <div className="flex h-full flex-col">
       <div className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        缓存信息
+        处理概览
       </div>
 
-      <div className="space-y-4 p-4 text-sm">
-        <div className="rounded-xl border bg-card p-3">
-          <div className="text-xs text-muted-foreground">当前状态</div>
-          <div className="mt-2 flex items-center gap-2">
+      <div className="space-y-3 p-3 text-sm">
+        <div className="flex items-center justify-between gap-3 rounded-lg border bg-card px-3 py-2">
+          <span className="text-muted-foreground">状态</span>
+          <div className="flex items-center gap-2">
             <Badge variant={phaseMeta.variant} size="md">
               {phaseMeta.label}
             </Badge>
@@ -70,54 +69,34 @@ export function OcrCacheSidebar() {
           </div>
         </div>
 
-        <div>
-          <div className="text-xs text-muted-foreground">目标目录</div>
+        <div className="rounded-lg border bg-card px-3 py-2">
+          <div className="text-muted-foreground">目标目录</div>
           <div className="mt-1 break-all font-medium text-foreground">{targetDirLabel}</div>
         </div>
 
-        <div className="grid grid-cols-2 gap-3">
-          <div className="rounded-xl border bg-card p-3">
-            <div className="text-xs text-muted-foreground">支持文件</div>
-            <div className="mt-2 text-xl font-semibold text-foreground">{totalFiles}</div>
+        <div className="space-y-2 rounded-lg border bg-card px-3 py-2">
+          <div className="text-foreground">
+            支持文件：<span className="font-medium">{totalFiles}</span>
           </div>
-          <div className="rounded-xl border bg-card p-3">
-            <div className="text-xs text-muted-foreground">已缓存</div>
-            <div className="mt-2 text-xl font-semibold text-foreground">{cachedFiles}</div>
+          <div className="text-foreground">
+            已缓存：<span className="font-medium">{cachedFiles}</span>
           </div>
-          <div className="rounded-xl border bg-card p-3">
-            <div className="text-xs text-muted-foreground">待整理</div>
-            <div className="mt-2 text-xl font-semibold text-foreground">{incrementalFiles}</div>
+          <div className="text-foreground">
+            待整理：<span className="font-medium">{incrementalFiles}</span>
           </div>
-          <div className="rounded-xl border bg-card p-3">
-            <div className="text-xs text-muted-foreground">最近模式</div>
-            <div className="mt-2 text-base font-semibold text-foreground">
-              {lastMode === "full" ? "全量" : "增量"}
-            </div>
+          <div className="text-foreground">
+            本轮成功：<span className="font-medium">{successCount}</span>
           </div>
-        </div>
-
-        <div className="space-y-3 rounded-xl border bg-card p-3">
-          <div>
-            <div className="text-xs text-muted-foreground">本轮成功</div>
-            <div className="mt-1 font-medium text-foreground">{successCount}</div>
+          <div className="text-foreground">
+            本轮失败：<span className="font-medium">{failureCount}</span>
           </div>
-          <div>
-            <div className="text-xs text-muted-foreground">本轮失败</div>
-            <div className="mt-1 font-medium text-foreground">{failureCount}</div>
+          <div className="text-foreground">
+            最近模式：<span className="font-medium">{lastMode === "full" ? "全量" : "增量"}</span>
           </div>
-          <div>
-            <div className="text-xs text-muted-foreground">当前文件</div>
-            <div className="mt-1 break-all text-foreground">{currentFile || "—"}</div>
-          </div>
-        </div>
-
-        <div className="rounded-xl border bg-card p-3">
-          <div className="text-xs text-muted-foreground">缓存规则</div>
-          <div className="mt-1 text-foreground">`.zhenguo/ocr/相对路径.txt`</div>
         </div>
 
         {error && (
-          <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+          <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
             {error}
           </div>
         )}

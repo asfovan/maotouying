@@ -23,7 +23,7 @@ export interface OcrRunProgress {
   done: number
   total: number
   currentFile: string
-  failures: Array<{ fileName: string; message: string }>
+  failures: Array<{ filePath: string; fileName: string; message: string }>
 }
 
 export interface OcrDirectoryStats {
@@ -302,6 +302,7 @@ export async function runOcrCache(
       }
 
       failures.push({
+        filePath: file.relativePath,
         fileName: file.name,
         message: error instanceof Error ? error.message : String(error),
       })
