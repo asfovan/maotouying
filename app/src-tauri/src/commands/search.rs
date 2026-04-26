@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{sinks::UTF8, SearcherBuilder};
@@ -53,6 +53,7 @@ pub fn search_in_directory(
     query: String,
     case_sensitive: Option<bool>,
     max_results: Option<usize>,
+    case_path: Option<String>,
 ) -> Result<SearchResult, String> {
     let root = Path::new(&path);
     if !root.exists() {
@@ -100,6 +101,7 @@ pub fn search_in_directory(
             !SKIP_DIRS.contains(&file_name)
         })
         .build();
+    let case_root = case_path.as_ref().map(PathBuf::from);
 
     for entry in walker {
         let entry = match entry {
@@ -122,12 +124,7 @@ pub fn search_in_directory(
         let file_path = entry_path.to_string_lossy().to_string();
 
         if PREPROCESS_EXTS.contains(&ext.as_str()) {
-            search_preprocessed_file(
-                &file_path,
-                &regex,
-                max_results,
-                &mut result,
-            )?;
+            search_preprocessed_file(&file_path, case_root.as_deref(), &regex, max_results, &mut result)?;
         } else if BINARY_EXTS.contains(&ext.as_str()) {
             result.skipped_files.push(SkippedFile {
                 path: file_path,
@@ -155,6 +152,24 @@ pub fn search_in_directory(
     }
 
     Ok(result)
+}
+
+fn relative_to_case(case_root: &Path, file_path: &Path) -> Option<String> {
+    file_path
+        .strip_prefix(case_root)
+        .ok()
+        .map(|rel| rel.to_string_lossy().replace('\\', "/"))
+}
+
+fn read_global_ocr_cache(case_root: &Path, relative_path: &str) -> Option<String> {
+    let cache_path = case_root
+        .join(".zhenguo")
+        .join("ocr")
+        .join(format!("{}.txt", relative_path));
+    match std::fs::read_to_string(&cache_path) {
+        Ok(text) if !text.trim().is_empty() => Some(text),
+        _ => None,
+    }
 }
 
 fn search_text_file(
@@ -200,11 +215,18 @@ fn search_text_file(
 
 fn search_preprocessed_file(
     path: &str,
+    case_root: Option<&Path>,
     regex: &regex::Regex,
     max_results: usize,
     result: &mut SearchResult,
 ) -> Result<(), String> {
-    let text = preprocess_file(path.to_string())?;
+    let text = if let Some(root) = case_root {
+        relative_to_case(root, Path::new(path))
+            .and_then(|relative_path| read_global_ocr_cache(root, &relative_path))
+            .unwrap_or_else(|| preprocess_file(path.to_string()).unwrap_or_default())
+    } else {
+        preprocess_file(path.to_string())?
+    };
 
     for (index, line) in text.lines().enumerate() {
         if !regex.is_match(line) {

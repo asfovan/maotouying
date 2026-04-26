@@ -59,6 +59,7 @@ interface ChatState {
   streamingConversationId: string | null
   streamingContent: string
   streamingStatusText: string
+  ocrCachingFile: string | null
   maxHistoryMessages: number
 
   createConversation: () => string
@@ -82,6 +83,7 @@ interface ChatState {
   setStreaming: (streaming: boolean, conversationId?: string | null) => void
   setStreamingStatusText: (status: string) => void
   clearStreamingStatusText: () => void
+  setOcrCachingFile: (file: string | null) => void
   appendStreamToken: (token: string) => void
   clearStreamingContent: () => void
   finalizeStream: (
@@ -141,6 +143,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingConversationId: null,
   streamingContent: "",
   streamingStatusText: "",
+  ocrCachingFile: null,
   maxHistoryMessages: 10,
 
   createConversation: () => {
@@ -240,11 +243,14 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isStreaming,
       streamingConversationId: isStreaming ? conversationId : null,
       streamingStatusText: isStreaming ? get().streamingStatusText : "",
+      ocrCachingFile: isStreaming ? get().ocrCachingFile : null,
     }),
 
   setStreamingStatusText: (streamingStatusText) => set({ streamingStatusText }),
 
   clearStreamingStatusText: () => set({ streamingStatusText: "" }),
+
+  setOcrCachingFile: (ocrCachingFile) => set({ ocrCachingFile }),
 
   appendStreamToken: (token) =>
     set((state) => ({
@@ -263,6 +269,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingConversationId: null,
           streamingContent: "",
           streamingStatusText: "",
+          ocrCachingFile: null,
         }
       }
 
@@ -272,6 +279,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingConversationId: null,
           streamingContent: "",
           streamingStatusText: "",
+          ocrCachingFile: null,
         }
       }
 
@@ -282,6 +290,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         streamingConversationId: null,
         streamingContent: "",
         streamingStatusText: "",
+        ocrCachingFile: null,
         messages: [...state.messages, newMessage],
         conversations: conversations.map((conversation) =>
           conversation.id === targetConversationId
@@ -383,6 +392,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingConversationId: null,
       streamingContent: "",
       streamingStatusText: "",
+      ocrCachingFile: null,
     }),
 
   getActiveMessages: () => {

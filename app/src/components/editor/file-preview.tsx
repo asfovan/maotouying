@@ -28,6 +28,7 @@ import {
   rewriteExtractedDocumentToMarkdown,
   DOCUMENT_MARKDOWN_RAW_HEADER,
 } from "@/lib/document-sidecar"
+import { writeGlobalOcrCache } from "@/lib/ocr-cache"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore, type BackgroundTask } from "@/stores/background-task-store"
 import { showToast } from "@/stores/toast-store"
@@ -146,6 +147,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
       setExtracted(result)
 
       await writeFile(targetSidecarPath, buildRawExtractionSidecar(result.markdown))
+      await writeGlobalOcrCache(currentCase.path, filePath, result.markdown.trim()).catch(() => {})
       await ftsIndexFile(currentCase.path, filePath).catch(() => {})
 
       await refreshCaseTree()

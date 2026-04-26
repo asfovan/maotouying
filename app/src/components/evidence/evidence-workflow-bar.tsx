@@ -7,13 +7,16 @@ import type { EvidenceBookPhase } from "@/stores/evidence-book-store"
 
 interface EvidenceWorkflowBarProps {
   totalEvidenceFiles: number
-  hasOcrData: boolean
+  cachedOcrFiles: number
+  hasAnyOcrData: boolean
+  isOcrComplete: boolean
   totalGroups: number
   totalProofItems: number
   hasResults: boolean
   phase: EvidenceBookPhase
   ocrProgress: { done: number; total: number }
   matchProgress: { done: number; total: number }
+  uncachedOcrFiles: number
   onStartOcr: () => void
   onStartMatching: () => void
 }
@@ -111,13 +114,16 @@ function StepDot({
 
 export function EvidenceWorkflowBar({
   totalEvidenceFiles,
-  hasOcrData,
+  cachedOcrFiles,
+  hasAnyOcrData,
+  isOcrComplete,
   totalGroups,
   totalProofItems,
   hasResults,
   phase,
   ocrProgress,
   matchProgress,
+  uncachedOcrFiles,
   onStartOcr,
   onStartMatching,
 }: EvidenceWorkflowBarProps) {
@@ -141,16 +147,20 @@ export function EvidenceWorkflowBar({
       meta:
         phase === "ocr_processing"
           ? `进度 ${ocrProgress.done}/${ocrProgress.total}`
-          : hasOcrData
-            ? "OCR 文本已就绪"
-            : "尚未生成 OCR 文本",
+          : isOcrComplete
+            ? `已缓存 ${cachedOcrFiles}/${totalEvidenceFiles}`
+            : hasAnyOcrData
+              ? `已缓存 ${cachedOcrFiles}/${totalEvidenceFiles} · 待处理 ${uncachedOcrFiles}`
+              : "尚未生成 OCR 文本",
       description:
         phase === "ocr_processing"
           ? "系统正在逐个读取 evidence/ 中的文件。"
-          : hasOcrData
-            ? "OCR 已完成，可继续录入条目，也可在补充文件后重跑。"
-            : "先提取文件文本，后续匹配才有可用材料摘要。",
-      completed: hasOcrData,
+          : isOcrComplete
+            ? "OCR 已完整覆盖全部证据文件，可继续录入条目和生成证据表。"
+            : hasAnyOcrData
+              ? `当前还有 ${uncachedOcrFiles} 个文件未完成 OCR。继续生成证据表会导致匹配范围不完整、摘要缺失或漏掉证据文件。`
+              : "先提取全部证据文件的文本，后续匹配才有完整的材料摘要和检索范围。",
+      completed: isOcrComplete,
       available: totalEvidenceFiles > 0,
     },
     {
@@ -160,7 +170,7 @@ export function EvidenceWorkflowBar({
       meta: `${totalGroups} 组 / ${totalProofItems} 条`,
       description: totalProofItems > 0 ? "已具备生成证据表所需的结构化输入。" : "请先录入证据组、证明对象和至少一条证明条目。",
       completed: totalProofItems > 0,
-      available: hasOcrData,
+      available: isOcrComplete,
     },
     {
       key: "results",
@@ -179,7 +189,7 @@ export function EvidenceWorkflowBar({
             ? "证据表已生成，可继续修订或针对单组补跑。"
             : "完成 OCR 和条目录入后即可生成证据表。",
       completed: hasResults,
-      available: hasOcrData && totalProofItems > 0,
+      available: isOcrComplete && totalProofItems > 0,
     },
   ]
 
@@ -211,13 +221,13 @@ export function EvidenceWorkflowBar({
             label: `生成 ${matchProgress.done}/${matchProgress.total}`,
             disabled: true,
           }
-        : totalEvidenceFiles > 0 && !hasOcrData
+        : totalEvidenceFiles > 0 && !isOcrComplete
           ? {
               key: "ocr" as ActionKey,
               label: "开始 OCR",
               disabled: false,
             }
-          : hasOcrData && totalProofItems > 0 && !hasResults
+          : isOcrComplete && totalProofItems > 0 && !hasResults
             ? {
                 key: "matching" as ActionKey,
                 label: "生成证据表",

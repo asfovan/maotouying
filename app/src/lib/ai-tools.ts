@@ -8,6 +8,7 @@ import {
 } from "@/commands/fs"
 import { readDocumentAsMarkdown } from "@/commands/documents"
 import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
+import { readGlobalOcrCache, writeGlobalOcrCache } from "@/lib/ocr-cache"
 import type { FileNode } from "@/types/case"
 import {
   dirname,
@@ -17,7 +18,7 @@ import {
   relativePath,
   resolvePath,
 } from "@/lib/path-utils"
-import type { MessageReference, ToolCallRecord } from "@/stores/chat-store"
+import { useChatStore, type MessageReference, type ToolCallRecord } from "@/stores/chat-store"
 import type { ToolDefinition, ToolCallRequest } from "@/lib/llm-client"
 
 const READ_FILE_DEFAULT_LIMIT = 8192
@@ -360,7 +361,7 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
   const ext = getExtension(path).slice(1)
   const content = DOCUMENT_MARKDOWN_EXTENSIONS.has(ext)
-    ? await readDocumentContent(path, ext)
+    ? await readDocumentContent(path, ext, casePath)
     : PREPROCESS_EXTENSIONS.has(ext)
       ? await preprocessFile(path)
       : await readFile(path)
@@ -373,15 +374,31 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   return sliced.text
 }
 
-async function readDocumentContent(path: string, ext: string): Promise<string> {
+async function readDocumentContent(path: string, ext: string, casePath: string): Promise<string> {
+  const fileName = getFileName(path)
+  const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
+  const cached = await readGlobalOcrCache(casePath, path)
+  if (cached) {
+    setStreamingStatusText(`已命中 OCR 缓存：${fileName}`)
+    return cached
+  }
+
+  setOcrCachingFile(fileName)
+
   try {
     const result = await readDocumentAsMarkdown(path, getLlmConfigForOcr())
-    return result.markdown
+    const text = result.markdown
+    if (text.trim()) {
+      await writeGlobalOcrCache(casePath, path, text.trim()).catch(() => {})
+    }
+    return text
   } catch (error) {
     if (ext === "pdf" || ext === "docx") {
       return preprocessFile(path)
     }
     throw error
+  } finally {
+    setOcrCachingFile(null)
   }
 }
 
@@ -417,6 +434,7 @@ async function executeSearchDirectory(args: SearchDirectoryArgs, casePath: strin
     args.query,
     args.case_sensitive === true,
     maxResults,
+    casePath,
   )
 
   const normalized: SearchDirectoryResult = {

@@ -62,6 +62,12 @@ export type OcrProcessingMode = "full" | "incremental"
 type ProcessingKind = "ocr" | "matching" | null
 type EvidenceBookTab = "book" | "table" | "catalog" | "pages"
 
+export interface EvidenceOcrStatus {
+  totalFiles: number
+  cachedFiles: number
+  uncachedFiles: number
+}
+
 interface StartMatchingOptions {
   groupId?: string
   force?: boolean
@@ -99,6 +105,7 @@ interface EvidenceBookState {
   fileSyncStatus: EvidenceFileSyncStatus | null
   pageOrder: string[] | null
   bindingTargetEntry: EvidenceFileBindingTarget | null
+  ocrStatus: EvidenceOcrStatus
   ocrProgress: ProgressState
   matchProgress: MatchProgressState
   matchLog: MatchLogEntry[]
@@ -144,6 +151,7 @@ interface EvidenceBookActions {
   startMatching: (casePath: string, options?: StartMatchingOptions) => Promise<void>
   retryLastAction: () => Promise<void>
   cancelProcessing: () => void
+  refreshOcrStatus: (casePath: string) => Promise<EvidenceOcrStatus>
   checkFileSync: (casePath: string) => Promise<void>
   cleanupStaleReferences: (casePath: string) => Promise<void>
   computePageNumbers: (casePath: string, options?: ComputePageNumbersOptions) => Promise<void>
@@ -164,6 +172,12 @@ const DEFAULT_OCR_PROGRESS: ProgressState = {
   currentFile: "",
 }
 
+const DEFAULT_OCR_STATUS: EvidenceOcrStatus = {
+  totalFiles: 0,
+  cachedFiles: 0,
+  uncachedFiles: 0,
+}
+
 const DEFAULT_MATCH_PROGRESS: MatchProgressState = {
   done: 0,
   total: 0,
@@ -179,6 +193,7 @@ const DEFAULT_STATE: EvidenceBookState = {
   fileSyncStatus: null,
   pageOrder: null,
   bindingTargetEntry: null,
+  ocrStatus: DEFAULT_OCR_STATUS,
   ocrProgress: DEFAULT_OCR_PROGRESS,
   matchProgress: DEFAULT_MATCH_PROGRESS,
   matchLog: [],
@@ -298,6 +313,27 @@ function buildMatchReport(book: EvidenceBook) {
 async function listEvidenceFiles(casePath: string): Promise<OcrFileEntry[]> {
   const evidenceDir = joinPath(casePath, "evidence")
   return listOcrCandidates(evidenceDir, casePath).catch(() => [] as OcrFileEntry[])
+}
+
+async function readEvidenceOcrStatus(casePath: string): Promise<EvidenceOcrStatus> {
+  const allFiles = await listEvidenceFiles(casePath)
+  if (allFiles.length === 0) {
+    return DEFAULT_OCR_STATUS
+  }
+
+  const uncachedFiles = await filterUncachedFiles(allFiles, casePath).catch(() => allFiles)
+  const uncachedCount = Math.min(allFiles.length, uncachedFiles.length)
+  const cachedCount = Math.max(0, allFiles.length - uncachedCount)
+
+  return {
+    totalFiles: allFiles.length,
+    cachedFiles: cachedCount,
+    uncachedFiles: uncachedCount,
+  }
+}
+
+function isEvidenceOcrComplete(ocrStatus: EvidenceOcrStatus) {
+  return ocrStatus.totalFiles > 0 && ocrStatus.uncachedFiles === 0
 }
 
 async function loadEvidenceDocuments(casePath: string) {
@@ -422,6 +458,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       activeTab: get().casePath === casePath ? get().activeTab : "book",
       previewFile: get().casePath === casePath ? get().previewFile : null,
     })
+    void get().refreshOcrStatus(casePath)
     void get().checkFileSync(casePath)
     void (async () => {
       const order = await readPageOrder(casePath)
@@ -569,15 +606,17 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
       if (files.length === 0) {
         const book = await readEvidenceBook(casePath)
+        const ocrStatus = await get().refreshOcrStatus(casePath)
         set({
           casePath,
           book,
-          phase: "ocr_done",
+          phase: isEvidenceOcrComplete(ocrStatus) ? "ocr_done" : getRestingPhase(book, "setup"),
           abortController: null,
           error: null,
           matchReport: buildMatchReportOrNull(book),
           lastProcessing: "ocr",
           lastOcrMode: mode,
+          ocrStatus,
           ocrProgress: DEFAULT_OCR_PROGRESS,
         })
         return
@@ -660,6 +699,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       }
 
       const book = await readEvidenceBook(casePath)
+      const ocrStatus = await get().refreshOcrStatus(casePath)
       if (succeededCount > 0) {
         useAppStore.getState().bumpDataVersion()
       }
@@ -672,6 +712,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           abortController: null,
           error: null,
           matchReport: buildMatchReportOrNull(book),
+          ocrStatus,
           ocrProgress: DEFAULT_OCR_PROGRESS,
         })
 
@@ -689,18 +730,24 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       set({
         casePath,
         book,
-        phase: "ocr_done",
+        phase: isEvidenceOcrComplete(ocrStatus) ? "ocr_done" : getRestingPhase(book, "setup"),
         abortController: null,
         error: null,
         matchReport: buildMatchReportOrNull(book),
+        ocrStatus,
         ocrProgress: DEFAULT_OCR_PROGRESS,
       })
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+        const book = await readEvidenceBook(casePath).catch(() => get().book)
+        const ocrStatus = await get().refreshOcrStatus(casePath)
         set({
+          casePath,
+          book,
           abortController: null,
-          phase: "setup",
+          phase: getRestingPhase(book, "setup"),
           error: null,
+          ocrStatus,
         })
         return
       }
@@ -747,6 +794,16 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
       if (candidateProofItemTotal === 0) {
         throw new Error("请先至少录入一条证明条目。")
+      }
+
+      const ocrStatus = await get().refreshOcrStatus(casePath)
+      if (ocrStatus.totalFiles === 0) {
+        throw new Error("evidence/ 目录中还没有可进行 OCR 的证据文件。")
+      }
+      if (!isEvidenceOcrComplete(ocrStatus)) {
+        throw new Error(
+          `OCR 预处理尚未完成，当前还有 ${ocrStatus.uncachedFiles} 个文件未缓存文本。继续生成证据表会导致匹配范围不完整、摘要缺失或漏掉证据文件。`,
+        )
       }
 
       if (proofItems.length === 0) {
@@ -997,6 +1054,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       phase: getRestingPhase(get().book, "setup"),
       error: null,
     })
+  },
+
+  refreshOcrStatus: async (casePath) => {
+    const ocrStatus = await readEvidenceOcrStatus(casePath).catch(() => DEFAULT_OCR_STATUS)
+    if (get().casePath === casePath) {
+      set({ ocrStatus })
+    }
+    return ocrStatus
   },
 
   checkFileSync: async (casePath) => {

@@ -14,10 +14,9 @@ import { EvidenceProofItemDialog } from "@/components/evidence/evidence-proof-it
 import { FilePreview } from "@/components/editor/file-preview"
 import { Button } from "@/components/ui/button"
 import { isLikelySettingsErrorMessage } from "@/lib/evidence-processing-errors"
-import { getOcrDirectoryStats } from "@/lib/ocr-cache"
 import { cn } from "@/lib/utils"
 import { isTextReadable, getFileCategory } from "@/lib/file-types"
-import { joinPath, getFileName } from "@/lib/path-utils"
+import { getFileName } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { type OcrProcessingMode, useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showToast } from "@/stores/toast-store"
@@ -39,19 +38,6 @@ interface OcrModeStats {
   incrementalFiles: number
 }
 
-async function getOcrModeStats(casePath: string): Promise<OcrModeStats> {
-  const stats = await getOcrDirectoryStats(joinPath(casePath, "evidence"), casePath).catch(() => ({
-    totalFiles: 0,
-    incrementalFiles: 0,
-    cachedFiles: 0,
-  }))
-
-  return {
-    totalFiles: stats.totalFiles,
-    incrementalFiles: stats.incrementalFiles,
-  }
-}
-
 export function EvidenceBookPanel() {
   const currentCase = useAppStore((state) => state.currentCase)
   const setActiveView = useAppStore((state) => state.setActiveView)
@@ -63,6 +49,7 @@ export function EvidenceBookPanel() {
   const previewFile = useEvidenceBookStore((state) => state.previewFile)
   const book = useEvidenceBookStore((state) => state.book)
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
+  const ocrStatus = useEvidenceBookStore((state) => state.ocrStatus)
   const ocrProgress = useEvidenceBookStore((state) => state.ocrProgress)
   const matchProgress = useEvidenceBookStore((state) => state.matchProgress)
   const matchLog = useEvidenceBookStore((state) => state.matchLog)
@@ -83,6 +70,7 @@ export function EvidenceBookPanel() {
   const startMatching = useEvidenceBookStore((state) => state.startMatching)
   const retryLastAction = useEvidenceBookStore((state) => state.retryLastAction)
   const cancelProcessing = useEvidenceBookStore((state) => state.cancelProcessing)
+  const refreshOcrStatus = useEvidenceBookStore((state) => state.refreshOcrStatus)
   const exportEvidenceTable = useEvidenceBookStore((state) => state.exportEvidenceTable)
   const resetForNewCase = useEvidenceBookStore((state) => state.resetForNewCase)
   const setActiveTab = useEvidenceBookStore((state) => state.setActiveTab)
@@ -93,7 +81,6 @@ export function EvidenceBookPanel() {
   const [proofItemDialogState, setProofItemDialogState] = useState<ProofItemDialogState>({ open: false })
   const [ocrModeDialogOpen, setOcrModeDialogOpen] = useState(false)
   const [ocrModeStats, setOcrModeStats] = useState<OcrModeStats>({ totalFiles: 0, incrementalFiles: 0 })
-  const [hasOcrArtifacts, setHasOcrArtifacts] = useState(false)
   const [previewContent, setPreviewContent] = useState<string>("")
   const [previewWidth, setPreviewWidth] = useState(460)
   const layoutRef = useRef<HTMLDivElement>(null)
@@ -116,32 +103,13 @@ export function EvidenceBookPanel() {
 
   useEffect(() => {
     if (!currentCase) {
-      setHasOcrArtifacts(false)
       return
     }
 
-    let cancelled = false
-
-    async function checkOcrArtifacts() {
-      const stats = await getOcrModeStats(currentCase.path)
-      if (!cancelled) {
-        setHasOcrArtifacts(stats.totalFiles - stats.incrementalFiles > 0)
-      }
+    const refresh = () => {
+      void checkFileSync(currentCase.path)
+      void refreshOcrStatus(currentCase.path)
     }
-
-    void checkOcrArtifacts()
-
-    return () => {
-      cancelled = true
-    }
-  }, [currentCase, phase, book])
-
-  useEffect(() => {
-    if (!currentCase) {
-      return
-    }
-
-    const refresh = () => void checkFileSync(currentCase.path)
     const handleVisibilityChange = () => {
       if (document.visibilityState === "visible") {
         refresh()
@@ -156,7 +124,7 @@ export function EvidenceBookPanel() {
       window.removeEventListener("focus", refresh)
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
-  }, [checkFileSync, currentCase])
+  }, [checkFileSync, currentCase, refreshOcrStatus])
 
   useEffect(() => {
     if (!previewFile) {
@@ -193,12 +161,24 @@ export function EvidenceBookPanel() {
     return null
   }
 
-  const canStartMatching = phase === "ocr_done" || hasOcrArtifacts
+  const hasOcrArtifacts = ocrStatus.cachedFiles > 0
+  const isOcrComplete = ocrStatus.totalFiles > 0 && ocrStatus.uncachedFiles === 0
+  const canStartMatching = isOcrComplete
   const hasResults = book.groups.some((group) => group.tableEntries.length > 0) || Boolean(matchReport)
   const canUsePages = hasResults
-  const totalEvidenceFiles = fileSyncStatus?.totalFiles ?? 0
+  const totalEvidenceFiles = Math.max(fileSyncStatus?.totalFiles ?? 0, ocrStatus.totalFiles)
   const totalProofItems = book.groups.reduce((sum, group) => sum + group.proofItems.length, 0)
   const shouldOpenSettingsFromError = isLikelySettingsErrorMessage(error)
+
+  async function syncOcrStats() {
+    const nextStatus = await refreshOcrStatus(currentCase.path)
+    const nextStats = {
+      totalFiles: nextStatus.totalFiles,
+      incrementalFiles: nextStatus.uncachedFiles,
+    }
+    setOcrModeStats(nextStats)
+    return nextStats
+  }
 
   async function handleSaveMeta(value: { headerLeft?: string; headerRight?: string }) {
     try {
@@ -255,7 +235,7 @@ export function EvidenceBookPanel() {
 
   async function handleOpenOcrModeDialog() {
     await checkFileSync(currentCase.path)
-    const stats = await getOcrModeStats(currentCase.path)
+    const stats = await syncOcrStats()
     if (stats.totalFiles === 0) {
       showToast("请先在 evidence/ 目录中放入证据文件", "error")
       return
@@ -266,7 +246,7 @@ export function EvidenceBookPanel() {
   }
 
   async function handleStartOcr(mode: OcrProcessingMode) {
-    const stats = await getOcrModeStats(currentCase.path)
+    const stats = await syncOcrStats()
     if (stats.totalFiles === 0) {
       showToast("请先在 evidence/ 目录中放入证据文件", "error")
       setOcrModeDialogOpen(false)
@@ -292,7 +272,14 @@ export function EvidenceBookPanel() {
 
   async function handleStartMatching() {
     if (!canStartMatching) {
-      showToast("请先完成 OCR 预处理", "error")
+      if (ocrStatus.totalFiles > 0 && ocrStatus.uncachedFiles > 0) {
+        showToast(
+          `请先完成 OCR 预处理，当前还有 ${ocrStatus.uncachedFiles} 个文件未缓存文本。`,
+          "error",
+        )
+      } else {
+        showToast("请先完成 OCR 预处理", "error")
+      }
       return
     }
     if (totalProofItems === 0) {
@@ -410,13 +397,16 @@ export function EvidenceBookPanel() {
       <div className="flex h-full min-h-0 flex-col">
         <EvidenceWorkflowBar
           totalEvidenceFiles={totalEvidenceFiles}
-          hasOcrData={hasOcrArtifacts}
+          cachedOcrFiles={ocrStatus.cachedFiles}
+          hasAnyOcrData={hasOcrArtifacts}
+          isOcrComplete={isOcrComplete}
           totalGroups={book.groups.length}
           totalProofItems={totalProofItems}
           hasResults={hasResults}
           phase={phase}
           ocrProgress={{ done: ocrProgress.done, total: ocrProgress.total }}
           matchProgress={{ done: matchProgress.done, total: matchProgress.total }}
+          uncachedOcrFiles={ocrStatus.uncachedFiles}
           onStartOcr={() => void handleOpenOcrModeDialog()}
           onStartMatching={() => void handleStartMatching()}
         />

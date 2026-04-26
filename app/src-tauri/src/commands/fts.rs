@@ -124,7 +124,7 @@ pub fn fts_index_case(case_path: String) -> Result<FtsIndexStats, String> {
         let relative_path = relative_path(&case_root, entry_path)?;
         seen_files.insert(relative_path.clone());
 
-        match index_single_file(&conn, entry_path, &relative_path, false)? {
+        match index_single_file(&conn, entry_path, &relative_path, &case_root, false)? {
             FileIndexOutcome::Indexed => stats.indexed_files += 1,
             FileIndexOutcome::SkippedUnchanged => stats.skipped_unchanged += 1,
             FileIndexOutcome::NeedsOcr => stats.needs_ocr += 1,
@@ -146,7 +146,7 @@ pub fn fts_index_file(case_path: String, file_path: String) -> Result<(), String
     let original_file = resolve_original_case_file(&case_root, &file_path)?;
     let relative_path = relative_path(&case_root, &original_file)?;
 
-    match index_single_file(&conn, &original_file, &relative_path, true)? {
+    match index_single_file(&conn, &original_file, &relative_path, &case_root, true)? {
         FileIndexOutcome::Failed => Err(format!("索引文件失败：{}", normalize_path_string(&original_file))),
         _ => Ok(()),
     }
@@ -312,10 +312,22 @@ fn derive_original_path_from_sidecar(sidecar_path: &Path) -> PathBuf {
     sidecar_path.with_file_name(original_file_name)
 }
 
+fn read_global_ocr_cache(case_root: &Path, relative_path: &str) -> Option<String> {
+    let cache_path = case_root
+        .join(".zhenguo")
+        .join("ocr")
+        .join(format!("{}.txt", relative_path));
+    match fs::read_to_string(&cache_path) {
+        Ok(text) if !text.trim().is_empty() => Some(text),
+        _ => None,
+    }
+}
+
 fn index_single_file(
     conn: &Connection,
     absolute_path: &Path,
     relative_path: &str,
+    case_root: &Path,
     force: bool,
 ) -> Result<FileIndexOutcome, String> {
     let last_modified = file_modified_unix(absolute_path)?;
@@ -331,7 +343,13 @@ fn index_single_file(
     let absolute_string = normalize_path_string(absolute_path);
 
     if IMAGE_EXTS.contains(&ext.as_str()) {
-        return match index_from_sidecar_or_mark(conn, absolute_path, relative_path, last_modified) {
+        return match index_from_sidecar_or_mark(
+            conn,
+            absolute_path,
+            relative_path,
+            last_modified,
+            case_root,
+        ) {
             Ok(outcome) => Ok(outcome),
             Err(_) => {
                 mark_file_status(conn, relative_path, last_modified, "failed", 0)?;
@@ -349,7 +367,13 @@ fn index_single_file(
                     replace_file_chunks(conn, relative_path, &normalized, last_modified, "indexed")?;
                     return Ok(FileIndexOutcome::Indexed);
                 }
-                return match index_from_sidecar_or_mark(conn, absolute_path, relative_path, last_modified) {
+                return match index_from_sidecar_or_mark(
+                    conn,
+                    absolute_path,
+                    relative_path,
+                    last_modified,
+                    case_root,
+                ) {
                     Ok(outcome) => Ok(outcome),
                     Err(_) => {
                         mark_file_status(conn, relative_path, last_modified, "failed", 0)?;
@@ -358,7 +382,13 @@ fn index_single_file(
                 };
             }
             Err(_) => {
-                return match index_from_sidecar_or_mark(conn, absolute_path, relative_path, last_modified) {
+                return match index_from_sidecar_or_mark(
+                    conn,
+                    absolute_path,
+                    relative_path,
+                    last_modified,
+                    case_root,
+                ) {
                     Ok(outcome) => Ok(outcome),
                     Err(_) => {
                         mark_file_status(conn, relative_path, last_modified, "failed", 0)?;
@@ -406,7 +436,14 @@ fn index_from_sidecar_or_mark(
     absolute_path: &Path,
     relative_path: &str,
     last_modified: i64,
+    case_root: &Path,
 ) -> Result<FileIndexOutcome, String> {
+    if let Some(cached_text) = read_global_ocr_cache(case_root, relative_path) {
+        let normalized = sanitize_indexable_text(&cached_text);
+        replace_file_chunks(conn, relative_path, &normalized, last_modified, "indexed")?;
+        return Ok(FileIndexOutcome::Indexed);
+    }
+
     match read_ocr_sidecar(absolute_path)? {
         Some(content) => {
             replace_file_chunks(conn, relative_path, &content, last_modified, "indexed")?;

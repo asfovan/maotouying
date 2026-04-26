@@ -6,8 +6,10 @@ const mocks = vi.hoisted(() => ({
   preprocessFile: vi.fn(),
   readFile: vi.fn(),
   readDocumentAsMarkdown: vi.fn(),
+  readGlobalOcrCache: vi.fn(),
   searchInDirectory: vi.fn(),
   getLlmConfigForOcr: vi.fn(),
+  writeGlobalOcrCache: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -26,11 +28,18 @@ vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
   getLlmConfigForOcr: mocks.getLlmConfigForOcr,
 }))
 
+vi.mock("@/lib/ocr-cache", () => ({
+  readGlobalOcrCache: mocks.readGlobalOcrCache,
+  writeGlobalOcrCache: mocks.writeGlobalOcrCache,
+}))
+
+import { useChatStore } from "@/stores/chat-store"
 import { assertWithinCase, executeToolCall } from "@/lib/ai-tools"
 
 describe("ai-tools", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    useChatStore.getState().reset()
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
     mocks.getLlmConfigForOcr.mockReturnValue({
       engine: "glm",
@@ -38,6 +47,8 @@ describe("ai-tools", () => {
       apiKey: "test-key",
       model: "glm-ocr",
     })
+    mocks.readGlobalOcrCache.mockResolvedValue(null)
+    mocks.writeGlobalOcrCache.mockResolvedValue(undefined)
   })
 
   it("rejects paths outside the current case", async () => {
@@ -79,6 +90,57 @@ describe("ai-tools", () => {
     )
     expect(mocks.preprocessFile).not.toHaveBeenCalled()
     expect(mocks.readFile).not.toHaveBeenCalled()
+  })
+
+  it("uses the global OCR cache before calling OCR again", async () => {
+    mocks.readGlobalOcrCache.mockResolvedValue("cached markdown")
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "/cases/demo/materials/contract.pdf" }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).resolves.toContain("cached markdown")
+
+    expect(mocks.readGlobalOcrCache).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/materials/contract.pdf",
+    )
+    expect(useChatStore.getState().streamingStatusText).toBe("已命中 OCR 缓存：contract.pdf")
+    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
+    expect(mocks.writeGlobalOcrCache).not.toHaveBeenCalled()
+  })
+
+  it("writes the global OCR cache after a successful first OCR read", async () => {
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "  markdown result  ",
+      usedOcr: true,
+      warnings: [],
+    })
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "/cases/demo/materials/contract.pdf" }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).resolves.toContain("  markdown result  ")
+
+    expect(mocks.writeGlobalOcrCache).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/materials/contract.pdf",
+      "markdown result",
+    )
+    expect(useChatStore.getState().ocrCachingFile).toBeNull()
   })
 
   it("falls back to preprocess_file when markdown extraction fails for pdf/docx", async () => {
@@ -253,5 +315,33 @@ describe("ai-tools", () => {
       truncated: true,
       total: 3,
     })
+  })
+
+  it("passes casePath to directory search so Rust can read global OCR cache", async () => {
+    mocks.searchInDirectory.mockResolvedValue({
+      matches: [],
+      truncated: false,
+      total: 0,
+      scanned_files: 0,
+      skipped_files: [],
+    })
+
+    await executeToolCall(
+      {
+        function: {
+          name: "search_in_directory",
+          arguments: JSON.stringify({ path: "/cases/demo/materials", query: "付款" }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(mocks.searchInDirectory).toHaveBeenCalledWith(
+      "/cases/demo/materials",
+      "付款",
+      false,
+      50,
+      "/cases/demo",
+    )
   })
 })

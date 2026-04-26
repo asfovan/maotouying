@@ -35,6 +35,7 @@ export function EvidenceFileList({
   const bindingTargetEntry = useEvidenceBookStore((state) => state.bindingTargetEntry)
   const setBindingTargetEntry = useEvidenceBookStore((state) => state.setBindingTargetEntry)
   const bindEvidenceFileToTarget = useEvidenceBookStore((state) => state.bindEvidenceFileToTarget)
+  const refreshOcrStatus = useEvidenceBookStore((state) => state.refreshOcrStatus)
   const unbindEvidenceFileFromTarget = useEvidenceBookStore((state) => state.unbindEvidenceFileFromTarget)
 
   const bindingTargetLive = bindingTargetEntry
@@ -50,7 +51,10 @@ export function EvidenceFileList({
     setLoading(true)
     setLoadError(null)
     try {
-      const entries = await listDirectory(joinPath(casePath, "evidence"))
+      const [entries] = await Promise.all([
+        listDirectory(joinPath(casePath, "evidence")),
+        refreshOcrStatus(casePath),
+      ])
       setFiles(
         entries
           .filter((entry) => !entry.is_dir && !entry.name.startsWith("."))

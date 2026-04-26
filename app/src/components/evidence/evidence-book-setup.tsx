@@ -72,6 +72,7 @@ export function EvidenceBookSetup({
   const [guideOpen, setGuideOpen] = useState(false)
   const casePath = useEvidenceBookStore((state) => state.casePath)
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
+  const ocrStatus = useEvidenceBookStore((state) => state.ocrStatus)
   const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
 
   const totalProofItems = useMemo(
@@ -139,6 +140,22 @@ export function EvidenceBookSetup({
                   生成证据表
                 </Button>
               </div>
+
+              {ocrStatus.totalFiles > 0 && ocrStatus.uncachedFiles > 0 ? (
+                <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-amber-700 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-400">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                    <div className="space-y-1 text-xs leading-5">
+                      <div className="font-medium">
+                        还有 {ocrStatus.uncachedFiles} 个文件未完成 OCR 缓存
+                      </div>
+                      <div>
+                        当前仅缓存了 {ocrStatus.cachedFiles}/{ocrStatus.totalFiles} 个文件。若现在直接生成证据表，系统只能基于已缓存文本匹配，可能出现摘要缺失、匹配不全或漏掉证据文件。
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : null}
 
               {hasUntrackedFiles || hasStalePaths ? (
                 <div className="mt-4 space-y-3 text-sm">

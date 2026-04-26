@@ -107,6 +107,7 @@ export function ChatPanel({
   const streamingConversationId = useChatStore((state) => state.streamingConversationId)
   const streamingContent = useChatStore((state) => state.streamingContent)
   const streamingStatusText = useChatStore((state) => state.streamingStatusText)
+  const ocrCachingFile = useChatStore((state) => state.ocrCachingFile)
   const createConversation = useChatStore((state) => state.createConversation)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const { sendMessage, stopMessage, regenerateMessage, refreshFileTree } = useChatSend()
@@ -126,7 +127,9 @@ export function ChatPanel({
   const isActiveConversationStreaming =
     isStreaming && streamingConversationId !== null && streamingConversationId === activeConversationId
 
-  const transientAssistantContent = streamingContent.trim() || streamingStatusText
+  const transientAssistantContent =
+    streamingContent.trim() ||
+    (ocrCachingFile ? `正在 OCR 缓存 ${ocrCachingFile}，首次读取较慢…` : streamingStatusText)
   const showStreamingMessage = isActiveConversationStreaming
 
   return (

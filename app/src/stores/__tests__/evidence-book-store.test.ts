@@ -225,7 +225,7 @@ describe("evidence-book-store", () => {
   })
 
   it("keeps the evidence book in setup mode when one OCR file fails mid-run", async () => {
-    ocrCacheMocks.listOcrCandidates.mockResolvedValue([
+    const evidenceFiles = [
       {
         absolutePath: "/cases/demo/evidence/证据1.pdf",
         relativePath: "evidence/证据1.pdf",
@@ -238,7 +238,10 @@ describe("evidence-book-store", () => {
         name: "证据2.jpg",
         sizeBytes: 1,
       },
-    ])
+    ]
+
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue(evidenceFiles)
+    ocrCacheMocks.filterUncachedFiles.mockResolvedValue([evidenceFiles[1]])
 
     documentMocks.readDocumentAsMarkdown
       .mockResolvedValueOnce({
@@ -266,6 +269,11 @@ describe("evidence-book-store", () => {
         total: 0,
         currentFile: "",
       },
+      ocrStatus: {
+        totalFiles: 2,
+        cachedFiles: 1,
+        uncachedFiles: 1,
+      },
     })
     expect(appStoreState.bumpDataVersion).toHaveBeenCalledTimes(1)
     expect(toastMocks.showToast).toHaveBeenCalledWith(
@@ -291,7 +299,9 @@ describe("evidence-book-store", () => {
     ]
 
     ocrCacheMocks.listOcrCandidates.mockResolvedValue(evidenceFiles)
-    ocrCacheMocks.filterUncachedFiles.mockResolvedValue([evidenceFiles[1]])
+    ocrCacheMocks.filterUncachedFiles
+      .mockResolvedValueOnce([evidenceFiles[1]])
+      .mockResolvedValueOnce([])
     documentMocks.readDocumentAsMarkdown.mockResolvedValue({
       markdown: "增量 OCR 文本",
       usedOcr: true,
@@ -313,6 +323,69 @@ describe("evidence-book-store", () => {
       "增量 OCR 文本",
     )
     expect(fsMocks.writeFile).not.toHaveBeenCalled()
+    expect(useEvidenceBookStore.getState()).toMatchObject({
+      phase: "ocr_done",
+      ocrStatus: {
+        totalFiles: 2,
+        cachedFiles: 2,
+        uncachedFiles: 0,
+      },
+    })
+  })
+
+  it("blocks matching while some evidence files still lack OCR cache", async () => {
+    const bookNeedingMatch: EvidenceBook = {
+      groups: [
+        {
+          id: "group-1",
+          groupNumber: 1,
+          proves: "证明付款事实",
+          proofItems: [
+            {
+              id: "proof-1",
+              sequence: 1,
+              content: "证明付款事实",
+              status: "pending",
+            },
+          ],
+          tableEntries: [],
+        },
+      ],
+      updatedAt: "2026-04-24T00:00:00.000Z",
+    }
+    const evidenceFiles = [
+      {
+        absolutePath: "/cases/demo/evidence/付款记录.pdf",
+        relativePath: "evidence/付款记录.pdf",
+        name: "付款记录.pdf",
+        sizeBytes: 1,
+      },
+      {
+        absolutePath: "/cases/demo/evidence/转账截图.jpg",
+        relativePath: "evidence/转账截图.jpg",
+        name: "转账截图.jpg",
+        sizeBytes: 1,
+      },
+    ]
+
+    useEvidenceBookStore.setState({ book: bookNeedingMatch, casePath: "/cases/demo" })
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue(evidenceFiles)
+    ocrCacheMocks.filterUncachedFiles.mockResolvedValue([evidenceFiles[1]])
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(bookNeedingMatch)
+
+    await useEvidenceBookStore.getState().startMatching("/cases/demo")
+
+    expect(ocrCacheMocks.readGlobalOcrCache).not.toHaveBeenCalled()
+    expect(matchingMocks.matchProofItem).not.toHaveBeenCalled()
+    expect(useEvidenceBookStore.getState()).toMatchObject({
+      phase: "error",
+      error: "OCR 预处理尚未完成，当前还有 1 个文件未缓存文本。继续生成证据表会导致匹配范围不完整、摘要缺失或漏掉证据文件。",
+      ocrStatus: {
+        totalFiles: 2,
+        cachedFiles: 1,
+        uncachedFiles: 1,
+      },
+    })
   })
 
   it("reads matching OCR text through the shared cache module", async () => {
@@ -345,6 +418,7 @@ describe("evidence-book-store", () => {
         sizeBytes: 1,
       },
     ])
+    ocrCacheMocks.filterUncachedFiles.mockResolvedValue([])
     ocrCacheMocks.readGlobalOcrCache.mockResolvedValue(null)
     bookStoreMocks.readEvidenceBook.mockResolvedValue(bookNeedingMatch)
 

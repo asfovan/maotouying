@@ -46,12 +46,14 @@ export async function searchInDirectory(
   query: string,
   caseSensitive = false,
   maxResults = 50,
+  casePath?: string,
 ): Promise<SearchDirectoryResult> {
   return invoke<SearchDirectoryResult>("search_in_directory", {
     path,
     query,
     case_sensitive: caseSensitive,
     max_results: maxResults,
+    case_path: casePath,
   })
 }
 

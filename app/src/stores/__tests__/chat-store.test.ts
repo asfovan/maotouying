@@ -115,4 +115,12 @@ describe("chat-store", () => {
     expect(otherMessage?.toolCalls?.[0]?.error).toBeUndefined()
     expect(otherMessage?.toolCalls?.[0]?.endedAt).toBeUndefined()
   })
+
+  it("tracks and clears OCR caching status", () => {
+    useChatStore.getState().setOcrCachingFile("合同.pdf")
+    expect(useChatStore.getState().ocrCachingFile).toBe("合同.pdf")
+
+    useChatStore.getState().setStreaming(false)
+    expect(useChatStore.getState().ocrCachingFile).toBeNull()
+  })
 })
