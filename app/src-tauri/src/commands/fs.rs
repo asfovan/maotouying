@@ -196,7 +196,12 @@ fn is_global_ocr_supported_path(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| ext.to_ascii_lowercase())
-        .map(|ext| matches!(ext.as_str(), "pdf" | "docx" | "xlsx" | "jpg" | "jpeg" | "png"))
+        .map(|ext| {
+            matches!(
+                ext.as_str(),
+                "pdf" | "docx" | "doc" | "xlsx" | "xls" | "jpg" | "jpeg" | "png"
+            )
+        })
         .unwrap_or(false)
 }
 

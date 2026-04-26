@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
+  preprocessFile: vi.fn(),
   readDocumentAsMarkdown: vi.fn(),
   ftsIndexFile: vi.fn(),
   readFile: vi.fn(),
@@ -20,6 +21,7 @@ vi.mock("@/commands/fs", () => ({
   deleteFile: vi.fn(),
   fileExists: vi.fn(),
   listDirectory: vi.fn(),
+  preprocessFile: mocks.preprocessFile,
   readFile: mocks.readFile,
   writeFile: mocks.writeFile,
 }))
@@ -36,6 +38,7 @@ import {
   beginSharedOcrBatch,
   ensureSharedOcrText,
   finishSharedOcrBatch,
+  isOcrSupportedFile,
   resetSharedOcrRuntimeForTests,
 } from "@/lib/ocr-cache"
 
@@ -46,6 +49,7 @@ describe("ocr-cache shared coordination", () => {
     mocks.readFile.mockRejectedValue(new Error("cache miss"))
     mocks.writeFile.mockResolvedValue(undefined)
     mocks.ftsIndexFile.mockResolvedValue(undefined)
+    mocks.preprocessFile.mockResolvedValue("native text")
   })
 
   it("deduplicates concurrent OCR reads for the same file and persists artifacts once", async () => {
@@ -88,6 +92,45 @@ describe("ocr-cache shared coordination", () => {
     expect(mocks.writeFile).toHaveBeenCalledTimes(1)
     expect(mocks.ftsIndexFile).toHaveBeenCalledTimes(1)
     expect(mocks.bumpDataVersion).toHaveBeenCalledTimes(1)
+  })
+
+  it("uses native preprocess for DOCX instead of forcing OCR", async () => {
+    await expect(
+      ensureSharedOcrText({
+        casePath: "/cases/demo",
+        absoluteFilePath: "/cases/demo/materials/contract.docx",
+        owner: "assistant",
+        preferOcr: true,
+        bumpDataVersion: true,
+      }),
+    ).resolves.toEqual({
+      text: "native text",
+      documentResult: null,
+      fromCache: false,
+    })
+
+    expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/contract.docx")
+    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
+    expect(mocks.writeFile).toHaveBeenCalledTimes(1)
+  })
+
+  it("no longer treats XLSX as an OCR batch candidate", () => {
+    expect(isOcrSupportedFile("/cases/demo/materials/table.xlsx")).toBe(false)
+    expect(isOcrSupportedFile("/cases/demo/materials/contract.docx")).toBe(true)
+  })
+
+  it("keeps image files on the OCR-only path when no config is available", async () => {
+    await expect(
+      ensureSharedOcrText({
+        casePath: "/cases/demo",
+        absoluteFilePath: "/cases/demo/evidence/photo.jpg",
+        owner: "assistant",
+        preferOcr: true,
+      }),
+    ).rejects.toThrow("当前未启用 OCR，引导先完成 OCR 设置后再试。")
+
+    expect(mocks.preprocessFile).not.toHaveBeenCalled()
+    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
   })
 
   it("blocks a second batch OCR run in the same case", () => {

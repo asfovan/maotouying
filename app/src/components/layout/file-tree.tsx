@@ -25,16 +25,15 @@ import {
   Timer,
   Trash2,
 } from "lucide-react"
-import { copyFile, deleteFile, preprocessFile, readFile } from "@/commands/fs"
+import { copyFile, deleteFile, readFile } from "@/commands/fs"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getCaseFolderInfo } from "@/lib/case-folders"
 import {
-  CACHE_FIRST_DIRECT_OCR_EXTENSIONS,
-  LEGACY_PREPROCESS_EXTENSIONS,
-  readCaseDocumentTextFromCacheOrSharedOcr,
+  readCaseDocumentText,
+  UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
 import { getFileCategory } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
@@ -215,22 +214,19 @@ async function printFile(
   let content = ""
   const extension = node.path.split(".").pop()?.toLowerCase() ?? ""
 
-  if (CACHE_FIRST_DIRECT_OCR_EXTENSIONS.has(extension)) {
+  if (UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)) {
     if (!casePath) {
       throw new Error("未打开案件，无法打印当前文件正文。")
     }
 
-    const result = await readCaseDocumentTextFromCacheOrSharedOcr({
+    const result = await readCaseDocumentText({
       casePath,
       absoluteFilePath: node.path,
       ocrConfig,
       owner: "print",
-      preferOcr: true,
       bumpDataVersion: true,
     })
     content = result.text
-  } else if (LEGACY_PREPROCESS_EXTENSIONS.has(extension)) {
-    content = await preprocessFile(node.path)
   } else {
     content = await readFile(node.path)
   }

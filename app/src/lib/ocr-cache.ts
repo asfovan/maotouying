@@ -1,12 +1,18 @@
 import { readDocumentAsMarkdown, type DocumentReadProgress, type DocumentReadResult } from "@/commands/documents"
 import { ftsIndexFile } from "@/commands/fts"
-import { deleteFile, fileExists, listDirectory, readFile, writeFile } from "@/commands/fs"
+import { deleteFile, fileExists, listDirectory, preprocessFile, readFile, writeFile } from "@/commands/fs"
 import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
+import {
+  BATCH_OCR_CANDIDATE_EXTENSIONS,
+  getDocumentReadExtension,
+  isNativeParseExtension,
+  normalizeExtractedDocumentText,
+} from "@/lib/document-read-strategy"
 import { getFileName, joinPath, normalizePath, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
-export const OCR_SUPPORTED_EXTENSIONS = new Set(["pdf", "docx", "xlsx", "jpg", "jpeg", "png"])
+export const OCR_SUPPORTED_EXTENSIONS = new Set(BATCH_OCR_CANDIDATE_EXTENSIONS)
 const EMPTY_OCR_TEXT_PLACEHOLDER = "（OCR 未提取到可读文本）"
 
 export interface OcrFileEntry {
@@ -310,6 +316,28 @@ export async function ensureSharedOcrText(
       }
     }
 
+    const extension = getDocumentReadExtension(absoluteFilePath)
+    if (isNativeParseExtension(extension)) {
+      const parsed = normalizeExtractedDocumentText(
+        await preprocessFile(absoluteFilePath),
+        emptyTextFallback,
+      )
+      if (!parsed) {
+        throw new Error(`${extension.toUpperCase()} 原生解析未提取到可读文本。`)
+      }
+
+      await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, parsed, {
+        reindex: true,
+        bumpDataVersion,
+      })
+
+      return {
+        text: parsed,
+        documentResult: null,
+        fromCache: false,
+      }
+    }
+
     if (preferOcr && !ocrConfig) {
       throw new Error("当前未启用 OCR，引导先完成 OCR 设置后再试。")
     }
@@ -318,7 +346,7 @@ export async function ensureSharedOcrText(
       onProgress,
       preferOcr,
     })
-    const text = result.markdown.trim() || emptyTextFallback?.trim() || ""
+    const text = normalizeExtractedDocumentText(result.markdown, emptyTextFallback)
     if (!text) {
       throw new Error("提取结果为空")
     }
