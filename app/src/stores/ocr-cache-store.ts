@@ -13,6 +13,7 @@ import type { OcrProcessingMode } from "@/stores/evidence-book-store"
 export type OcrCachePhase = "idle" | "scanning" | "processing" | "done" | "error"
 
 interface OcrCacheState {
+  casePath: string
   phase: OcrCachePhase
   targetDir: string
   progress: OcrRunProgress | null
@@ -25,6 +26,7 @@ interface OcrCacheState {
 }
 
 interface OcrCacheActions {
+  initializeForCase: (casePath: string) => void
   setTargetDir: (dir: string) => void
   scanDir: (casePath: string, targetDir: string) => Promise<void>
   clearCacheForDir: (casePath: string) => Promise<{ deletedCount: number }>
@@ -35,6 +37,7 @@ interface OcrCacheActions {
 }
 
 const DEFAULT_STATE: OcrCacheState = {
+  casePath: "",
   phase: "idle",
   targetDir: "",
   progress: null,
@@ -51,12 +54,43 @@ let scanRequestToken = 0
 export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, get) => ({
   ...DEFAULT_STATE,
 
+  initializeForCase: (casePath) => {
+    const state = get()
+
+    if (state.casePath && state.casePath !== casePath) {
+      state.abortController?.abort()
+      set({
+        ...DEFAULT_STATE,
+        casePath,
+        targetDir: casePath,
+      })
+      return
+    }
+
+    if (state.casePath !== casePath || !state.targetDir) {
+      set({
+        casePath,
+        targetDir: casePath,
+      })
+    }
+  },
+
   setTargetDir: (targetDir) => set({ targetDir }),
 
   scanDir: async (casePath, targetDir) => {
+    const currentState = get()
+    if (
+      currentState.phase === "processing"
+      && currentState.casePath === casePath
+      && currentState.targetDir === targetDir
+    ) {
+      return
+    }
+
     const requestToken = ++scanRequestToken
 
     set({
+      casePath,
       phase: "scanning",
       targetDir,
       progress: null,
@@ -72,6 +106,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       }
 
       set({
+        casePath,
         phase: "idle",
         targetDir,
         totalFiles: stats.totalFiles,
@@ -85,6 +120,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       }
 
       set({
+        casePath,
         phase: "error",
         targetDir,
         progress: null,
@@ -133,6 +169,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
     const controller = new AbortController()
 
     set({
+      casePath,
       phase: "processing",
       progress: {
         done: 0,

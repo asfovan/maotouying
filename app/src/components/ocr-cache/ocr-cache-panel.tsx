@@ -107,6 +107,7 @@ export function OcrCachePanel() {
   const totalFiles = useOcrCacheStore((state) => state.totalFiles)
   const incrementalFiles = useOcrCacheStore((state) => state.incrementalFiles)
   const staleCacheFiles = useOcrCacheStore((state) => state.staleCacheFiles)
+  const initializeForCase = useOcrCacheStore((state) => state.initializeForCase)
   const setTargetDir = useOcrCacheStore((state) => state.setTargetDir)
   const scanDir = useOcrCacheStore((state) => state.scanDir)
   const clearCacheForDir = useOcrCacheStore((state) => state.clearCacheForDir)
@@ -146,9 +147,7 @@ export function OcrCachePanel() {
 
     let cancelled = false
 
-    cancelOcr()
-    reset()
-    setTargetDir(casePath)
+    initializeForCase(casePath)
     setDirectoryOptionsLoading(true)
 
     listDirectory(casePath)
@@ -178,7 +177,7 @@ export function OcrCachePanel() {
     return () => {
       cancelled = true
     }
-  }, [cancelOcr, casePath, reset, setTargetDir])
+  }, [casePath, initializeForCase, reset])
 
   useEffect(() => {
     if (!casePath || !selectedTargetDir) {
