@@ -14,6 +14,7 @@ import { TimelinePanel } from "@/components/timeline/timeline-panel"
 import { TemplatesPanel } from "@/components/templates/templates-panel"
 import { SettingsView } from "@/components/settings/settings-view"
 import { ContractReviewPanel } from "@/components/contract-review/contract-review-panel"
+import { SearchTopBar } from "@/components/search/search-top-bar"
 import type { FileNode } from "@/types/case"
 
 function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
@@ -52,43 +53,51 @@ export function ContentArea() {
     Boolean(matchedFolder?.editable) &&
     /\.(md|txt)$/i.test(selectedFile ?? "")
 
-  function renderFileWorkspace(emptyTitle: string, emptyDescription: string) {
-    if (!selectedFile) {
-      return (
-        <div className="flex h-full items-center justify-center p-8">
-          <div className="max-w-md space-y-3 text-center">
-            <h2 className="text-xl font-semibold">{emptyTitle}</h2>
-            <p className="text-sm text-muted-foreground">{emptyDescription}</p>
-          </div>
+  function renderEmptyWorkspace(emptyTitle: string, emptyDescription: string) {
+    return (
+      <div className="flex h-full items-center justify-center p-8">
+        <div className="max-w-md space-y-3 text-center">
+          <h2 className="text-xl font-semibold">{emptyTitle}</h2>
+          <p className="text-sm text-muted-foreground">{emptyDescription}</p>
         </div>
-      )
+      </div>
+    )
+  }
+
+  function renderSelectedDirectoryState() {
+    return (
+      <div className="flex h-full items-center justify-center p-8">
+        <div className="max-w-md space-y-3 text-center">
+          <h2 className="text-xl font-semibold">已选文件夹</h2>
+          {selectedDirectoryMessage ? (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">
+                {selectedDirectoryMessage.description}
+              </p>
+              {selectedDirectoryMessage.notice ? (
+                <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-400">
+                  <CircleAlert className="h-4 w-4 shrink-0" />
+                  <span>{selectedDirectoryMessage.notice}</span>
+                </div>
+              ) : null}
+            </div>
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              当前选中的是文件夹，请切换到技能视图运行目录技能，或选择具体文件进行预览。
+            </p>
+          )}
+        </div>
+      </div>
+    )
+  }
+
+  function renderFileWorkspaceBody(emptyTitle: string, emptyDescription: string) {
+    if (!selectedFile) {
+      return renderEmptyWorkspace(emptyTitle, emptyDescription)
     }
 
     if (selectedDirectory) {
-      return (
-        <div className="flex h-full items-center justify-center p-8">
-          <div className="max-w-md space-y-3 text-center">
-            <h2 className="text-xl font-semibold">已选文件夹</h2>
-            {selectedDirectoryMessage ? (
-              <div className="space-y-2">
-                <p className="text-sm text-muted-foreground">
-                  {selectedDirectoryMessage.description}
-                </p>
-                {selectedDirectoryMessage.notice ? (
-                  <div className="flex items-center justify-center gap-1.5 text-sm text-zinc-600 dark:text-zinc-400">
-                    <CircleAlert className="h-4 w-4 shrink-0" />
-                    <span>{selectedDirectoryMessage.notice}</span>
-                  </div>
-                ) : null}
-              </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">
-                当前选中的是文件夹，请切换到技能视图运行目录技能，或选择具体文件进行预览。
-              </p>
-            )}
-          </div>
-        </div>
-      )
+      return renderSelectedDirectoryState()
     }
 
     if (isEditableTextFile && matchedFolder?.relativePath === "drafts") {
@@ -102,13 +111,27 @@ export function ContentArea() {
     return <PreviewPanel />
   }
 
+  function renderSearchWorkspace() {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <SearchTopBar />
+        <div className="min-h-0 flex-1 overflow-hidden">
+          {renderFileWorkspaceBody(
+            "案件全文搜索",
+            "从顶部输入关键词检索内容，点击左侧结果后在这里查看文件。",
+          )}
+        </div>
+      </div>
+    )
+  }
+
   switch (activeView) {
     case "overview":
       return <CaseOverview />
     case "materials":
-      return renderFileWorkspace("材料预览区", "从左侧选择文件查看预览。")
+      return renderFileWorkspaceBody("材料预览区", "从左侧选择文件查看预览。")
     case "search":
-      return renderFileWorkspace("案件全文搜索", "从左侧输入关键词检索内容，点击结果后在这里查看文件。")
+      return renderSearchWorkspace()
     case "assistant":
       return <ChatPanel />
     case "commands":

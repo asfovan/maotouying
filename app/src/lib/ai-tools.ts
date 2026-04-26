@@ -6,9 +6,8 @@ import {
   searchInDirectory,
   type SearchDirectoryResult,
 } from "@/commands/fs"
-import { readDocumentAsMarkdown } from "@/commands/documents"
 import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
-import { readGlobalOcrCache, writeGlobalOcrCache } from "@/lib/ocr-cache"
+import { ensureSharedOcrText, isOcrConflictErrorMessage, readGlobalOcrCache } from "@/lib/ocr-cache"
 import type { FileNode } from "@/types/case"
 import {
   dirname,
@@ -386,13 +385,19 @@ async function readDocumentContent(path: string, ext: string, casePath: string):
   setOcrCachingFile(fileName)
 
   try {
-    const result = await readDocumentAsMarkdown(path, getLlmConfigForOcr())
-    const text = result.markdown
-    if (text.trim()) {
-      await writeGlobalOcrCache(casePath, path, text.trim()).catch(() => {})
-    }
-    return text
+    const result = await ensureSharedOcrText({
+      casePath,
+      absoluteFilePath: path,
+      ocrConfig: getLlmConfigForOcr(),
+      owner: "assistant",
+      bumpDataVersion: true,
+    })
+    return result.text
   } catch (error) {
+    if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
+      throw error
+    }
+
     if (ext === "pdf" || ext === "docx") {
       return preprocessFile(path)
     }

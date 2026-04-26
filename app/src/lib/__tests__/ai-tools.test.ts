@@ -5,11 +5,11 @@ const mocks = vi.hoisted(() => ({
   listDirectory: vi.fn(),
   preprocessFile: vi.fn(),
   readFile: vi.fn(),
-  readDocumentAsMarkdown: vi.fn(),
+  ensureSharedOcrText: vi.fn(),
+  isOcrConflictErrorMessage: vi.fn(),
   readGlobalOcrCache: vi.fn(),
   searchInDirectory: vi.fn(),
   getLlmConfigForOcr: vi.fn(),
-  writeGlobalOcrCache: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -20,17 +20,14 @@ vi.mock("@/commands/fs", () => ({
   searchInDirectory: mocks.searchInDirectory,
 }))
 
-vi.mock("@/commands/documents", () => ({
-  readDocumentAsMarkdown: mocks.readDocumentAsMarkdown,
-}))
-
 vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
   getLlmConfigForOcr: mocks.getLlmConfigForOcr,
 }))
 
 vi.mock("@/lib/ocr-cache", () => ({
+  ensureSharedOcrText: mocks.ensureSharedOcrText,
+  isOcrConflictErrorMessage: mocks.isOcrConflictErrorMessage,
   readGlobalOcrCache: mocks.readGlobalOcrCache,
-  writeGlobalOcrCache: mocks.writeGlobalOcrCache,
 }))
 
 import { useChatStore } from "@/stores/chat-store"
@@ -47,8 +44,13 @@ describe("ai-tools", () => {
       apiKey: "test-key",
       model: "glm-ocr",
     })
+    mocks.ensureSharedOcrText.mockResolvedValue({
+      text: "markdown result",
+      documentResult: null,
+      fromCache: false,
+    })
+    mocks.isOcrConflictErrorMessage.mockReturnValue(false)
     mocks.readGlobalOcrCache.mockResolvedValue(null)
-    mocks.writeGlobalOcrCache.mockResolvedValue(undefined)
   })
 
   it("rejects paths outside the current case", async () => {
@@ -59,12 +61,7 @@ describe("ai-tools", () => {
     await expect(assertWithinCase("/cases/demo/link.txt", "/cases/demo")).rejects.toThrow("路径越权")
   })
 
-  it("uses readDocumentAsMarkdown for OCR-capable document extensions", async () => {
-    mocks.readDocumentAsMarkdown.mockResolvedValue({
-      markdown: "markdown result",
-      usedOcr: false,
-      warnings: [],
-    })
+  it("uses shared OCR orchestration for OCR-capable document extensions", async () => {
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
 
     await expect(
@@ -79,15 +76,18 @@ describe("ai-tools", () => {
       ),
     ).resolves.toContain("markdown result")
 
-    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
-      "/cases/demo/materials/contract.pdf",
-      {
+    expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith({
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      bumpDataVersion: true,
+      casePath: "/cases/demo",
+      ocrConfig: {
         engine: "glm",
         apiUrl: "https://api.example.com/layout_parsing",
         apiKey: "test-key",
         model: "glm-ocr",
       },
-    )
+      owner: "assistant",
+    })
     expect(mocks.preprocessFile).not.toHaveBeenCalled()
     expect(mocks.readFile).not.toHaveBeenCalled()
   })
@@ -112,15 +112,14 @@ describe("ai-tools", () => {
       "/cases/demo/materials/contract.pdf",
     )
     expect(useChatStore.getState().streamingStatusText).toBe("已命中 OCR 缓存：contract.pdf")
-    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
-    expect(mocks.writeGlobalOcrCache).not.toHaveBeenCalled()
+    expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()
   })
 
-  it("writes the global OCR cache after a successful first OCR read", async () => {
-    mocks.readDocumentAsMarkdown.mockResolvedValue({
-      markdown: "  markdown result  ",
-      usedOcr: true,
-      warnings: [],
+  it("clears OCR progress after a successful first OCR read", async () => {
+    mocks.ensureSharedOcrText.mockResolvedValue({
+      text: "  markdown result  ",
+      documentResult: null,
+      fromCache: false,
     })
 
     await expect(
@@ -135,16 +134,11 @@ describe("ai-tools", () => {
       ),
     ).resolves.toContain("  markdown result  ")
 
-    expect(mocks.writeGlobalOcrCache).toHaveBeenCalledWith(
-      "/cases/demo",
-      "/cases/demo/materials/contract.pdf",
-      "markdown result",
-    )
     expect(useChatStore.getState().ocrCachingFile).toBeNull()
   })
 
   it("falls back to preprocess_file when markdown extraction fails for pdf/docx", async () => {
-    mocks.readDocumentAsMarkdown.mockRejectedValue(new Error("wrapper failed"))
+    mocks.ensureSharedOcrText.mockRejectedValue(new Error("wrapper failed"))
     mocks.preprocessFile.mockResolvedValue("fallback result")
 
     await expect(
@@ -178,7 +172,7 @@ describe("ai-tools", () => {
     ).resolves.toContain("sheet result")
 
     expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/table.xlsx")
-    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
+    expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()
   })
 
   it("resolves case-relative paths before reading files", async () => {

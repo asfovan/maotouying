@@ -17,8 +17,7 @@ import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { readDocumentAsMarkdown, type DocumentReadResult } from "@/commands/documents"
-import { ftsIndexFile } from "@/commands/fts"
+import type { DocumentReadResult } from "@/commands/documents"
 import { deleteFile, fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import {
@@ -28,7 +27,7 @@ import {
   rewriteExtractedDocumentToMarkdown,
   DOCUMENT_MARKDOWN_RAW_HEADER,
 } from "@/lib/document-sidecar"
-import { writeGlobalOcrCache } from "@/lib/ocr-cache"
+import { ensureSharedOcrText } from "@/lib/ocr-cache"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore, type BackgroundTask } from "@/stores/background-task-store"
 import { showToast } from "@/stores/toast-store"
@@ -135,20 +134,26 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
         progressRatio: 0,
       })
 
-      const result = await readDocumentAsMarkdown(filePath, ocrAvailability.config, {
+      const shared = await ensureSharedOcrText({
+        casePath: currentCase.path,
+        absoluteFilePath: filePath,
+        ocrConfig: ocrAvailability.config,
+        owner: "file-preview",
+        force: true,
+        bumpDataVersion: true,
         onProgress: (progress) => {
           updateTask(taskId, { progress: progress.message })
         },
       })
-      if (!result.markdown.trim()) {
-        throw new Error("提取结果为空")
+      const result = shared.documentResult ?? {
+        markdown: shared.text,
+        usedOcr: true,
+        warnings: [],
       }
       extractedResult = result
       setExtracted(result)
 
       await writeFile(targetSidecarPath, buildRawExtractionSidecar(result.markdown))
-      await writeGlobalOcrCache(currentCase.path, filePath, result.markdown.trim()).catch(() => {})
-      await ftsIndexFile(currentCase.path, filePath).catch(() => {})
 
       await refreshCaseTree()
 

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import { listDirectory } from "@/commands/fs"
 import { normalizePath } from "@/lib/path-utils"
+import { SearchViewProvider } from "@/components/search/search-view-context"
 import { IconSidebar } from "./icon-sidebar"
 import { SidebarPanel } from "./sidebar-panel"
 import { ContentArea } from "./content-area"
@@ -100,28 +101,30 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     <div className="flex h-screen bg-background text-foreground">
       <IconSidebar onSwitchCase={onSwitchCase} />
       <div ref={containerRef} className="flex min-w-0 flex-1 overflow-hidden">
-        {showLeftPanel && (
-          <>
-            <div
-              className="flex shrink-0 flex-col overflow-hidden border-r"
-              style={{ width: leftWidth }}
-            >
-              <SidebarPanel />
-            </div>
-            <div
-              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
-              onMouseDown={startDrag("left")}
-            />
-          </>
-        )}
+        <SearchViewProvider>
+          {showLeftPanel && (
+            <>
+              <div
+                className="flex shrink-0 flex-col overflow-hidden border-r"
+                style={{ width: leftWidth }}
+              >
+                <SidebarPanel />
+              </div>
+              <div
+                className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+                onMouseDown={startDrag("left")}
+              />
+            </>
+          )}
 
-        <div className="min-w-0 flex-1 overflow-hidden">
-          <ErrorBoundary>
-            <ContentArea />
-          </ErrorBoundary>
-        </div>
+          <div className="min-w-0 flex-1 overflow-hidden">
+            <ErrorBoundary>
+              <ContentArea />
+            </ErrorBoundary>
+          </div>
 
-        {showRightPanel && <RightPanel width={rightWidth} onResizeStart={startDrag("right")} />}
+          {showRightPanel && <RightPanel width={rightWidth} onResizeStart={startDrag("right")} />}
+        </SearchViewProvider>
       </div>
     </div>
   )

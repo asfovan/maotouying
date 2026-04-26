@@ -1,10 +1,9 @@
-import { createDirectory, listDirectory, readFile } from "@/commands/fs"
-import { readDocumentAsMarkdown } from "@/commands/documents"
+import { listDirectory, readFile } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
-  buildGlobalOcrCachePath,
+  ensureSharedOcrText,
+  isOcrConflictErrorMessage,
   readGlobalOcrCache,
-  writeGlobalOcrCache,
 } from "@/lib/ocr-cache"
 import {
   streamChat,
@@ -14,7 +13,7 @@ import {
 } from "@/lib/llm-client"
 import { mergeGeneratedTimelineEvents } from "@/lib/timeline-events-persistence"
 import { upsertTimelineRecord } from "@/lib/timeline-index"
-import { dirname, normalizePath, relativePath } from "@/lib/path-utils"
+import { normalizePath, relativePath } from "@/lib/path-utils"
 import type { LlmConfig } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
@@ -297,14 +296,15 @@ async function getOcrText(
   }
 
   const ocrConfig = getOcrAvailabilityFromConfig(config).config
-  const result = await readDocumentAsMarkdown(absoluteFilePath, ocrConfig)
-  const markdown = result.markdown.trim() || "（OCR 未提取到可读文本）"
-  const cachePath = buildGlobalOcrCachePath(casePath, absoluteFilePath)
-
-  await createDirectory(dirname(cachePath)).catch(() => {})
-  await writeGlobalOcrCache(casePath, absoluteFilePath, markdown)
-
-  return markdown
+  const result = await ensureSharedOcrText({
+    casePath,
+    absoluteFilePath,
+    ocrConfig,
+    owner: "timeline",
+    emptyTextFallback: "（OCR 未提取到可读文本）",
+    bumpDataVersion: true,
+  })
+  return result.text
 }
 
 async function collectTimelineFiles(targetDirectory: string, casePath: string): Promise<TimelineFileEntry[]> {
@@ -428,6 +428,10 @@ export async function generateTimeline(params: {
         } catch (error) {
           if (error instanceof DOMException && error.name === "AbortError") {
             return
+          }
+
+          if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
+            throw error
           }
 
           if (file) {

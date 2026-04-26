@@ -1,10 +1,13 @@
+import { readDocumentAsMarkdown, type DocumentReadProgress, type DocumentReadResult } from "@/commands/documents"
+import { ftsIndexFile } from "@/commands/fts"
 import { deleteFile, fileExists, listDirectory, readFile, writeFile } from "@/commands/fs"
-import { readDocumentAsMarkdown } from "@/commands/documents"
 import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
 import { getFileName, joinPath, normalizePath, relativePath } from "@/lib/path-utils"
+import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
 export const OCR_SUPPORTED_EXTENSIONS = new Set(["pdf", "docx", "xlsx", "jpg", "jpeg", "png"])
+const EMPTY_OCR_TEXT_PLACEHOLDER = "（OCR 未提取到可读文本）"
 
 export interface OcrFileEntry {
   absolutePath: string
@@ -13,10 +16,36 @@ export interface OcrFileEntry {
   sizeBytes: number
 }
 
+export type SharedOcrOwner =
+  | "ocr-cache"
+  | "evidence-book"
+  | "assistant"
+  | "contract-review"
+  | "file-preview"
+  | "timeline"
+
+export type SharedOcrBatchOwner = Extract<SharedOcrOwner, "ocr-cache" | "evidence-book">
+
+export interface SharedOcrBatchHandle {
+  token: string
+  casePath: string
+  owner: SharedOcrBatchOwner
+  ownerLabel: string
+  scopeLabel: string
+  startedAt: number
+}
+
+export interface SharedOcrTextResult {
+  text: string
+  documentResult: DocumentReadResult | null
+  fromCache: boolean
+}
+
 export interface OcrRunOptions {
   mode: "full" | "incremental"
   signal?: AbortSignal
   onProgress: (state: OcrRunProgress) => void
+  batch?: SharedOcrBatchHandle | null
 }
 
 export interface OcrRunProgress {
@@ -31,6 +60,51 @@ export interface OcrDirectoryStats {
   incrementalFiles: number
   cachedFiles: number
   staleCacheFiles: number
+}
+
+interface EnsureSharedOcrTextOptions {
+  casePath: string
+  absoluteFilePath: string
+  ocrConfig?: OcrAvailabilityConfig
+  owner: SharedOcrOwner
+  batch?: SharedOcrBatchHandle | null
+  force?: boolean
+  emptyTextFallback?: string
+  bumpDataVersion?: boolean
+  onProgress?: (progress: DocumentReadProgress) => void
+}
+
+const SHARED_OCR_BATCH_LABELS: Record<SharedOcrBatchOwner, string> = {
+  "ocr-cache": "OCR 文档预处理",
+  "evidence-book": "证据册 OCR",
+}
+
+const SHARED_OCR_OWNER_LABELS: Record<SharedOcrOwner, string> = {
+  "ocr-cache": "OCR 文档预处理",
+  "evidence-book": "证据册 OCR",
+  assistant: "AI 对话",
+  "contract-review": "合同审查",
+  "file-preview": "提取文本",
+  timeline: "时间线",
+}
+
+const activeSharedOcrBatches = new Map<string, SharedOcrBatchHandle>()
+const pendingSharedOcrReads = new Map<string, Promise<SharedOcrTextResult>>()
+
+function normalizeCaseKey(casePath: string) {
+  return normalizePath(casePath)
+}
+
+function buildPendingOcrKey(casePath: string, absoluteFilePath: string) {
+  return `${normalizeCaseKey(casePath)}::${normalizePath(absoluteFilePath)}`
+}
+
+function buildActiveBatchScopeLabel(scopeLabel: string) {
+  return scopeLabel.trim() || "当前范围"
+}
+
+function buildSharedOcrConflictMessage(activeBatch: SharedOcrBatchHandle, requester: SharedOcrOwner) {
+  return `当前正在执行${activeBatch.ownerLabel}（${activeBatch.scopeLabel}）。请等待完成或先取消，再从${SHARED_OCR_OWNER_LABELS[requester]}发起 OCR。`
 }
 
 function getFileExtension(filePath: string) {
@@ -70,6 +144,58 @@ export function isOcrSupportedFile(filePath: string): boolean {
   return OCR_SUPPORTED_EXTENSIONS.has(getFileExtension(filePath))
 }
 
+export function isOcrConflictErrorMessage(message: string): boolean {
+  return message.startsWith("当前正在执行") && message.includes("发起 OCR")
+}
+
+export function getActiveSharedOcrBatch(casePath: string): SharedOcrBatchHandle | null {
+  return activeSharedOcrBatches.get(normalizeCaseKey(casePath)) ?? null
+}
+
+export function beginSharedOcrBatch(
+  casePath: string,
+  owner: SharedOcrBatchOwner,
+  scopeLabel: string,
+): SharedOcrBatchHandle {
+  const caseKey = normalizeCaseKey(casePath)
+  const activeBatch = activeSharedOcrBatches.get(caseKey)
+  if (activeBatch) {
+    throw new Error(buildSharedOcrConflictMessage(activeBatch, owner))
+  }
+
+  const handle: SharedOcrBatchHandle = {
+    token:
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `ocr-batch-${Date.now()}`,
+    casePath,
+    owner,
+    ownerLabel: SHARED_OCR_BATCH_LABELS[owner],
+    scopeLabel: buildActiveBatchScopeLabel(scopeLabel),
+    startedAt: Date.now(),
+  }
+
+  activeSharedOcrBatches.set(caseKey, handle)
+  return handle
+}
+
+export function finishSharedOcrBatch(handle: SharedOcrBatchHandle | null | undefined) {
+  if (!handle) {
+    return
+  }
+
+  const caseKey = normalizeCaseKey(handle.casePath)
+  const current = activeSharedOcrBatches.get(caseKey)
+  if (current?.token === handle.token) {
+    activeSharedOcrBatches.delete(caseKey)
+  }
+}
+
+export function resetSharedOcrRuntimeForTests() {
+  activeSharedOcrBatches.clear()
+  pendingSharedOcrReads.clear()
+}
+
 export function buildGlobalOcrCachePath(casePath: string, absoluteFilePath: string): string {
   const nextRelativePath = assertCaseRelativePath(casePath, absoluteFilePath)
   if (!nextRelativePath) {
@@ -104,6 +230,113 @@ export async function writeGlobalOcrCache(
   text: string,
 ): Promise<void> {
   await writeFile(buildGlobalOcrCachePath(casePath, absoluteFilePath), text)
+}
+
+export async function persistGlobalOcrCacheArtifact(
+  casePath: string,
+  absoluteFilePath: string,
+  text: string,
+  options: {
+    reindex?: boolean
+    bumpDataVersion?: boolean
+  } = {},
+): Promise<void> {
+  const normalized = text.trim()
+  if (!normalized) {
+    return
+  }
+
+  await writeGlobalOcrCache(casePath, absoluteFilePath, normalized)
+
+  if (options.reindex !== false) {
+    await ftsIndexFile(casePath, absoluteFilePath).catch(() => {})
+  }
+
+  if (options.bumpDataVersion === true) {
+    useAppStore.getState().bumpDataVersion()
+  }
+}
+
+export async function ensureSharedOcrText(
+  options: EnsureSharedOcrTextOptions,
+): Promise<SharedOcrTextResult> {
+  const {
+    casePath,
+    absoluteFilePath,
+    ocrConfig,
+    owner,
+    batch = null,
+    force = false,
+    emptyTextFallback,
+    bumpDataVersion = false,
+    onProgress,
+  } = options
+
+  if (!force) {
+    const cached = await readGlobalOcrCache(casePath, absoluteFilePath)
+    if (cached) {
+      return {
+        text: cached,
+        documentResult: null,
+        fromCache: true,
+      }
+    }
+  }
+
+  const pendingKey = buildPendingOcrKey(casePath, absoluteFilePath)
+  const existing = pendingSharedOcrReads.get(pendingKey)
+  if (existing) {
+    return existing
+  }
+
+  const activeBatch = getActiveSharedOcrBatch(casePath)
+  if (activeBatch && activeBatch.token !== batch?.token) {
+    throw new Error(buildSharedOcrConflictMessage(activeBatch, owner))
+  }
+
+  const run = (async () => {
+    if (!force) {
+      const cached = await readGlobalOcrCache(casePath, absoluteFilePath)
+      if (cached) {
+        return {
+          text: cached,
+          documentResult: null,
+          fromCache: true,
+        }
+      }
+    }
+
+    if (!ocrConfig) {
+      throw new Error("当前未启用 OCR，引导先完成 OCR 设置后再试。")
+    }
+
+    const result = await readDocumentAsMarkdown(absoluteFilePath, ocrConfig, { onProgress })
+    const text = result.markdown.trim() || emptyTextFallback?.trim() || ""
+    if (!text) {
+      throw new Error("提取结果为空")
+    }
+
+    await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, text, {
+      reindex: true,
+      bumpDataVersion,
+    })
+
+    return {
+      text,
+      documentResult: result,
+      fromCache: false,
+    }
+  })()
+
+  pendingSharedOcrReads.set(pendingKey, run)
+
+  try {
+    return await run
+  } finally {
+    if (pendingSharedOcrReads.get(pendingKey) === run) {
+      pendingSharedOcrReads.delete(pendingKey)
+    }
+  }
 }
 
 /**
@@ -289,12 +522,15 @@ export async function runOcrCache(
     })
 
     try {
-      const result = await readDocumentAsMarkdown(file.absolutePath, ocrConfig)
-      await writeGlobalOcrCache(
+      await ensureSharedOcrText({
         casePath,
-        file.absolutePath,
-        result.markdown.trim() || "（OCR 未提取到可读文本）",
-      )
+        absoluteFilePath: file.absolutePath,
+        ocrConfig,
+        owner: "ocr-cache",
+        batch: options.batch,
+        force: options.mode === "full",
+        emptyTextFallback: EMPTY_OCR_TEXT_PLACEHOLDER,
+      })
       succeededCount += 1
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") {

@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react"
 import { FileSearch, RefreshCw } from "lucide-react"
 import { fileExists, listDirectory, preprocessFile, readFile, writeFile } from "@/commands/fs"
-import { readDocumentAsMarkdown } from "@/commands/documents"
 import {
   appendContractReviewRecord,
   type ContractReviewHistoryRecord,
 } from "@/lib/contract-review-history"
-import { readGlobalOcrCache, writeGlobalOcrCache } from "@/lib/ocr-cache"
+import { ensureSharedOcrText, isOcrConflictErrorMessage, readGlobalOcrCache } from "@/lib/ocr-cache"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
 import { sanitizeFilename } from "@/lib/file-name"
@@ -194,14 +193,14 @@ export function ContractReviewPanel() {
 
   async function readContractContent(filePath: string) {
     const lowerPath = filePath.toLowerCase()
-
-    if (
+    const canUseSharedOcr =
       lowerPath.endsWith(".pdf") ||
       lowerPath.endsWith(".docx") ||
       lowerPath.endsWith(".jpg") ||
       lowerPath.endsWith(".jpeg") ||
       lowerPath.endsWith(".png")
-    ) {
+
+    if (canUseSharedOcr) {
       if (currentCase) {
         const cached = await readGlobalOcrCache(currentCase.path, filePath)
         if (cached) {
@@ -210,19 +209,28 @@ export function ContractReviewPanel() {
       }
     }
 
-    if (lowerPath.endsWith(".pdf") || lowerPath.endsWith(".docx")) {
+    if (currentCase && canUseSharedOcr) {
       try {
-        const result = await readDocumentAsMarkdown(filePath, ocrAvailability.config, {
+        const result = await ensureSharedOcrText({
+          casePath: currentCase.path,
+          absoluteFilePath: filePath,
+          ocrConfig: ocrAvailability.config,
+          owner: "contract-review",
+          bumpDataVersion: true,
           onProgress: (progress) => reviewStore.setProgressMessage(progress.message),
         })
-        if (result.markdown.trim()) {
-          const trimmed = result.markdown.trim()
-          if (currentCase) {
-            await writeGlobalOcrCache(currentCase.path, filePath, trimmed).catch(() => {})
-          }
-          return trimmed
+        if (result.text.trim()) {
+          return result.text
         }
-      } catch {
+      } catch (error) {
+        if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
+          throw error
+        }
+
+        if (!(lowerPath.endsWith(".pdf") || lowerPath.endsWith(".docx"))) {
+          throw error
+        }
+
         // Fall through to legacy extraction.
       }
     }

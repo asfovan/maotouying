@@ -364,7 +364,11 @@ export function OcrCachePanel() {
       return
     }
 
-    await startOcr(casePath, mode)
+    try {
+      await startOcr(casePath, mode)
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : String(error), "error")
+    }
   }
 
   async function handleClearCache() {

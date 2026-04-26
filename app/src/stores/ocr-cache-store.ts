@@ -1,12 +1,16 @@
 import { create } from "zustand"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import {
+  beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory,
   clearInvalidGlobalOcrCacheForDirectory,
+  finishSharedOcrBatch,
   getOcrDirectoryStats,
+  isOcrConflictErrorMessage,
   runOcrCache,
   type OcrRunProgress,
 } from "@/lib/ocr-cache"
+import { relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import type { OcrProcessingMode } from "@/stores/evidence-book-store"
 
@@ -162,26 +166,34 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       return
     }
 
+    let batch = null
     const controller = new AbortController()
 
-    set({
-      casePath,
-      phase: "processing",
-      progress: {
-        done: 0,
-        total: 0,
-        currentFile: "",
-        failures: [],
-      },
-      abortController: controller,
-      lastMode: mode,
-      error: null,
-    })
-
     try {
+      batch = beginSharedOcrBatch(
+        casePath,
+        "ocr-cache",
+        relativePath(casePath, targetDir) ? `${relativePath(casePath, targetDir)}/` : "案件根目录",
+      )
+
+      set({
+        casePath,
+        phase: "processing",
+        progress: {
+          done: 0,
+          total: 0,
+          currentFile: "",
+          failures: [],
+        },
+        abortController: controller,
+        lastMode: mode,
+        error: null,
+      })
+
       const result = await runOcrCache(casePath, targetDir, ocrAvailability.config, {
         mode,
         signal: controller.signal,
+        batch,
         onProgress: (progress) => {
           set({ progress })
         },
@@ -211,11 +223,17 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         return
       }
 
+      if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
+        throw error
+      }
+
       set({
         phase: "error",
         abortController: null,
         error: error instanceof Error ? error.message : String(error),
       })
+    } finally {
+      finishSharedOcrBatch(batch)
     }
   },
 

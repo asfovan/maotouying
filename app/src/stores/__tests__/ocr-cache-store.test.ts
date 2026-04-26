@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
+  beginSharedOcrBatch: vi.fn(),
   getOcrAvailability: vi.fn(),
   clearGlobalOcrCacheForDirectory: vi.fn(),
   clearInvalidGlobalOcrCacheForDirectory: vi.fn(),
+  finishSharedOcrBatch: vi.fn(),
   getOcrDirectoryStats: vi.fn(),
+  isOcrConflictErrorMessage: vi.fn(),
   runOcrCache: vi.fn(),
   bumpDataVersion: vi.fn(),
 }))
@@ -14,9 +17,12 @@ vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
 }))
 
 vi.mock("@/lib/ocr-cache", () => ({
+  beginSharedOcrBatch: mocks.beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory: mocks.clearGlobalOcrCacheForDirectory,
   clearInvalidGlobalOcrCacheForDirectory: mocks.clearInvalidGlobalOcrCacheForDirectory,
+  finishSharedOcrBatch: mocks.finishSharedOcrBatch,
   getOcrDirectoryStats: mocks.getOcrDirectoryStats,
+  isOcrConflictErrorMessage: mocks.isOcrConflictErrorMessage,
   runOcrCache: mocks.runOcrCache,
 }))
 
@@ -33,6 +39,7 @@ import { useOcrCacheStore } from "@/stores/ocr-cache-store"
 describe("ocr-cache-store", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.isOcrConflictErrorMessage.mockReturnValue(false)
     useOcrCacheStore.setState({
       casePath: "",
       phase: "idle",

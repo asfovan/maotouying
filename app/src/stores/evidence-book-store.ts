@@ -1,6 +1,6 @@
 import { create } from "zustand"
 import { saveAssistantContent } from "@/commands/fs"
-import { getPdfPageCount, readDocumentAsMarkdown } from "@/commands/documents"
+import { getPdfPageCount } from "@/commands/documents"
 import {
   addTableEntry as addTableEntryToStore,
   applyPageMap,
@@ -37,10 +37,13 @@ import {
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import {
+  beginSharedOcrBatch,
+  ensureSharedOcrText,
+  finishSharedOcrBatch,
   filterUncachedFiles,
+  isOcrConflictErrorMessage,
   listOcrCandidates,
   readGlobalOcrCache,
-  writeGlobalOcrCache,
   type OcrFileEntry,
 } from "@/lib/ocr-cache"
 import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
@@ -591,6 +594,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     const ocrAvailability = getOcrAvailability()
     const mode = options.mode ?? "full"
     let succeededCount = 0
+    let batch = null
 
     try {
       if (!ocrAvailability.config) {
@@ -601,6 +605,8 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       if (allFiles.length === 0) {
         throw new Error("evidence/ 目录中没有可进行 OCR 的 PDF、JPG、PNG 或 DOCX 文件。")
       }
+
+      batch = beginSharedOcrBatch(casePath, "evidence-book", "evidence/")
 
       const files = mode === "incremental" ? await filterUncachedFiles(allFiles, casePath) : allFiles
 
@@ -656,7 +662,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         }))
 
         try {
-          const result = await readDocumentAsMarkdown(file.absolutePath, ocrAvailability.config, {
+          await ensureSharedOcrText({
+            casePath,
+            absoluteFilePath: file.absolutePath,
+            ocrConfig: ocrAvailability.config,
+            owner: "evidence-book",
+            batch,
+            force: mode === "full",
+            emptyTextFallback: "（OCR 未提取到可读文本）",
             onProgress: () => {
               set((state) => ({
                 ocrProgress: {
@@ -670,12 +683,6 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           if (controller.signal.aborted) {
             throw new DOMException("OCR cancelled", "AbortError")
           }
-
-          await writeGlobalOcrCache(
-            casePath,
-            file.absolutePath,
-            result.markdown.trim() || "（OCR 未提取到可读文本）",
-          )
 
           succeededCount += 1
         } catch (error) {
@@ -752,11 +759,17 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         return
       }
 
+      if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
+        throw error
+      }
+
       set({
         abortController: null,
         phase: "error",
         error: error instanceof Error ? error.message : String(error),
       })
+    } finally {
+      finishSharedOcrBatch(batch)
     }
   },
 

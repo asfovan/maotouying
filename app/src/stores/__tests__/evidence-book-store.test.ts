@@ -10,14 +10,16 @@ const fsMocks = vi.hoisted(() => ({
 
 const documentMocks = vi.hoisted(() => ({
   getPdfPageCount: vi.fn(),
-  readDocumentAsMarkdown: vi.fn(),
 }))
 
 const ocrCacheMocks = vi.hoisted(() => ({
+  beginSharedOcrBatch: vi.fn(),
+  ensureSharedOcrText: vi.fn(),
+  finishSharedOcrBatch: vi.fn(),
   filterUncachedFiles: vi.fn(),
+  isOcrConflictErrorMessage: vi.fn(),
   listOcrCandidates: vi.fn(),
   readGlobalOcrCache: vi.fn(),
-  writeGlobalOcrCache: vi.fn(),
 }))
 
 const bookStoreMocks = vi.hoisted(() => ({
@@ -88,14 +90,16 @@ vi.mock("@/commands/fs", () => ({
 
 vi.mock("@/commands/documents", () => ({
   getPdfPageCount: documentMocks.getPdfPageCount,
-  readDocumentAsMarkdown: documentMocks.readDocumentAsMarkdown,
 }))
 
 vi.mock("@/lib/ocr-cache", () => ({
+  beginSharedOcrBatch: ocrCacheMocks.beginSharedOcrBatch,
+  ensureSharedOcrText: ocrCacheMocks.ensureSharedOcrText,
+  finishSharedOcrBatch: ocrCacheMocks.finishSharedOcrBatch,
   filterUncachedFiles: ocrCacheMocks.filterUncachedFiles,
+  isOcrConflictErrorMessage: ocrCacheMocks.isOcrConflictErrorMessage,
   listOcrCandidates: ocrCacheMocks.listOcrCandidates,
   readGlobalOcrCache: ocrCacheMocks.readGlobalOcrCache,
-  writeGlobalOcrCache: ocrCacheMocks.writeGlobalOcrCache,
 }))
 
 vi.mock("@/lib/evidence-book-store", () => ({
@@ -212,10 +216,23 @@ describe("evidence-book-store", () => {
         model: "glm-ocr",
       },
     })
+    ocrCacheMocks.beginSharedOcrBatch.mockReturnValue({
+      token: "batch-1",
+      casePath: "/cases/demo",
+      owner: "evidence-book",
+      ownerLabel: "证据册 OCR",
+      scopeLabel: "evidence/",
+      startedAt: Date.now(),
+    })
     ocrCacheMocks.filterUncachedFiles.mockImplementation(async (files: unknown[]) => files)
+    ocrCacheMocks.ensureSharedOcrText.mockResolvedValue({
+      text: "OCR 文本",
+      documentResult: null,
+      fromCache: false,
+    })
+    ocrCacheMocks.isOcrConflictErrorMessage.mockReturnValue(false)
     ocrCacheMocks.listOcrCandidates.mockResolvedValue([])
     ocrCacheMocks.readGlobalOcrCache.mockResolvedValue(null)
-    ocrCacheMocks.writeGlobalOcrCache.mockResolvedValue(undefined)
     paginationMocks.collectReferencedAvailableEvidencePaths.mockImplementation((_book: EvidenceBook, availablePaths: string[]) => availablePaths)
     bookStoreMocks.readEvidenceBook.mockResolvedValue(emptyBook)
     bookStoreMocks.updateProofItemStatus.mockResolvedValue(undefined)
@@ -243,23 +260,17 @@ describe("evidence-book-store", () => {
     ocrCacheMocks.listOcrCandidates.mockResolvedValue(evidenceFiles)
     ocrCacheMocks.filterUncachedFiles.mockResolvedValue([evidenceFiles[1]])
 
-    documentMocks.readDocumentAsMarkdown
+    ocrCacheMocks.ensureSharedOcrText
       .mockResolvedValueOnce({
-        markdown: "第一页 OCR 文本",
-        usedOcr: true,
-        warnings: [],
+        text: "第一页 OCR 文本",
+        documentResult: null,
+        fromCache: false,
       })
       .mockRejectedValueOnce(new Error("GLM-OCR 请求超时（180 秒）。请稍后重试。"))
 
     await useEvidenceBookStore.getState().startOcr("/cases/demo")
 
-    expect(documentMocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(2)
-    expect(ocrCacheMocks.writeGlobalOcrCache).toHaveBeenCalledTimes(1)
-    expect(ocrCacheMocks.writeGlobalOcrCache).toHaveBeenCalledWith(
-      "/cases/demo",
-      "/cases/demo/evidence/证据1.pdf",
-      "第一页 OCR 文本",
-    )
+    expect(ocrCacheMocks.ensureSharedOcrText).toHaveBeenCalledTimes(2)
     expect(fsMocks.writeFile).not.toHaveBeenCalled()
     expect(useEvidenceBookStore.getState()).toMatchObject({
       phase: "setup",
@@ -302,26 +313,26 @@ describe("evidence-book-store", () => {
     ocrCacheMocks.filterUncachedFiles
       .mockResolvedValueOnce([evidenceFiles[1]])
       .mockResolvedValueOnce([])
-    documentMocks.readDocumentAsMarkdown.mockResolvedValue({
-      markdown: "增量 OCR 文本",
-      usedOcr: true,
-      warnings: [],
+    ocrCacheMocks.ensureSharedOcrText.mockResolvedValue({
+      text: "增量 OCR 文本",
+      documentResult: null,
+      fromCache: false,
     })
 
     await useEvidenceBookStore.getState().startOcr("/cases/demo", { mode: "incremental" })
 
     expect(ocrCacheMocks.filterUncachedFiles).toHaveBeenCalledWith(evidenceFiles, "/cases/demo")
-    expect(documentMocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(1)
-    expect(documentMocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
-      "/cases/demo/evidence/证据2.jpg",
-      expect.any(Object),
-      expect.any(Object),
-    )
-    expect(ocrCacheMocks.writeGlobalOcrCache).toHaveBeenCalledWith(
-      "/cases/demo",
-      "/cases/demo/evidence/证据2.jpg",
-      "增量 OCR 文本",
-    )
+    expect(ocrCacheMocks.ensureSharedOcrText).toHaveBeenCalledTimes(1)
+    expect(ocrCacheMocks.ensureSharedOcrText).toHaveBeenCalledWith({
+      absoluteFilePath: "/cases/demo/evidence/证据2.jpg",
+      batch: expect.anything(),
+      casePath: "/cases/demo",
+      emptyTextFallback: "（OCR 未提取到可读文本）",
+      force: false,
+      ocrConfig: expect.any(Object),
+      onProgress: expect.any(Function),
+      owner: "evidence-book",
+    })
     expect(fsMocks.writeFile).not.toHaveBeenCalled()
     expect(useEvidenceBookStore.getState()).toMatchObject({
       phase: "ocr_done",
