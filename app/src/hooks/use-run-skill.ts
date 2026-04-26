@@ -1,14 +1,11 @@
-import { createElement, useCallback, useMemo, useState } from "react"
+import { useCallback } from "react"
 import { runSkill, renderTemplate, type SkillContext } from "@/lib/skill-runner"
 import { useChatSend } from "@/lib/use-chat-send"
 import { getSkill } from "@/lib/skills-registry"
-import { renderTemplateBody, listTemplates } from "@/lib/template-store"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
 import { showToast } from "@/stores/toast-store"
-import { TemplatePickDialog } from "@/components/templates/template-pick-dialog"
 import type { FileNode } from "@/types/case"
-import type { Template } from "@/types/template"
 
 export const FOLDER_SKILL_WARN_FILE_COUNT = 20
 
@@ -43,9 +40,6 @@ export function buildFolderSkillWarningMessage(fileCount: number): string {
 
 export function useRunSkill() {
   const { sendMessage } = useChatSend()
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const [pickerTemplates, setPickerTemplates] = useState<Template[]>([])
-  const [pendingSkillId, setPendingSkillId] = useState<string | null>(null)
 
   const executeSkill = useCallback(
     async (
@@ -163,84 +157,10 @@ export function useRunSkill() {
         return
       }
 
-      if (skill.id === "draft_from_template") {
-        const templates = await listTemplates(currentCase.path)
-        if (!templates.length) {
-          showToast("未扫描到可用模板，请先在用户或案件模板目录放入 Markdown 模板", "error")
-          return
-        }
-
-        setPickerTemplates(templates)
-        setPendingSkillId(skill.id)
-        setPickerOpen(true)
-        return
-      }
-
       await executeSkill(skillId)
     },
     [executeSkill],
   )
 
-  const handleTemplateConfirmed = useCallback(
-    async (template: Template) => {
-      const skillId = pendingSkillId
-      setPickerOpen(false)
-      setPendingSkillId(null)
-      if (!skillId) {
-        return
-      }
-
-      const skill = getSkill(skillId)
-      const currentCase = useAppStore.getState().currentCase
-      if (!skill || !currentCase) {
-        return
-      }
-
-      const context: SkillContext = {
-        currentCase,
-        selectedPath: undefined,
-        selectedKind: undefined,
-      }
-
-      const runtimeUserMessage = [
-        renderTemplate(skill.userPromptTemplate, context, { templateName: template.name }),
-        "",
-        "[模板信息]",
-        `- 名称：${template.name}`,
-        `- 分类：${template.category}`,
-        template.description ? `- 说明：${template.description}` : "",
-        "",
-        "[模板正文]",
-        renderTemplateBody(template, context),
-      ]
-        .filter(Boolean)
-        .join("\n")
-
-      await executeSkill(skill.id, {
-        runtimeConversationTitle: renderTemplate(skill.conversationTitle, context, { templateName: template.name }),
-        runtimeUserMessage,
-        runtimeDisplayContent: `已应用技能：${skill.name}（${template.name}）`,
-        runtimeSkillMeta: {
-          defaultFilename: renderTemplate(skill.defaultFilename, context, { templateName: template.name }),
-          defaultTarget: skill.defaultSaveTarget,
-        },
-      })
-    },
-    [executeSkill, pendingSkillId],
-  )
-
-  const templatePickerDialog = useMemo(
-    () =>
-      createElement(TemplatePickDialog, {
-        open: pickerOpen,
-        onOpenChange: setPickerOpen,
-        templates: pickerTemplates,
-        onConfirm: (template: Template) => {
-          void handleTemplateConfirmed(template)
-        },
-      }),
-    [handleTemplateConfirmed, pickerOpen, pickerTemplates],
-  )
-
-  return { runSkill: runSkillById, templatePickerDialog }
+  return { runSkill: runSkillById }
 }

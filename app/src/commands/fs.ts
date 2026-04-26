@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import type { Case, CaseMetadata, FileNode } from "@/types/case"
+import type { CaseImportTarget } from "@/lib/material-import"
 import { basename, dirname, joinPath, normalizePath } from "@/lib/path-utils"
 
 export async function readFile(path: string): Promise<string> {
@@ -57,13 +58,22 @@ export async function searchInDirectory(
   })
 }
 
-export async function fileExists(path: string): Promise<boolean> {
+async function findPathEntry(path: string): Promise<FileNode | null> {
   try {
     const entries = await listDirectory(dirname(path))
-    return entries.some((entry) => !entry.is_dir && entry.name === basename(path))
+    return entries.find((entry) => entry.name === basename(path)) ?? null
   } catch {
-    return false
+    return null
   }
+}
+
+export async function pathExists(path: string): Promise<boolean> {
+  return Boolean(await findPathEntry(path))
+}
+
+export async function fileExists(path: string): Promise<boolean> {
+  const entry = await findPathEntry(path)
+  return Boolean(entry && !entry.is_dir)
 }
 
 export async function copyFile(
@@ -162,13 +172,66 @@ export async function openCase(path: string): Promise<Case> {
   }
 }
 
+export async function updateCaseMetadata(
+  casePath: string,
+  patch: Partial<Pick<Case, "caseNumber" | "caseType">>,
+): Promise<Case> {
+  const normalizedPath = normalizePath(casePath).replace(/\/+$/, "")
+  const metadataPath = `${normalizedPath}/.zhenguo/case.json`
+  const now = new Date().toISOString()
+
+  let existingMetadata: CaseMetadata | null = null
+
+  try {
+    const raw = await readFile(metadataPath)
+    existingMetadata = JSON.parse(raw) as CaseMetadata
+  } catch {
+    existingMetadata = null
+  }
+
+  const nextMetadata: CaseMetadata = {
+    name: existingMetadata?.name ?? basename(normalizedPath),
+    case_number:
+      patch.caseNumber !== undefined
+        ? patch.caseNumber.trim() || undefined
+        : existingMetadata?.case_number,
+    case_type:
+      patch.caseType !== undefined
+        ? patch.caseType.trim() || undefined
+        : existingMetadata?.case_type,
+    created_at: existingMetadata?.created_at ?? now,
+    updated_at: now,
+    version: (existingMetadata?.version ?? 0) + 1,
+  }
+
+  await writeFile(metadataPath, JSON.stringify(nextMetadata, null, 2))
+
+  return {
+    name: nextMetadata.name,
+    path: normalizedPath,
+    caseNumber: nextMetadata.case_number,
+    caseType: nextMetadata.case_type,
+    createdAt: nextMetadata.created_at,
+  }
+}
+
 export async function importMaterial(
   casePath: string,
   sourceFile: string,
+  target: CaseImportTarget = "materials",
 ): Promise<string> {
-  const destination = joinPath(casePath, "materials", basename(sourceFile))
+  const destination = joinPath(casePath, target, basename(sourceFile))
   await copyFile(sourceFile, destination)
   return destination
+}
+
+export async function importMaterialDirectory(
+  casePath: string,
+  sourceDirectory: string,
+  target: CaseImportTarget = "materials",
+): Promise<string[]> {
+  const destination = joinPath(casePath, target, basename(sourceDirectory))
+  return copyDirectory(sourceDirectory, destination)
 }
 
 export async function saveAssistantContent(

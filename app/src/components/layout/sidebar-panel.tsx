@@ -1,6 +1,6 @@
-import { useState } from "react"
+import { useEffect, useState } from "react"
 import { RefreshCw, Upload } from "lucide-react"
-import { listDirectory } from "@/commands/fs"
+import { listDirectory, updateCaseMetadata } from "@/commands/fs"
 import { useAppStore } from "@/stores/app-store"
 import { Button } from "@/components/ui/button"
 import { ImportMaterialsDialog } from "@/components/case/import-materials-dialog"
@@ -11,14 +11,25 @@ import { showToast } from "@/stores/toast-store"
 import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
 import { SettingsNav } from "@/components/settings/settings-nav"
 import { TimelineStatusSidebar } from "@/components/timeline/timeline-status-sidebar"
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { SearchPanel } from "@/components/search/search-panel"
+import { formatCaseCreatedAtBeijing } from "@/lib/case-display"
 import { FileTree } from "./file-tree"
 
 export function SidebarPanel() {
   const activeView = useAppStore((s) => s.activeView)
   const currentCase = useAppStore((s) => s.currentCase)
+  const setCurrentCase = useAppStore((s) => s.setCurrentCase)
   const setFileTree = useAppStore((s) => s.setFileTree)
   const previewFile = useEvidenceBookStore((s) => s.previewFile)
   const setPreviewFile = useEvidenceBookStore((s) => s.setPreviewFile)
@@ -26,6 +37,20 @@ export function SidebarPanel() {
   const setTimelinePreviewFile = useTimelineEventsStore((s) => s.setPreviewFile)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [editDialogOpen, setEditDialogOpen] = useState(false)
+  const [editForm, setEditForm] = useState({ caseNumber: "", caseType: "" })
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    if (!currentCase || !editDialogOpen) {
+      return
+    }
+
+    setEditForm({
+      caseNumber: currentCase.caseNumber ?? "",
+      caseType: currentCase.caseType ?? "",
+    })
+  }, [currentCase, editDialogOpen])
 
   async function handleRefresh() {
     if (!currentCase) {
@@ -40,6 +65,28 @@ export function SidebarPanel() {
       showToast(`刷新文件树失败：${String(error)}`, "error")
     } finally {
       setRefreshing(false)
+    }
+  }
+
+  async function handleSaveCaseMetadata() {
+    if (!currentCase) {
+      return
+    }
+
+    setSaving(true)
+
+    try {
+      const updatedCase = await updateCaseMetadata(currentCase.path, {
+        caseNumber: editForm.caseNumber,
+        caseType: editForm.caseType,
+      })
+      setCurrentCase(updatedCase)
+      setEditDialogOpen(false)
+      showToast("案件信息已更新", "success")
+    } catch (error) {
+      showToast(`保存案件信息失败：${error instanceof Error ? error.message : String(error)}`, "error")
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -140,30 +187,93 @@ export function SidebarPanel() {
   }
 
   return (
-    <div className="flex h-full flex-col">
-      <div className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-        案件信息
-      </div>
-      <div className="space-y-3 p-4 text-sm">
-        <div>
-          <div className="text-xs text-muted-foreground">案件名称</div>
-          <div className="mt-1 font-medium text-foreground">
-            {currentCase?.name ?? "未打开案件"}
+    <>
+      <Dialog
+        open={editDialogOpen}
+        onOpenChange={(nextOpen) => {
+          if (!saving) {
+            setEditDialogOpen(nextOpen)
+          }
+        }}
+      >
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>修改案件信息</DialogTitle>
+          </DialogHeader>
+          <div className="space-y-4 py-2">
+            <div className="space-y-2">
+              <Label htmlFor="sidebar-case-number">案号</Label>
+              <Input
+                id="sidebar-case-number"
+                value={editForm.caseNumber}
+                onChange={(event) =>
+                  setEditForm((prev) => ({ ...prev, caseNumber: event.target.value }))
+                }
+                placeholder="请输入案号"
+              />
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="sidebar-case-type">案由</Label>
+              <Input
+                id="sidebar-case-type"
+                value={editForm.caseType}
+                onChange={(event) =>
+                  setEditForm((prev) => ({ ...prev, caseType: event.target.value }))
+                }
+                placeholder="请输入案由"
+              />
+            </div>
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setEditDialogOpen(false)} disabled={saving}>
+              取消
+            </Button>
+            <Button onClick={() => void handleSaveCaseMetadata()} disabled={saving}>
+              {saving ? "保存中..." : "保存"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <div className="flex h-full flex-col">
+        <div className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          案件信息
+        </div>
+        <div className="space-y-3 p-4 text-sm">
+          <div>
+            <div className="text-xs text-muted-foreground">案件名称</div>
+            <div className="mt-1 font-medium text-foreground">
+              {currentCase?.name ?? "未打开案件"}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">案号</div>
+            <button
+              type="button"
+              onClick={() => setEditDialogOpen(true)}
+              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            >
+              {currentCase?.caseNumber ?? "未填写，点击修改"}
+            </button>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">案由</div>
+            <button
+              type="button"
+              onClick={() => setEditDialogOpen(true)}
+              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            >
+              {currentCase?.caseType ?? "未填写，点击修改"}
+            </button>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">创建时间</div>
+            <div className="mt-1 text-foreground">
+              {currentCase ? formatCaseCreatedAtBeijing(currentCase.createdAt) : "未知"}
+            </div>
           </div>
         </div>
-        <div>
-          <div className="text-xs text-muted-foreground">案号</div>
-          <div className="mt-1 text-foreground">{currentCase?.caseNumber ?? "未填写"}</div>
-        </div>
-        <div>
-          <div className="text-xs text-muted-foreground">案由</div>
-          <div className="mt-1 text-foreground">{currentCase?.caseType ?? "未填写"}</div>
-        </div>
-        <div>
-          <div className="text-xs text-muted-foreground">创建时间</div>
-          <div className="mt-1 text-foreground">{currentCase?.createdAt ?? "未知"}</div>
-        </div>
       </div>
-    </div>
+    </>
   )
 }

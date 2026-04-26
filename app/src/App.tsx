@@ -5,6 +5,7 @@ import { useChatStore } from "@/stores/chat-store"
 import { ensureCaseSubdirs, listDirectory, openCase } from "@/commands/fs"
 import {
   getLastCase,
+  loadLeftPanelCollapsed,
   loadLlmConfig,
   loadRightPanelCollapsed,
   saveLastCase,
@@ -55,7 +56,7 @@ function App() {
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
   const skillReloadToken = useAppStore((s) => s.skillReloadToken)
   const notifySkillsChanged = useAppStore((s) => s.notifySkillsChanged)
-  const { runSkill, templatePickerDialog } = useRunSkill()
+  const { runSkill } = useRunSkill()
   const { startIndexing } = useIndexCase()
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [loading, setLoading] = useState(true)
@@ -149,8 +150,9 @@ function App() {
 
     async function init() {
       try {
-        const [savedConfig, savedRightPanelCollapsed, lastCase] = await Promise.all([
+        const [savedConfig, savedLeftPanelCollapsed, savedRightPanelCollapsed, lastCase] = await Promise.all([
           withTimeout(loadLlmConfig(), null),
+          withTimeout(loadLeftPanelCollapsed(), null),
           withTimeout(loadRightPanelCollapsed(), null),
           withTimeout(getLastCase(), null),
         ])
@@ -161,6 +163,9 @@ function App() {
 
         if (savedConfig) {
           useAppStore.getState().setLlmConfig(savedConfig)
+        }
+        if (savedLeftPanelCollapsed !== null) {
+          useAppStore.getState().setLeftPanelCollapsed(savedLeftPanelCollapsed)
         }
         if (savedRightPanelCollapsed !== null) {
           useAppStore.getState().setRightPanelCollapsed(savedRightPanelCollapsed)
@@ -275,7 +280,6 @@ function App() {
     return (
       <>
         <ToastRegion />
-        {templatePickerDialog}
         <WelcomeScreen
           onCreateCase={() => setShowCreateDialog(true)}
           onOpenCase={handleOpenCase}
@@ -293,7 +297,6 @@ function App() {
   return (
     <>
       <ToastRegion />
-      {templatePickerDialog}
       <AppLayout onSwitchCase={handleSwitchCase} />
       <CreateCaseDialog
         open={showCreateDialog}

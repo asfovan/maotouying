@@ -16,17 +16,17 @@ describe("skills-registry", () => {
     resetExternalSkills()
   })
 
-  it("registers all three built-in skills", () => {
-    expect(BUILT_IN_SKILLS).toHaveLength(3)
+  it("registers the built-in skills", () => {
+    expect(BUILT_IN_SKILLS).toHaveLength(2)
     expect(BUILT_IN_SKILLS.every((skill) => skill.iconComponent)).toBe(true)
     expect(getSkill("summarize_file")?.name).toBe("总结当前文件")
-    expect(getSkill("draft_from_template")?.name).toBe("按模板起草")
+    expect(getSkill("draft_from_template")).toBeUndefined()
   })
 
   it("groups skills in the planned order", () => {
     const groups = getSkillGroups()
 
-    expect(groups.map((group) => group.label)).toEqual(["文档摘要", "文书起草"])
+    expect(groups.map((group) => group.label)).toEqual(["文档摘要"])
     expect(groups[0]?.skills.map((skill) => skill.id)).toEqual([
       "summarize_file",
       "summarize_folder",
@@ -36,11 +36,9 @@ describe("skills-registry", () => {
   it("filters skills by file or directory context", () => {
     expect(getSkillsForKind("file").map((skill) => skill.id)).toEqual([
       "summarize_file",
-      "draft_from_template",
     ])
     expect(getSkillsForKind("directory").map((skill) => skill.id)).toEqual([
       "summarize_folder",
-      "draft_from_template",
     ])
   })
 
@@ -87,7 +85,6 @@ describe("skills-registry", () => {
                   createdAt: "2026-04-18",
                 },
               },
-        skill.id === "draft_from_template" ? { templateName: "起诉状模板" } : undefined,
       )
 
       if (skill.contextType === "file") {
@@ -95,11 +92,9 @@ describe("skills-registry", () => {
       } else if (skill.contextType === "folder") {
         expect(rendered).toContain("@evidence/")
       }
-      if (skill.id !== "draft_from_template") {
-        expect(rendered).toContain("一、")
-        expect(rendered).toContain("风险提示")
-        expect(rendered).toContain("需律师复核")
-      }
+      expect(rendered).toContain("一、")
+      expect(rendered).toContain("风险提示")
+      expect(rendered).toContain("需律师复核")
     }
   })
 

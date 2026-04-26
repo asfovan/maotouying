@@ -31,14 +31,6 @@ function countFiles(entries: FileNode[]): number {
   }, 0)
 }
 
-function formatCreatedAt(createdAt: string) {
-  const date = new Date(createdAt)
-  if (Number.isNaN(date.getTime())) {
-    return createdAt
-  }
-  return date.toLocaleDateString("zh-CN")
-}
-
 export function CaseOverview() {
   const currentCase = useAppStore((s) => s.currentCase)
   const dataVersion = useAppStore((s) => s.dataVersion)
@@ -109,13 +101,8 @@ export function CaseOverview() {
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
               <Scale className="h-6 w-6" />
             </div>
-            <div className="min-w-0 flex-1 space-y-2">
+            <div className="min-w-0 flex-1">
               <h1 className="text-3xl font-semibold tracking-tight">{currentCase.name}</h1>
-              <div className="space-y-1 text-sm text-muted-foreground">
-                {currentCase.caseNumber && <p>案号：{currentCase.caseNumber}</p>}
-                {currentCase.caseType && <p>案由：{currentCase.caseType}</p>}
-                <p>创建时间：{formatCreatedAt(currentCase.createdAt)}</p>
-              </div>
             </div>
           </div>
         </div>

@@ -6,6 +6,7 @@ import { defaultModelForChannel, normalizeZhenguoModel } from "@/lib/zhenguo-mod
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
 const LAST_CASE_KEY = "lastCase"
+const LEFT_PANEL_COLLAPSED_KEY = "leftPanelCollapsed"
 const RIGHT_PANEL_COLLAPSED_KEY = "rightPanelCollapsed"
 
 async function getStore() {
@@ -29,6 +30,11 @@ export async function loadRightPanelCollapsed(): Promise<boolean | null> {
   return (await store.get<boolean>(RIGHT_PANEL_COLLAPSED_KEY)) ?? null
 }
 
+export async function loadLeftPanelCollapsed(): Promise<boolean | null> {
+  const store = await getStore()
+  return (await store.get<boolean>(LEFT_PANEL_COLLAPSED_KEY)) ?? null
+}
+
 export async function saveLastCase(targetCase: Case): Promise<void> {
   const store = await getStore()
   await store.set(LAST_CASE_KEY, targetCase)
@@ -38,6 +44,11 @@ export async function saveLastCase(targetCase: Case): Promise<void> {
 export async function saveRightPanelCollapsed(collapsed: boolean): Promise<void> {
   const store = await getStore()
   await store.set(RIGHT_PANEL_COLLAPSED_KEY, collapsed)
+}
+
+export async function saveLeftPanelCollapsed(collapsed: boolean): Promise<void> {
+  const store = await getStore()
+  await store.set(LEFT_PANEL_COLLAPSED_KEY, collapsed)
 }
 
 export async function addToRecentCases(

@@ -11,7 +11,6 @@ import { PreviewPanel } from "@/components/layout/preview-panel"
 import { EvidenceBookPanel } from "@/components/evidence/evidence-book-panel"
 import { OcrCachePanel } from "@/components/ocr-cache/ocr-cache-panel"
 import { TimelinePanel } from "@/components/timeline/timeline-panel"
-import { TemplatesPanel } from "@/components/templates/templates-panel"
 import { SettingsView } from "@/components/settings/settings-view"
 import { ContractReviewPanel } from "@/components/contract-review/contract-review-panel"
 import { SearchTopBar } from "@/components/search/search-top-bar"
@@ -142,8 +141,6 @@ export function ContentArea() {
       return <TimelinePanel />
     case "ocr-cache":
       return <OcrCachePanel />
-    case "templates":
-      return <TemplatesPanel />
     case "contract-review":
       return <ContractReviewPanel />
     case "settings":

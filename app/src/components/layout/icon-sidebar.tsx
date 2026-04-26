@@ -5,6 +5,8 @@ import {
   FolderOpen,
   LayoutDashboard,
   MessageSquare,
+  PanelLeftClose,
+  PanelLeftOpen,
   ScanText,
   Search,
   Settings,
@@ -34,10 +36,12 @@ const NAV_ITEMS: {
 
 interface IconSidebarProps {
   onSwitchCase: () => void
+  onToggleLeftPanel: () => void
 }
 
-export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
+export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProps) {
   const activeView = useAppStore((s) => s.activeView)
+  const leftPanelCollapsed = useAppStore((s) => s.leftPanelCollapsed)
   const setActiveView = useAppStore((s) => s.setActiveView)
 
   return (
@@ -71,6 +75,25 @@ export function IconSidebar({ onSwitchCase }: IconSidebarProps) {
         </div>
         <div className="flex flex-col items-center gap-1 pb-1">
           <BackgroundTasksIndicator />
+          <Tooltip>
+            <TooltipTrigger
+              onClick={onToggleLeftPanel}
+              className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+                leftPanelCollapsed
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+              }`}
+            >
+              {leftPanelCollapsed ? (
+                <PanelLeftOpen className="h-5 w-5" />
+              ) : (
+                <PanelLeftClose className="h-5 w-5" />
+              )}
+            </TooltipTrigger>
+            <TooltipContent side="right">
+              {leftPanelCollapsed ? "显示左侧栏" : "隐藏左侧栏"}
+            </TooltipContent>
+          </Tooltip>
           <Tooltip>
             <TooltipTrigger
               onClick={() => setActiveView("settings")}
