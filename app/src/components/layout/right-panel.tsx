@@ -1,6 +1,5 @@
 import type { MouseEvent } from "react"
-import { useCallback, useState } from "react"
-import { ChatPanel } from "@/components/chat/chat-panel"
+import { lazy, Suspense, useCallback, useState } from "react"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { saveRightPanelCollapsed } from "@/lib/project-store"
 import { cn } from "@/lib/utils"
@@ -11,6 +10,12 @@ interface RightPanelProps {
   width: number
   onResizeStart: (event: MouseEvent<HTMLDivElement>) => void
 }
+
+const ChatPanel = lazy(() =>
+  import("@/components/chat/chat-panel").then((module) => ({
+    default: module.ChatPanel,
+  })),
+)
 
 export function RightPanel({ width, onResizeStart }: RightPanelProps) {
   const rightPanelCollapsed = useAppStore((s) => s.rightPanelCollapsed)
@@ -58,7 +63,15 @@ export function RightPanel({ width, onResizeStart }: RightPanelProps) {
           </div>
           <div className="min-h-0 flex-1">
             <ErrorBoundary>
-              <ChatPanel compact showConversationSidebar={showConversationSidebar} />
+              <Suspense
+                fallback={
+                  <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
+                    加载中...
+                  </div>
+                }
+              >
+                <ChatPanel compact showConversationSidebar={showConversationSidebar} />
+              </Suspense>
             </ErrorBoundary>
           </div>
         </div>

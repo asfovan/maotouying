@@ -482,7 +482,19 @@ function TextPreview({
           <span className="rounded bg-muted px-1.5 py-0.5 text-[10px] uppercase">{label}</span>
         </div>
       ) : null}
-      <MarkdownContent content={content} preserveSoftBreaks={!isMarkdownContent} />
+      {isMarkdownContent ? (
+        <MarkdownContent content={content} />
+      ) : (
+        <PlainTextContent content={content} />
+      )}
+    </div>
+  )
+}
+
+function PlainTextContent({ content }: { content: string }) {
+  return (
+    <div className="max-w-none text-sm leading-7 text-foreground">
+      <p className="whitespace-pre-wrap break-words">{content}</p>
     </div>
   )
 }

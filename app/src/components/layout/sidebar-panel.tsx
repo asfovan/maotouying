@@ -1,16 +1,9 @@
-import { useEffect, useState } from "react"
+import { lazy, Suspense, useEffect, useState, type ReactNode } from "react"
 import { RefreshCw, Upload } from "lucide-react"
 import { listDirectory, updateCaseMetadata } from "@/commands/fs"
 import { useAppStore } from "@/stores/app-store"
 import { Button } from "@/components/ui/button"
-import { ImportMaterialsDialog } from "@/components/case/import-materials-dialog"
-import { ContractReviewHistorySidebar } from "@/components/contract-review/contract-review-history-sidebar"
-import { EvidenceFileList } from "@/components/evidence/evidence-file-list"
-import { OcrCacheSidebar } from "@/components/ocr-cache/ocr-cache-sidebar"
 import { showToast } from "@/stores/toast-store"
-import { SkillsTreeNav } from "@/components/skills/skills-tree-nav"
-import { SettingsNav } from "@/components/settings/settings-nav"
-import { TimelineStatusSidebar } from "@/components/timeline/timeline-status-sidebar"
 import {
   Dialog,
   DialogContent,
@@ -22,9 +15,49 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
-import { SearchPanel } from "@/components/search/search-panel"
 import { formatCaseCreatedAtBeijing } from "@/lib/case-display"
 import { FileTree } from "./file-tree"
+
+const ImportMaterialsDialog = lazy(() =>
+  import("@/components/case/import-materials-dialog").then((module) => ({
+    default: module.ImportMaterialsDialog,
+  })),
+)
+const ContractReviewHistorySidebar = lazy(() =>
+  import("@/components/contract-review/contract-review-history-sidebar").then((module) => ({
+    default: module.ContractReviewHistorySidebar,
+  })),
+)
+const EvidenceFileList = lazy(() =>
+  import("@/components/evidence/evidence-file-list").then((module) => ({
+    default: module.EvidenceFileList,
+  })),
+)
+const OcrCacheSidebar = lazy(() =>
+  import("@/components/ocr-cache/ocr-cache-sidebar").then((module) => ({
+    default: module.OcrCacheSidebar,
+  })),
+)
+const SkillsTreeNav = lazy(() =>
+  import("@/components/skills/skills-tree-nav").then((module) => ({
+    default: module.SkillsTreeNav,
+  })),
+)
+const SettingsNav = lazy(() =>
+  import("@/components/settings/settings-nav").then((module) => ({
+    default: module.SettingsNav,
+  })),
+)
+const TimelineStatusSidebar = lazy(() =>
+  import("@/components/timeline/timeline-status-sidebar").then((module) => ({
+    default: module.TimelineStatusSidebar,
+  })),
+)
+const SearchPanel = lazy(() =>
+  import("@/components/search/search-panel").then((module) => ({
+    default: module.SearchPanel,
+  })),
+)
 
 export function SidebarPanel() {
   const activeView = useAppStore((s) => s.activeView)
@@ -90,6 +123,18 @@ export function SidebarPanel() {
     }
   }
 
+  function renderLoadingState() {
+    return (
+      <div className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
+        加载中...
+      </div>
+    )
+  }
+
+  function renderLazySidebar(content: ReactNode) {
+    return <Suspense fallback={renderLoadingState()}>{content}</Suspense>
+  }
+
   if (activeView === "materials") {
     return (
       <>
@@ -128,19 +173,21 @@ export function SidebarPanel() {
             <FileTree onRefresh={handleRefresh} />
           </div>
         </div>
-        {currentCase && (
-          <ImportMaterialsDialog
-            open={importDialogOpen}
-            onOpenChange={setImportDialogOpen}
-            casePath={currentCase.path}
-          />
-        )}
+        {currentCase && importDialogOpen ? (
+          <Suspense fallback={null}>
+            <ImportMaterialsDialog
+              open={importDialogOpen}
+              onOpenChange={setImportDialogOpen}
+              casePath={currentCase.path}
+            />
+          </Suspense>
+        ) : null}
       </>
     )
   }
 
   if (activeView === "commands") {
-    return <SkillsTreeNav />
+    return renderLazySidebar(<SkillsTreeNav />)
   }
 
   if (activeView === "evidence") {
@@ -153,37 +200,41 @@ export function SidebarPanel() {
     }
 
     return (
-      <EvidenceFileList
-        casePath={currentCase.path}
-        selectedFile={previewFile}
-        onFileSelect={setPreviewFile}
-      />
+      renderLazySidebar(
+        <EvidenceFileList
+          casePath={currentCase.path}
+          selectedFile={previewFile}
+          onFileSelect={setPreviewFile}
+        />,
+      )
     )
   }
 
   if (activeView === "search") {
-    return <SearchPanel />
+    return renderLazySidebar(<SearchPanel />)
   }
 
   if (activeView === "settings") {
-    return <SettingsNav />
+    return renderLazySidebar(<SettingsNav />)
   }
 
   if (activeView === "ocr-cache") {
-    return <OcrCacheSidebar />
+    return renderLazySidebar(<OcrCacheSidebar />)
   }
 
   if (activeView === "timeline") {
     return (
-      <TimelineStatusSidebar
-        selectedFile={timelinePreviewFile}
-        onFileSelect={setTimelinePreviewFile}
-      />
+      renderLazySidebar(
+        <TimelineStatusSidebar
+          selectedFile={timelinePreviewFile}
+          onFileSelect={setTimelinePreviewFile}
+        />,
+      )
     )
   }
 
   if (activeView === "contract-review") {
-    return <ContractReviewHistorySidebar />
+    return renderLazySidebar(<ContractReviewHistorySidebar />)
   }
 
   return (

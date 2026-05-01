@@ -1,20 +1,70 @@
+import { lazy, Suspense, type ReactNode } from "react"
 import { CircleAlert } from "lucide-react"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
-import { MarkdownEditor } from "@/components/editor/markdown-editor"
-import { DraftEditor } from "@/components/draft/draft-editor"
 import { useAppStore } from "@/stores/app-store"
-import { ChatPanel } from "@/components/chat/chat-panel"
-import { CaseOverview } from "@/components/case/case-overview"
-import { SkillsPanel } from "@/components/skills/skills-panel"
-import { PreviewPanel } from "@/components/layout/preview-panel"
-import { EvidenceBookPanel } from "@/components/evidence/evidence-book-panel"
-import { OcrCachePanel } from "@/components/ocr-cache/ocr-cache-panel"
-import { TimelinePanel } from "@/components/timeline/timeline-panel"
-import { SettingsView } from "@/components/settings/settings-view"
-import { ContractReviewPanel } from "@/components/contract-review/contract-review-panel"
-import { SearchTopBar } from "@/components/search/search-top-bar"
 import type { FileNode } from "@/types/case"
+
+const MarkdownEditor = lazy(() =>
+  import("@/components/editor/markdown-editor").then((module) => ({
+    default: module.MarkdownEditor,
+  })),
+)
+const DraftEditor = lazy(() =>
+  import("@/components/draft/draft-editor").then((module) => ({
+    default: module.DraftEditor,
+  })),
+)
+const ChatPanel = lazy(() =>
+  import("@/components/chat/chat-panel").then((module) => ({
+    default: module.ChatPanel,
+  })),
+)
+const CaseOverview = lazy(() =>
+  import("@/components/case/case-overview").then((module) => ({
+    default: module.CaseOverview,
+  })),
+)
+const SkillsPanel = lazy(() =>
+  import("@/components/skills/skills-panel").then((module) => ({
+    default: module.SkillsPanel,
+  })),
+)
+const PreviewPanel = lazy(() =>
+  import("@/components/layout/preview-panel").then((module) => ({
+    default: module.PreviewPanel,
+  })),
+)
+const EvidenceBookPanel = lazy(() =>
+  import("@/components/evidence/evidence-book-panel").then((module) => ({
+    default: module.EvidenceBookPanel,
+  })),
+)
+const OcrCachePanel = lazy(() =>
+  import("@/components/ocr-cache/ocr-cache-panel").then((module) => ({
+    default: module.OcrCachePanel,
+  })),
+)
+const TimelinePanel = lazy(() =>
+  import("@/components/timeline/timeline-panel").then((module) => ({
+    default: module.TimelinePanel,
+  })),
+)
+const SettingsView = lazy(() =>
+  import("@/components/settings/settings-view").then((module) => ({
+    default: module.SettingsView,
+  })),
+)
+const ContractReviewPanel = lazy(() =>
+  import("@/components/contract-review/contract-review-panel").then((module) => ({
+    default: module.ContractReviewPanel,
+  })),
+)
+const SearchTopBar = lazy(() =>
+  import("@/components/search/search-top-bar").then((module) => ({
+    default: module.SearchTopBar,
+  })),
+)
 
 function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
   for (const node of nodes) {
@@ -63,6 +113,18 @@ export function ContentArea() {
     )
   }
 
+  function renderLoadingState() {
+    return (
+      <div className="flex h-full items-center justify-center p-8 text-sm text-muted-foreground">
+        加载中...
+      </div>
+    )
+  }
+
+  function renderLazyView(content: ReactNode) {
+    return <Suspense fallback={renderLoadingState()}>{content}</Suspense>
+  }
+
   function renderSelectedDirectoryState() {
     return (
       <div className="flex h-full items-center justify-center p-8">
@@ -100,20 +162,20 @@ export function ContentArea() {
     }
 
     if (isEditableTextFile && matchedFolder?.relativePath === "drafts") {
-      return <DraftEditor filePath={selectedFile} />
+      return renderLazyView(<DraftEditor filePath={selectedFile} />)
     }
 
     if (isEditableTextFile) {
-      return <MarkdownEditor filePath={selectedFile} />
+      return renderLazyView(<MarkdownEditor filePath={selectedFile} />)
     }
 
-    return <PreviewPanel />
+    return renderLazyView(<PreviewPanel />)
   }
 
   function renderSearchWorkspace() {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <SearchTopBar />
+        {renderLazyView(<SearchTopBar />)}
         <div className="min-h-0 flex-1 overflow-hidden">
           {renderFileWorkspaceBody(
             "案件全文搜索",
@@ -126,27 +188,27 @@ export function ContentArea() {
 
   switch (activeView) {
     case "overview":
-      return <CaseOverview />
+      return renderLazyView(<CaseOverview />)
     case "materials":
       return renderFileWorkspaceBody("材料预览区", "从左侧选择文件查看预览。")
     case "search":
       return renderSearchWorkspace()
     case "assistant":
-      return <ChatPanel />
+      return renderLazyView(<ChatPanel />)
     case "commands":
-      return <SkillsPanel />
+      return renderLazyView(<SkillsPanel />)
     case "evidence":
-      return <EvidenceBookPanel />
+      return renderLazyView(<EvidenceBookPanel />)
     case "timeline":
-      return <TimelinePanel />
+      return renderLazyView(<TimelinePanel />)
     case "ocr-cache":
-      return <OcrCachePanel />
+      return renderLazyView(<OcrCachePanel />)
     case "contract-review":
-      return <ContractReviewPanel />
+      return renderLazyView(<ContractReviewPanel />)
     case "settings":
       switch (settingsSection) {
         case "llm":
-          return <SettingsView />
+          return renderLazyView(<SettingsView />)
         default:
           return null
       }

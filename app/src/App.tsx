@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { lazy, Suspense, useState, useEffect } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
@@ -18,9 +18,7 @@ import {
   setExternalSkillLoadErrors,
   setExternalSkills,
 } from "@/lib/skills-registry"
-import { AppLayout } from "@/components/layout/app-layout"
 import { WelcomeScreen } from "@/components/case/welcome-screen"
-import { CreateCaseDialog } from "@/components/case/create-case-dialog"
 import { ToastRegion } from "@/components/ui/toast-region"
 import { showToast } from "@/stores/toast-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
@@ -28,6 +26,17 @@ import { useIndexCase } from "@/hooks/use-index-case"
 import type { Case } from "@/types/case"
 
 const INIT_TIMEOUT_MS = 3000
+
+const AppLayout = lazy(() =>
+  import("@/components/layout/app-layout").then((module) => ({
+    default: module.AppLayout,
+  })),
+)
+const CreateCaseDialog = lazy(() =>
+  import("@/components/case/create-case-dialog").then((module) => ({
+    default: module.CreateCaseDialog,
+  })),
+)
 
 async function withTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = INIT_TIMEOUT_MS): Promise<T> {
   let timeoutId: ReturnType<typeof setTimeout> | undefined
@@ -285,11 +294,15 @@ function App() {
           onOpenCase={handleOpenCase}
           onSelectCase={handleSelectRecent}
         />
-        <CreateCaseDialog
-          open={showCreateDialog}
-          onOpenChange={setShowCreateDialog}
-          onCreated={handleCaseOpened}
-        />
+        {showCreateDialog ? (
+          <Suspense fallback={null}>
+            <CreateCaseDialog
+              open={showCreateDialog}
+              onOpenChange={setShowCreateDialog}
+              onCreated={handleCaseOpened}
+            />
+          </Suspense>
+        ) : null}
       </>
     )
   }
@@ -297,12 +310,24 @@ function App() {
   return (
     <>
       <ToastRegion />
-      <AppLayout onSwitchCase={handleSwitchCase} />
-      <CreateCaseDialog
-        open={showCreateDialog}
-        onOpenChange={setShowCreateDialog}
-        onCreated={handleCaseOpened}
-      />
+      <Suspense
+        fallback={
+          <div className="flex h-screen items-center justify-center bg-background text-muted-foreground">
+            加载中...
+          </div>
+        }
+      >
+        <AppLayout onSwitchCase={handleSwitchCase} />
+      </Suspense>
+      {showCreateDialog ? (
+        <Suspense fallback={null}>
+          <CreateCaseDialog
+            open={showCreateDialog}
+            onOpenChange={setShowCreateDialog}
+            onCreated={handleCaseOpened}
+          />
+        </Suspense>
+      ) : null}
     </>
   )
 }
