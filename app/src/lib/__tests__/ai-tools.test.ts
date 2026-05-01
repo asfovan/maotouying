@@ -183,6 +183,32 @@ describe("ai-tools", () => {
     )
   })
 
+  it("passes abort signal to unified document reads", async () => {
+    const controller = new AbortController()
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "/cases/demo/materials/contract.pdf" }),
+          },
+        },
+        "/cases/demo",
+        {
+          signal: controller.signal,
+        },
+      ),
+    ).resolves.toContain("markdown result")
+
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        absoluteFilePath: "/cases/demo/materials/contract.pdf",
+        signal: controller.signal,
+      }),
+    )
+  })
+
   it("resolves case-relative paths before reading files", async () => {
     mocks.canonicalizePath
       .mockResolvedValueOnce("/cases/demo")

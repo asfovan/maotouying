@@ -491,33 +491,45 @@ async function readDocumentContent(
   const fileName = getFileName(path)
   const ext = getExtension(path).slice(1).toUpperCase()
   const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
+  const updateDocumentStatus = (message: string) => {
+    if (options.signal?.aborted) {
+      return
+    }
+    options.onProgress?.(message)
+    setStreamingStatusText(message)
+  }
+
   try {
-    options.onProgress?.(`正在解析 ${ext || "文档"}：${fileName}`)
+    updateDocumentStatus(`正在解析 ${ext || "文档"}：${fileName}`)
     const result = await readCaseDocumentText({
       casePath,
       absoluteFilePath: path,
       ocrConfig: getLlmConfigForOcr(),
       owner: "assistant",
       bumpDataVersion: true,
+      signal: options.signal,
       onCacheMiss: () => {
-        options.onProgress?.(`正在准备 OCR/解析缓存：${fileName}`)
-        setOcrCachingFile(fileName)
+        updateDocumentStatus(`正在准备 OCR/解析缓存：${fileName}`)
+        if (!options.signal?.aborted) {
+          setOcrCachingFile(fileName)
+        }
       },
       onProgress: (progress) => {
-        options.onProgress?.(progress.message)
-        setStreamingStatusText(progress.message)
+        updateDocumentStatus(progress.message)
       },
     })
+    throwIfAborted(options.signal)
 
     if (result.source === "cache") {
       const message = `已命中 OCR 缓存：${fileName}`
-      options.onProgress?.(message)
-      setStreamingStatusText(message)
+      updateDocumentStatus(message)
     }
 
     return result.text
   } finally {
-    setOcrCachingFile(null)
+    if (!options.signal?.aborted) {
+      setOcrCachingFile(null)
+    }
   }
 }
 

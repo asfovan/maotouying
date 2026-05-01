@@ -130,6 +130,25 @@ describe("document-text", () => {
     expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()
   })
 
+  it("does not persist native parse results after abort", async () => {
+    const controller = new AbortController()
+    mocks.preprocessFile.mockImplementationOnce(async () => {
+      controller.abort()
+      return "native text"
+    })
+
+    await expect(
+      readCaseDocumentText({
+        casePath: "/cases/demo",
+        absoluteFilePath: "/cases/demo/materials/contract.docx",
+        owner: "assistant",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("aborted")
+
+    expect(mocks.persistGlobalOcrCacheArtifact).not.toHaveBeenCalled()
+  })
+
   it("forces images onto OCR when the shared cache misses", async () => {
     await readCaseDocumentText({
       casePath: "/cases/demo",
@@ -158,6 +177,30 @@ describe("document-text", () => {
       bumpDataVersion: false,
       onProgress: undefined,
     })
+  })
+
+  it("passes abort signal to shared OCR reads", async () => {
+    const controller = new AbortController()
+
+    await readCaseDocumentText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/evidence/photo.jpg",
+      owner: "assistant",
+      ocrConfig: {
+        engine: "glm",
+        apiUrl: "https://api.example.com/layout_parsing",
+        apiKey: "test-key",
+        model: "glm-ocr",
+      },
+      signal: controller.signal,
+    })
+
+    expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        absoluteFilePath: "/cases/demo/evidence/photo.jpg",
+        signal: controller.signal,
+      }),
+    )
   })
 
   it("keeps the legacy helper name compatible while ignoring direct-OCR overrides", async () => {

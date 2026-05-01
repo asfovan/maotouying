@@ -94,6 +94,71 @@ describe("ocr-cache shared coordination", () => {
     expect(mocks.bumpDataVersion).toHaveBeenCalledTimes(1)
   })
 
+  it("passes abort signal to document OCR reads", async () => {
+    const controller = new AbortController()
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "OCR text",
+      usedOcr: true,
+      warnings: [],
+    })
+
+    await ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      ocrConfig: {
+        engine: "glm",
+        apiUrl: "https://example.com/ocr",
+        apiKey: "key",
+        model: "glm-ocr",
+      },
+      owner: "assistant",
+      signal: controller.signal,
+    })
+
+    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/materials/contract.pdf",
+      {
+        engine: "glm",
+        apiUrl: "https://example.com/ocr",
+        apiKey: "key",
+        model: "glm-ocr",
+      },
+      expect.objectContaining({
+        signal: controller.signal,
+      }),
+    )
+  })
+
+  it("does not persist OCR results after abort", async () => {
+    const controller = new AbortController()
+    mocks.readDocumentAsMarkdown.mockImplementationOnce(async () => {
+      controller.abort()
+      return {
+        markdown: "OCR text",
+        usedOcr: true,
+        warnings: [],
+      }
+    })
+
+    await expect(
+      ensureSharedOcrText({
+        casePath: "/cases/demo",
+        absoluteFilePath: "/cases/demo/materials/contract.pdf",
+        ocrConfig: {
+          engine: "glm",
+          apiUrl: "https://example.com/ocr",
+          apiKey: "key",
+          model: "glm-ocr",
+        },
+        owner: "assistant",
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("OCR cancelled")
+
+    expect(mocks.writeFile).not.toHaveBeenCalled()
+    expect(mocks.ftsIndexFile).not.toHaveBeenCalled()
+  })
+
   it("uses native preprocess for DOCX instead of forcing OCR", async () => {
     await expect(
       ensureSharedOcrText({

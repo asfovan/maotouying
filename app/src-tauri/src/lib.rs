@@ -7,9 +7,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
+        .manage(commands::documents::DocumentCancelState::default())
         .manage(commands::search::SearchCancelState::default())
         .invoke_handler(tauri::generate_handler![
             commands::documents::read_document_as_markdown,
+            commands::documents::cancel_document_read,
             commands::documents::get_pdf_page_count,
             commands::documents::build_evidence_print_pdf,
             commands::evidence_catalog::build_evidence_catalog_pdf,

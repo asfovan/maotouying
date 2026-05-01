@@ -33,8 +33,15 @@ export interface ReadCaseDocumentTextOptions {
   owner: SharedOcrOwner
   emptyTextFallback?: string
   bumpDataVersion?: boolean
+  signal?: AbortSignal
   onCacheMiss?: () => void
   onProgress?: (progress: DocumentReadProgress) => void
+}
+
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error("aborted")
+  }
 }
 
 export async function readCaseDocumentText(
@@ -47,11 +54,14 @@ export async function readCaseDocumentText(
     owner,
     emptyTextFallback,
     bumpDataVersion = false,
+    signal,
     onCacheMiss,
     onProgress,
   } = options
 
+  throwIfAborted(signal)
   const cached = await readGlobalOcrCache(casePath, absoluteFilePath)
+  throwIfAborted(signal)
   if (cached) {
     return {
       text: cached,
@@ -60,14 +70,22 @@ export async function readCaseDocumentText(
   }
 
   onCacheMiss?.()
+  throwIfAborted(signal)
 
   const extension = getDocumentReadExtension(absoluteFilePath)
 
   if (isNativeParseExtension(extension)) {
+    onProgress?.({
+      requestId: "native",
+      stage: "native-parse",
+      message: `正在解析 ${extension.toUpperCase()} 正文...`,
+    })
+    throwIfAborted(signal)
     const parsed = normalizeExtractedDocumentText(
       await preprocessFile(absoluteFilePath),
       emptyTextFallback,
     )
+    throwIfAborted(signal)
     if (!parsed) {
       throw new Error(`${extension.toUpperCase()} 原生解析未提取到可读文本。`)
     }
@@ -75,7 +93,9 @@ export async function readCaseDocumentText(
     await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, parsed, {
       reindex: true,
       bumpDataVersion,
+      ...(signal ? { signal } : {}),
     })
+    throwIfAborted(signal)
 
     return {
       text: parsed,
@@ -95,8 +115,10 @@ export async function readCaseDocumentText(
     preferOcr: isImageOcrExtension(extension),
     emptyTextFallback,
     bumpDataVersion,
+    ...(signal ? { signal } : {}),
     onProgress,
   })
+  throwIfAborted(signal)
 
   return {
     text: result.text,

@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
-import { listen } from "@tauri-apps/api/event"
+import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import type { EvidenceBook } from "@/types/evidence"
 
 export interface OcrConfig {
@@ -41,6 +41,7 @@ export interface BuildEvidenceCatalogPdfResult {
 interface ReadDocumentOptions {
   onProgress?: (progress: DocumentReadProgress) => void
   preferOcr?: boolean
+  signal?: AbortSignal
 }
 
 function createRequestId() {
@@ -57,7 +58,13 @@ export async function readDocumentAsMarkdown(
   options: ReadDocumentOptions = {},
 ): Promise<DocumentReadResult> {
   const requestId = createRequestId()
-  const unlisten = await listen<DocumentReadProgress>("document-read-progress", (event) => {
+  let unlisten: UnlistenFn | null = null
+
+  if (options.signal?.aborted) {
+    throw new Error("aborted")
+  }
+
+  unlisten = await listen<DocumentReadProgress>("document-read-progress", (event) => {
     if (event.payload.requestId !== requestId) {
       return
     }
@@ -65,7 +72,21 @@ export async function readDocumentAsMarkdown(
     options.onProgress?.(event.payload)
   })
 
+  let settled = false
+  const abortHandler = () => {
+    if (!settled) {
+      void cancelDocumentRead(requestId).catch(() => {})
+    }
+  }
+
+  options.signal?.addEventListener("abort", abortHandler, { once: true })
+
   try {
+    if (options.signal?.aborted) {
+      abortHandler()
+      throw new Error("aborted")
+    }
+
     return await invoke<DocumentReadResult>("read_document_as_markdown", {
       path,
       requestId,
@@ -80,11 +101,17 @@ export async function readDocumentAsMarkdown(
         : null,
     })
   } finally {
-    unlisten()
+    settled = true
+    options.signal?.removeEventListener("abort", abortHandler)
+    unlisten?.()
   }
 }
 
 export type LlmConfigForOcr = OcrConfig
+
+export async function cancelDocumentRead(requestId: string): Promise<void> {
+  await invoke<void>("cancel_document_read", { request_id: requestId })
+}
 
 export async function getPdfPageCount(path: string): Promise<number> {
   return invoke<number>("get_pdf_page_count", { path })

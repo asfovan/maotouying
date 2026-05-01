@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::path::Path;
+use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -8,7 +9,7 @@ use lopdf::content::{Content, Operation};
 use lopdf::{dictionary, xobject, Dictionary, Document, Object, ObjectId, Stream};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use tauri::{Emitter, WebviewWindow};
+use tauri::{Emitter, State, WebviewWindow};
 
 use crate::commands::fs::preprocess_file;
 
@@ -46,6 +47,32 @@ struct DocumentReadProgressPayload {
     message: String,
 }
 
+#[derive(Default)]
+pub struct DocumentCancelState {
+    cancelled: Mutex<HashSet<String>>,
+}
+
+impl DocumentCancelState {
+    fn cancel(&self, request_id: &str) {
+        if let Ok(mut cancelled) = self.cancelled.lock() {
+            cancelled.insert(request_id.to_string());
+        }
+    }
+
+    fn clear(&self, request_id: &str) {
+        if let Ok(mut cancelled) = self.cancelled.lock() {
+            cancelled.remove(request_id);
+        }
+    }
+
+    fn is_cancelled(&self, request_id: &str) -> bool {
+        self.cancelled
+            .lock()
+            .map(|cancelled| cancelled.contains(request_id))
+            .unwrap_or(false)
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct GlmOcrResponse {
     md_results: Option<String>,
@@ -72,8 +99,41 @@ pub struct BuildEvidencePrintPdfResult {
 #[tauri::command]
 pub async fn read_document_as_markdown(
     window: WebviewWindow,
+    cancel_state: State<'_, DocumentCancelState>,
     path: String,
     request_id: Option<String>,
+    ocr_config: Option<OcrConfig>,
+    prefer_ocr: Option<bool>,
+) -> Result<DocumentReadResult, String> {
+    let request_id = request_id
+        .unwrap_or_else(|| format!("document-read-{}", chrono::Utc::now().timestamp_millis()));
+    let result = read_document_as_markdown_impl(
+        &window,
+        &cancel_state,
+        path,
+        &request_id,
+        ocr_config,
+        prefer_ocr,
+    )
+    .await;
+    cancel_state.clear(&request_id);
+    result
+}
+
+#[tauri::command]
+pub fn cancel_document_read(
+    state: State<'_, DocumentCancelState>,
+    request_id: String,
+) -> Result<(), String> {
+    state.cancel(&request_id);
+    Ok(())
+}
+
+async fn read_document_as_markdown_impl(
+    window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
+    path: String,
+    request_id: &str,
     ocr_config: Option<OcrConfig>,
     prefer_ocr: Option<bool>,
 ) -> Result<DocumentReadResult, String> {
@@ -85,8 +145,7 @@ pub async fn read_document_as_markdown(
         return Err(format!("路径不是文件：{}", path));
     }
 
-    let request_id = request_id
-        .unwrap_or_else(|| format!("document-read-{}", chrono::Utc::now().timestamp_millis()));
+    check_document_cancelled(cancel_state, request_id)?;
     let ext = extension(file_path);
     let prefer_ocr = prefer_ocr.unwrap_or(false);
 
@@ -95,37 +154,40 @@ pub async fn read_document_as_markdown(
             if prefer_ocr {
                 let config = require_glm_ocr_config(ocr_config)?;
                 perform_glm_ocr(
-                    &window,
-                    &request_id,
+                    window,
+                    cancel_state,
+                    request_id,
                     path,
                     &config,
                     "正在直接提交 DOCX 到 GLM-OCR...",
                 )
                 .await
             } else {
-                read_docx_as_markdown(&window, &request_id, path).await
+                read_docx_as_markdown(window, cancel_state, request_id, path).await
             }
         }
         "pdf" => {
             if prefer_ocr {
                 let config = require_glm_ocr_config(ocr_config)?;
                 perform_glm_ocr(
-                    &window,
-                    &request_id,
+                    window,
+                    cancel_state,
+                    request_id,
                     path,
                     &config,
                     "正在直接提交 PDF 到 GLM-OCR...",
                 )
                 .await
             } else {
-                read_pdf_as_markdown(&window, &request_id, path, ocr_config).await
+                read_pdf_as_markdown(window, cancel_state, request_id, path, ocr_config).await
             }
         }
         ext if is_image_extension(ext) => {
             let config = require_glm_ocr_config(ocr_config)?;
             perform_glm_ocr(
-                &window,
-                &request_id,
+                window,
+                cancel_state,
+                request_id,
                 path,
                 &config,
                 "正在提交图片到 GLM-OCR...",
@@ -138,9 +200,11 @@ pub async fn read_document_as_markdown(
 
 async fn read_docx_as_markdown(
     window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
     request_id: &str,
     path: String,
 ) -> Result<DocumentReadResult, String> {
+    check_document_cancelled(cancel_state, request_id)?;
     emit_progress(
         window,
         request_id,
@@ -150,6 +214,7 @@ async fn read_docx_as_markdown(
     let markdown = extract_structured_markdown(path)
         .await
         .map_err(|error| format!("DOCX 结构化解析失败：{}", error))?;
+    check_document_cancelled(cancel_state, request_id)?;
 
     if !has_usable_markdown(&markdown) {
         return Err(
@@ -168,10 +233,12 @@ async fn read_docx_as_markdown(
 
 async fn read_pdf_as_markdown(
     window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
     request_id: &str,
     path: String,
     ocr_config: Option<OcrConfig>,
 ) -> Result<DocumentReadResult, String> {
+    check_document_cancelled(cancel_state, request_id)?;
     emit_progress(
         window,
         request_id,
@@ -181,6 +248,7 @@ async fn read_pdf_as_markdown(
 
     match extract_structured_markdown(path.clone()).await {
         Ok(markdown) if has_usable_markdown(&markdown) => {
+            check_document_cancelled(cancel_state, request_id)?;
             emit_progress(window, request_id, "completed", "已直接提取 PDF 文字层。");
             Ok(DocumentReadResult {
                 markdown,
@@ -189,10 +257,12 @@ async fn read_pdf_as_markdown(
             })
         }
         Ok(_) => {
+            check_document_cancelled(cancel_state, request_id)?;
             match require_glm_ocr_config(ocr_config) {
                 Ok(config) => {
                     perform_glm_ocr(
                         window,
+                        cancel_state,
                         request_id,
                         path,
                         &config,
@@ -219,6 +289,7 @@ async fn read_pdf_as_markdown(
             }
         }
         Err(error) => {
+            check_document_cancelled(cancel_state, request_id)?;
             let config = require_glm_ocr_config(ocr_config).map_err(|_| {
                 format!(
                     "PDF 文字层提取失败：{}；同时当前未启用可用的 GLM-OCR 引擎。",
@@ -227,6 +298,7 @@ async fn read_pdf_as_markdown(
             })?;
             perform_glm_ocr(
                 window,
+                cancel_state,
                 request_id,
                 path,
                 &config,
@@ -296,11 +368,13 @@ fn require_glm_ocr_config(ocr_config: Option<OcrConfig>) -> Result<OcrConfig, St
 
 async fn perform_glm_ocr(
     window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
     request_id: &str,
     path: String,
     config: &OcrConfig,
     start_message: &str,
 ) -> Result<DocumentReadResult, String> {
+    check_document_cancelled(cancel_state, request_id)?;
     emit_progress(window, request_id, "ocr-start", start_message);
     emit_progress(
         window,
@@ -310,6 +384,7 @@ async fn perform_glm_ocr(
     );
 
     let data_uri = encode_file_as_data_uri(path).await?;
+    check_document_cancelled(cancel_state, request_id)?;
 
     emit_progress(
         window,
@@ -324,20 +399,27 @@ async fn perform_glm_ocr(
         .build()
         .map_err(|error| format!("创建 GLM-OCR HTTP 客户端失败：{}", error))?;
 
-    let response = client
+    let request = client
         .post(&config.api_url)
         .bearer_auth(&config.api_key)
         .json(&json!({
             "model": config.model,
             "file": data_uri,
         }))
-        .send()
-        .await
-        .map_err(humanize_ocr_request_error)?;
+        .send();
+
+    let response = tokio::select! {
+        response = request => response.map_err(humanize_ocr_request_error)?,
+        _ = wait_until_document_cancelled(cancel_state, request_id) => return Err("aborted".to_string()),
+    };
+    check_document_cancelled(cancel_state, request_id)?;
 
     if !response.status().is_success() {
         let status = response.status();
-        let body = response.text().await.unwrap_or_default();
+        let body = tokio::select! {
+            body = response.text() => body.unwrap_or_default(),
+            _ = wait_until_document_cancelled(cancel_state, request_id) => return Err("aborted".to_string()),
+        };
         return Err(format!(
             "GLM-OCR 请求失败（HTTP {}）：{}",
             status.as_u16(),
@@ -345,10 +427,12 @@ async fn perform_glm_ocr(
         ));
     }
 
-    let payload: GlmOcrResponse = response
-        .json()
-        .await
-        .map_err(|error| format!("解析 GLM-OCR 响应失败：{}", error))?;
+    let payload: GlmOcrResponse = tokio::select! {
+        payload = response.json() => payload
+            .map_err(|error| format!("解析 GLM-OCR 响应失败：{}", error))?,
+        _ = wait_until_document_cancelled(cancel_state, request_id) => return Err("aborted".to_string()),
+    };
+    check_document_cancelled(cancel_state, request_id)?;
 
     let markdown = payload
         .md_results
@@ -369,6 +453,27 @@ async fn perform_glm_ocr(
         used_ocr: true,
         warnings: Vec::new(),
     })
+}
+
+fn check_document_cancelled(
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+) -> Result<(), String> {
+    if cancel_state.is_cancelled(request_id) {
+        return Err("aborted".to_string());
+    }
+
+    Ok(())
+}
+
+async fn wait_until_document_cancelled(cancel_state: &DocumentCancelState, request_id: &str) {
+    loop {
+        if cancel_state.is_cancelled(request_id) {
+            return;
+        }
+
+        tokio::time::sleep(Duration::from_millis(150)).await;
+    }
 }
 
 async fn encode_file_as_data_uri(path: String) -> Result<String, String> {

@@ -79,6 +79,7 @@ interface EnsureSharedOcrTextOptions {
   preferOcr?: boolean
   emptyTextFallback?: string
   bumpDataVersion?: boolean
+  signal?: AbortSignal
   onProgress?: (progress: DocumentReadProgress) => void
 }
 
@@ -147,6 +148,13 @@ function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new DOMException("OCR cancelled", "AbortError")
   }
+}
+
+function isAbortError(error: unknown): boolean {
+  return (
+    (error instanceof DOMException && error.name === "AbortError") ||
+    (error instanceof Error && error.message === "aborted")
+  )
 }
 
 export function isOcrSupportedFile(filePath: string): boolean {
@@ -248,6 +256,7 @@ export async function persistGlobalOcrCacheArtifact(
   options: {
     reindex?: boolean
     bumpDataVersion?: boolean
+    signal?: AbortSignal
   } = {},
 ): Promise<void> {
   const normalized = text.trim()
@@ -255,11 +264,14 @@ export async function persistGlobalOcrCacheArtifact(
     return
   }
 
+  throwIfAborted(options.signal)
   await writeGlobalOcrCache(casePath, absoluteFilePath, normalized)
+  throwIfAborted(options.signal)
 
   if (options.reindex !== false) {
     await ftsIndexFile(casePath, absoluteFilePath).catch(() => {})
   }
+  throwIfAborted(options.signal)
 
   if (options.bumpDataVersion === true) {
     useAppStore.getState().bumpDataVersion()
@@ -279,11 +291,14 @@ export async function ensureSharedOcrText(
     preferOcr = false,
     emptyTextFallback,
     bumpDataVersion = false,
+    signal,
     onProgress,
   } = options
 
+  throwIfAborted(signal)
   if (!force) {
     const cached = await readGlobalOcrCache(casePath, absoluteFilePath)
+    throwIfAborted(signal)
     if (cached) {
       return {
         text: cached,
@@ -296,6 +311,7 @@ export async function ensureSharedOcrText(
   const pendingKey = buildPendingOcrKey(casePath, absoluteFilePath)
   const existing = pendingSharedOcrReads.get(pendingKey)
   if (existing) {
+    throwIfAborted(signal)
     return existing
   }
 
@@ -305,8 +321,10 @@ export async function ensureSharedOcrText(
   }
 
   const run = (async () => {
+    throwIfAborted(signal)
     if (!force) {
       const cached = await readGlobalOcrCache(casePath, absoluteFilePath)
+      throwIfAborted(signal)
       if (cached) {
         return {
           text: cached,
@@ -318,10 +336,12 @@ export async function ensureSharedOcrText(
 
     const extension = getDocumentReadExtension(absoluteFilePath)
     if (isNativeParseExtension(extension)) {
+      throwIfAborted(signal)
       const parsed = normalizeExtractedDocumentText(
         await preprocessFile(absoluteFilePath),
         emptyTextFallback,
       )
+      throwIfAborted(signal)
       if (!parsed) {
         throw new Error(`${extension.toUpperCase()} 原生解析未提取到可读文本。`)
       }
@@ -329,7 +349,9 @@ export async function ensureSharedOcrText(
       await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, parsed, {
         reindex: true,
         bumpDataVersion,
+        ...(signal ? { signal } : {}),
       })
+      throwIfAborted(signal)
 
       return {
         text: parsed,
@@ -345,7 +367,9 @@ export async function ensureSharedOcrText(
     const result = await readDocumentAsMarkdown(absoluteFilePath, ocrConfig, {
       onProgress,
       preferOcr,
+      ...(signal ? { signal } : {}),
     })
+    throwIfAborted(signal)
     const text = normalizeExtractedDocumentText(result.markdown, emptyTextFallback)
     if (!text) {
       throw new Error("提取结果为空")
@@ -354,7 +378,9 @@ export async function ensureSharedOcrText(
     await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, text, {
       reindex: true,
       bumpDataVersion,
+      ...(signal ? { signal } : {}),
     })
+    throwIfAborted(signal)
 
     return {
       text,
@@ -568,7 +594,7 @@ export async function runOcrCache(
       })
       succeededCount += 1
     } catch (error) {
-      if (error instanceof DOMException && error.name === "AbortError") {
+      if (isAbortError(error)) {
         throw error
       }
 

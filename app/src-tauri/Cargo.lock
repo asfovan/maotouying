@@ -9049,6 +9049,7 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-store",
+ "tokio",
  "typst",
  "typst-kit",
  "typst-pdf",
