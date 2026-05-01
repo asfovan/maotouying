@@ -2,7 +2,7 @@ import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
 import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
-import { UNIFIED_ENDPOINT, type ProviderId } from "@/lib/zhenguo-models"
+import { OCR_API_URL, OCR_MODEL, UNIFIED_ENDPOINT, type ProviderId } from "@/lib/zhenguo-models"
 
 interface LlmConfig {
   endpoint: string
@@ -11,6 +11,9 @@ interface LlmConfig {
   selectedProvider: ProviderId
   selectedModel: string
   thinkingEnabled: boolean
+  ocrApiUrl: string
+  ocrApiKey: string
+  ocrModel: string
 }
 
 type ActiveView =
@@ -72,6 +75,9 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   selectedProvider: "openai",
   selectedModel: "gpt-5.5",
   thinkingEnabled: false,
+  ocrApiUrl: OCR_API_URL,
+  ocrApiKey: "",
+  ocrModel: OCR_MODEL,
 }
 
 export const useAppStore = create<AppState>((set) => ({

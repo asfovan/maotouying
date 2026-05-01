@@ -16,21 +16,24 @@ export interface OcrAvailability {
 }
 
 export function getOcrAvailabilityFromConfig(llmConfig: LlmConfig): OcrAvailability {
-  const apiKey = llmConfig.apiKey.trim()
+  const apiKey = llmConfig.ocrApiKey.trim()
   if (!apiKey) {
     return {
       engine: "glm",
-      message: "请先在 LLM 设置中填写 API Key，OCR 将自动使用同一 Key。",
+      message: "请先在 LLM 设置中填写 OCR API Key。",
     }
   }
+
+  const apiUrl = llmConfig.ocrApiUrl.trim() || OCR_API_URL
+  const model = llmConfig.ocrModel.trim() || OCR_MODEL
 
   return {
     engine: "glm",
     config: {
       engine: "glm",
-      apiUrl: OCR_API_URL,
+      apiUrl,
       apiKey,
-      model: OCR_MODEL,
+      model,
     },
   }
 }

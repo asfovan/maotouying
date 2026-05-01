@@ -13,7 +13,7 @@ use tauri::{Emitter, WebviewWindow};
 use crate::commands::fs::preprocess_file;
 
 const DOCUMENT_READ_PROGRESS_EVENT: &str = "document-read-progress";
-const DEFAULT_GLM_OCR_API_URL: &str = "https://api.zhenguo.ai";
+const DEFAULT_GLM_OCR_API_URL: &str = "https://api.z.ai/api/paas/v4/layout_parsing";
 const DEFAULT_GLM_OCR_MODEL: &str = "glm-ocr";
 const OCR_CONNECT_TIMEOUT_SECONDS: u64 = 20;
 const OCR_REQUEST_TIMEOUT_SECONDS: u64 = 180;

@@ -1,6 +1,6 @@
 export const UNIFIED_ENDPOINT = "https://api.zhenguo.ai"
 
-export const OCR_API_URL = UNIFIED_ENDPOINT
+export const OCR_API_URL = "https://api.z.ai/api/paas/v4/layout_parsing"
 export const OCR_MODEL = "glm-ocr"
 
 export type ProviderId = "glm" | "minimax" | "openai" | "deepseek"

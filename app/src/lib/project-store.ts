@@ -94,6 +94,9 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
       typeof candidate.thinkingEnabled === "boolean"
         ? candidate.thinkingEnabled
         : DEFAULT_LLM_CONFIG.thinkingEnabled,
+    ocrApiUrl: DEFAULT_LLM_CONFIG.ocrApiUrl,
+    ocrApiKey: typeof candidate.ocrApiKey === "string" ? candidate.ocrApiKey : "",
+    ocrModel: DEFAULT_LLM_CONFIG.ocrModel,
   }
 }
 
