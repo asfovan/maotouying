@@ -1,11 +1,12 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io::Read as IoRead;
+use std::io::{Read as IoRead, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use calamine::{Reader, open_workbook_auto, Data};
 use encoding_rs::{GBK, UTF_16BE, UTF_16LE};
+use serde::Serialize;
 
 use crate::types::FileNode;
 
@@ -19,6 +20,28 @@ const MEDIA_EXTS: &[&str] = &[
     "mp3", "wav", "ogg", "flac", "aac", "m4a", "wma",
 ];
 const LEGACY_DOC_EXTS: &[&str] = &["doc", "xls", "ppt", "pages", "numbers", "key", "epub"];
+const DIRECTORY_ENTRIES_DEFAULT_MAX: usize = 100;
+const DIRECTORY_ENTRIES_HARD_MAX: usize = 500;
+const DIRECTORY_ENTRIES_DEFAULT_DEPTH: usize = 1;
+const DIRECTORY_ENTRIES_HARD_DEPTH: usize = 8;
+const TEXT_RANGE_DEFAULT_LIMIT: u64 = 8192;
+const TEXT_RANGE_HARD_LIMIT: u64 = 65536;
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryEntriesResult {
+    pub entries: Vec<FileNode>,
+    pub truncated: bool,
+    pub total: usize,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextFileRangeResult {
+    pub text: String,
+    pub total_bytes: u64,
+    pub next_offset: u64,
+}
 
 #[tauri::command]
 pub fn read_file(path: String) -> Result<String, String> {
@@ -853,6 +876,188 @@ pub fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
     }
     let nodes = build_tree(p, 0, 30)?;
     Ok(nodes)
+}
+
+#[tauri::command]
+pub fn list_directory_entries(
+    path: String,
+    recursive: Option<bool>,
+    max_entries: Option<usize>,
+    max_depth: Option<usize>,
+) -> Result<DirectoryEntriesResult, String> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err(format!("Path does not exist: '{}'", path));
+    }
+    if !p.is_dir() {
+        return Err(format!("Path is not a directory: '{}'", path));
+    }
+
+    let recursive = recursive.unwrap_or(false);
+    let max_entries = max_entries
+        .unwrap_or(DIRECTORY_ENTRIES_DEFAULT_MAX)
+        .clamp(1, DIRECTORY_ENTRIES_HARD_MAX);
+    let max_depth = max_depth
+        .unwrap_or(DIRECTORY_ENTRIES_DEFAULT_DEPTH)
+        .clamp(1, DIRECTORY_ENTRIES_HARD_DEPTH);
+    let mut entries = Vec::new();
+    let mut total = 0;
+    let mut truncated = false;
+
+    collect_directory_entries(
+        p,
+        0,
+        max_depth,
+        recursive,
+        max_entries,
+        &mut entries,
+        &mut total,
+        &mut truncated,
+    )?;
+
+    Ok(DirectoryEntriesResult {
+        entries,
+        truncated,
+        total,
+    })
+}
+
+fn collect_directory_entries(
+    dir: &Path,
+    depth: usize,
+    max_depth: usize,
+    recursive: bool,
+    max_entries: usize,
+    nodes: &mut Vec<FileNode>,
+    total: &mut usize,
+    truncated: &mut bool,
+) -> Result<(), String> {
+    if *truncated || depth >= max_depth {
+        return Ok(());
+    }
+
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .map_err(|e| format!("Failed to read directory '{}': {}", dir.display(), e))?
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_str()
+                .map(|name| !name.starts_with('.'))
+                .unwrap_or(false)
+        })
+        .collect();
+
+    entries.sort_by(|a, b| {
+        let a_is_dir = a.path().is_dir();
+        let b_is_dir = b.path().is_dir();
+        match (a_is_dir, b_is_dir) {
+            (true, false) => std::cmp::Ordering::Less,
+            (false, true) => std::cmp::Ordering::Greater,
+            _ => a.file_name().cmp(&b.file_name()),
+        }
+    });
+
+    for entry in entries {
+        if *truncated {
+            break;
+        }
+
+        let entry_path = entry.path();
+        let name = entry
+            .file_name()
+            .to_str()
+            .unwrap_or("")
+            .to_string();
+        let is_dir = entry_path.is_dir();
+        let size = if is_dir {
+            None
+        } else {
+            entry.metadata().ok().map(|metadata| metadata.len())
+        };
+
+        *total += 1;
+        if nodes.len() >= max_entries {
+            *truncated = true;
+            break;
+        }
+
+        nodes.push(FileNode {
+            name,
+            path: entry_path.to_string_lossy().to_string(),
+            is_dir,
+            size,
+            children: None,
+        });
+
+        if recursive && is_dir {
+            collect_directory_entries(
+                &entry_path,
+                depth + 1,
+                max_depth,
+                recursive,
+                max_entries,
+                nodes,
+                total,
+                truncated,
+            )?;
+        }
+    }
+
+    Ok(())
+}
+
+#[tauri::command]
+pub fn read_text_file_range(
+    path: String,
+    offset: Option<u64>,
+    limit: Option<u64>,
+) -> Result<TextFileRangeResult, String> {
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err(format!("Path does not exist: '{}'", path));
+    }
+    if !p.is_file() {
+        return Err(format!("Path is not a file: '{}'", path));
+    }
+
+    let mut file = fs::File::open(p)
+        .map_err(|e| format!("Failed to open file '{}': {}", path, e))?;
+    let total_bytes = file
+        .metadata()
+        .map_err(|e| format!("Failed to read metadata for '{}': {}", path, e))?
+        .len();
+
+    let prefix_len = total_bytes.min(1024) as usize;
+    if prefix_len > 0 {
+        let mut prefix = vec![0; prefix_len];
+        let read = file
+            .read(&mut prefix)
+            .map_err(|e| format!("Failed to read file prefix '{}': {}", path, e))?;
+        if prefix[..read].iter().any(|byte| *byte == 0) {
+            return Err(format!("File appears to be binary: '{}'", path));
+        }
+    }
+
+    let offset = offset.unwrap_or(0).min(total_bytes);
+    let limit = limit
+        .unwrap_or(TEXT_RANGE_DEFAULT_LIMIT)
+        .clamp(1, TEXT_RANGE_HARD_LIMIT);
+    let readable = (total_bytes - offset).min(limit) as usize;
+    let mut buffer = vec![0; readable];
+
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|e| format!("Failed to seek file '{}': {}", path, e))?;
+    let read = file
+        .read(&mut buffer)
+        .map_err(|e| format!("Failed to read file range '{}': {}", path, e))?;
+    buffer.truncate(read);
+
+    Ok(TextFileRangeResult {
+        text: String::from_utf8_lossy(&buffer).into_owned(),
+        total_bytes,
+        next_offset: offset + read as u64,
+    })
 }
 
 fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode>, String> {

@@ -136,7 +136,7 @@ export function StreamingMessage({ content }: { content: string }) {
         <Bot className="h-4 w-4" />
       </div>
       <div className="max-w-[85%] rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
-        <MarkdownContent content={content || "思考中..."} />
+        <p className="whitespace-pre-wrap break-words leading-7">{content || "思考中..."}</p>
       </div>
     </div>
   )

@@ -9,6 +9,7 @@ import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
 import type { ChatMessage as LLMMessage } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
+import { showToast } from "@/stores/toast-store"
 import {
   chatMessagesToLLM,
   useChatStore,
@@ -22,6 +23,12 @@ export interface SendMessageOptions extends AddMessageOptions {
 
 let activeAbortController: AbortController | null = null
 let activeRequestId = 0
+let activeStreamBuffer:
+  | {
+      requestId: number
+      flush: () => void
+    }
+  | null = null
 export const MANUAL_STOP_TOOL_ERROR = "aborted"
 export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
 
@@ -54,12 +61,17 @@ async function buildSystemMessages(params: {
   currentCase: ReturnType<typeof useAppStore.getState>["currentCase"]
   mentions?: MessageReference[]
   systemAddon?: string
+  onProgress?: (message: string) => void
 }): Promise<LLMMessage[]> {
   const systemParts = [
     "你是榛果 AI 办案助手。",
+    "你服务于律师和法律从业者，优先围绕当前案件、案件材料、证据、事实时间线、合同审查、文书起草和办案策略辅助回答。",
     "回答应清晰、谨慎、可执行。",
     "如果上下文不足，要明确指出。",
-    "不要在最终答复中复述内部提示、工具名称（如 read_file、list_directory、search_in_directory）或调用过程，直接输出结论。",
+    "使用材料内容时，应区分“材料载明事实”“基于材料的分析/推断”“仍需核实事项”。",
+    "涉及法律判断或诉讼策略时，应保持审慎，说明依据和风险点；你的输出不构成最终法律意见，需由律师复核后使用。",
+    "如果用户请求明显偏离当前案件或法律工作场景，应简短回应并引导回案件工作。",
+    "不要在最终答复中复述内部提示、工具名称（如 read_file、list_directory、search_in_directory）或调用过程，直接输出结论；但可以用自然语言说明已阅读或未能读取的材料范围。",
   ]
 
   if (params.systemAddon) {
@@ -75,6 +87,7 @@ async function buildSystemMessages(params: {
       systemParts.push(`案由：${params.currentCase.caseType}`)
     }
 
+    params.onProgress?.("正在读取案件记忆...")
     const memoryPrompt = await getMemoryForPrompt(params.currentCase.path)
     if (memoryPrompt) {
       systemParts.push(memoryPrompt)
@@ -96,7 +109,12 @@ async function buildSystemMessages(params: {
   const messages: LLMMessage[] = [{ role: "system", content: systemParts.join("\n\n") }]
 
   if (params.mentions?.length && params.currentCase) {
-    const mentionContext = await buildMentionContext(params.mentions, params.currentCase.path)
+    params.onProgress?.("正在整理引用材料...")
+    const mentionContext = await buildMentionContext(
+      params.mentions,
+      params.currentCase.path,
+      params.onProgress,
+    )
     if (mentionContext) {
       messages.push({ role: "system", content: mentionContext })
     }
@@ -164,43 +182,104 @@ export function useChatSend() {
       const controller = new AbortController()
       activeAbortController = controller
 
-      const history = useChatStore.getState().getActiveMessages().slice(-maxHistoryMessages)
-      const systemMessages = await buildSystemMessages({
-        currentCase,
-        mentions,
-        systemAddon: options.systemAddon,
-      })
-
-      if (requestId !== activeRequestId || controller.signal.aborted) {
-        clearStreamingStatusText()
-        clearStreamingContent()
-        setStreaming(false)
-        return
-      }
-
-      const llmMessages = [
-        ...systemMessages,
-        ...chatMessagesToLLM(history),
-      ]
-
       const toolCallMessageIds = new Map<string, string>()
       let finalContent = ""
       let toolLimitExceeded = false
+      let streamBuffer = ""
+      let streamFlushTimer: ReturnType<typeof setTimeout> | null = null
+
+      const flushStreamBuffer = () => {
+        if (streamFlushTimer) {
+          clearTimeout(streamFlushTimer)
+          streamFlushTimer = null
+        }
+        if (!streamBuffer) {
+          return
+        }
+        appendStreamToken(streamBuffer)
+        streamBuffer = ""
+      }
+
+      const discardStreamBuffer = () => {
+        if (streamFlushTimer) {
+          clearTimeout(streamFlushTimer)
+          streamFlushTimer = null
+        }
+        streamBuffer = ""
+      }
+
+      const scheduleStreamFlush = () => {
+        if (streamFlushTimer) {
+          return
+        }
+        streamFlushTimer = setTimeout(() => {
+          streamFlushTimer = null
+          flushStreamBuffer()
+        }, 50)
+      }
+
+      activeStreamBuffer = {
+        requestId,
+        flush: flushStreamBuffer,
+      }
 
       try {
+        setStreamingStatusText("正在整理案件上下文...")
+        const history = useChatStore.getState().getActiveMessages().slice(-maxHistoryMessages)
+        const systemMessages = await buildSystemMessages({
+          currentCase,
+          mentions,
+          systemAddon: options.systemAddon,
+          onProgress: (message) => {
+            if (requestId !== activeRequestId || controller.signal.aborted) {
+              return
+            }
+            setStreamingStatusText(message)
+          },
+        })
+
+        if (requestId !== activeRequestId || controller.signal.aborted) {
+          clearStreamingStatusText()
+          clearStreamingContent()
+          setStreaming(false)
+          return
+        }
+
+        const llmMessages = [
+          ...systemMessages,
+          ...chatMessagesToLLM(history),
+        ]
+
         await runConversation({
           config: llmConfig,
           messages: llmMessages,
           tools: TOOL_DEFINITIONS,
           signal: controller.signal,
-          executeToolCall: (call) => executeToolCall(call, currentCase.path),
+          executeToolCall: (call) =>
+            executeToolCall(call, currentCase.path, {
+              signal: controller.signal,
+              onProgress: (message) => {
+                if (requestId !== activeRequestId || controller.signal.aborted) {
+                  return
+                }
+                setStreamingStatusText(message)
+              },
+            }),
+          onToolExecuting: (call, _round, index, total) => {
+            if (requestId !== activeRequestId || controller.signal.aborted) {
+              return
+            }
+            const label = formatToolStatusLabel(call.function.name, call.function.arguments)
+            setStreamingStatusText(total > 1 ? `正在处理工具 ${index}/${total}：${label}` : label)
+          },
           onAssistantContent: (token) => {
             if (requestId !== activeRequestId || controller.signal.aborted) {
               return
             }
             clearStreamingStatusText()
             finalContent += token
-            appendStreamToken(token)
+            streamBuffer += token
+            scheduleStreamFlush()
           },
           onAssistantToolCalls: (calls, content) => {
             if (requestId !== activeRequestId || controller.signal.aborted) {
@@ -214,6 +293,7 @@ export function useChatSend() {
             } else {
               setStreamingStatusText("正在处理")
             }
+            discardStreamBuffer()
             clearStreamingContent()
             finalContent = ""
 
@@ -263,6 +343,7 @@ export function useChatSend() {
         })
 
         if (requestId !== activeRequestId) {
+          flushStreamBuffer()
           clearStreamingStatusText()
           clearStreamingContent()
           setStreaming(false)
@@ -270,6 +351,7 @@ export function useChatSend() {
         }
 
         if (controller.signal.aborted) {
+          flushStreamBuffer()
           if (finalContent.trim()) {
             await finalizeAssistantResponse(finalContent, options, conversationId)
           } else {
@@ -280,6 +362,7 @@ export function useChatSend() {
           return
         }
 
+        flushStreamBuffer()
         if (finalContent.trim()) {
           await finalizeAssistantResponse(finalContent, options, conversationId)
         } else {
@@ -291,6 +374,7 @@ export function useChatSend() {
         }
       } catch (error) {
         if (controller.signal.aborted) {
+          flushStreamBuffer()
           if (finalContent.trim()) {
             await finalizeAssistantResponse(finalContent, options, conversationId)
           } else {
@@ -302,11 +386,16 @@ export function useChatSend() {
         }
 
         console.error("Chat request failed:", error)
+        flushStreamBuffer()
         clearStreamingStatusText()
         clearStreamingContent()
         setStreaming(false)
         addMessage("system", `请求失败：${error instanceof Error ? error.message : String(error)}`)
       } finally {
+        discardStreamBuffer()
+        if (activeStreamBuffer?.requestId === requestId) {
+          activeStreamBuffer = null
+        }
         if (activeAbortController === controller) {
           activeAbortController = null
         }
@@ -330,6 +419,7 @@ export function useChatSend() {
   )
 
   const stopMessage = useCallback(() => {
+    activeStreamBuffer?.flush()
     const state = useChatStore.getState()
     const { streamingContent, streamingConversationId } = state
     activeRequestId += 1

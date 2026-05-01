@@ -1,7 +1,8 @@
 import {
   canonicalizePath,
-  listDirectory,
+  listDirectoryEntries,
   readFile,
+  readTextFileRange,
   searchInDirectory,
   type SearchDirectoryResult,
 } from "@/commands/fs"
@@ -10,6 +11,7 @@ import {
   readCaseDocumentText,
   UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
+import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 import {
   dirname,
@@ -30,6 +32,41 @@ const SEARCH_DEFAULT_MAX_RESULTS = 50
 const SEARCH_MAX_RESULTS = 200
 const DIRECTORY_PREVIEW_LIMIT = 20
 const FILE_PATH_WITH_EXTENSION = /^(.*?\.[A-Za-z0-9]{1,8})(?:[\s\u3000].*)?$/
+const TEXT_RANGE_READ_EXTENSIONS = new Set([
+  "txt",
+  "md",
+  "markdown",
+  "json",
+  "yaml",
+  "yml",
+  "toml",
+  "csv",
+  "tsv",
+  "log",
+  "html",
+  "htm",
+  "xml",
+  "css",
+  "scss",
+  "less",
+  "js",
+  "jsx",
+  "ts",
+  "tsx",
+  "mjs",
+  "cjs",
+  "rs",
+  "py",
+  "java",
+  "go",
+  "rb",
+  "php",
+  "sh",
+  "bash",
+  "zsh",
+  "ps1",
+  "sql",
+])
 
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
@@ -170,37 +207,39 @@ function flattenNodes(
   return entries
 }
 
-async function findCasePathFallback(
+function findCasePathFallback(
   normalizedInputPath: string,
   casePath: string,
-): Promise<string | null> {
+): string | null {
   if (!normalizedInputPath || isAbsolutePath(normalizedInputPath)) {
     return null
   }
 
-  try {
-    const normalizedCasePath = normalizePath(casePath).replace(/\/+$/, "")
-    const cleaned = normalizedInputPath.replace(/^\/+/, "")
-    const tree = await listDirectory(casePath)
-    const entries = flattenNodes(tree)
-      .map((entry) => ({
-        ...entry,
-        relative: relativePath(normalizedCasePath, entry.path) ?? entry.path,
-      }))
-      .sort((a, b) => a.relative.length - b.relative.length)
-
-    const directMatch = entries.find((entry) => entry.relative === cleaned)
-    if (directMatch) {
-      return directMatch.path
-    }
-
-    const suffixMatch = entries.find(
-      (entry) => entry.relative.endsWith(`/${cleaned}`) || getFileName(entry.relative) === cleaned,
-    )
-    return suffixMatch?.path ?? null
-  } catch {
+  const normalizedCasePath = normalizePath(casePath).replace(/\/+$/, "")
+  const activeCase = useAppStore.getState().currentCase
+  const activeCasePath = activeCase ? normalizePath(activeCase.path).replace(/\/+$/, "") : null
+  const tree = useAppStore.getState().fileTree
+  if (activeCasePath !== normalizedCasePath || tree.length === 0) {
     return null
   }
+
+  const cleaned = normalizedInputPath.replace(/^\/+/, "")
+  const entries = flattenNodes(tree)
+    .map((entry) => ({
+      ...entry,
+      relative: relativePath(normalizedCasePath, entry.path) ?? entry.path,
+    }))
+    .sort((a, b) => a.relative.length - b.relative.length)
+
+  const directMatch = entries.find((entry) => entry.relative === cleaned)
+  if (directMatch) {
+    return directMatch.path
+  }
+
+  const suffixMatch = entries.find(
+    (entry) => entry.relative.endsWith(`/${cleaned}`) || getFileName(entry.relative) === cleaned,
+  )
+  return suffixMatch?.path ?? null
 }
 
 export async function assertWithinCase(path: string, casePath: string): Promise<string> {
@@ -219,7 +258,7 @@ export async function assertWithinCase(path: string, casePath: string): Promise<
   }
 
   if (!resolvedTargetPathRaw) {
-    const fallbackPath = await findCasePathFallback(normalizedInputPath, casePath)
+    const fallbackPath = findCasePathFallback(normalizedInputPath, casePath)
     if (fallbackPath) {
       resolvedTargetPathRaw = await tryCanonicalize(fallbackPath)
     }
@@ -354,16 +393,56 @@ function safeParseToolArguments(argumentsText: string): Record<string, unknown> 
   }
 }
 
-async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<string> {
-  const path = await assertWithinCase(args.path, casePath)
-  const offset = clampInteger(args.offset, 0, 0, Number.MAX_SAFE_INTEGER)
-  const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
-  const ext = getExtension(path).slice(1)
-  const content = UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext)
-    ? await readDocumentContent(path, casePath)
-    : await readFile(path)
-  const sliced = sliceTextByBytes(content, offset, limit)
+interface ToolExecutionOptions {
+  signal?: AbortSignal
+  onProgress?: (message: string) => void
+}
 
+function throwIfAborted(signal?: AbortSignal): void {
+  if (signal?.aborted) {
+    throw new Error("aborted")
+  }
+}
+
+function getRequiredString(args: Record<string, unknown>, key: string): string {
+  const value = args[key]
+  if (typeof value !== "string" || !value.trim()) {
+    throw new Error(`工具参数缺失或无效：${key}`)
+  }
+  return value
+}
+
+function getOptionalNumber(args: Record<string, unknown>, key: string): number | undefined {
+  const value = args[key]
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined
+}
+
+function parseReadFileArgs(args: Record<string, unknown>): ReadFileArgs {
+  return {
+    path: getRequiredString(args, "path"),
+    offset: getOptionalNumber(args, "offset"),
+    limit: getOptionalNumber(args, "limit"),
+  }
+}
+
+function parseListDirectoryArgs(args: Record<string, unknown>): ListDirectoryArgs {
+  return {
+    path: getRequiredString(args, "path"),
+    recursive: args.recursive === true,
+    max_entries: getOptionalNumber(args, "max_entries"),
+  }
+}
+
+function parseSearchDirectoryArgs(args: Record<string, unknown>): SearchDirectoryArgs {
+  return {
+    path: getRequiredString(args, "path"),
+    query: getRequiredString(args, "query"),
+    case_sensitive: args.case_sensitive === true,
+    max_results: getOptionalNumber(args, "max_results"),
+  }
+}
+
+function formatSlicedText(sliced: { text: string; totalBytes: number; nextOffset: number }): string {
   if (sliced.nextOffset < sliced.totalBytes) {
     return `${sliced.text}\n\n[已读取 ${sliced.nextOffset}/${sliced.totalBytes} 字节，可通过 offset=${sliced.nextOffset} 继续读取]`
   }
@@ -371,10 +450,49 @@ async function executeReadFile(args: ReadFileArgs, casePath: string): Promise<st
   return sliced.text
 }
 
-async function readDocumentContent(path: string, casePath: string): Promise<string> {
+function canReadTextRange(ext: string): boolean {
+  return TEXT_RANGE_READ_EXTENSIONS.has(ext)
+}
+
+async function executeReadFile(
+  args: ReadFileArgs,
+  casePath: string,
+  options: ToolExecutionOptions = {},
+): Promise<string> {
+  options.onProgress?.(`正在定位文件：${getFileName(args.path)}`)
+  throwIfAborted(options.signal)
+  const path = await assertWithinCase(args.path, casePath)
+  const offset = clampInteger(args.offset, 0, 0, Number.MAX_SAFE_INTEGER)
+  const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
+  const ext = getExtension(path).slice(1)
   const fileName = getFileName(path)
+
+  throwIfAborted(options.signal)
+  if (!UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext) && canReadTextRange(ext)) {
+    options.onProgress?.(`正在读取文件片段：${fileName}`)
+    const range = await readTextFileRange(path, offset, limit)
+    return formatSlicedText(range)
+  }
+
+  options.onProgress?.(`正在读取文件：${fileName}`)
+  const content = UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext)
+    ? await readDocumentContent(path, casePath, options)
+    : await readFile(path)
+  throwIfAborted(options.signal)
+  const sliced = sliceTextByBytes(content, offset, limit)
+  return formatSlicedText(sliced)
+}
+
+async function readDocumentContent(
+  path: string,
+  casePath: string,
+  options: ToolExecutionOptions = {},
+): Promise<string> {
+  const fileName = getFileName(path)
+  const ext = getExtension(path).slice(1).toUpperCase()
   const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
   try {
+    options.onProgress?.(`正在解析 ${ext || "文档"}：${fileName}`)
     const result = await readCaseDocumentText({
       casePath,
       absoluteFilePath: path,
@@ -382,12 +500,19 @@ async function readDocumentContent(path: string, casePath: string): Promise<stri
       owner: "assistant",
       bumpDataVersion: true,
       onCacheMiss: () => {
+        options.onProgress?.(`正在准备 OCR/解析缓存：${fileName}`)
         setOcrCachingFile(fileName)
+      },
+      onProgress: (progress) => {
+        options.onProgress?.(progress.message)
+        setStreamingStatusText(progress.message)
       },
     })
 
     if (result.source === "cache") {
-      setStreamingStatusText(`已命中 OCR 缓存：${fileName}`)
+      const message = `已命中 OCR 缓存：${fileName}`
+      options.onProgress?.(message)
+      setStreamingStatusText(message)
     }
 
     return result.text
@@ -396,26 +521,42 @@ async function readDocumentContent(path: string, casePath: string): Promise<stri
   }
 }
 
-async function executeListDirectory(args: ListDirectoryArgs, casePath: string): Promise<string> {
+async function executeListDirectory(
+  args: ListDirectoryArgs,
+  casePath: string,
+  options: ToolExecutionOptions = {},
+): Promise<string> {
   const path = await assertWithinCase(args.path, casePath)
   const recursive = args.recursive === true
   const maxEntries = clampInteger(args.max_entries, LIST_DEFAULT_MAX_ENTRIES, 1, LIST_MAX_ENTRIES)
-  const nodes = await listDirectory(path)
-  const entries = flattenDirectoryTree(nodes, casePath, recursive)
-  const truncated = entries.length > maxEntries
+  options.onProgress?.(
+    recursive ? `正在扫描目录：${getFileName(path)}` : `正在读取目录：${getFileName(path)}`,
+  )
+  throwIfAborted(options.signal)
+  const result = await listDirectoryEntries(path, {
+    recursive,
+    maxEntries,
+    maxDepth: recursive ? 8 : 1,
+  })
+  throwIfAborted(options.signal)
+  const entries = flattenDirectoryTree(result.entries, casePath, false)
 
   return JSON.stringify(
     {
-      entries: entries.slice(0, maxEntries),
-      truncated,
-      total: entries.length,
+      entries,
+      truncated: result.truncated,
+      total: result.total,
     },
     null,
     2,
   )
 }
 
-async function executeSearchDirectory(args: SearchDirectoryArgs, casePath: string): Promise<string> {
+async function executeSearchDirectory(
+  args: SearchDirectoryArgs,
+  casePath: string,
+  options: ToolExecutionOptions = {},
+): Promise<string> {
   const path = await assertWithinCase(args.path, casePath)
   const maxResults = clampInteger(
     args.max_results,
@@ -423,6 +564,8 @@ async function executeSearchDirectory(args: SearchDirectoryArgs, casePath: strin
     1,
     SEARCH_MAX_RESULTS,
   )
+  options.onProgress?.(`正在搜索目录：${getFileName(path)}，文件较多时可能需要一些时间`)
+  throwIfAborted(options.signal)
   const result = await searchInDirectory(
     path,
     args.query,
@@ -430,6 +573,7 @@ async function executeSearchDirectory(args: SearchDirectoryArgs, casePath: strin
     maxResults,
     casePath,
   )
+  throwIfAborted(options.signal)
 
   const normalized: SearchDirectoryResult = {
     ...result,
@@ -449,17 +593,18 @@ async function executeSearchDirectory(args: SearchDirectoryArgs, casePath: strin
 export async function executeToolCall(
   call: Pick<ToolCallRequest, "function"> | { name: string; arguments: Record<string, unknown> },
   casePath: string,
+  options: ToolExecutionOptions = {},
 ): Promise<string> {
   const name = "function" in call ? call.function.name : call.name
   const args = "function" in call ? parseToolArguments(call.function.arguments) : call.arguments
 
   switch (name) {
     case "read_file":
-      return executeReadFile(args as ReadFileArgs, casePath)
+      return executeReadFile(parseReadFileArgs(args), casePath, options)
     case "list_directory":
-      return executeListDirectory(args as ListDirectoryArgs, casePath)
+      return executeListDirectory(parseListDirectoryArgs(args), casePath, options)
     case "search_in_directory":
-      return executeSearchDirectory(args as SearchDirectoryArgs, casePath)
+      return executeSearchDirectory(parseSearchDirectoryArgs(args), casePath, options)
     default:
       throw new Error(`未知工具：${name}`)
   }
@@ -468,6 +613,7 @@ export async function executeToolCall(
 export async function buildMentionContext(
   mentions: MessageReference[],
   casePath: string,
+  onProgress?: (message: string) => void,
 ): Promise<string> {
   if (mentions.length === 0) {
     return ""
@@ -481,17 +627,24 @@ export async function buildMentionContext(
 
     if (mention.kind === "directory") {
       try {
-        const children = await listDirectory(path)
+        onProgress?.(`正在读取引用目录：${mention.title}`)
+        const result = await listDirectoryEntries(path, {
+          recursive: false,
+          maxEntries: DIRECTORY_PREVIEW_LIMIT + 1,
+          maxDepth: 1,
+        })
+        const children = result.entries
+        const total = result.truncated ? result.total : children.length
         lines.push(
-          `- \`${label}\`（文件夹，${path}，包含 ${children.length} 项）`,
+          `- \`${label}\`（文件夹，${path}，包含 ${total} 项${result.truncated ? "以上" : ""}）`,
         )
 
         for (const child of children.slice(0, DIRECTORY_PREVIEW_LIMIT)) {
           lines.push(`  - ${child.name}${child.is_dir ? "/" : ""} (${formatBytes(child.size)})`)
         }
 
-        if (children.length > DIRECTORY_PREVIEW_LIMIT) {
-          lines.push(`  - ...（共 ${children.length} 项，此处仅列前 ${DIRECTORY_PREVIEW_LIMIT}）`)
+        if (result.truncated || children.length > DIRECTORY_PREVIEW_LIMIT) {
+          lines.push(`  - ...（此处仅列前 ${DIRECTORY_PREVIEW_LIMIT} 项）`)
         }
       } catch {
         lines.push(`- \`${label}\`（文件夹，${path}）`)
@@ -500,7 +653,13 @@ export async function buildMentionContext(
     }
 
     try {
-      const siblings = await listDirectory(dirname(path))
+      onProgress?.(`正在读取引用文件信息：${mention.title}`)
+      const result = await listDirectoryEntries(dirname(path), {
+        recursive: false,
+        maxEntries: LIST_MAX_ENTRIES,
+        maxDepth: 1,
+      })
+      const siblings = result.entries
       const current = siblings.find((item) => !item.is_dir && normalizePath(item.path) === path)
       lines.push(
         `- \`${label}\`（文件，${path}，大小 ${formatBytes(current?.size)}，扩展名 ${getExtension(path) || "无"}）`,

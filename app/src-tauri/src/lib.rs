@@ -20,6 +20,8 @@ pub fn run() {
             commands::fs::write_file,
             commands::fs::write_file_bytes,
             commands::fs::list_directory,
+            commands::fs::list_directory_entries,
+            commands::fs::read_text_file_range,
             commands::fs::copy_file,
             commands::fs::copy_directory,
             commands::fs::preprocess_file,

@@ -19,8 +19,46 @@ export async function listDirectory(path: string): Promise<FileNode[]> {
   return invoke<FileNode[]>("list_directory", { path })
 }
 
+export interface DirectoryEntriesResult {
+  entries: FileNode[]
+  truncated: boolean
+  total: number
+}
+
+export interface ListDirectoryEntriesOptions {
+  recursive?: boolean
+  maxEntries?: number
+  maxDepth?: number
+}
+
+export async function listDirectoryEntries(
+  path: string,
+  options: ListDirectoryEntriesOptions = {},
+): Promise<DirectoryEntriesResult> {
+  return invoke<DirectoryEntriesResult>("list_directory_entries", {
+    path,
+    recursive: options.recursive,
+    max_entries: options.maxEntries,
+    max_depth: options.maxDepth,
+  })
+}
+
 export async function canonicalizePath(path: string): Promise<string> {
   return invoke<string>("canonicalize_path", { path })
+}
+
+export interface TextFileRangeResult {
+  text: string
+  totalBytes: number
+  nextOffset: number
+}
+
+export async function readTextFileRange(
+  path: string,
+  offset: number,
+  limit: number,
+): Promise<TextFileRangeResult> {
+  return invoke<TextFileRangeResult>("read_text_file_range", { path, offset, limit })
 }
 
 export interface SearchMatch {

@@ -16,7 +16,7 @@ interface RunConversationParams {
   executeToolCall: (call: ToolCallRequest) => Promise<string>
   onAssistantContent?: (token: string, round: number) => void
   onAssistantToolCalls?: (calls: ToolCallRequest[], content: string, round: number) => void
-  onToolExecuting?: (call: ToolCallRequest, round: number) => void
+  onToolExecuting?: (call: ToolCallRequest, round: number, index: number, total: number) => void
   onToolResult?: (call: ToolCallRequest, result: string, round: number) => void
   onToolError?: (call: ToolCallRequest, error: string, round: number) => void
   onRoundComplete?: (round: number) => void
@@ -94,8 +94,8 @@ export async function runConversation({
     })
 
     const toolResults = await Promise.all(
-      toolCalls.map(async (call) => {
-        onToolExecuting?.(call, round)
+      toolCalls.map(async (call, index) => {
+        onToolExecuting?.(call, round, index + 1, toolCalls.length)
 
         try {
           const result = await executeToolCall(call)

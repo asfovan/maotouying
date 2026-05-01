@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef } from "react"
 import { MessageSquare, Plus, Trash2 } from "lucide-react"
 import { normalizePath } from "@/lib/path-utils"
-import { deleteFile, listDirectory } from "@/commands/fs"
+import { deleteFile } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
@@ -100,7 +100,6 @@ export function ChatPanel({
   compact = false,
   showConversationSidebar,
 }: ChatPanelProps) {
-  const currentCase = useAppStore((state) => state.currentCase)
   const activeConversationId = useChatStore((state) => state.activeConversationId)
   const allMessages = useChatStore((state) => state.messages)
   const isStreaming = useChatStore((state) => state.isStreaming)
@@ -108,20 +107,28 @@ export function ChatPanel({
   const streamingContent = useChatStore((state) => state.streamingContent)
   const streamingStatusText = useChatStore((state) => state.streamingStatusText)
   const ocrCachingFile = useChatStore((state) => state.ocrCachingFile)
-  const createConversation = useChatStore((state) => state.createConversation)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const { sendMessage, stopMessage, regenerateMessage, refreshFileTree } = useChatSend()
 
-  const activeMessages = activeConversationId
-    ? allMessages.filter((message) => message.conversationId === activeConversationId)
-    : []
+  const activeMessages = useMemo(
+    () =>
+      activeConversationId
+        ? allMessages.filter((message) => message.conversationId === activeConversationId)
+        : [],
+    [activeConversationId, allMessages],
+  )
+  const lastAssistantId = useMemo(
+    () => [...activeMessages].reverse().find((message) => message.role === "assistant")?.id,
+    [activeMessages],
+  )
+  const lastMessageId = activeMessages.length > 0 ? activeMessages[activeMessages.length - 1]?.id : null
 
   useEffect(() => {
     const container = scrollContainerRef.current
     if (container) {
       container.scrollTop = container.scrollHeight
     }
-  }, [activeMessages, streamingContent])
+  }, [activeMessages.length, lastMessageId, streamingContent])
 
   const shouldShowConversationSidebar = showConversationSidebar ?? !compact
   const isActiveConversationStreaming =
@@ -149,14 +156,11 @@ export function ChatPanel({
             </div>
           ) : (
             <>
-              {activeMessages.map((message, index) => (
+              {activeMessages.map((message) => (
                 <ChatMessage
                   key={message.id}
                   message={message}
-                  isLastAssistant={
-                    message.role === "assistant" &&
-                    index === activeMessages.map((item) => item.role).lastIndexOf("assistant")
-                  }
+                  isLastAssistant={message.id === lastAssistantId}
                   onRegenerate={() => {
                     void regenerateMessage()
                   }}

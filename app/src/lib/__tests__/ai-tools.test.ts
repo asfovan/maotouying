@@ -2,17 +2,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   canonicalizePath: vi.fn(),
-  listDirectory: vi.fn(),
+  listDirectoryEntries: vi.fn(),
   readCaseDocumentText: vi.fn(),
   readFile: vi.fn(),
+  readTextFileRange: vi.fn(),
   searchInDirectory: vi.fn(),
   getLlmConfigForOcr: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
   canonicalizePath: mocks.canonicalizePath,
-  listDirectory: mocks.listDirectory,
+  listDirectoryEntries: mocks.listDirectoryEntries,
   readFile: mocks.readFile,
+  readTextFileRange: mocks.readTextFileRange,
   searchInDirectory: mocks.searchInDirectory,
 }))
 
@@ -26,13 +28,23 @@ vi.mock("@/lib/document-text", () => ({
 }))
 
 import { useChatStore } from "@/stores/chat-store"
+import { useAppStore } from "@/stores/app-store"
 import { assertWithinCase, executeToolCall } from "@/lib/ai-tools"
 
 describe("ai-tools", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useChatStore.getState().reset()
+    useAppStore.setState({
+      currentCase: null,
+      fileTree: [],
+    })
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
+    mocks.readTextFileRange.mockResolvedValue({
+      text: "hello",
+      totalBytes: 5,
+      nextOffset: 5,
+    })
     mocks.getLlmConfigForOcr.mockReturnValue({
       engine: "glm",
       apiUrl: "https://api.example.com/layout_parsing",
@@ -66,19 +78,22 @@ describe("ai-tools", () => {
       ),
     ).resolves.toContain("markdown result")
 
-    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith({
-      absoluteFilePath: "/cases/demo/materials/contract.pdf",
-      bumpDataVersion: true,
-      casePath: "/cases/demo",
-      ocrConfig: {
-        engine: "glm",
-        apiUrl: "https://api.example.com/layout_parsing",
-        apiKey: "test-key",
-        model: "glm-ocr",
-      },
-      owner: "assistant",
-      onCacheMiss: expect.any(Function),
-    })
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith(
+      expect.objectContaining({
+        absoluteFilePath: "/cases/demo/materials/contract.pdf",
+        bumpDataVersion: true,
+        casePath: "/cases/demo",
+        ocrConfig: {
+          engine: "glm",
+          apiUrl: "https://api.example.com/layout_parsing",
+          apiKey: "test-key",
+          model: "glm-ocr",
+        },
+        owner: "assistant",
+        onCacheMiss: expect.any(Function),
+        onProgress: expect.any(Function),
+      }),
+    )
     expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
@@ -172,7 +187,6 @@ describe("ai-tools", () => {
     mocks.canonicalizePath
       .mockResolvedValueOnce("/cases/demo")
       .mockResolvedValueOnce("/cases/demo/notes/sample.md")
-    mocks.readFile.mockResolvedValue("hello")
 
     await expect(
       executeToolCall(
@@ -186,14 +200,14 @@ describe("ai-tools", () => {
       ),
     ).resolves.toBe("hello")
 
-    expect(mocks.readFile).toHaveBeenCalledWith("/cases/demo/notes/sample.md")
+    expect(mocks.readTextFileRange).toHaveBeenCalledWith("/cases/demo/notes/sample.md", 0, 8192)
+    expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
   it("cleans noisy model path arguments before reading", async () => {
     mocks.canonicalizePath
       .mockResolvedValueOnce("/cases/demo")
       .mockResolvedValueOnce("/cases/demo/notes/sample.md")
-    mocks.readFile.mockResolvedValue("hello")
 
     await expect(
       executeToolCall(
@@ -207,7 +221,7 @@ describe("ai-tools", () => {
       ),
     ).resolves.toBe("hello")
 
-    expect(mocks.readFile).toHaveBeenCalledWith("/cases/demo/notes/sample.md")
+    expect(mocks.readTextFileRange).toHaveBeenCalledWith("/cases/demo/notes/sample.md", 0, 8192)
   })
 
   it("falls back to materials category paths when the model omits the materials prefix", async () => {
@@ -216,7 +230,6 @@ describe("ai-tools", () => {
       if (path === "/cases/demo/materials/evidence/sample.md") return path
       throw new Error("not found")
     })
-    mocks.readFile.mockResolvedValue("hello")
 
     await expect(
       executeToolCall(
@@ -230,7 +243,11 @@ describe("ai-tools", () => {
       ),
     ).resolves.toBe("hello")
 
-    expect(mocks.readFile).toHaveBeenCalledWith("/cases/demo/materials/evidence/sample.md")
+    expect(mocks.readTextFileRange).toHaveBeenCalledWith(
+      "/cases/demo/materials/evidence/sample.md",
+      0,
+      8192,
+    )
   })
 
   it("falls back to searching the case tree when the model only passes a basename", async () => {
@@ -239,28 +256,34 @@ describe("ai-tools", () => {
       if (path === "/cases/demo/materials/evidence/sample.md") return path
       throw new Error("not found")
     })
-    mocks.listDirectory.mockResolvedValue([
-      {
-        name: "materials",
-        path: "/cases/demo/materials",
-        is_dir: true,
-        children: [
-          {
-            name: "evidence",
-            path: "/cases/demo/materials/evidence",
-            is_dir: true,
-            children: [
-              {
-                name: "sample.md",
-                path: "/cases/demo/materials/evidence/sample.md",
-                is_dir: false,
-              },
-            ],
-          },
-        ],
+    useAppStore.setState({
+      currentCase: {
+        name: "demo",
+        path: "/cases/demo",
+        createdAt: "2026-05-01T00:00:00.000Z",
       },
-    ])
-    mocks.readFile.mockResolvedValue("hello")
+      fileTree: [
+        {
+          name: "materials",
+          path: "/cases/demo/materials",
+          is_dir: true,
+          children: [
+            {
+              name: "evidence",
+              path: "/cases/demo/materials/evidence",
+              is_dir: true,
+              children: [
+                {
+                  name: "sample.md",
+                  path: "/cases/demo/materials/evidence/sample.md",
+                  is_dir: false,
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
 
     await expect(
       executeToolCall(
@@ -274,15 +297,22 @@ describe("ai-tools", () => {
       ),
     ).resolves.toBe("hello")
 
-    expect(mocks.readFile).toHaveBeenCalledWith("/cases/demo/materials/evidence/sample.md")
+    expect(mocks.readTextFileRange).toHaveBeenCalledWith(
+      "/cases/demo/materials/evidence/sample.md",
+      0,
+      8192,
+    )
   })
 
   it("truncates list_directory results by max_entries", async () => {
-    mocks.listDirectory.mockResolvedValue([
-      { name: "a.md", path: "/cases/demo/a.md", is_dir: false, size: 10 },
-      { name: "b.md", path: "/cases/demo/b.md", is_dir: false, size: 11 },
-      { name: "c.md", path: "/cases/demo/c.md", is_dir: false, size: 12 },
-    ])
+    mocks.listDirectoryEntries.mockResolvedValue({
+      entries: [
+        { name: "a.md", path: "/cases/demo/a.md", is_dir: false, size: 10 },
+        { name: "b.md", path: "/cases/demo/b.md", is_dir: false, size: 11 },
+      ],
+      truncated: true,
+      total: 3,
+    })
 
     const result = await executeToolCall(
       {
@@ -301,6 +331,11 @@ describe("ai-tools", () => {
       ],
       truncated: true,
       total: 3,
+    })
+    expect(mocks.listDirectoryEntries).toHaveBeenCalledWith("/cases/demo", {
+      recursive: false,
+      maxEntries: 2,
+      maxDepth: 1,
     })
   })
 
