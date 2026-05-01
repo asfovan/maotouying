@@ -109,12 +109,12 @@ function buildTimelineTree(casePath: string, records: TimelineFileRecord[]): Tim
     })
   }
 
-  return [...root.directories.values()]
+  const directories = [...root.directories.values()]
     .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
     .map(finalizeDirectoryNode)
-    .concat(
-      [...root.files].sort((left, right) => left.name.localeCompare(right.name, "zh-CN")),
-    )
+  const files = [...root.files].sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
+
+  return [...directories, ...files]
 }
 
 function collectDirectoryKeys(nodes: TimelineTreeNode[]): string[] {

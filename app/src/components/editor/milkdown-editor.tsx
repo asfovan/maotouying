@@ -82,7 +82,6 @@ function MilkdownEditorInner({
           [Crepe.Feature.Table]: true,
           [Crepe.Feature.Latex]: false,
           [Crepe.Feature.TopBar]: true,
-          [Crepe.Feature.AI]: false,
         },
         featureConfigs: {
           [Crepe.Feature.Placeholder]: {
@@ -196,19 +195,20 @@ function MilkdownEditorInner({
   }, [get, loading])
 
   useEffect(() => {
-    const root = containerRef.current
-    if (!root) {
+    const rootElement = containerRef.current
+    if (!rootElement) {
       return
     }
+    const tooltipRoot = rootElement
 
     function applyChineseTooltips() {
-      const headingButton = root.querySelector<HTMLButtonElement>(".top-bar-heading-button")
+      const headingButton = tooltipRoot.querySelector<HTMLButtonElement>(".top-bar-heading-button")
       if (headingButton) {
         headingButton.dataset.zhTooltip = "段落与标题"
         headingButton.setAttribute("aria-label", "段落与标题")
       }
 
-      root.querySelectorAll<HTMLButtonElement>(".top-bar-item").forEach((button, index) => {
+      tooltipRoot.querySelectorAll<HTMLButtonElement>(".top-bar-item").forEach((button, index) => {
         const label = TOP_BAR_ITEM_TITLES[index]
         if (!label) {
           return
@@ -218,7 +218,7 @@ function MilkdownEditorInner({
         button.setAttribute("aria-label", label)
       })
 
-      root.querySelectorAll<HTMLButtonElement>(".top-bar-heading-option").forEach((button) => {
+      tooltipRoot.querySelectorAll<HTMLButtonElement>(".top-bar-heading-option").forEach((button) => {
         const label = button.textContent?.trim()
         if (!label) {
           return
@@ -235,7 +235,7 @@ function MilkdownEditorInner({
       applyChineseTooltips()
     })
 
-    observer.observe(root, {
+    observer.observe(tooltipRoot, {
       subtree: true,
       childList: true,
       attributes: true,

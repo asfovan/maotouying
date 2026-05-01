@@ -94,7 +94,7 @@ export function EvidenceBookSetup({
   const hasUntrackedFiles = (fileSyncStatus?.untrackedFiles.length ?? 0) > 0
 
   return (
-    <TooltipProvider delayDuration={250}>
+    <TooltipProvider delay={250}>
       <div className="h-full overflow-y-auto p-8">
         <div className="grid w-full gap-6 xl:grid-cols-[18rem_minmax(0,1fr)]">
           <div className="space-y-6 self-start xl:sticky xl:top-8">

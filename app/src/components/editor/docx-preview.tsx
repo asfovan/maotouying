@@ -56,7 +56,7 @@ export function DocxPreview({ filePath, fileName, onFallback }: DocxPreviewProps
       {loading && (
         <div className="flex flex-1 items-center justify-center gap-2 text-sm text-muted-foreground">
           <FileText className="h-5 w-5 animate-pulse" />
-          <span>正在加载文档...</span>
+          <span>正在加载 {fileName}...</span>
         </div>
       )}
 

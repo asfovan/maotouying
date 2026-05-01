@@ -39,7 +39,6 @@ export function PreviewPanel() {
     )
   }
 
-  const category = getFileCategory(selectedFile)
   const fileName = getFileName(selectedFile)
 
   return (

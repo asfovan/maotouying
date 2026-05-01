@@ -241,7 +241,11 @@ export function ContractReviewPanel() {
     return content
   }
 
-  async function resolveUniqueCasePath(folder: "notes" | "exports", baseName: string, extension: "md" | "docx") {
+  async function resolveUniqueCasePath(
+    folder: "drafts" | "notes" | "exports",
+    baseName: string,
+    extension: "md" | "docx",
+  ) {
     if (!currentCase) {
       throw new Error("未打开案件")
     }

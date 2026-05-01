@@ -48,12 +48,18 @@ import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { showToast } from "@/stores/toast-store"
 import type { FileNode } from "@/types/case"
 
-interface ContextMenuState {
-  x: number
-  y: number
-  target: "blank" | "file" | "dir"
-  node?: FileNode
-}
+type ContextMenuState =
+  | {
+      x: number
+      y: number
+      target: "blank"
+    }
+  | {
+      x: number
+      y: number
+      target: "file" | "dir"
+      node: FileNode
+    }
 
 const SUBMENU_OFFSET = 4
 
@@ -710,7 +716,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                 </>
               )}
               </div>
-              {skillSubmenuTop !== null && menu.node && menu.target !== "blank" && (
+              {skillSubmenuTop !== null && menu.target !== "blank" && (
                 <div
                   className="fixed z-[91] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
                   style={{
@@ -723,12 +729,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                       key={skill.id}
                       type="button"
                       onClick={() => {
-                        const targetPath = menu.node?.path
+                        const targetPath = menu.node.path
                         setMenu(null)
                         closeSkillMenu()
-                        if (!targetPath) {
-                          return
-                        }
                         setSelectedFile(targetPath)
                         setRightPanelCollapsed(false)
                         void runSkill(skill.id)

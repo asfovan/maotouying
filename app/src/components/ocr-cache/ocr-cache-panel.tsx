@@ -586,7 +586,9 @@ export function OcrCachePanel() {
               <Select
                 value={selectedFirstLevelPath}
                 onValueChange={(value) => {
-                  setTargetDir(value)
+                  if (value) {
+                    setTargetDir(value)
+                  }
                 }}
               >
                 <SelectTrigger

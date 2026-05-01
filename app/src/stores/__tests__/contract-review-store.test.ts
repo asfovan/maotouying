@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest"
+import type { ContractReviewHistoryRecord } from "@/lib/contract-review-history"
 import { DEFAULT_CONTRACT_REVIEW_CONFIG } from "@/lib/contract-review-prompts"
 import { useContractReviewStore } from "@/stores/contract-review-store"
 
@@ -18,7 +19,7 @@ describe("contract-review-store", () => {
   })
 
   it("loads a completed review from history and clears transient state", () => {
-    const record = {
+    const record: ContractReviewHistoryRecord = {
       id: "review-1",
       contractFilePath: "/cases/demo/materials/contract.pdf",
       contractFileName: "materials/contract.pdf",

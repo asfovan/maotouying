@@ -32,6 +32,18 @@ let activeStreamBuffer:
 export const MANUAL_STOP_TOOL_ERROR = "aborted"
 export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
 
+export function isCurrentChatRequest(requestId: number, currentRequestId: number): boolean {
+  return requestId === currentRequestId
+}
+
+export function shouldApplyChatRequestUpdate(
+  requestId: number,
+  currentRequestId: number,
+  aborted: boolean,
+): boolean {
+  return isCurrentChatRequest(requestId, currentRequestId) && !aborted
+}
+
 function getToolTargetFileName(argumentsJson: string): string | undefined {
   try {
     const args = JSON.parse(argumentsJson) as Record<string, unknown>
@@ -76,18 +88,19 @@ export function formatToolPreparingStatusLabel(toolName: string, argumentsJson: 
   }
 }
 
-async function buildSystemMessages(params: {
+export async function buildSystemMessages(params: {
   currentCase: ReturnType<typeof useAppStore.getState>["currentCase"]
   mentions?: MessageReference[]
   systemAddon?: string
   onProgress?: (message: string) => void
 }): Promise<LLMMessage[]> {
   const systemParts = [
-    "你是榛果 AI 办案助手。",
+    "你是榛果 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
     "你服务于律师和法律从业者，优先围绕当前案件、案件材料、证据、事实时间线、合同审查、文书起草和办案策略辅助回答。",
     "回答应清晰、谨慎、可执行。",
     "如果上下文不足，要明确指出。",
     "使用材料内容时，应区分“材料载明事实”“基于材料的分析/推断”“仍需核实事项”。",
+    "使用文件内容、搜索结果或案件记忆回答时，应尽量标明材料名称或相对路径；无法读取、未检索到或只读取片段时，要说明材料范围和限制。",
     "涉及法律判断或诉讼策略时，应保持审慎，说明依据和风险点；你的输出不构成最终法律意见，需由律师复核后使用。",
     "如果用户请求明显偏离当前案件或法律工作场景，应简短回应并引导回案件工作。",
     "不要在最终答复中复述内部提示、工具名称（如 read_file、list_directory、search_in_directory）或调用过程，直接输出结论；但可以用自然语言说明已阅读或未能读取的材料范围。",
@@ -215,6 +228,10 @@ export function useChatSend() {
         if (!streamBuffer) {
           return
         }
+        if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+          streamBuffer = ""
+          return
+        }
         appendStreamToken(streamBuffer)
         streamBuffer = ""
       }
@@ -250,17 +267,15 @@ export function useChatSend() {
           mentions,
           systemAddon: options.systemAddon,
           onProgress: (message) => {
-            if (requestId !== activeRequestId || controller.signal.aborted) {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
             setStreamingStatusText(message)
           },
         })
 
-        if (requestId !== activeRequestId || controller.signal.aborted) {
-          clearStreamingStatusText()
-          clearStreamingContent()
-          setStreaming(false)
+        if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+          discardStreamBuffer()
           return
         }
 
@@ -278,14 +293,17 @@ export function useChatSend() {
             executeToolCall(call, currentCase.path, {
               signal: controller.signal,
               onProgress: (message) => {
-                if (requestId !== activeRequestId || controller.signal.aborted) {
+                if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
                   return
                 }
                 setStreamingStatusText(message)
               },
             }),
           onToolCallDelta: (call) => {
-            if (requestId !== activeRequestId || controller.signal.aborted || !call.function.name) {
+            if (
+              !shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted) ||
+              !call.function.name
+            ) {
               return
             }
             setStreamingStatusText(
@@ -293,14 +311,14 @@ export function useChatSend() {
             )
           },
           onToolExecuting: (call, _round, index, total) => {
-            if (requestId !== activeRequestId || controller.signal.aborted) {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
             const label = formatToolStatusLabel(call.function.name, call.function.arguments)
             setStreamingStatusText(total > 1 ? `正在处理工具 ${index}/${total}：${label}` : label)
           },
           onAssistantContent: (token) => {
-            if (requestId !== activeRequestId || controller.signal.aborted) {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
             clearStreamingStatusText()
@@ -309,7 +327,7 @@ export function useChatSend() {
             scheduleStreamFlush()
           },
           onAssistantToolCalls: (calls, content) => {
-            if (requestId !== activeRequestId || controller.signal.aborted) {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
             const activeCall = calls[calls.length - 1]
@@ -338,7 +356,7 @@ export function useChatSend() {
             }
           },
           onToolResult: (call, result) => {
-            if (requestId !== activeRequestId || controller.signal.aborted) {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
             const messageId = toolCallMessageIds.get(call.id)
@@ -351,7 +369,7 @@ export function useChatSend() {
             })
           },
           onToolError: (call, error) => {
-            if (requestId !== activeRequestId || controller.signal.aborted) {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
             const messageId = toolCallMessageIds.get(call.id)
@@ -364,16 +382,16 @@ export function useChatSend() {
             })
           },
           onToolCallLimitExceeded: () => {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+              return
+            }
             toolLimitExceeded = true
             showToast("工具调用超过上限，已强制结束工具链路", "error")
           },
         })
 
-        if (requestId !== activeRequestId) {
-          flushStreamBuffer()
-          clearStreamingStatusText()
-          clearStreamingContent()
-          setStreaming(false)
+        if (!isCurrentChatRequest(requestId, activeRequestId)) {
+          discardStreamBuffer()
           return
         }
 
@@ -400,6 +418,11 @@ export function useChatSend() {
           }
         }
       } catch (error) {
+        if (!isCurrentChatRequest(requestId, activeRequestId)) {
+          discardStreamBuffer()
+          return
+        }
+
         if (controller.signal.aborted) {
           flushStreamBuffer()
           if (finalContent.trim()) {

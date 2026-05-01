@@ -360,10 +360,9 @@ export function EvidenceBookResults({
                             {entry.filePaths.length > 0 ? (
                               <span className="flex items-start gap-1.5">
                                 {hasStalePath && (
-                                  <AlertTriangle
-                                    className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500"
-                                    title="该条目包含失效引用"
-                                  />
+                                  <span title="该条目包含失效引用">
+                                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-red-500" />
+                                  </span>
                                 )}
                                 <span className="font-mono text-xs text-muted-foreground">
                                   {formatEvidenceReferences(entry.filePaths, "\n")}
@@ -502,7 +501,7 @@ export function EvidenceBookResults({
     : null
 
   return (
-    <TooltipProvider delayDuration={250}>
+    <TooltipProvider delay={250}>
       <div className="h-full overflow-y-auto p-8">
         <div className="grid w-full gap-6 xl:grid-cols-[18rem_minmax(0,1fr)]">
           <div className="space-y-6 self-start xl:sticky xl:top-8">

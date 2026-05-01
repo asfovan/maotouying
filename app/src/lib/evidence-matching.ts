@@ -61,10 +61,6 @@ const MATCH_RESULT_TOOL: ToolDefinition = {
   },
 }
 
-function trimText(value: string | undefined | null) {
-  return value?.trim() ?? ""
-}
-
 function normalizeFilePath(value: string) {
   const normalized = normalizePath(value.trim().replace(/^\.\//, "")).replace(/^\/+/, "")
   if (!normalized) {

@@ -7,6 +7,7 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import { mergeGeneratedTimelineEvents } from "@/lib/timeline-events-persistence"
 import { upsertTimelineRecord } from "@/lib/timeline-index"
 import { normalizePath, relativePath } from "@/lib/path-utils"

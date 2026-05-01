@@ -48,12 +48,13 @@ export function CaseOverview() {
     }
 
     let cancelled = false
+    const casePath = currentCase.path
 
     async function loadStats() {
       const nextStats = await Promise.all(
         INITIAL_STATS.map(async (item) => {
           try {
-            const entries = await listDirectory(`${currentCase.path}/${item.key}`)
+            const entries = await listDirectory(`${casePath}/${item.key}`)
             return {
               ...item,
               count: countFiles(entries),
@@ -69,8 +70,8 @@ export function CaseOverview() {
       }
 
       const [evidenceBook, timelineEvents] = await Promise.all([
-        readEvidenceBook(currentCase.path),
-        readTimelineEvents(currentCase.path),
+        readEvidenceBook(casePath),
+        readTimelineEvents(casePath),
       ])
 
       if (!cancelled) {

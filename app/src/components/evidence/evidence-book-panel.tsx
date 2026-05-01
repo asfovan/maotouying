@@ -161,6 +161,7 @@ export function EvidenceBookPanel() {
     return null
   }
 
+  const activeCasePath = currentCase.path
   const hasOcrArtifacts = ocrStatus.cachedFiles > 0
   const isOcrComplete = ocrStatus.totalFiles > 0 && ocrStatus.uncachedFiles === 0
   const canStartMatching = isOcrComplete
@@ -171,7 +172,7 @@ export function EvidenceBookPanel() {
   const shouldOpenSettingsFromError = isLikelySettingsErrorMessage(error)
 
   async function syncOcrStats() {
-    const nextStatus = await refreshOcrStatus(currentCase.path)
+    const nextStatus = await refreshOcrStatus(activeCasePath)
     const nextStats = {
       totalFiles: nextStatus.totalFiles,
       incrementalFiles: nextStatus.uncachedFiles,
@@ -182,7 +183,7 @@ export function EvidenceBookPanel() {
 
   async function handleSaveMeta(value: { headerLeft?: string; headerRight?: string }) {
     try {
-      await saveMeta(currentCase.path, value)
+      await saveMeta(activeCasePath, value)
       showToast("证据册元信息已保存", "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
@@ -191,7 +192,7 @@ export function EvidenceBookPanel() {
 
   async function handleSaveGroup(value: { id?: string; groupNumber: number; proves: string }) {
     try {
-      await saveGroup(currentCase.path, value)
+      await saveGroup(activeCasePath, value)
       showToast(value.id ? "证据组已更新" : "证据组已新增", "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
@@ -200,7 +201,7 @@ export function EvidenceBookPanel() {
 
   async function handleSaveProofItem(group: EvidenceGroup, value: { id?: string; sequence: number; content: string }) {
     try {
-      await saveProofItem(currentCase.path, group.id, value)
+      await saveProofItem(activeCasePath, group.id, value)
       showToast(value.id ? "证明条目已更新" : "证明条目已新增", "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
@@ -213,7 +214,7 @@ export function EvidenceBookPanel() {
     }
 
     try {
-      await removeGroup(currentCase.path, group.id)
+      await removeGroup(activeCasePath, group.id)
       showToast("证据组已删除", "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
@@ -226,7 +227,7 @@ export function EvidenceBookPanel() {
     }
 
     try {
-      await removeProofItem(currentCase.path, group.id, item.id)
+      await removeProofItem(activeCasePath, group.id, item.id)
       showToast("证明条目已删除", "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
@@ -234,7 +235,7 @@ export function EvidenceBookPanel() {
   }
 
   async function handleOpenOcrModeDialog() {
-    await checkFileSync(currentCase.path)
+    await checkFileSync(activeCasePath)
     const stats = await syncOcrStats()
     if (stats.totalFiles === 0) {
       showToast("请先在 evidence/ 目录中放入证据文件", "error")
@@ -261,7 +262,7 @@ export function EvidenceBookPanel() {
     setOcrModeDialogOpen(false)
 
     try {
-      await startOcr(currentCase.path, { mode })
+      await startOcr(activeCasePath, { mode })
       if (useEvidenceBookStore.getState().phase === "ocr_done") {
         showToast("OCR 预处理已完成", "success")
       }
@@ -288,7 +289,7 @@ export function EvidenceBookPanel() {
     }
 
     try {
-      await startMatching(currentCase.path)
+      await startMatching(activeCasePath)
       if (useEvidenceBookStore.getState().phase === "reviewing") {
         showToast("证据表已生成", "success")
       }
@@ -317,7 +318,7 @@ export function EvidenceBookPanel() {
 
   async function handleStartGroupMatching(group: EvidenceGroup) {
     try {
-      await startMatching(currentCase.path, { groupId: group.id, force: true })
+      await startMatching(activeCasePath, { groupId: group.id, force: true })
       if (useEvidenceBookStore.getState().phase === "reviewing") {
         showToast(`第 ${group.groupNumber} 组已重新匹配`, "success")
       }
@@ -332,7 +333,7 @@ export function EvidenceBookPanel() {
     patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId">>,
   ) {
     try {
-      await updateTableEntry(currentCase.path, groupId, entryId, patch)
+      await updateTableEntry(activeCasePath, groupId, entryId, patch)
       showToast("证据表条目已更新", "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
@@ -342,7 +343,7 @@ export function EvidenceBookPanel() {
 
   async function handleAddEntry(groupId: string, afterEntryId: string) {
     try {
-      await addTableEntry(currentCase.path, groupId, afterEntryId)
+      await addTableEntry(activeCasePath, groupId, afterEntryId)
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
     }
@@ -350,7 +351,7 @@ export function EvidenceBookPanel() {
 
   async function handleRemoveEntry(groupId: string, entryId: string) {
     try {
-      await removeTableEntry(currentCase.path, groupId, entryId)
+      await removeTableEntry(activeCasePath, groupId, entryId)
       showToast("条目已删除", "success")
     } catch (error) {
       showToast(error instanceof Error ? error.message : String(error), "error")
@@ -358,7 +359,7 @@ export function EvidenceBookPanel() {
   }
 
   async function handleExport(target: "drafts" | "notes") {
-    const savedPath = await exportEvidenceTable(currentCase.path, target)
+    const savedPath = await exportEvidenceTable(activeCasePath, target)
     if (savedPath) {
       showToast(`证据表已导出到 ${savedPath}`, "success")
     }
@@ -565,7 +566,7 @@ export function EvidenceBookPanel() {
                   )
                 ) : activeTab === "catalog" ? (
                   hasResults ? (
-                    <EvidenceBookCatalog book={book} casePath={currentCase.path} />
+                    <EvidenceBookCatalog book={book} casePath={activeCasePath} />
                   ) : (
                     <div className="flex h-full items-center justify-center p-8">
                       <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
@@ -583,7 +584,7 @@ export function EvidenceBookPanel() {
                   )
                 ) : activeTab === "pages" ? (
                   canUsePages ? (
-                    <EvidenceBookPages book={book} casePath={currentCase.path} />
+                    <EvidenceBookPages book={book} casePath={activeCasePath} />
                   ) : (
                   <div className="flex h-full items-center justify-center p-8">
                     <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">

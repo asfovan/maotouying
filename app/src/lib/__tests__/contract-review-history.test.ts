@@ -14,11 +14,12 @@ vi.mock("@/commands/fs", () => ({
 
 import {
   appendContractReviewRecord,
+  type ContractReviewHistoryRecord,
   deleteContractReviewRecord,
   readContractReviewHistory,
 } from "@/lib/contract-review-history"
 
-const SAMPLE_RECORD = {
+const SAMPLE_RECORD: ContractReviewHistoryRecord = {
   id: "review-1",
   contractFilePath: "/cases/demo/materials/contract.pdf",
   contractFileName: "materials/contract.pdf",

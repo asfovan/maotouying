@@ -14,7 +14,7 @@ const LEFT_PANEL_COLLAPSED_KEY = "leftPanelCollapsed"
 const RIGHT_PANEL_COLLAPSED_KEY = "rightPanelCollapsed"
 
 async function getStore() {
-  return load(STORE_NAME, { autoSave: true })
+  return load(STORE_NAME, { defaults: {}, autoSave: true })
 }
 
 export async function getRecentCases(): Promise<Case[]> {

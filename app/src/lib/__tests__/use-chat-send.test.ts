@@ -1,13 +1,29 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  buildSystemMessages,
   formatToolPreparingStatusLabel,
   formatToolStatusLabel,
+  isCurrentChatRequest,
   MANUAL_STOP_NOTICE,
   MANUAL_STOP_TOOL_ERROR,
+  shouldApplyChatRequestUpdate,
 } from "@/lib/use-chat-send"
 
 describe("use-chat-send helpers", () => {
+  it("keeps legal-practice boundaries in the base system prompt", async () => {
+    const [systemMessage] = await buildSystemMessages({ currentCase: null })
+
+    expect(systemMessage?.role).toBe("system")
+    expect(systemMessage?.content).toContain("面向律师和法律从业者")
+    expect(systemMessage?.content).toContain("当前案件、案件材料、证据、事实时间线、合同审查、文书起草和办案策略")
+    expect(systemMessage?.content).toContain("材料载明事实")
+    expect(systemMessage?.content).toContain("基于材料的分析/推断")
+    expect(systemMessage?.content).toContain("材料名称或相对路径")
+    expect(systemMessage?.content).toContain("需由律师复核后使用")
+    expect(systemMessage?.content).toContain("明显偏离当前案件或法律工作场景")
+  })
+
   it("formats read_file status with the target filename", () => {
     expect(
       formatToolStatusLabel(
@@ -55,5 +71,13 @@ describe("use-chat-send helpers", () => {
   it("uses explicit stop texts for manual cancellation", () => {
     expect(MANUAL_STOP_TOOL_ERROR).toBe("aborted")
     expect(MANUAL_STOP_NOTICE).toBe("已停止生成。当前请求未继续执行。")
+  })
+
+  it("does not allow stale or aborted requests to update streaming UI", () => {
+    expect(isCurrentChatRequest(2, 2)).toBe(true)
+    expect(isCurrentChatRequest(1, 2)).toBe(false)
+    expect(shouldApplyChatRequestUpdate(2, 2, false)).toBe(true)
+    expect(shouldApplyChatRequestUpdate(1, 2, false)).toBe(false)
+    expect(shouldApplyChatRequestUpdate(2, 2, true)).toBe(false)
   })
 })

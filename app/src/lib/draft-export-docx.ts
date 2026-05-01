@@ -9,15 +9,15 @@ import { useAppStore } from "@/stores/app-store"
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
-function headingLevel(tag: string): HeadingLevel | null {
-  const map: Record<string, HeadingLevel> = {
+function headingLevel(tag: string): (typeof HeadingLevel)[keyof typeof HeadingLevel] | null {
+  const map: Record<string, (typeof HeadingLevel)[keyof typeof HeadingLevel]> = {
     H1: HeadingLevel.HEADING_1, H2: HeadingLevel.HEADING_2, H3: HeadingLevel.HEADING_3,
     H4: HeadingLevel.HEADING_4, H5: HeadingLevel.HEADING_5, H6: HeadingLevel.HEADING_6,
   }
   return map[tag] ?? null
 }
 
-function alignment(el: HTMLElement): AlignmentType | undefined {
+function alignment(el: HTMLElement): (typeof AlignmentType)[keyof typeof AlignmentType] | undefined {
   const a = el.style.textAlign || el.getAttribute("align")
   if (a === "center") return AlignmentType.CENTER
   if (a === "right") return AlignmentType.RIGHT

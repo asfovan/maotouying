@@ -112,19 +112,21 @@ export function MemoryPanel() {
     return null
   }
 
+  const casePath = currentCase.path
+
   async function handleSave(value: Omit<MemoryItem, "id" | "createdAt" | "updatedAt">) {
     if (editing) {
-      await updateMemoryItem(currentCase.path, editing.id, value)
+      await updateMemoryItem(casePath, editing.id, value)
       showToast("案件记忆已更新", "success")
     } else {
-      await addMemoryItem(currentCase.path, value)
+      await addMemoryItem(casePath, value)
       showToast("案件记忆已新增", "success")
     }
     bumpDataVersion()
   }
 
   async function handleDelete(id: string) {
-    await deleteMemoryItem(currentCase.path, id)
+    await deleteMemoryItem(casePath, id)
     showToast("案件记忆已删除", "success")
     bumpDataVersion()
   }
