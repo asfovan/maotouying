@@ -1,5 +1,9 @@
 import { create } from "zustand"
 import type { ChatMessage, ToolCallRequest } from "@/lib/llm-client"
+import {
+  compactToolResultForBudget,
+  TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
+} from "@/lib/tool-result-budget"
 
 export interface Conversation {
   id: string
@@ -438,7 +442,11 @@ export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
           tool_call_id: toolCall.id,
           content: toolCall.error
             ? JSON.stringify({ error: toolCall.error })
-            : toolCall.result ?? "",
+            : compactToolResultForBudget(
+                toolCall.name,
+                toolCall.result ?? "",
+                TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
+              ),
         })
       }
 

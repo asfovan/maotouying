@@ -572,6 +572,10 @@ async function executeSearchDirectory(
     args.case_sensitive === true,
     maxResults,
     casePath,
+    {
+      signal: options.signal,
+      onProgress: options.onProgress,
+    },
   )
   throwIfAborted(options.signal)
 

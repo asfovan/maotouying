@@ -32,18 +32,22 @@ let activeStreamBuffer:
 export const MANUAL_STOP_TOOL_ERROR = "aborted"
 export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
 
-export function formatToolStatusLabel(toolName: string, argumentsJson: string): string {
-  let fileName: string | undefined
-
+function getToolTargetFileName(argumentsJson: string): string | undefined {
   try {
     const args = JSON.parse(argumentsJson) as Record<string, unknown>
     if (typeof args.path === "string") {
       const normalizedPath = args.path.replace(/[\\/]+$/, "")
-      fileName = normalizedPath ? getFileName(normalizedPath) : undefined
+      return normalizedPath ? getFileName(normalizedPath) : undefined
     }
   } catch {
     // ignore parse failures
   }
+
+  return undefined
+}
+
+export function formatToolStatusLabel(toolName: string, argumentsJson: string): string {
+  const fileName = getToolTargetFileName(argumentsJson)
 
   switch (toolName) {
     case "read_file":
@@ -54,6 +58,21 @@ export function formatToolStatusLabel(toolName: string, argumentsJson: string): 
       return fileName ? `正在搜索 ${fileName}` : "正在搜索"
     default:
       return `正在 ${toolName}`
+  }
+}
+
+export function formatToolPreparingStatusLabel(toolName: string, argumentsJson: string): string {
+  const fileName = getToolTargetFileName(argumentsJson)
+
+  switch (toolName) {
+    case "read_file":
+      return fileName ? `正在准备读取 ${fileName}` : "正在准备读取文件"
+    case "list_directory":
+      return fileName ? `正在准备列出 ${fileName}` : "正在准备列出目录"
+    case "search_in_directory":
+      return fileName ? `正在准备搜索 ${fileName}` : "正在准备搜索"
+    default:
+      return `正在准备 ${toolName}`
   }
 }
 
@@ -265,6 +284,14 @@ export function useChatSend() {
                 setStreamingStatusText(message)
               },
             }),
+          onToolCallDelta: (call) => {
+            if (requestId !== activeRequestId || controller.signal.aborted || !call.function.name) {
+              return
+            }
+            setStreamingStatusText(
+              formatToolPreparingStatusLabel(call.function.name, call.function.arguments),
+            )
+          },
           onToolExecuting: (call, _round, index, total) => {
             if (requestId !== activeRequestId || controller.signal.aborted) {
               return

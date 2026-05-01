@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  formatToolPreparingStatusLabel,
   formatToolStatusLabel,
   MANUAL_STOP_NOTICE,
   MANUAL_STOP_TOOL_ERROR,
@@ -38,6 +39,17 @@ describe("use-chat-send helpers", () => {
       "正在列出目录",
     )
     expect(formatToolStatusLabel("unknown_tool", "{}")).toBe("正在 unknown_tool")
+  })
+
+  it("formats early tool preparation labels", () => {
+    expect(
+      formatToolPreparingStatusLabel(
+        "read_file",
+        JSON.stringify({ path: "/cases/demo/materials/合同.pdf" }),
+      ),
+    ).toBe("正在准备读取 合同.pdf")
+
+    expect(formatToolPreparingStatusLabel("search_in_directory", "{}")).toBe("正在准备搜索")
   })
 
   it("uses explicit stop texts for manual cancellation", () => {

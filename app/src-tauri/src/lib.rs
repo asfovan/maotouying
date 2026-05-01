@@ -7,6 +7,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_store::Builder::default().build())
+        .manage(commands::search::SearchCancelState::default())
         .invoke_handler(tauri::generate_handler![
             commands::documents::read_document_as_markdown,
             commands::documents::get_pdf_page_count,
@@ -29,6 +30,7 @@ pub fn run() {
             commands::fs::delete_file,
             commands::fs::create_directory,
             commands::search::search_in_directory,
+            commands::search::cancel_search_request,
             commands::system::get_user_home,
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,

@@ -15,6 +15,7 @@ interface RunConversationParams {
   signal?: AbortSignal
   executeToolCall: (call: ToolCallRequest) => Promise<string>
   onAssistantContent?: (token: string, round: number) => void
+  onToolCallDelta?: (call: ToolCallRequest, round: number) => void
   onAssistantToolCalls?: (calls: ToolCallRequest[], content: string, round: number) => void
   onToolExecuting?: (call: ToolCallRequest, round: number, index: number, total: number) => void
   onToolResult?: (call: ToolCallRequest, result: string, round: number) => void
@@ -30,6 +31,7 @@ export async function runConversation({
   signal,
   executeToolCall,
   onAssistantContent,
+  onToolCallDelta,
   onAssistantToolCalls,
   onToolExecuting,
   onToolResult,
@@ -52,6 +54,9 @@ export async function runConversation({
         onToken: (token) => {
           assistantContent += token
           onAssistantContent?.(token, round)
+        },
+        onToolCallDelta: (call) => {
+          onToolCallDelta?.(call, round)
         },
         onToolCalls: (calls) => {
           toolCalls = calls

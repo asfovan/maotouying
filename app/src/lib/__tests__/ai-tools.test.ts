@@ -364,6 +364,48 @@ describe("ai-tools", () => {
       false,
       50,
       "/cases/demo",
+      {
+        signal: undefined,
+        onProgress: undefined,
+      },
+    )
+  })
+
+  it("passes abort signal and progress callback to directory search", async () => {
+    mocks.searchInDirectory.mockResolvedValue({
+      matches: [],
+      truncated: false,
+      total: 0,
+      scanned_files: 0,
+      skipped_files: [],
+    })
+    const controller = new AbortController()
+    const onProgress = vi.fn()
+
+    await executeToolCall(
+      {
+        function: {
+          name: "search_in_directory",
+          arguments: JSON.stringify({ path: "/cases/demo/materials", query: "付款" }),
+        },
+      },
+      "/cases/demo",
+      {
+        signal: controller.signal,
+        onProgress,
+      },
+    )
+
+    expect(mocks.searchInDirectory).toHaveBeenCalledWith(
+      "/cases/demo/materials",
+      "付款",
+      false,
+      50,
+      "/cases/demo",
+      {
+        signal: controller.signal,
+        onProgress,
+      },
     )
   })
 })

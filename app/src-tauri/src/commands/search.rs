@@ -1,11 +1,14 @@
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use grep_regex::RegexMatcherBuilder;
 use grep_searcher::{sinks::UTF8, SearcherBuilder};
 use ignore::WalkBuilder;
 use regex::RegexBuilder;
 use serde::Serialize;
+use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::fs::preprocess_file;
 
@@ -47,13 +50,88 @@ pub struct SearchResult {
     pub skipped_files: Vec<SkippedFile>,
 }
 
+#[derive(Default)]
+pub struct SearchCancelState {
+    cancelled: Mutex<HashSet<String>>,
+}
+
+impl SearchCancelState {
+    fn cancel(&self, request_id: &str) {
+        if let Ok(mut cancelled) = self.cancelled.lock() {
+            cancelled.insert(request_id.to_string());
+        }
+    }
+
+    fn clear(&self, request_id: &str) {
+        if let Ok(mut cancelled) = self.cancelled.lock() {
+            cancelled.remove(request_id);
+        }
+    }
+
+    fn is_cancelled(&self, request_id: &str) -> bool {
+        self.cancelled
+            .lock()
+            .map(|cancelled| cancelled.contains(request_id))
+            .unwrap_or(false)
+    }
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchProgressPayload {
+    request_id: String,
+    message: String,
+    scanned_files: usize,
+    current_file: Option<String>,
+}
+
+#[tauri::command]
+pub fn cancel_search_request(
+    state: State<'_, SearchCancelState>,
+    request_id: String,
+) -> Result<(), String> {
+    state.cancel(&request_id);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn search_in_directory(
+    app: AppHandle,
+    cancel_state: State<'_, SearchCancelState>,
     path: String,
     query: String,
     case_sensitive: Option<bool>,
     max_results: Option<usize>,
     case_path: Option<String>,
+    request_id: Option<String>,
+) -> Result<SearchResult, String> {
+    let result = search_in_directory_impl(
+        &app,
+        &cancel_state,
+        path,
+        query,
+        case_sensitive,
+        max_results,
+        case_path,
+        request_id.clone(),
+    );
+
+    if let Some(request_id) = request_id.as_deref() {
+        cancel_state.clear(request_id);
+    }
+
+    result
+}
+
+fn search_in_directory_impl(
+    app: &AppHandle,
+    cancel_state: &SearchCancelState,
+    path: String,
+    query: String,
+    case_sensitive: Option<bool>,
+    max_results: Option<usize>,
+    case_path: Option<String>,
+    request_id: Option<String>,
 ) -> Result<SearchResult, String> {
     let root = Path::new(&path);
     if !root.exists() {
@@ -68,6 +146,7 @@ pub fn search_in_directory(
 
     let case_sensitive = case_sensitive.unwrap_or(false);
     let max_results = max_results.unwrap_or(50).clamp(1, 200);
+    check_search_cancelled(cancel_state, &request_id)?;
     let regex = RegexBuilder::new(&query)
         .case_insensitive(!case_sensitive)
         .build()
@@ -80,6 +159,14 @@ pub fn search_in_directory(
         scanned_files: 0,
         skipped_files: Vec::new(),
     };
+
+    emit_search_progress(
+        app,
+        &request_id,
+        format!("正在搜索目录：{}", display_path_name(root)),
+        result.scanned_files,
+        None,
+    );
 
     let walker = WalkBuilder::new(root)
         .hidden(true)
@@ -104,6 +191,7 @@ pub fn search_in_directory(
     let case_root = case_path.as_ref().map(PathBuf::from);
 
     for entry in walker {
+        check_search_cancelled(cancel_state, &request_id)?;
         let entry = match entry {
             Ok(entry) => entry,
             Err(_) => continue,
@@ -122,8 +210,26 @@ pub fn search_in_directory(
 
         let ext = extension(entry_path);
         let file_path = entry_path.to_string_lossy().to_string();
+        emit_search_progress(
+            app,
+            &request_id,
+            format!(
+                "正在扫描第 {} 个文件：{}",
+                result.scanned_files,
+                display_path_name(entry_path),
+            ),
+            result.scanned_files,
+            Some(file_path.clone()),
+        );
 
         if PREPROCESS_EXTS.contains(&ext.as_str()) {
+            emit_search_progress(
+                app,
+                &request_id,
+                format!("正在解析可检索文档：{}", display_path_name(entry_path)),
+                result.scanned_files,
+                Some(file_path.clone()),
+            );
             search_preprocessed_file(&file_path, case_root.as_deref(), &regex, max_results, &mut result)?;
         } else if BINARY_EXTS.contains(&ext.as_str()) {
             result.skipped_files.push(SkippedFile {
@@ -145,6 +251,7 @@ pub fn search_in_directory(
             });
         }
 
+        check_search_cancelled(cancel_state, &request_id)?;
         if result.total >= max_results {
             result.truncated = true;
             break;
@@ -152,6 +259,51 @@ pub fn search_in_directory(
     }
 
     Ok(result)
+}
+
+fn check_search_cancelled(
+    cancel_state: &SearchCancelState,
+    request_id: &Option<String>,
+) -> Result<(), String> {
+    if request_id
+        .as_deref()
+        .map(|request_id| cancel_state.is_cancelled(request_id))
+        .unwrap_or(false)
+    {
+        return Err("aborted".to_string());
+    }
+
+    Ok(())
+}
+
+fn emit_search_progress(
+    app: &AppHandle,
+    request_id: &Option<String>,
+    message: String,
+    scanned_files: usize,
+    current_file: Option<String>,
+) {
+    let Some(request_id) = request_id.as_ref() else {
+        return;
+    };
+
+    let _ = app.emit(
+        "search-directory-progress",
+        SearchProgressPayload {
+            request_id: request_id.clone(),
+            message,
+            scanned_files,
+            current_file,
+        },
+    );
+}
+
+fn display_path_name(path: &Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| path.to_string_lossy().to_string())
 }
 
 fn relative_to_case(case_root: &Path, file_path: &Path) -> Option<String> {

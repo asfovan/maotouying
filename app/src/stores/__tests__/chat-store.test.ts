@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { useChatStore } from "@/stores/chat-store"
+import { chatMessagesToLLM, useChatStore } from "@/stores/chat-store"
+import { TOOL_RESULT_LLM_HISTORY_MAX_BYTES } from "@/lib/tool-result-budget"
 
 describe("chat-store", () => {
   beforeEach(() => {
@@ -122,5 +123,73 @@ describe("chat-store", () => {
 
     useChatStore.getState().setStreaming(false)
     expect(useChatStore.getState().ocrCachingFile).toBeNull()
+  })
+
+  it("keeps small tool results unchanged in LLM history", () => {
+    const messages = chatMessagesToLLM([
+      {
+        id: "m1",
+        role: "assistant",
+        content: "",
+        timestamp: Date.now(),
+        conversationId: "conv",
+        toolCalls: [
+          {
+            id: "tool-1",
+            name: "read_file",
+            arguments: { path: "notes/a.md" },
+            result: "small result",
+            startedAt: Date.now(),
+            endedAt: Date.now(),
+          },
+        ],
+      },
+    ])
+
+    expect(messages[messages.length - 1]).toMatchObject({
+      role: "tool",
+      tool_call_id: "tool-1",
+      content: "small result",
+    })
+  })
+
+  it("compacts large tool results before adding them to LLM history", () => {
+    const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
+    const messages = chatMessagesToLLM([
+      {
+        id: "m1",
+        role: "assistant",
+        content: "",
+        timestamp: Date.now(),
+        conversationId: "conv",
+        toolCalls: [
+          {
+            id: "tool-1",
+            name: "read_file",
+            arguments: { path: "materials/large.md" },
+            result: largeResult,
+            startedAt: Date.now(),
+            endedAt: Date.now(),
+          },
+        ],
+      },
+    ])
+
+    const toolMessage = messages[messages.length - 1]
+    expect(toolMessage?.role).toBe("tool")
+    expect(toolMessage?.content.length).toBeLessThan(largeResult.length)
+
+    const summary = JSON.parse(toolMessage?.content ?? "{}") as {
+      truncated?: boolean
+      tool?: string
+      originalBytes?: number
+      preview?: string
+    }
+    expect(summary).toMatchObject({
+      truncated: true,
+      tool: "read_file",
+      originalBytes: expect.any(Number),
+    })
+    expect(summary.preview).toBeTruthy()
   })
 })

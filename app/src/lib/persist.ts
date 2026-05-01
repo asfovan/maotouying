@@ -7,6 +7,10 @@ import type {
   ToolCallRecord,
 } from "@/stores/chat-store"
 import { normalizePath } from "@/lib/path-utils"
+import {
+  compactToolResultForBudget,
+  TOOL_RESULT_PERSIST_MAX_BYTES,
+} from "@/lib/tool-result-budget"
 
 async function ensureDir(casePath: string): Promise<void> {
   await createDirectory(`${casePath}/.zhenguo`).catch(() => {})
@@ -33,6 +37,14 @@ function normalizeToolCall(toolCall: ToolCallRecord): ToolCallRecord {
       toolCall.arguments && typeof toolCall.arguments === "object" && !Array.isArray(toolCall.arguments)
         ? toolCall.arguments
         : {},
+    result:
+      typeof toolCall.result === "string"
+        ? compactToolResultForBudget(
+            toolCall.name,
+            toolCall.result,
+            TOOL_RESULT_PERSIST_MAX_BYTES,
+          )
+        : undefined,
   }
 }
 
@@ -87,7 +99,7 @@ export async function saveChatHistory(
 
   for (const [convId, msgs] of byConversation) {
     // Keep last 100 messages per conversation
-    const toSave = msgs.slice(-100)
+    const toSave = msgs.slice(-100).map(normalizeMessage)
     await writeFile(
       `${pp}/.zhenguo/chats/${convId}.json`,
       JSON.stringify(toSave, null, 2)

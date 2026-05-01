@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core"
+import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import type { Case, CaseMetadata, FileNode } from "@/types/case"
 import type { CaseImportTarget } from "@/lib/material-import"
 import { basename, dirname, joinPath, normalizePath } from "@/lib/path-utils"
@@ -80,20 +81,77 @@ export interface SearchDirectoryResult {
   skipped_files: SkippedFile[]
 }
 
+interface SearchDirectoryProgressPayload {
+  requestId: string
+  message: string
+  scannedFiles: number
+  currentFile?: string | null
+}
+
+export interface SearchInDirectoryOptions {
+  signal?: AbortSignal
+  onProgress?: (message: string) => void
+}
+
+function createSearchRequestId(): string {
+  return `search_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
+}
+
+export async function cancelSearchRequest(requestId: string): Promise<void> {
+  await invoke<void>("cancel_search_request", { request_id: requestId })
+}
+
 export async function searchInDirectory(
   path: string,
   query: string,
   caseSensitive = false,
   maxResults = 50,
   casePath?: string,
+  options: SearchInDirectoryOptions = {},
 ): Promise<SearchDirectoryResult> {
-  return invoke<SearchDirectoryResult>("search_in_directory", {
-    path,
-    query,
-    case_sensitive: caseSensitive,
-    max_results: maxResults,
-    case_path: casePath,
-  })
+  const requestId = options.signal || options.onProgress ? createSearchRequestId() : undefined
+  let unlisten: UnlistenFn | null = null
+
+  if (requestId && options.onProgress) {
+    unlisten = await listen<SearchDirectoryProgressPayload>(
+      "search-directory-progress",
+      (event) => {
+        if (event.payload.requestId !== requestId) {
+          return
+        }
+        options.onProgress?.(event.payload.message)
+      },
+    )
+  }
+
+  if (options.signal?.aborted) {
+    unlisten?.()
+    throw new Error("aborted")
+  }
+
+  let settled = false
+  const abortHandler = () => {
+    if (requestId && !settled) {
+      void cancelSearchRequest(requestId).catch(() => {})
+    }
+  }
+
+  options.signal?.addEventListener("abort", abortHandler, { once: true })
+
+  try {
+    return await invoke<SearchDirectoryResult>("search_in_directory", {
+      path,
+      query,
+      case_sensitive: caseSensitive,
+      max_results: maxResults,
+      case_path: casePath,
+      request_id: requestId,
+    })
+  } finally {
+    settled = true
+    options.signal?.removeEventListener("abort", abortHandler)
+    unlisten?.()
+  }
 }
 
 async function findPathEntry(path: string): Promise<FileNode | null> {

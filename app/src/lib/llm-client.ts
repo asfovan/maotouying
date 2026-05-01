@@ -13,6 +13,7 @@ export type { ChatMessage, ToolCallRequest, ToolDefinition } from "./llm-provide
 
 export interface StreamCallbacks {
   onToken: (token: string) => void
+  onToolCallDelta?: (call: ToolCallRequest) => void
   onToolCalls?: (calls: ToolCallRequest[]) => void
   onDone: () => void
   onError: (error: Error) => void
@@ -53,10 +54,22 @@ function mergeToolCallDelta(
   pendingCalls.set(event.index, current)
 }
 
+function cloneToolCall(call: ToolCallRequest): ToolCallRequest {
+  return {
+    id: call.id,
+    type: call.type,
+    function: {
+      name: call.function.name,
+      arguments: call.function.arguments,
+    },
+  }
+}
+
 function emitParsedEvent(
   event: StreamEvent,
   pendingCalls: Map<number, ToolCallRequest>,
   onToken: (token: string) => void,
+  onToolCallDelta?: (call: ToolCallRequest) => void,
 ): "stop" | "tool_calls" | "length" | null {
   if (!event) {
     return null
@@ -68,6 +81,12 @@ function emitParsedEvent(
       return null
     case "tool_call":
       mergeToolCallDelta(pendingCalls, event)
+      {
+        const call = pendingCalls.get(event.index)
+        if (call?.function.name) {
+          onToolCallDelta?.(cloneToolCall(call))
+        }
+      }
       return null
     case "finish":
       return event.reason
@@ -107,6 +126,7 @@ async function streamChatViaTauri(
   options: StreamChatOptions = {},
 ): Promise<void> {
   const { onToken, onToolCalls, onDone, onError } = callbacks
+  const { onToolCallDelta } = callbacks
   const requestId = crypto.randomUUID()
   const pendingCalls = new Map<number, ToolCallRequest>()
   const requestBody = providerConfig.buildBody(messages, options)
@@ -151,6 +171,7 @@ async function streamChatViaTauri(
           providerConfig.parseStream(trimmed),
           pendingCalls,
           onToken,
+          onToolCallDelta,
         ) ?? finishReason
       }
     }),
@@ -202,6 +223,7 @@ async function streamChatViaTauri(
           providerConfig.parseStream(trimmed),
           pendingCalls,
           onToken,
+          onToolCallDelta,
         ) ?? finishReason
       }
     }
@@ -211,6 +233,7 @@ async function streamChatViaTauri(
         providerConfig.parseStream(lineBuffer.trim()),
         pendingCalls,
         onToken,
+        onToolCallDelta,
       ) ?? finishReason
     }
 
