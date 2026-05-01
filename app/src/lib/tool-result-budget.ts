@@ -2,7 +2,9 @@ const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
 export const TOOL_RESULT_LLM_HISTORY_MAX_BYTES = 12 * 1024
+export const TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES = 32 * 1024
 export const TOOL_RESULT_PERSIST_MAX_BYTES = 24 * 1024
+const TOOL_RESULT_ARGUMENT_PREVIEW_MAX_CHARS = 500
 
 function encode(text: string): Uint8Array {
   return encoder.encode(text)
@@ -10,6 +12,10 @@ function encode(text: string): Uint8Array {
 
 function byteLength(text: string): number {
   return encode(text).length
+}
+
+export function getToolResultByteLength(text: string): number {
+  return byteLength(text)
 }
 
 function sliceByBytes(text: string, maxBytes: number): string {
@@ -50,4 +56,31 @@ export function compactToolResultForBudget(
     null,
     2,
   )
+}
+
+function previewArguments(argumentsValue?: Record<string, unknown>): string | undefined {
+  if (!argumentsValue) {
+    return undefined
+  }
+
+  const serialized = JSON.stringify(argumentsValue)
+  if (serialized.length <= TOOL_RESULT_ARGUMENT_PREVIEW_MAX_CHARS) {
+    return serialized
+  }
+
+  return `${serialized.slice(0, TOOL_RESULT_ARGUMENT_PREVIEW_MAX_CHARS)}...`
+}
+
+export function createOmittedToolResultForBudget(
+  toolName: string,
+  result: string,
+  argumentsValue?: Record<string, unknown>,
+): string {
+  return JSON.stringify({
+    omitted: true,
+    tool: toolName,
+    originalBytes: byteLength(result),
+    arguments: previewArguments(argumentsValue),
+    note: "历史工具结果已因本次请求总预算省略；如需完整内容，请重新调用工具读取更小片段。",
+  })
 }

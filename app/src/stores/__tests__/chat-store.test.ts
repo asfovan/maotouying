@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest"
 
 import { chatMessagesToLLM, useChatStore } from "@/stores/chat-store"
-import { TOOL_RESULT_LLM_HISTORY_MAX_BYTES } from "@/lib/tool-result-budget"
+import {
+  getToolResultByteLength,
+  TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
+  TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES,
+} from "@/lib/tool-result-budget"
 
 describe("chat-store", () => {
   beforeEach(() => {
@@ -191,5 +195,88 @@ describe("chat-store", () => {
       originalBytes: expect.any(Number),
     })
     expect(summary.preview).toBeTruthy()
+  })
+
+  it("does not emit incomplete tool calls without matching tool results", () => {
+    const messages = chatMessagesToLLM([
+      {
+        id: "m1",
+        role: "assistant",
+        content: "",
+        timestamp: Date.now(),
+        conversationId: "conv",
+        toolCalls: [
+          {
+            id: "pending",
+            name: "read_file",
+            arguments: { path: "materials/pending.md" },
+            startedAt: Date.now(),
+          },
+          {
+            id: "done",
+            name: "read_file",
+            arguments: { path: "materials/done.md" },
+            result: "done result",
+            startedAt: Date.now(),
+            endedAt: Date.now(),
+          },
+        ],
+      },
+    ])
+
+    const assistantMessage = messages.find((message) => message.role === "assistant")
+    const toolMessages = messages.filter((message) => message.role === "tool")
+
+    expect(assistantMessage?.tool_calls?.map((toolCall) => toolCall.id)).toEqual(["done"])
+    expect(toolMessages.map((message) => message.tool_call_id)).toEqual(["done"])
+  })
+
+  it("keeps total historical tool result content within the LLM history budget", () => {
+    const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
+    const sourceMessages = Array.from({ length: 4 }, (_, index) => ({
+      id: `m${index + 1}`,
+      role: "assistant" as const,
+      content: "",
+      timestamp: Date.now() + index,
+      conversationId: "conv",
+      toolCalls: [
+        {
+          id: `tool-${index + 1}`,
+          name: "read_file",
+          arguments: { path: `materials/${index + 1}.md` },
+          result: `${largeResult}-${index + 1}`,
+          startedAt: Date.now(),
+          endedAt: Date.now(),
+        },
+      ],
+    }))
+
+    const messages = chatMessagesToLLM(sourceMessages)
+    const toolMessages = messages.filter((message) => message.role === "tool")
+    const totalToolResultBytes = toolMessages.reduce(
+      (total, message) => total + getToolResultByteLength(message.content),
+      0,
+    )
+
+    expect(totalToolResultBytes).toBeLessThanOrEqual(TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES)
+
+    const oldestToolMessage = toolMessages.find((message) => message.tool_call_id === "tool-1")
+    const newestToolMessage = toolMessages.find((message) => message.tool_call_id === "tool-4")
+    const oldestSummary = JSON.parse(oldestToolMessage?.content ?? "{}") as { omitted?: boolean }
+    const newestSummary = JSON.parse(newestToolMessage?.content ?? "{}") as {
+      truncated?: boolean
+      preview?: string
+    }
+
+    expect(oldestSummary.omitted).toBe(true)
+    expect(newestSummary.truncated).toBe(true)
+    expect(newestSummary.preview).toBeTruthy()
+
+    const toolResultIds = new Set(toolMessages.map((message) => message.tool_call_id))
+    for (const message of messages) {
+      for (const toolCall of message.tool_calls ?? []) {
+        expect(toolResultIds.has(toolCall.id)).toBe(true)
+      }
+    }
   })
 })

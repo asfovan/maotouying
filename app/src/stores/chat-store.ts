@@ -2,7 +2,10 @@ import { create } from "zustand"
 import type { ChatMessage, ToolCallRequest } from "@/lib/llm-client"
 import {
   compactToolResultForBudget,
+  createOmittedToolResultForBudget,
+  getToolResultByteLength,
   TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
+  TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES,
 } from "@/lib/tool-result-budget"
 
 export interface Conversation {
@@ -109,6 +112,7 @@ interface ChatState {
 }
 
 let messageCounter = 0
+const TOOL_RESULT_LLM_HISTORY_MIN_PREVIEW_EXTRA_BYTES = 1024
 
 function nextId(): string {
   messageCounter += 1
@@ -406,12 +410,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 }))
 
+function hasCompletedToolResult(toolCall: ToolCallRecord): boolean {
+  return Boolean(toolCall.endedAt && (toolCall.result || toolCall.error))
+}
+
 function toAssistantToolCalls(toolCalls?: ToolCallRecord[]): ToolCallRequest[] | undefined {
-  if (!toolCalls?.length) {
+  const completedToolCalls = toolCalls?.filter(hasCompletedToolResult) ?? []
+  if (!completedToolCalls.length) {
     return undefined
   }
 
-  return toolCalls.map((toolCall) => ({
+  return completedToolCalls.map((toolCall) => ({
     id: toolCall.id,
     type: "function",
     function: {
@@ -421,32 +430,110 @@ function toAssistantToolCalls(toolCalls?: ToolCallRecord[]): ToolCallRequest[] |
   }))
 }
 
+function getToolResultKey(messageId: string, toolCallId: string): string {
+  return `${messageId}:${toolCallId}`
+}
+
+function getToolResultContentByKey(messages: DisplayMessage[]): Map<string, string> {
+  const entries: Array<{
+    key: string
+    toolCall: ToolCallRecord
+    baselineContent: string
+    baselineBytes: number
+  }> = []
+
+  for (const message of messages) {
+    if (message.role !== "assistant") {
+      continue
+    }
+
+    for (const toolCall of message.toolCalls ?? []) {
+      if (!hasCompletedToolResult(toolCall)) {
+        continue
+      }
+
+      const baselineContent = toolCall.error
+        ? JSON.stringify({ error: toolCall.error })
+        : createOmittedToolResultForBudget(toolCall.name, toolCall.result ?? "", toolCall.arguments)
+
+      entries.push({
+        key: getToolResultKey(message.id, toolCall.id),
+        toolCall,
+        baselineContent,
+        baselineBytes: getToolResultByteLength(baselineContent),
+      })
+    }
+  }
+
+  const contentByKey = new Map<string, string>()
+  const baselineBytes = entries.reduce((total, entry) => total + entry.baselineBytes, 0)
+  let extraBudget = Math.max(0, TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES - baselineBytes)
+
+  for (const entry of entries) {
+    contentByKey.set(entry.key, entry.baselineContent)
+  }
+
+  for (const entry of [...entries].reverse()) {
+    const result = entry.toolCall.result
+    if (typeof result !== "string") {
+      continue
+    }
+
+    const originalBytes = getToolResultByteLength(result)
+    if (
+      originalBytes > TOOL_RESULT_LLM_HISTORY_MAX_BYTES &&
+      extraBudget < TOOL_RESULT_LLM_HISTORY_MIN_PREVIEW_EXTRA_BYTES
+    ) {
+      continue
+    }
+
+    const maxBytesForEntry = Math.min(
+      TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
+      entry.baselineBytes + extraBudget,
+    )
+    const candidateContent = compactToolResultForBudget(
+      entry.toolCall.name,
+      result,
+      maxBytesForEntry,
+    )
+    const candidateBytes = getToolResultByteLength(candidateContent)
+    const budgetDelta = candidateBytes - entry.baselineBytes
+
+    if (budgetDelta <= extraBudget) {
+      contentByKey.set(entry.key, candidateContent)
+      extraBudget -= budgetDelta
+    }
+  }
+
+  return contentByKey
+}
+
 export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
   const llmMessages: ChatMessage[] = []
+  const toolResultContentByKey = getToolResultContentByKey(messages)
 
   for (const message of messages) {
     if (message.role === "assistant") {
+      const toolCalls = toAssistantToolCalls(message.toolCalls)
+      if (!message.content.trim() && !toolCalls?.length) {
+        continue
+      }
+
       llmMessages.push({
         role: "assistant",
         content: message.content,
-        tool_calls: toAssistantToolCalls(message.toolCalls),
+        tool_calls: toolCalls,
       })
 
       for (const toolCall of message.toolCalls ?? []) {
-        if (!toolCall.endedAt || (!toolCall.result && !toolCall.error)) {
+        if (!hasCompletedToolResult(toolCall)) {
           continue
         }
 
         llmMessages.push({
           role: "tool",
           tool_call_id: toolCall.id,
-          content: toolCall.error
-            ? JSON.stringify({ error: toolCall.error })
-            : compactToolResultForBudget(
-                toolCall.name,
-                toolCall.result ?? "",
-                TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
-              ),
+          content: toolResultContentByKey.get(getToolResultKey(message.id, toolCall.id)) ?? "",
         })
       }
 
