@@ -1,23 +1,13 @@
 import { describe, expect, it } from "vitest"
 import { getProviderConfig } from "@/lib/llm-providers"
-import type { LlmConfig } from "@/stores/app-store"
+import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
 
 function makeOpenAiConfig(): LlmConfig {
   return {
-    provider: "zhenguoai",
-    apiKey: "",
-    model: "",
-    customEndpoint: "",
-    maxContextSize: 204800,
-    zhenguoClaudeApiKey: "claude-key",
-    zhenguoOpenaiApiKey: "openai-key",
-    zhenguoChannel: "openai",
-    zhenguoModel: "gpt-5.4",
-    zhenguoReasoningEffort: "high",
-    ocrEngine: "disabled",
-    ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
-    ocrApiKey: "",
-    ocrModel: "glm-ocr",
+    ...DEFAULT_LLM_CONFIG,
+    apiKey: "sk-test",
+    selectedProvider: "openai",
+    selectedModel: "gpt-5.4",
   }
 }
 

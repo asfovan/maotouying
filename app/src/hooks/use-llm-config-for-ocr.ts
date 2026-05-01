@@ -1,5 +1,6 @@
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
+import { OCR_API_URL, OCR_MODEL } from "@/lib/zhenguo-models"
 
 export interface OcrConfig {
   engine: "glm"
@@ -15,34 +16,11 @@ export interface OcrAvailability {
 }
 
 export function getOcrAvailabilityFromConfig(llmConfig: LlmConfig): OcrAvailability {
-  if (llmConfig.ocrEngine !== "glm") {
-    return {
-      engine: "disabled",
-      message: "当前未启用 OCR 引擎。PDF / DOCX / 图片不会调用 OCR。",
-    }
-  }
-
-  const apiUrl = llmConfig.ocrApiUrl.trim()
-  if (!apiUrl) {
-    return {
-      engine: "glm",
-      message: "请先在设置中填写 GLM-OCR API 地址。",
-    }
-  }
-
-  const apiKey = llmConfig.ocrApiKey.trim()
+  const apiKey = llmConfig.apiKey.trim()
   if (!apiKey) {
     return {
       engine: "glm",
-      message: "请先在设置中填写 GLM-OCR API Key。",
-    }
-  }
-
-  const model = llmConfig.ocrModel.trim()
-  if (!model) {
-    return {
-      engine: "glm",
-      message: "请先在设置中填写 GLM-OCR 模型名。",
+      message: "请先在 LLM 设置中填写 API Key，OCR 将自动使用同一 Key。",
     }
   }
 
@@ -50,9 +28,9 @@ export function getOcrAvailabilityFromConfig(llmConfig: LlmConfig): OcrAvailabil
     engine: "glm",
     config: {
       engine: "glm",
-      apiUrl,
+      apiUrl: OCR_API_URL,
       apiKey,
-      model,
+      model: OCR_MODEL,
     },
   }
 }

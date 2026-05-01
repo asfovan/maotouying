@@ -1,21 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { getProviderConfig, parseToolCallsFromResponse, type ToolDefinition } from "@/lib/llm-providers"
+import { DEFAULT_LLM_CONFIG } from "@/stores/app-store"
 
 const makeConfig = () => ({
-  provider: "minimax" as const,
+  ...DEFAULT_LLM_CONFIG,
   apiKey: "test-key",
-  model: "MiniMax-M2.7",
-  customEndpoint: "",
-  maxContextSize: 204800,
-  zhenguoClaudeApiKey: "",
-  zhenguoOpenaiApiKey: "",
-  zhenguoChannel: "claude" as const,
-  zhenguoModel: "claude-opus-4-7",
-  zhenguoReasoningEffort: "high" as const,
-  ocrEngine: "disabled" as const,
-  ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
-  ocrApiKey: "",
-  ocrModel: "glm-ocr",
+  selectedProvider: "minimax" as const,
+  selectedModel: "MiniMax-M2.7",
 })
 
 const testTool: ToolDefinition = {
@@ -33,27 +24,40 @@ const testTool: ToolDefinition = {
   },
 }
 
-describe("MiniMax provider", () => {
-  it("uses the correct base URL", () => {
+describe("unified Anthropic-compatible provider", () => {
+  it("uses the unified messages URL and headers", () => {
     const cfg = getProviderConfig(makeConfig())
-    expect(cfg.url).toBe("https://api.minimax.io/v1/chat/completions")
+    expect(cfg.url).toBe("https://api.zhenguo.ai/v1/messages")
+    expect(cfg.headers).toEqual({
+      "Content-Type": "application/json",
+      "x-api-key": "test-key",
+      "anthropic-version": "2023-06-01",
+    })
   })
 
-  it("includes tools and tool_choice in the request body", () => {
+  it("includes Anthropic-format tools and tool_choice in the request body", () => {
     const cfg = getProviderConfig(makeConfig())
     const body = cfg.buildBody(
       [{ role: "user", content: "read @contract.pdf" }],
       { tools: [testTool], toolChoice: "required" },
     ) as Record<string, unknown>
 
-    expect(body.tools).toEqual([testTool])
-    expect(body.tool_choice).toBe("required")
-    expect(body.temperature).toBe(1)
+    expect(body.model).toBe("MiniMax-M2.7")
+    expect(body.tools).toEqual([
+      {
+        name: "read_file",
+        description: "read a file",
+        input_schema: testTool.function.parameters,
+      },
+    ])
+    expect(body.tool_choice).toEqual({ type: "any" })
   })
 
   it("parses content deltas", () => {
     const cfg = getProviderConfig(makeConfig())
-    const event = cfg.parseStream(`data: {"choices":[{"delta":{"content":"hello"}}]}`)
+    const event = cfg.parseStream(
+      `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`,
+    )
 
     expect(event).toEqual({ type: "content", delta: "hello" })
   })
@@ -61,7 +65,7 @@ describe("MiniMax provider", () => {
   it("parses tool call deltas", () => {
     const cfg = getProviderConfig(makeConfig())
     const event = cfg.parseStream(
-      `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","type":"function","function":{"name":"read_file","arguments":"{\\"path\\""}}]}}]}`,
+      `data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_abc","name":"read_file"}}`,
     )
 
     expect(event).toEqual({
@@ -69,7 +73,7 @@ describe("MiniMax provider", () => {
       index: 0,
       id: "call_abc",
       name: "read_file",
-      argumentsDelta: "{\"path\"",
+      argumentsDelta: "",
     })
   })
 

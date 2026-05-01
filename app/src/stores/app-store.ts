@@ -2,22 +2,15 @@ import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
 import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
+import { UNIFIED_ENDPOINT, type ProviderId } from "@/lib/zhenguo-models"
 
 interface LlmConfig {
-  provider: "custom" | "minimax" | "zhenguoai"
+  endpoint: string
   apiKey: string
-  model: string
-  customEndpoint: string
   maxContextSize: number // max context window in characters
-  zhenguoClaudeApiKey: string
-  zhenguoOpenaiApiKey: string
-  zhenguoChannel: "claude" | "openai"
-  zhenguoModel: string
-  zhenguoReasoningEffort: "low" | "medium" | "high"
-  ocrEngine: "disabled" | "glm"
-  ocrApiUrl: string
-  ocrApiKey: string
-  ocrModel: string
+  selectedProvider: ProviderId
+  selectedModel: string
+  thinkingEnabled: boolean
 }
 
 type ActiveView =
@@ -73,20 +66,12 @@ interface AppState {
 }
 
 const DEFAULT_LLM_CONFIG: LlmConfig = {
-  provider: "minimax",
+  endpoint: UNIFIED_ENDPOINT,
   apiKey: "",
   maxContextSize: 204800,
-  model: "MiniMax-M2.7",
-  customEndpoint: "",
-  zhenguoClaudeApiKey: "",
-  zhenguoOpenaiApiKey: "",
-  zhenguoChannel: "claude",
-  zhenguoModel: "claude-opus-4-7",
-  zhenguoReasoningEffort: "high",
-  ocrEngine: "disabled",
-  ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
-  ocrApiKey: "",
-  ocrModel: "glm-ocr",
+  selectedProvider: "openai",
+  selectedModel: "gpt-5.5",
+  thinkingEnabled: false,
 }
 
 export const useAppStore = create<AppState>((set) => ({

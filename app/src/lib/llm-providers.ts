@@ -1,6 +1,5 @@
 import type { LlmConfig } from "@/stores/app-store"
-import { ZHENGUO_ENDPOINT } from "@/lib/zhenguo-models"
-import { getEffectiveZhenguoModel } from "@/lib/llm-config"
+import { UNIFIED_ENDPOINT, normalizeModel } from "@/lib/zhenguo-models"
 
 export interface ToolDefinition {
   type: "function"
@@ -66,79 +65,6 @@ interface ProviderConfig {
 
 const JSON_CONTENT_TYPE = "application/json"
 
-function normalizeFinishReason(reason: unknown): "stop" | "tool_calls" | "length" {
-  if (reason === "tool_calls" || reason === "length") {
-    return reason
-  }
-
-  return "stop"
-}
-
-function parseOpenAiLine(line: string): StreamEvent {
-  if (!line.startsWith("data:")) return null
-
-  const data = line.slice(5).trim()
-  if (!data || data === "[DONE]") return null
-
-  try {
-    const parsed = JSON.parse(data) as {
-      choices?: Array<{
-        delta?: {
-          content?: string
-          tool_calls?: Array<{
-            index: number
-            id?: string
-            function?: {
-              name?: string
-              arguments?: string
-            }
-          }>
-        }
-        finish_reason?: unknown
-      }>
-    }
-    const choice = parsed.choices?.[0]
-    if (!choice) return null
-
-    if (choice.delta?.tool_calls?.length) {
-      const toolCall = choice.delta.tool_calls[0]
-      return {
-        type: "tool_call",
-        index: toolCall.index,
-        id: toolCall.id,
-        name: toolCall.function?.name,
-        argumentsDelta: toolCall.function?.arguments,
-      }
-    }
-
-    if (typeof choice.delta?.content === "string" && choice.delta.content.length > 0) {
-      return { type: "content", delta: choice.delta.content }
-    }
-
-    if (choice.finish_reason) {
-      return { type: "finish", reason: normalizeFinishReason(choice.finish_reason) }
-    }
-
-    return null
-  } catch {
-    return null
-  }
-}
-
-function buildOpenAiBody(messages: ChatMessage[], options: BuildBodyOptions = {}): Record<string, unknown> {
-  const body: Record<string, unknown> = { messages, stream: true }
-
-  if (options.tools?.length) {
-    body.tools = options.tools
-  }
-
-  if (options.toolChoice) {
-    body.tool_choice = options.toolChoice
-  }
-
-  return body
-}
-
 function safeParseJsonObject(input: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(input)
@@ -153,7 +79,7 @@ function buildAnthropicMessagesBody(
   messages: ChatMessage[],
   options: BuildBodyOptions = {},
 ): Record<string, unknown> {
-  const model = getEffectiveZhenguoModel(config)
+  const model = normalizeModel(config.selectedProvider, config.selectedModel)
   const systemParts: string[] = []
   const anthropicMessages: Array<{ role: "user" | "assistant"; content: Array<Record<string, unknown>> }> = []
   let pendingToolResults: Array<Record<string, unknown>> = []
@@ -254,7 +180,7 @@ function buildAnthropicMessagesBody(
     }
   }
 
-  if (config.zhenguoReasoningEffort === "high") {
+  if (config.thinkingEnabled) {
     body.thinking = {
       type: "enabled",
       budget_tokens: 16000,
@@ -392,7 +318,7 @@ function buildResponsesBody(
   messages: ChatMessage[],
   options: BuildBodyOptions = {},
 ): Record<string, unknown> {
-  const model = getEffectiveZhenguoModel(config)
+  const model = normalizeModel(config.selectedProvider, config.selectedModel)
   const systemParts: string[] = []
   const input: Array<Record<string, unknown>> = []
 
@@ -446,8 +372,11 @@ function buildResponsesBody(
     model,
     stream: true,
     store: false,
-    reasoning: { effort: config.zhenguoReasoningEffort },
     input,
+  }
+
+  if (config.thinkingEnabled) {
+    body.reasoning = { effort: "high" }
   }
 
   if (systemParts.length > 0) {
@@ -573,12 +502,16 @@ function parseResponsesResponse(payload: unknown): { content: string; toolCalls:
   return { content, toolCalls }
 }
 
-function buildZhenguoClaudeProvider(config: LlmConfig): ProviderConfig {
+function normalizeEndpoint(endpoint: string): string {
+  return (endpoint.trim() || UNIFIED_ENDPOINT).replace(/\/+$/, "")
+}
+
+function buildAnthropicProvider(config: LlmConfig): ProviderConfig {
   return {
-    url: `${ZHENGUO_ENDPOINT}/v1/messages`,
+    url: `${normalizeEndpoint(config.endpoint)}/v1/messages`,
     headers: {
       "Content-Type": JSON_CONTENT_TYPE,
-      Authorization: `Bearer ${config.zhenguoClaudeApiKey}`,
+      "x-api-key": config.apiKey,
       "anthropic-version": "2023-06-01",
     },
     buildBody: (messages, options) => buildAnthropicMessagesBody(config, messages, options),
@@ -587,12 +520,12 @@ function buildZhenguoClaudeProvider(config: LlmConfig): ProviderConfig {
   }
 }
 
-function buildZhenguoOpenAiProvider(config: LlmConfig): ProviderConfig {
+function buildResponsesProvider(config: LlmConfig): ProviderConfig {
   return {
-    url: `${ZHENGUO_ENDPOINT}/v1/responses`,
+    url: `${normalizeEndpoint(config.endpoint)}/v1/responses`,
     headers: {
       "Content-Type": JSON_CONTENT_TYPE,
-      Authorization: `Bearer ${config.zhenguoOpenaiApiKey}`,
+      Authorization: `Bearer ${config.apiKey}`,
     },
     buildBody: (messages, options) => buildResponsesBody(config, messages, options),
     parseStream: parseResponsesLine,
@@ -616,62 +549,8 @@ export function parseToolCallsFromResponse(payload: unknown): ToolCallRequest[] 
     }))
 }
 
-function parseContentFromResponse(payload: unknown): string {
-  const parsed = payload as { choices?: ResponseChoice[] }
-  const content = parsed.choices?.[0]?.message?.content
-  return typeof content === "string" ? content : ""
-}
-
-function parseOpenAiResponse(payload: unknown): { content: string; toolCalls: ToolCallRequest[] } {
-  return {
-    content: parseContentFromResponse(payload),
-    toolCalls: parseToolCallsFromResponse(payload),
-  }
-}
-
 export function getProviderConfig(config: LlmConfig): ProviderConfig {
-  const { provider, apiKey, model, customEndpoint } = config
-
-  switch (provider) {
-    case "minimax":
-      return {
-        url: "https://api.minimax.io/v1/chat/completions",
-        headers: {
-          "Content-Type": JSON_CONTENT_TYPE,
-          Authorization: `Bearer ${apiKey}`,
-        },
-        buildBody: (messages, options) => ({
-          ...buildOpenAiBody(messages, options),
-          model,
-          temperature: 1.0,
-        }),
-        parseStream: parseOpenAiLine,
-        parseResponse: parseOpenAiResponse,
-      }
-
-    case "custom":
-      return {
-        url: `${customEndpoint}/chat/completions`,
-        headers: {
-          "Content-Type": JSON_CONTENT_TYPE,
-          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
-        },
-        buildBody: (messages, options) => ({
-          ...buildOpenAiBody(messages, options),
-          model,
-        }),
-        parseStream: parseOpenAiLine,
-        parseResponse: parseOpenAiResponse,
-      }
-
-    case "zhenguoai":
-      return config.zhenguoChannel === "openai"
-        ? buildZhenguoOpenAiProvider(config)
-        : buildZhenguoClaudeProvider(config)
-
-    default: {
-      const exhaustive: never = provider
-      throw new Error(`Unknown provider: ${String(exhaustive)}`)
-    }
-  }
+  return config.selectedProvider === "openai"
+    ? buildResponsesProvider(config)
+    : buildAnthropicProvider(config)
 }

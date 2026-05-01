@@ -1,7 +1,11 @@
 import { load } from "@tauri-apps/plugin-store"
 import type { Case } from "@/types/case"
 import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
-import { defaultModelForChannel, normalizeZhenguoModel } from "@/lib/zhenguo-models"
+import {
+  isProviderId,
+  normalizeModel,
+  type ProviderId,
+} from "@/lib/zhenguo-models"
 
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
@@ -71,58 +75,78 @@ export async function saveLlmConfig(config: LlmConfig): Promise<void> {
 function normalizeLlmConfig(raw: unknown): LlmConfig | null {
   if (!raw || typeof raw !== "object") return null
 
-  const candidate = raw as Partial<Record<keyof LlmConfig | "provider", unknown>>
-  const provider =
-    candidate.provider === "custom" ||
-    candidate.provider === "minimax" ||
-    candidate.provider === "zhenguoai"
-      ? candidate.provider
-      : DEFAULT_LLM_CONFIG.provider
-  const zhenguoChannel = candidate.zhenguoChannel === "openai" ? "openai" : "claude"
-  const zhenguoReasoningEffort =
-    candidate.zhenguoReasoningEffort === "low" || candidate.zhenguoReasoningEffort === "medium"
-      ? candidate.zhenguoReasoningEffort
-      : "high"
-
-  const zhenguoModel =
-    typeof candidate.zhenguoModel === "string" && candidate.zhenguoModel.trim()
-      ? candidate.zhenguoModel
-      : defaultModelForChannel(zhenguoChannel)
-  const ocrEngine = candidate.ocrEngine === "glm" ? "glm" : "disabled"
+  const candidate = raw as Record<string, unknown>
+  const selectedProvider = normalizeSavedProvider(candidate)
 
   return {
-    provider,
-    apiKey: typeof candidate.apiKey === "string" ? candidate.apiKey : "",
-    model:
-      typeof candidate.model === "string" && candidate.model.trim()
-        ? candidate.model
-        : provider === "custom"
-          ? ""
-          : DEFAULT_LLM_CONFIG.model,
-    customEndpoint:
-      typeof candidate.customEndpoint === "string" ? candidate.customEndpoint : "",
+    endpoint:
+      typeof candidate.endpoint === "string" && candidate.endpoint.trim()
+        ? candidate.endpoint
+        : DEFAULT_LLM_CONFIG.endpoint,
+    apiKey: getSavedApiKey(candidate, selectedProvider),
     maxContextSize:
       typeof candidate.maxContextSize === "number" && Number.isFinite(candidate.maxContextSize)
         ? candidate.maxContextSize
         : DEFAULT_LLM_CONFIG.maxContextSize,
-    zhenguoClaudeApiKey:
-      typeof candidate.zhenguoClaudeApiKey === "string" ? candidate.zhenguoClaudeApiKey : "",
-    zhenguoOpenaiApiKey:
-      typeof candidate.zhenguoOpenaiApiKey === "string" ? candidate.zhenguoOpenaiApiKey : "",
-    zhenguoChannel,
-    zhenguoModel: normalizeZhenguoModel(zhenguoChannel, zhenguoModel),
-    zhenguoReasoningEffort,
-    ocrEngine,
-    ocrApiUrl:
-      typeof candidate.ocrApiUrl === "string" && candidate.ocrApiUrl.trim()
-        ? candidate.ocrApiUrl
-        : DEFAULT_LLM_CONFIG.ocrApiUrl,
-    ocrApiKey: typeof candidate.ocrApiKey === "string" ? candidate.ocrApiKey : "",
-    ocrModel:
-      typeof candidate.ocrModel === "string" && candidate.ocrModel.trim()
-        ? candidate.ocrModel
-        : DEFAULT_LLM_CONFIG.ocrModel,
+    selectedProvider,
+    selectedModel: normalizeModel(selectedProvider, getSavedModel(candidate)),
+    thinkingEnabled:
+      typeof candidate.thinkingEnabled === "boolean"
+        ? candidate.thinkingEnabled
+        : DEFAULT_LLM_CONFIG.thinkingEnabled,
   }
+}
+
+function normalizeSavedProvider(candidate: Record<string, unknown>): ProviderId {
+  if (isProviderId(candidate.selectedProvider)) {
+    return candidate.selectedProvider
+  }
+
+  if (candidate.provider === "minimax") {
+    return "minimax"
+  }
+
+  if (candidate.provider === "zhenguoai" && candidate.zhenguoChannel === "openai") {
+    return "openai"
+  }
+
+  return DEFAULT_LLM_CONFIG.selectedProvider
+}
+
+function getSavedModel(candidate: Record<string, unknown>): string {
+  if (typeof candidate.selectedModel === "string") {
+    return candidate.selectedModel
+  }
+
+  if (typeof candidate.zhenguoModel === "string") {
+    return candidate.zhenguoModel
+  }
+
+  if (typeof candidate.model === "string") {
+    return candidate.model
+  }
+
+  return DEFAULT_LLM_CONFIG.selectedModel
+}
+
+function getSavedApiKey(candidate: Record<string, unknown>, selectedProvider: ProviderId): string {
+  if (typeof candidate.apiKey === "string" && candidate.apiKey.trim()) {
+    return candidate.apiKey
+  }
+
+  if (
+    selectedProvider === "openai" &&
+    typeof candidate.zhenguoOpenaiApiKey === "string" &&
+    candidate.zhenguoOpenaiApiKey.trim()
+  ) {
+    return candidate.zhenguoOpenaiApiKey
+  }
+
+  if (typeof candidate.zhenguoClaudeApiKey === "string" && candidate.zhenguoClaudeApiKey.trim()) {
+    return candidate.zhenguoClaudeApiKey
+  }
+
+  return ""
 }
 
 export async function loadLlmConfig(): Promise<LlmConfig | null> {

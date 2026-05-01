@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { getProviderConfig, type ChatMessage, type ToolDefinition } from "@/lib/llm-providers"
-import type { LlmConfig } from "@/stores/app-store"
+import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
 
 const testTool: ToolDefinition = {
   type: "function",
@@ -48,34 +48,25 @@ const mixedMessages: ChatMessage[] = [
   { role: "user", content: "继续分析" },
 ]
 
-function makeConfig(channel: "claude" | "openai"): LlmConfig {
+function makeConfig(provider: "glm" | "openai"): LlmConfig {
   return {
-    provider: "zhenguoai",
-    apiKey: "",
-    model: "",
-    customEndpoint: "",
-    maxContextSize: 204800,
-    zhenguoClaudeApiKey: "claude-key",
-    zhenguoOpenaiApiKey: "openai-key",
-    zhenguoChannel: channel,
-    zhenguoModel: channel === "claude" ? "claude-opus-4-7" : "gpt-5.4",
-    zhenguoReasoningEffort: "high",
-    ocrEngine: "disabled",
-    ocrApiUrl: "https://api.z.ai/api/paas/v4/layout_parsing",
-    ocrApiKey: "",
-    ocrModel: "glm-ocr",
+    ...DEFAULT_LLM_CONFIG,
+    apiKey: "sk-test",
+    selectedProvider: provider,
+    selectedModel: provider === "openai" ? "gpt-5.4" : "glm-5.1",
+    thinkingEnabled: true,
   }
 }
 
 describe("zhenguo body builders", () => {
   it("builds anthropic messages with system extraction and merged tool results", () => {
-    const provider = getProviderConfig(makeConfig("claude"))
+    const provider = getProviderConfig(makeConfig("glm"))
     const body = provider.buildBody(mixedMessages, {
       tools: [testTool],
       toolChoice: "required",
     }) as Record<string, unknown>
 
-    expect(body.model).toBe("claude-opus-4-7")
+    expect(body.model).toBe("glm-5.1")
     expect(body.system).toBe("System prompt A\n\nSystem prompt B")
     expect(body.max_tokens).toBe(25600)
     expect(body.tool_choice).toEqual({ type: "any" })

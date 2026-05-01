@@ -1,23 +1,75 @@
-export const ZHENGUO_ENDPOINT = "https://api.zhenguo.ai"
+export const UNIFIED_ENDPOINT = "https://api.zhenguo.ai"
 
-export const ZHENGUO_CLAUDE_MODELS = [
-  "claude-opus-4-7",
-] as const
+export const OCR_API_URL = "https://api.z.ai/api/paas/v4/layout_parsing"
+export const OCR_MODEL = "glm-ocr"
 
-export const ZHENGUO_OPENAI_MODELS = [
-  "gpt-5.4",
-] as const
+export type ProviderId = "glm" | "minimax" | "openai" | "deepseek"
 
-export type ZhenguoChannel = "claude" | "openai"
-
-export function modelsForChannel(channel: ZhenguoChannel): readonly string[] {
-  return channel === "claude" ? ZHENGUO_CLAUDE_MODELS : ZHENGUO_OPENAI_MODELS
+export interface ProviderDef {
+  id: ProviderId
+  label: string
+  models: readonly ModelDef[]
+  defaultModel: string
 }
 
-export function defaultModelForChannel(channel: ZhenguoChannel): string {
-  return modelsForChannel(channel)[0]
+export interface ModelDef {
+  id: string
+  label: string
 }
 
-export function normalizeZhenguoModel(channel: ZhenguoChannel, model: string): string {
-  return modelsForChannel(channel).includes(model) ? model : defaultModelForChannel(channel)
+export const PROVIDERS: readonly ProviderDef[] = [
+  {
+    id: "glm",
+    label: "GLM",
+    models: [
+      { id: "glm-5.1", label: "glm-5.1" },
+      { id: "glm-5-turbo", label: "glm-5-turbo" },
+    ],
+    defaultModel: "glm-5.1",
+  },
+  {
+    id: "minimax",
+    label: "MiniMax",
+    models: [
+      { id: "MiniMax-M2.7", label: "M2.7" },
+      { id: "MiniMax-M2.7-highspeed", label: "M2.7-highspeed" },
+    ],
+    defaultModel: "MiniMax-M2.7",
+  },
+  {
+    id: "openai",
+    label: "OpenAI",
+    models: [
+      { id: "gpt-5.5", label: "gpt-5.5" },
+      { id: "gpt-5.4", label: "gpt-5.4" },
+    ],
+    defaultModel: "gpt-5.5",
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    models: [
+      { id: "deepseek-v4-pro", label: "V4-pro" },
+      { id: "deepseek-v4-flash", label: "V4-flash" },
+    ],
+    defaultModel: "deepseek-v4-pro",
+  },
+]
+
+export function isProviderId(value: unknown): value is ProviderId {
+  return typeof value === "string" && PROVIDERS.some((provider) => provider.id === value)
+}
+
+export function getProvider(id: ProviderId): ProviderDef {
+  return PROVIDERS.find((provider) => provider.id === id) ?? PROVIDERS[0]
+}
+
+export function normalizeModel(providerId: ProviderId, model: string): string {
+  const provider = getProvider(providerId)
+  return provider.models.some((option) => option.id === model) ? model : provider.defaultModel
+}
+
+export function getModelLabel(providerId: ProviderId, model: string): string {
+  const provider = getProvider(providerId)
+  return provider.models.find((option) => option.id === model)?.label ?? normalizeModel(providerId, model)
 }
