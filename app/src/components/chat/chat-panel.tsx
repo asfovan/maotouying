@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { MessageSquare, Plus, Trash2 } from "lucide-react"
 import { normalizePath } from "@/lib/path-utils"
 import { deleteFile } from "@/commands/fs"
@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
 import { useChatSend } from "@/lib/use-chat-send"
+import { formatWorkingElapsed } from "@/lib/chat-working-status"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"
 
@@ -104,10 +105,12 @@ export function ChatPanel({
   const allMessages = useChatStore((state) => state.messages)
   const isStreaming = useChatStore((state) => state.isStreaming)
   const streamingConversationId = useChatStore((state) => state.streamingConversationId)
+  const streamingStartedAt = useChatStore((state) => state.streamingStartedAt)
   const streamingContent = useChatStore((state) => state.streamingContent)
   const streamingStatusText = useChatStore((state) => state.streamingStatusText)
   const ocrCachingFile = useChatStore((state) => state.ocrCachingFile)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
+  const [timerNow, setTimerNow] = useState(() => Date.now())
   const { sendMessage, stopMessage, regenerateMessage, refreshFileTree } = useChatSend()
 
   const activeMessages = useMemo(
@@ -134,10 +137,35 @@ export function ChatPanel({
   const isActiveConversationStreaming =
     isStreaming && streamingConversationId !== null && streamingConversationId === activeConversationId
 
-  const transientAssistantContent =
-    streamingContent.trim() ||
-    (ocrCachingFile ? `正在 OCR 缓存 ${ocrCachingFile}，首次读取较慢…` : streamingStatusText)
+  const statusContent = ocrCachingFile
+    ? `正在 OCR 缓存 ${ocrCachingFile}，首次读取较慢…`
+    : streamingStatusText
+  const hasStreamingContent = Boolean(streamingContent.trim())
+  const transientAssistantContent = hasStreamingContent ? streamingContent : statusContent
+  const workingElapsedSeconds =
+    isActiveConversationStreaming && streamingStartedAt
+      ? Math.max(0, Math.floor((timerNow - streamingStartedAt) / 1000))
+      : 0
+  const workingStatusText =
+    isActiveConversationStreaming && streamingStartedAt
+      ? `working... ${formatWorkingElapsed(workingElapsedSeconds)}`
+      : null
   const showStreamingMessage = isActiveConversationStreaming
+
+  useEffect(() => {
+    if (!isActiveConversationStreaming || !streamingStartedAt) {
+      return
+    }
+
+    setTimerNow(Date.now())
+    const timerId = window.setInterval(() => {
+      setTimerNow(Date.now())
+    }, 1000)
+
+    return () => {
+      window.clearInterval(timerId)
+    }
+  }, [isActiveConversationStreaming, streamingStartedAt])
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -169,19 +197,28 @@ export function ChatPanel({
                   }}
                 />
               ))}
-              {showStreamingMessage && <StreamingMessage content={transientAssistantContent} />}
+              {showStreamingMessage && (
+                <StreamingMessage content={transientAssistantContent} />
+              )}
             </>
           )}
         </div>
 
-        <ChatInput
-          onSend={(text, mentionedFiles) => {
-            void sendMessage(text, { mentionedFiles })
-          }}
-          onStop={stopMessage}
-          isStreaming={isStreaming}
-          placeholder="输入案件问题..."
-        />
+        <div className="border-t bg-background">
+          {workingStatusText && (
+            <div className="px-4 pt-1.5 font-mono text-[11px] leading-4 text-muted-foreground">
+              {workingStatusText}
+            </div>
+          )}
+          <ChatInput
+            onSend={(text, mentionedFiles) => {
+              void sendMessage(text, { mentionedFiles })
+            }}
+            onStop={stopMessage}
+            isStreaming={isStreaming}
+            placeholder="输入案件问题..."
+          />
+        </div>
       </div>
     </div>
   )

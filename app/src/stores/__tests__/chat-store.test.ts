@@ -129,6 +129,18 @@ describe("chat-store", () => {
     expect(useChatStore.getState().ocrCachingFile).toBeNull()
   })
 
+  it("tracks the active streaming session start time", () => {
+    const conversationId = useChatStore.getState().createConversation()
+
+    useChatStore.getState().setStreaming(true, conversationId)
+
+    expect(useChatStore.getState().streamingStartedAt).toEqual(expect.any(Number))
+
+    useChatStore.getState().setStreaming(false)
+
+    expect(useChatStore.getState().streamingStartedAt).toBeNull()
+  })
+
   it("keeps small tool results unchanged in LLM history", () => {
     const messages = chatMessagesToLLM([
       {

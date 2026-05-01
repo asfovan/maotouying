@@ -68,7 +68,7 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
   )
 
   return (
-    <div className="flex items-end gap-2 border-t p-3">
+    <div className="flex items-end gap-2 p-3">
       <div className="flex-1 rounded-md border bg-background px-3 py-2">
         {pendingChatMentions.length > 0 && (
           <div className="mb-2 flex flex-wrap gap-2">

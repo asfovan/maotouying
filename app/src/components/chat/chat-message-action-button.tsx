@@ -9,6 +9,9 @@ interface ChatMessageActionButtonProps {
   title?: string
   iconOnly?: boolean
   tooltip?: string
+  className?: string
+  tabIndex?: number
+  ariaHidden?: boolean
 }
 
 export function ChatMessageActionButton({
@@ -18,10 +21,14 @@ export function ChatMessageActionButton({
   title,
   iconOnly = false,
   tooltip,
+  className,
+  tabIndex,
+  ariaHidden,
 }: ChatMessageActionButtonProps) {
   const buttonClassName = cn(
-    "inline-flex items-center rounded text-[11px] text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary",
-    iconOnly ? "h-6 w-6 justify-center" : "gap-1 px-2 py-0.5",
+    "inline-flex h-6 items-center rounded text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary",
+    iconOnly ? "w-6 justify-center" : "gap-1 px-2",
+    className,
   )
 
   const button = (
@@ -30,6 +37,8 @@ export function ChatMessageActionButton({
       onClick={onClick}
       className={buttonClassName}
       aria-label={tooltip ?? title ?? label}
+      aria-hidden={ariaHidden}
+      tabIndex={tabIndex}
       title={tooltip ? undefined : (title ?? label)}
     >
       <Icon className="h-3 w-3" />

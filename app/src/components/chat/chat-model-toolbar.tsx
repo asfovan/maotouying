@@ -73,7 +73,7 @@ export function ChatModelToolbar({ config, onChange }: ChatModelToolbarProps) {
         ))}
       </TechSelect>
 
-      <div className="ml-auto flex h-8 items-center gap-2 rounded-md border bg-background px-2">
+      <div className="ml-auto flex h-8 items-center gap-2 rounded-md bg-background px-2">
         <span className="whitespace-nowrap font-mono text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
           Thinking
         </span>

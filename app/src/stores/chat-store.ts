@@ -64,6 +64,7 @@ interface ChatState {
   messages: DisplayMessage[]
   isStreaming: boolean
   streamingConversationId: string | null
+  streamingStartedAt: number | null
   streamingContent: string
   streamingStatusText: string
   ocrCachingFile: string | null
@@ -149,6 +150,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   messages: [],
   isStreaming: false,
   streamingConversationId: null,
+  streamingStartedAt: null,
   streamingContent: "",
   streamingStatusText: "",
   ocrCachingFile: null,
@@ -250,6 +252,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set({
       isStreaming,
       streamingConversationId: isStreaming ? conversationId : null,
+      streamingStartedAt: isStreaming ? Date.now() : null,
       streamingStatusText: isStreaming ? get().streamingStatusText : "",
       ocrCachingFile: isStreaming ? get().ocrCachingFile : null,
     }),
@@ -275,6 +278,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         return {
           isStreaming: false,
           streamingConversationId: null,
+          streamingStartedAt: null,
           streamingContent: "",
           streamingStatusText: "",
           ocrCachingFile: null,
@@ -285,6 +289,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         return {
           isStreaming: false,
           streamingConversationId: null,
+          streamingStartedAt: null,
           streamingContent: "",
           streamingStatusText: "",
           ocrCachingFile: null,
@@ -296,6 +301,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return {
         isStreaming: false,
         streamingConversationId: null,
+        streamingStartedAt: null,
         streamingContent: "",
         streamingStatusText: "",
         ocrCachingFile: null,
@@ -398,6 +404,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: [],
       isStreaming: false,
       streamingConversationId: null,
+      streamingStartedAt: null,
       streamingContent: "",
       streamingStatusText: "",
       ocrCachingFile: null,

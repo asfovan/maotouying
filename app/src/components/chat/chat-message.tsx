@@ -97,12 +97,15 @@ export function ChatMessage({
             {currentCase && message.content.trim() && (
               <CommitToMemoryButton casePath={currentCase.path} content={message.content} />
             )}
-            {hovered && isLastAssistant && onRegenerate && (
+            {isLastAssistant && onRegenerate && (
               <ChatMessageActionButton
                 icon={RefreshCw}
                 label="重新生成"
                 onClick={onRegenerate}
                 iconOnly
+                className={hovered ? "opacity-100" : "pointer-events-none opacity-0"}
+                tabIndex={hovered ? 0 : -1}
+                ariaHidden={!hovered}
               />
             )}
           </div>
