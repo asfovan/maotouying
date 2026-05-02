@@ -1,5 +1,9 @@
-import type { LlmConfig } from "@/stores/app-store"
+import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
 import { UNIFIED_ENDPOINT, normalizeModel } from "@/lib/zhenguo-models"
+
+function thinkingActive(level: ThinkingLevel): boolean {
+  return level !== "off"
+}
 
 export interface ToolDefinition {
   type: "function"
@@ -155,7 +159,7 @@ function buildAnthropicMessagesBody(
     }
 
     const content: Array<Record<string, unknown>> = []
-    for (const thinkingBlock of config.thinkingEnabled ? (message.thinkingBlocks ?? []) : []) {
+    for (const thinkingBlock of thinkingActive(config.thinkingLevel) ? (message.thinkingBlocks ?? []) : []) {
       if (thinkingBlock.type === "thinking" && thinkingBlock.thinking) {
         content.push({
           type: "thinking",
@@ -196,6 +200,7 @@ function buildAnthropicMessagesBody(
 
   flushToolResults()
 
+  const thinkingOn = thinkingActive(config.thinkingLevel)
   const body: Record<string, unknown> = {
     model,
     max_tokens: Math.min(Math.max(Math.floor(config.maxContextSize / 8), 4096), 32000),
@@ -221,11 +226,8 @@ function buildAnthropicMessagesBody(
     }
   }
 
-  if (config.thinkingEnabled) {
-    body.thinking = {
-      type: "enabled",
-      budget_tokens: 16000,
-    }
+  if (thinkingOn) {
+    body.thinking = { type: "enabled" }
   }
 
   return body
@@ -511,8 +513,8 @@ function buildResponsesBody(
     input,
   }
 
-  if (config.thinkingEnabled) {
-    body.reasoning = { effort: "high" }
+  if (thinkingActive(config.thinkingLevel)) {
+    body.reasoning = { effort: config.thinkingLevel, summary: "auto" }
   }
 
   if (systemParts.length > 0) {
@@ -546,22 +548,57 @@ function parseResponsesLine(line: string): StreamEvent {
     const parsed = JSON.parse(data) as {
       type?: string
       output_index?: number
+      summary_index?: number
       delta?: string
+      text?: string
       item?: {
         type?: string
         call_id?: string
         name?: string
       }
+      part?: {
+        type?: string
+        text?: string
+      }
       response?: {
         status?: string
+        reasoning?: {
+          effort?: unknown
+          summary?: unknown
+        }
+        usage?: {
+          output_tokens_details?: {
+            reasoning_tokens?: unknown
+          }
+        }
         incomplete_details?: {
           reason?: string
         }
       }
     }
 
+    const thinkingIndex = getResponsesThinkingIndex(parsed.output_index, parsed.summary_index)
+
     switch (parsed.type) {
+      case "response.created":
+      case "response.in_progress":
+        if (hasResponsesReasoning(parsed.response)) {
+          return {
+            type: "thinking",
+            index: thinkingIndex,
+            block: { type: "thinking", thinking: "" },
+          }
+        }
+        return null
       case "response.output_item.added":
+        if (parsed.item?.type === "reasoning") {
+          return {
+            type: "thinking",
+            index: thinkingIndex,
+            block: { type: "thinking", thinking: "" },
+          }
+        }
+
         if (parsed.item?.type !== "function_call") {
           return null
         }
@@ -573,6 +610,28 @@ function parseResponsesLine(line: string): StreamEvent {
           name: parsed.item.name,
           argumentsDelta: "",
         }
+      case "response.reasoning_summary_text.delta":
+      case "response.reasoning_text.delta":
+        if (parsed.delta) {
+          return {
+            type: "thinking",
+            index: thinkingIndex,
+            thinkingDelta: parsed.delta,
+          }
+        }
+        return null
+      case "response.reasoning_summary_text.done":
+      case "response.reasoning_text.done": {
+        const text = parsed.text ?? parsed.part?.text
+        if (typeof text === "string") {
+          return {
+            type: "thinking",
+            index: thinkingIndex,
+            block: { type: "thinking", thinking: text },
+          }
+        }
+        return null
+      }
       case "response.function_call_arguments.delta":
         return {
           type: "tool_call",
@@ -601,7 +660,40 @@ function parseResponsesLine(line: string): StreamEvent {
   }
 }
 
-function parseResponsesResponse(payload: unknown): { content: string; toolCalls: ToolCallRequest[] } {
+function getResponsesThinkingIndex(outputIndex: unknown, summaryIndex: unknown): number {
+  const base = typeof outputIndex === "number" ? outputIndex : 0
+  const summary = typeof summaryIndex === "number" ? summaryIndex : 0
+  return base * 1000 + summary
+}
+
+function hasResponsesReasoning(
+  response:
+    | {
+        reasoning?: {
+          effort?: unknown
+          summary?: unknown
+        }
+        usage?: {
+          output_tokens_details?: {
+            reasoning_tokens?: unknown
+          }
+        }
+      }
+    | undefined,
+): boolean {
+  const reasoningTokens = response?.usage?.output_tokens_details?.reasoning_tokens
+  return (
+    typeof response?.reasoning?.effort === "string" ||
+    typeof response?.reasoning?.summary === "string" ||
+    (typeof reasoningTokens === "number" && reasoningTokens > 0)
+  )
+}
+
+function parseResponsesResponse(payload: unknown): {
+  content: string
+  toolCalls: ToolCallRequest[]
+  thinkingBlocks?: ThinkingBlock[]
+} {
   const parsed = payload as {
     output?: Array<{
       type?: string
@@ -612,7 +704,21 @@ function parseResponsesResponse(payload: unknown): { content: string; toolCalls:
         type?: string
         text?: string
       }>
+      summary?: Array<{
+        type?: string
+        text?: string
+      }>
+      text?: string
     }>
+    reasoning?: {
+      effort?: unknown
+      summary?: unknown
+    }
+    usage?: {
+      output_tokens_details?: {
+        reasoning_tokens?: unknown
+      }
+    }
   }
 
   const output = parsed.output ?? []
@@ -635,7 +741,25 @@ function parseResponsesResponse(payload: unknown): { content: string; toolCalls:
       },
     }))
 
-  return { content, toolCalls }
+  const thinkingBlocks: ThinkingBlock[] = output
+    .filter((item) => item.type === "reasoning")
+    .map((item) => {
+      const summary = (item.summary ?? [])
+        .map((part) => (typeof part.text === "string" ? part.text : ""))
+        .join("")
+      const text = typeof item.text === "string" ? item.text : ""
+      return { type: "thinking" as const, thinking: summary || text }
+    })
+
+  if (thinkingBlocks.length === 0 && hasResponsesReasoning(parsed)) {
+    thinkingBlocks.push({ type: "thinking", thinking: "" })
+  }
+
+  return {
+    content,
+    toolCalls,
+    ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+  }
 }
 
 function normalizeEndpoint(endpoint: string): string {

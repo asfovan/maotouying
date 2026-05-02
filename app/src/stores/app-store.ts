@@ -4,13 +4,17 @@ import type { MessageReference } from "@/stores/chat-store"
 import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
 import { OCR_API_URL, OCR_MODEL, UNIFIED_ENDPOINT, type ProviderId } from "@/lib/zhenguo-models"
 
+type ThinkingLevel = "off" | "high" | "xhigh"
+
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high", "xhigh"]
+
 interface LlmConfig {
   endpoint: string
   apiKey: string
   maxContextSize: number // max context window in characters
   selectedProvider: ProviderId
   selectedModel: string
-  thinkingEnabled: boolean
+  thinkingLevel: ThinkingLevel
   ocrApiUrl: string
   ocrApiKey: string
   ocrModel: string
@@ -81,7 +85,7 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   maxContextSize: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.5",
-  thinkingEnabled: false,
+  thinkingLevel: "off",
   ocrApiUrl: OCR_API_URL,
   ocrApiKey: "",
   ocrModel: OCR_MODEL,
@@ -156,5 +160,5 @@ export const useAppStore = create<AppState>((set) => ({
   reloadSkills: () => set((state) => ({ skillReloadToken: state.skillReloadToken + 1 })),
 }))
 
-export { DEFAULT_LLM_CONFIG }
-export type { AppState, ActiveView, LlmConfig, SettingsSection }
+export { DEFAULT_LLM_CONFIG, THINKING_LEVELS }
+export type { AppState, ActiveView, LlmConfig, SettingsSection, ThinkingLevel }

@@ -66,6 +66,9 @@ export async function runConversation({
         },
         onThinkingBlocks: (blocks) => {
           thinkingBlocks = blocks
+          if (blocks.length > 0) {
+            onAssistantThinkingBlocks?.(blocks, round)
+          }
         },
         onToolCallDelta: (call) => {
           onToolCallDelta?.(call, round)

@@ -107,6 +107,7 @@ export function ChatPanel({
   const streamingConversationId = useChatStore((state) => state.streamingConversationId)
   const streamingStartedAt = useChatStore((state) => state.streamingStartedAt)
   const streamingContent = useChatStore((state) => state.streamingContent)
+  const streamingThinkingBlocks = useChatStore((state) => state.streamingThinkingBlocks)
   const streamingStatusText = useChatStore((state) => state.streamingStatusText)
   const ocrCachingFile = useChatStore((state) => state.ocrCachingFile)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -198,7 +199,10 @@ export function ChatPanel({
                 />
               ))}
               {showStreamingMessage && (
-                <StreamingMessage content={transientAssistantContent} />
+                <StreamingMessage
+                  content={transientAssistantContent}
+                  thinkingBlocks={streamingThinkingBlocks}
+                />
               )}
             </>
           )}

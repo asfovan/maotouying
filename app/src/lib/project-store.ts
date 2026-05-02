@@ -1,6 +1,11 @@
 import { load } from "@tauri-apps/plugin-store"
 import type { Case } from "@/types/case"
-import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
+import {
+  DEFAULT_LLM_CONFIG,
+  THINKING_LEVELS,
+  type LlmConfig,
+  type ThinkingLevel,
+} from "@/stores/app-store"
 import {
   isProviderId,
   normalizeModel,
@@ -90,14 +95,27 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
         : DEFAULT_LLM_CONFIG.maxContextSize,
     selectedProvider,
     selectedModel: normalizeModel(selectedProvider, getSavedModel(candidate)),
-    thinkingEnabled:
-      typeof candidate.thinkingEnabled === "boolean"
-        ? candidate.thinkingEnabled
-        : DEFAULT_LLM_CONFIG.thinkingEnabled,
+    thinkingLevel: normalizeThinkingLevel(candidate),
     ocrApiUrl: DEFAULT_LLM_CONFIG.ocrApiUrl,
     ocrApiKey: typeof candidate.ocrApiKey === "string" ? candidate.ocrApiKey : "",
     ocrModel: DEFAULT_LLM_CONFIG.ocrModel,
   }
+}
+
+function normalizeThinkingLevel(candidate: Record<string, unknown>): ThinkingLevel {
+  const raw = candidate.thinkingLevel
+  if (typeof raw === "string") {
+    if ((THINKING_LEVELS as readonly string[]).includes(raw)) {
+      return raw as ThinkingLevel
+    }
+    if (raw === "low" || raw === "medium") {
+      return "high"
+    }
+  }
+  if (candidate.thinkingEnabled === true) {
+    return "high"
+  }
+  return DEFAULT_LLM_CONFIG.thinkingLevel
 }
 
 function normalizeSavedProvider(candidate: Record<string, unknown>): ProviderId {

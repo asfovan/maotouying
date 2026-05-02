@@ -40,7 +40,7 @@ const llmConfig = {
   maxContextSize: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.5",
-  thinkingEnabled: false,
+  thinkingLevel: "off",
   ocrApiUrl: "",
   ocrApiKey: "",
   ocrModel: "",

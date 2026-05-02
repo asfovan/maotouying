@@ -11,6 +11,15 @@ function makeClaudeConfig(): LlmConfig {
   }
 }
 
+function makeOpenAIConfig(): LlmConfig {
+  return {
+    ...DEFAULT_LLM_CONFIG,
+    apiKey: "sk-test",
+    selectedProvider: "openai",
+    selectedModel: "gpt-5.5",
+  }
+}
+
 describe("zhenguo claude parser", () => {
   it("parses anthropic streaming events into shared stream events", () => {
     const provider = getProviderConfig(makeClaudeConfig())
@@ -83,6 +92,145 @@ describe("zhenguo claude parser", () => {
         reason: "tool_calls",
       },
     ])
+  })
+
+  it("parses openai responses streaming reasoning events", () => {
+    const provider = getProviderConfig(makeOpenAIConfig())
+    const events = [
+      "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\"}}",
+      "data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"先回顾问题。\"}",
+      "data: {\"type\":\"response.reasoning_summary_text.delta\",\"output_index\":0,\"delta\":\"再列出步骤。\"}",
+      "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"message\"}}",
+      "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"答案是 2、3、5、7。\"}",
+      "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\"}}",
+    ]
+      .map((line) => provider.parseStream(line))
+      .filter((event) => event !== null)
+
+    expect(events).toEqual([
+      {
+        type: "thinking",
+        index: 0,
+        block: { type: "thinking", thinking: "" },
+      },
+      {
+        type: "thinking",
+        index: 0,
+        thinkingDelta: "先回顾问题。",
+      },
+      {
+        type: "thinking",
+        index: 0,
+        thinkingDelta: "再列出步骤。",
+      },
+      {
+        type: "content",
+        delta: "答案是 2、3、5、7。",
+      },
+      {
+        type: "finish",
+        reason: "stop",
+      },
+    ])
+  })
+
+  it("parses openai responses reasoning envelope as a visible thinking placeholder", () => {
+    const provider = getProviderConfig(makeOpenAIConfig())
+    const events = [
+      "data: {\"type\":\"response.created\",\"response\":{\"reasoning\":{\"effort\":\"high\",\"summary\":\"auto\"}}}",
+      "data: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"message\"}}",
+      "data: {\"type\":\"response.output_text.delta\",\"output_index\":1,\"delta\":\"分析完成。\"}",
+      "data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"reasoning\":{\"effort\":\"high\",\"summary\":\"auto\"},\"usage\":{\"output_tokens_details\":{\"reasoning_tokens\":512}}}}",
+    ]
+      .map((line) => provider.parseStream(line))
+      .filter((event) => event !== null)
+
+    expect(events).toEqual([
+      {
+        type: "thinking",
+        index: 0,
+        block: { type: "thinking", thinking: "" },
+      },
+      {
+        type: "content",
+        delta: "分析完成。",
+      },
+      {
+        type: "finish",
+        reason: "stop",
+      },
+    ])
+  })
+
+  it("parses openai responses reasoning summary done events", () => {
+    const provider = getProviderConfig(makeOpenAIConfig())
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"response.reasoning_summary_text.done\",\"output_index\":0,\"summary_index\":1,\"text\":\"先核对材料，再形成结论。\"}",
+      ),
+    ).toEqual({
+      type: "thinking",
+      index: 1,
+      block: { type: "thinking", thinking: "先核对材料，再形成结论。" },
+    })
+  })
+
+  it("parses openai responses non-stream payload with reasoning summary", () => {
+    const provider = getProviderConfig(makeOpenAIConfig())
+
+    expect(
+      provider.parseResponse({
+        output: [
+          {
+            type: "reasoning",
+            summary: [
+              { type: "summary_text", text: "先确认范围。" },
+              { type: "summary_text", text: "再筛选素数。" },
+            ],
+          },
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "2、3、5、7。" }],
+          },
+        ],
+      }),
+    ).toEqual({
+      content: "2、3、5、7。",
+      toolCalls: [],
+      thinkingBlocks: [
+        {
+          type: "thinking",
+          thinking: "先确认范围。再筛选素数。",
+        },
+      ],
+    })
+  })
+
+  it("parses openai responses non-stream reasoning usage as a thinking placeholder", () => {
+    const provider = getProviderConfig(makeOpenAIConfig())
+
+    expect(
+      provider.parseResponse({
+        reasoning: { effort: "high", summary: null },
+        usage: { output_tokens_details: { reasoning_tokens: 832 } },
+        output: [
+          {
+            type: "message",
+            content: [{ type: "output_text", text: "已完成分析。" }],
+          },
+        ],
+      }),
+    ).toEqual({
+      content: "已完成分析。",
+      toolCalls: [],
+      thinkingBlocks: [
+        {
+          type: "thinking",
+          thinking: "",
+        },
+      ],
+    })
   })
 
   it("parses anthropic non-stream responses", () => {

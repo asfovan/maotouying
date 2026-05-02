@@ -86,6 +86,12 @@ function mergeThinkingDelta(
   pendingBlocks.set(event.index, current)
 }
 
+function getSortedThinkingBlocks(pendingBlocks: Map<number, ThinkingBlock>): ThinkingBlock[] {
+  return [...pendingBlocks.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, block]) => block)
+}
+
 function cloneToolCall(call: ToolCallRequest): ToolCallRequest {
   return {
     id: call.id,
@@ -103,6 +109,7 @@ function emitParsedEvent(
   pendingThinkingBlocks: Map<number, ThinkingBlock>,
   onToken: (token: string) => void,
   onToolCallDelta?: (call: ToolCallRequest) => void,
+  onThinkingBlocks?: (blocks: ThinkingBlock[]) => void,
 ): "stop" | "tool_calls" | "length" | null {
   if (!event) {
     return null
@@ -114,6 +121,9 @@ function emitParsedEvent(
       return null
     case "thinking":
       mergeThinkingDelta(pendingThinkingBlocks, event)
+      if (pendingThinkingBlocks.size > 0) {
+        onThinkingBlocks?.(getSortedThinkingBlocks(pendingThinkingBlocks))
+      }
       return null
     case "tool_call":
       mergeToolCallDelta(pendingCalls, event)
@@ -210,6 +220,7 @@ async function streamChatViaTauri(
           pendingThinkingBlocks,
           onToken,
           onToolCallDelta,
+          onThinkingBlocks,
         ) ?? finishReason
       }
     }),
@@ -266,6 +277,7 @@ async function streamChatViaTauri(
           pendingThinkingBlocks,
           onToken,
           onToolCallDelta,
+          onThinkingBlocks,
         ) ?? finishReason
       }
     }
@@ -277,13 +289,12 @@ async function streamChatViaTauri(
         pendingThinkingBlocks,
         onToken,
         onToolCallDelta,
+        onThinkingBlocks,
       ) ?? finishReason
     }
 
     if (pendingThinkingBlocks.size > 0) {
-      onThinkingBlocks?.([...pendingThinkingBlocks.entries()]
-        .sort((a, b) => a[0] - b[0])
-        .map(([, block]) => block))
+      onThinkingBlocks?.(getSortedThinkingBlocks(pendingThinkingBlocks))
     }
 
     if ((finishReason === "tool_calls" || pendingCalls.size > 0) && pendingCalls.size > 0) {
