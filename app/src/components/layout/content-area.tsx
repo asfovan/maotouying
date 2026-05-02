@@ -60,6 +60,11 @@ const ContractReviewPanel = lazy(() =>
     default: module.ContractReviewPanel,
   })),
 )
+const DocumentDesensitizationPanel = lazy(() =>
+  import("@/components/document-desensitization/document-desensitization-panel").then((module) => ({
+    default: module.DocumentDesensitizationPanel,
+  })),
+)
 const SearchTopBar = lazy(() =>
   import("@/components/search/search-top-bar").then((module) => ({
     default: module.SearchTopBar,
@@ -205,6 +210,8 @@ export function ContentArea() {
       return renderLazyView(<OcrCachePanel />)
     case "contract-review":
       return renderLazyView(<ContractReviewPanel />)
+    case "document-desensitization":
+      return renderLazyView(<DocumentDesensitizationPanel />)
     case "settings":
       switch (settingsSection) {
         case "llm":

@@ -10,12 +10,17 @@ import {
   ScanText,
   Search,
   Settings,
+  ShieldCheck,
   Terminal,
   Timer,
 } from "lucide-react"
 import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAppStore } from "@/stores/app-store"
+import {
+  isDocumentDesensitizingPhase,
+  useDocumentDesensitizationStore,
+} from "@/stores/document-desensitization-store"
 import type { ActiveView } from "@/stores/app-store"
 
 const NAV_ITEMS: {
@@ -32,6 +37,7 @@ const NAV_ITEMS: {
   { view: "timeline", icon: Timer, label: "时间线" },
   { view: "ocr-cache", icon: ScanText, label: "OCR 预处理" },
   { view: "contract-review", icon: FileSearch, label: "合同审查" },
+  { view: "document-desensitization", icon: ShieldCheck, label: "文档脱敏" },
 ]
 
 interface IconSidebarProps {
@@ -43,6 +49,27 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
   const activeView = useAppStore((s) => s.activeView)
   const leftPanelCollapsed = useAppStore((s) => s.leftPanelCollapsed)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const setDocumentDesensitizationFile = useAppStore((s) => s.setDocumentDesensitizationFile)
+
+  function handleNavClick(view: Exclude<ActiveView, "settings">) {
+    if (view === "document-desensitization") {
+      const documentDesensitizationState = useDocumentDesensitizationStore.getState()
+      const appState = useAppStore.getState()
+      const shouldPreserveExecution =
+        appState.documentDesensitizationRunPending
+        || Boolean(appState.documentDesensitizationFile)
+        || isDocumentDesensitizingPhase(documentDesensitizationState.phase)
+        || documentDesensitizationState.phase === "done"
+        || documentDesensitizationState.phase === "error"
+
+      if (!shouldPreserveExecution) {
+        setDocumentDesensitizationFile(null)
+        documentDesensitizationState.resetToConfig()
+      }
+    }
+
+    setActiveView(view)
+  }
 
   return (
     <TooltipProvider delay={300}>
@@ -60,7 +87,7 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
           {NAV_ITEMS.map(({ view, icon: Icon, label }) => (
             <Tooltip key={view}>
               <TooltipTrigger
-                onClick={() => setActiveView(view)}
+                onClick={() => handleNavClick(view)}
                 className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
                   activeView === view
                     ? "bg-accent text-accent-foreground"

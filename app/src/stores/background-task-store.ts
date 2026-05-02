@@ -4,19 +4,24 @@ export type BackgroundTaskStatus = "running" | "done" | "error"
 
 export interface BackgroundTask {
   id: string
-  taskType: "ocr" | "index"
+  taskType: "ocr" | "index" | "document-desensitization"
   label: string
   sourceFilePath: string
   status: BackgroundTaskStatus
   progress: string | null
   progressRatio: number
   error: string | null
+  startedAt: number
   abort: () => void
+  open?: () => void
 }
 
 interface BackgroundTaskStore {
   tasks: BackgroundTask[]
-  addTask: (task: Pick<BackgroundTask, "id" | "taskType" | "label" | "sourceFilePath" | "abort">) => void
+  addTask: (
+    task: Pick<BackgroundTask, "id" | "taskType" | "label" | "sourceFilePath" | "abort">
+      & Partial<Pick<BackgroundTask, "startedAt" | "open">>,
+  ) => void
   updateTask: (
     id: string,
     patch: Partial<Pick<BackgroundTask, "status" | "progress" | "progressRatio" | "error">>,
@@ -31,7 +36,14 @@ export const useBackgroundTaskStore = create<BackgroundTaskStore>((set, get) => 
     set((state) => ({
       tasks: [
         ...state.tasks,
-        { ...task, status: "running", progress: null, progressRatio: 0, error: null },
+        {
+          ...task,
+          status: "running",
+          progress: null,
+          progressRatio: 0,
+          error: null,
+          startedAt: task.startedAt ?? Date.now(),
+        },
       ],
     })),
   updateTask: (id, patch) =>

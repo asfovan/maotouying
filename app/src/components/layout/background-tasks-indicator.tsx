@@ -1,18 +1,39 @@
+import { useEffect, useState } from "react"
 import { Loader2, X } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 
+function formatElapsed(ms: number) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  if (minutes === 0) return `${seconds} 秒`
+  return `${minutes} 分 ${seconds} 秒`
+}
+
 export function BackgroundTasksIndicator() {
   const tasks = useBackgroundTaskStore((state) => state.tasks)
   const removeTask = useBackgroundTaskStore((state) => state.removeTask)
+  const [now, setNow] = useState(Date.now())
   const running = tasks.filter((task) => task.status === "running")
 
+  useEffect(() => {
+    if (running.length === 0) {
+      return
+    }
+
+    const id = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(id)
+  }, [running.length])
+
   if (running.length === 0) return null
+  const firstOpenTask = running.find((task) => task.open)
 
   return (
     <Tooltip>
       <TooltipTrigger
+        onClick={() => firstOpenTask?.open?.()}
         className="relative flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground"
         aria-label={`${running.length} 个后台任务运行中`}
       >
@@ -45,6 +66,9 @@ export function BackgroundTasksIndicator() {
                     align="start"
                   />
                 ) : null}
+                <div className="text-muted-foreground">
+                  已耗时 {formatElapsed(now - task.startedAt)}
+                </div>
               </div>
               <button
                 type="button"

@@ -1,6 +1,6 @@
 import { create } from "zustand"
 
-export type ToastVariant = "success" | "error" | "info"
+export type ToastVariant = "success" | "error" | "info" | "warning"
 
 export interface ToastItem {
   id: number

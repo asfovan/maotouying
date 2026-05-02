@@ -15,6 +15,7 @@ export interface StreamCallbacks {
   onToken: (token: string) => void
   onToolCallDelta?: (call: ToolCallRequest) => void
   onToolCalls?: (calls: ToolCallRequest[]) => void
+  onFinishReason?: (reason: "stop" | "tool_calls" | "length") => void
   onDone: () => void
   onError: (error: Error) => void
 }
@@ -125,7 +126,7 @@ async function streamChatViaTauri(
   callbacks: StreamCallbacks,
   options: StreamChatOptions = {},
 ): Promise<void> {
-  const { onToken, onToolCalls, onDone, onError } = callbacks
+  const { onToken, onToolCalls, onFinishReason, onDone, onError } = callbacks
   const { onToolCallDelta } = callbacks
   const requestId = crypto.randomUUID()
   const pendingCalls = new Map<number, ToolCallRequest>()
@@ -241,6 +242,10 @@ async function streamChatViaTauri(
       onToolCalls?.([...pendingCalls.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([, call]) => call))
+    }
+
+    if (finishReason) {
+      onFinishReason?.(finishReason)
     }
 
     onDone()

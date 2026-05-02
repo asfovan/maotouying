@@ -9,6 +9,7 @@ import { SidebarPanel } from "./sidebar-panel"
 import { ContentArea } from "./content-area"
 import { RightPanel } from "./right-panel"
 import { ErrorBoundary } from "@/components/error-boundary"
+import { DocumentDesensitizationRunner } from "@/components/document-desensitization/document-desensitization-runner"
 
 interface AppLayoutProps {
   onSwitchCase: () => void
@@ -99,7 +100,8 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   const showRightPanel =
     activeView !== "assistant" &&
     activeView !== "settings" &&
-    activeView !== "contract-review"
+    activeView !== "contract-review" &&
+    activeView !== "document-desensitization"
 
   const handleToggleLeftPanel = useCallback(() => {
     const nextCollapsed = !leftPanelCollapsed
@@ -109,6 +111,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
 
   return (
     <div className="flex h-screen bg-background text-foreground">
+      <DocumentDesensitizationRunner />
       <IconSidebar
         onSwitchCase={onSwitchCase}
         onToggleLeftPanel={handleToggleLeftPanel}

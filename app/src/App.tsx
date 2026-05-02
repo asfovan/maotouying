@@ -63,6 +63,7 @@ function App() {
   const setActiveView = useAppStore((s) => s.setActiveView)
   const setSearchQuery = useAppStore((s) => s.setSearchQuery)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
+  const setDocumentDesensitizationFile = useAppStore((s) => s.setDocumentDesensitizationFile)
   const skillReloadToken = useAppStore((s) => s.skillReloadToken)
   const notifySkillsChanged = useAppStore((s) => s.notifySkillsChanged)
   const { runSkill } = useRunSkill()
@@ -215,6 +216,7 @@ function App() {
     setActiveView("overview")
     setSearchQuery("")
     setContractReviewFile(null)
+    setDocumentDesensitizationFile(null)
     await saveLastCase(nextCase)
 
     try {
@@ -274,6 +276,7 @@ function App() {
     setActiveView("overview")
     setSearchQuery("")
     setContractReviewFile(null)
+    setDocumentDesensitizationFile(null)
     useChatStore.getState().reset()
   }
 

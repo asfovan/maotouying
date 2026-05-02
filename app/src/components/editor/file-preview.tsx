@@ -13,25 +13,17 @@ import {
 import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
 import { DocxPreview } from "@/components/editor/docx-preview"
-import { type DocumentReadProgress } from "@/commands/documents"
-import { getFileName, relativePath } from "@/lib/path-utils"
+import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { deleteFile, fileExists, listDirectory, writeFile } from "@/commands/fs"
+import { deleteFile, listDirectory } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getDocumentReadExtension, isImageOcrExtension } from "@/lib/document-read-strategy"
-import {
-  buildDocumentOrganizationMessages,
-  ensureOrganizableDocumentText,
-  normalizeOrganizedDocumentMarkdown,
-} from "@/lib/document-organizer"
 import { validateChatLlmConfig } from "@/lib/llm-config"
-import { type ChatMessage, streamChat } from "@/lib/llm-client"
-import { buildDocumentDraftPath, buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
-import { readCaseDocumentText } from "@/lib/document-text"
+import { buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
+import { extractAndOrganizeDocument } from "@/lib/document-extract-pipeline"
 import { useAppStore } from "@/stores/app-store"
-import type { LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { showToast } from "@/stores/toast-store"
 
@@ -41,70 +33,24 @@ interface FilePreviewProps {
   hideContentHeader?: boolean
 }
 
-async function collectModelResponse(
-  config: LlmConfig,
-  messages: ChatMessage[],
-  signal: AbortSignal,
-): Promise<string> {
-  let response = ""
-  let streamError: Error | null = null
-
-  await streamChat(
-    config,
-    messages,
-    {
-      onToken: (token) => {
-        response += token
-      },
-      onDone: () => {},
-      onError: (error) => {
-        streamError = error
-      },
-    },
-    { signal },
-  )
-
-  if (streamError) {
-    throw streamError
+function getExtractionTaskProgress(message: string) {
+  if (message.includes("命中整理后文档")) {
+    return { progress: message, progressRatio: 0.8 }
+  }
+  if (message.includes("整理 Markdown")) {
+    return { progress: message, progressRatio: 0.65 }
+  }
+  if (message.includes("保存整理后正文")) {
+    return { progress: message, progressRatio: 0.9 }
+  }
+  if (message.includes("OCR")) {
+    return { progress: message, progressRatio: 0.45 }
+  }
+  if (message.includes("提取正文") || message.includes("正文缓存")) {
+    return { progress: message, progressRatio: 0.35 }
   }
 
-  return response.trim()
-}
-
-function getExtractionTaskProgress(progress: DocumentReadProgress) {
-  switch (progress.stage) {
-    case "docx-structured":
-    case "pdf-text-layer":
-      return {
-        progress: "正在提取正文...",
-        progressRatio: 0.35,
-      }
-    case "ocr-start":
-      return {
-        progress: "正在 OCR...",
-        progressRatio: 0.45,
-      }
-    case "ocr-encode":
-      return {
-        progress: "正在 OCR（准备文件）...",
-        progressRatio: 0.5,
-      }
-    case "ocr-request":
-      return {
-        progress: "正在 OCR（等待识别结果）...",
-        progressRatio: 0.6,
-      }
-    case "completed":
-      return {
-        progress: progress.message.includes("OCR") ? "OCR 完成，正在整理正文..." : "正文提取完成，正在整理正文...",
-        progressRatio: 0.65,
-      }
-    default:
-      return {
-        progress: progress.message,
-        progressRatio: 0.35,
-      }
-  }
+  return { progress: message, progressRatio: 0.3 }
 }
 
 export function FilePreview({ filePath, textContent, hideContentHeader = false }: FilePreviewProps) {
@@ -142,21 +88,6 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
     } catch {
       // Non-fatal.
     }
-  }
-
-  async function resolveTargetDraftPath(sourcePath: string) {
-    if (!currentCase) {
-      throw new Error("未打开案件，无法导出到 drafts\\")
-    }
-
-    for (let duplicateIndex = 0; duplicateIndex < 100; duplicateIndex += 1) {
-      const candidate = buildDocumentDraftPath(currentCase.path, sourcePath, duplicateIndex)
-      if (!(await fileExists(candidate))) {
-        return candidate
-      }
-    }
-
-    throw new Error("drafts/ 中同名草稿过多，请清理后重试。")
   }
 
   function openGeneratedDraft(path: string, content: string) {
@@ -197,84 +128,40 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
 
     try {
       updateTask(taskId, {
-        progress: "正在读取全局缓存...",
+        progress: "正在准备整理后的文档正文...",
         progressRatio: 0.1,
       })
 
-      const draftResult = await readCaseDocumentText({
-        casePath: currentCase.path,
-        absoluteFilePath: filePath,
+      const result = await extractAndOrganizeDocument({
+        currentCase,
+        filePath,
+        llmConfig,
         ocrConfig: ocrAvailability.config,
-        owner: "file-preview",
-        bumpDataVersion: true,
-        onCacheMiss: () => {
-          updateTask(taskId, {
-            progress: "未命中缓存，正在提取正文...",
-            progressRatio: 0.2,
-          })
-        },
-        onProgress: (progress) => {
-          updateTask(taskId, getExtractionTaskProgress(progress))
-        },
+        signal: controller.signal,
+        reuseExisting: true,
+        onProgress: (message) => updateTask(taskId, getExtractionTaskProgress(message)),
       })
       if (controller.signal.aborted) {
         removeTask(taskId)
         return
       }
 
-      const sourceText = ensureOrganizableDocumentText(draftResult.text)
-
-      if (draftResult.source === "cache") {
-        updateTask(taskId, {
-          progress: "已命中正文缓存，正在整理正文...",
-          progressRatio: 0.65,
-        })
-      } else {
-        updateTask(taskId, {
-          progress: "正文提取完成，正在整理正文...",
-          progressRatio: 0.65,
-        })
-      }
-
-      if (controller.signal.aborted) {
-        removeTask(taskId)
-        return
-      }
-
-      const fileLabel = relativePath(currentCase.path, filePath) ?? getFileName(filePath)
-      const organizedDraftContent = normalizeOrganizedDocumentMarkdown(
-        await collectModelResponse(
-          llmConfig,
-          buildDocumentOrganizationMessages(fileLabel, sourceText),
-          controller.signal,
-        ),
-      )
-      if (!organizedDraftContent) {
-        throw new Error("LLM 未返回可用的整理结果，请重试。")
-      }
-
-      if (controller.signal.aborted) {
-        removeTask(taskId)
-        return
-      }
-
-      const targetDraftPath = await resolveTargetDraftPath(filePath)
-      updateTask(taskId, {
-        progress: "正在导出整理稿到 drafts\\...",
-        progressRatio: 0.9,
-      })
-      await writeFile(targetDraftPath, organizedDraftContent)
-      await deleteFile(buildLegacyDocumentSidecarPath(filePath)).catch(() => {})
       updateTask(taskId, {
         status: "done",
-        progress: "整理稿已导出到 drafts\\",
+        progress: result.source === "cache-file" ? "已打开整理稿" : "整理稿已导出到 drafts\\",
         progressRatio: 1,
       })
+      await deleteFile(buildLegacyDocumentSidecarPath(filePath)).catch(() => {})
 
       await refreshCaseTree()
-      openGeneratedDraft(targetDraftPath, organizedDraftContent)
+      openGeneratedDraft(result.organizedFilePath, result.organizedMarkdown)
 
-      showToast(`已导出整理稿：${getFileName(targetDraftPath)}`, "success")
+      showToast(
+        result.source === "cache-file"
+          ? `已打开整理稿：${getFileName(result.organizedFilePath)}`
+          : `已导出整理稿：${getFileName(result.organizedFilePath)}`,
+        "success",
+      )
     } catch (error) {
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -370,7 +257,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
               <span className="text-xs text-destructive">{extractionError}</span>
             ) : (
               <span className="text-xs text-muted-foreground">
-                优先读取全局正文缓存；未命中时按文件类型自动选择原生解析或 OCR，整理后导出到 drafts\整理 - 文件名.md
+                优先复用 drafts\整理 - 文件名.md；未命中时读取全局正文缓存或提取正文，整理后写入同一路径
               </span>
             )}
           </div>

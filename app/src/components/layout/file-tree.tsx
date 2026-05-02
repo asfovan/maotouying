@@ -21,6 +21,7 @@ import {
   Printer,
   RefreshCw,
   Save as SaveIcon,
+  ShieldCheck,
   Sparkles,
   Timer,
   Trash2,
@@ -185,6 +186,11 @@ function isContractFile(path: string): boolean {
   return ext === "pdf" || ext === "docx" || ext === "doc"
 }
 
+function isDocumentDesensitizationFile(path: string): boolean {
+  const ext = path.split(".").pop()?.toLowerCase() ?? ""
+  return UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext) || ext === "md" || ext === "markdown" || ext === "txt"
+}
+
 async function printFile(
   node: FileNode,
   options: {
@@ -281,6 +287,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const setActiveView = useAppStore((s) => s.setActiveView)
   const contractReviewFile = useAppStore((s) => s.contractReviewFile)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
+  const documentDesensitizationFile = useAppStore((s) => s.documentDesensitizationFile)
+  const setDocumentDesensitizationFile = useAppStore((s) => s.setDocumentDesensitizationFile)
+  const requestDocumentDesensitizationRun = useAppStore((s) => s.requestDocumentDesensitizationRun)
   const evidencePreviewFile = useEvidenceBookStore((s) => s.previewFile)
   const setEvidencePreviewFile = useEvidenceBookStore((s) => s.setPreviewFile)
   const timelinePreviewFile = useTimelineEventsStore((s) => s.previewFile)
@@ -346,6 +355,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
 
     if (isPathAffected(targetPath, contractReviewFile)) {
       setContractReviewFile(null)
+    }
+
+    if (isPathAffected(targetPath, documentDesensitizationFile)) {
+      setDocumentDesensitizationFile(null)
     }
 
     if (isPathAffected(targetPath, evidencePreviewFile)) {
@@ -544,6 +557,22 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     >
                       <FileSearch className="h-4 w-4" />
                       合同审查
+                    </button>
+                  )}
+                  {isDocumentDesensitizationFile(menu.node.path) && (
+                    <button
+                      type="button"
+                      onMouseEnter={closeSkillMenu}
+                      onFocus={closeSkillMenu}
+                      onClick={() => {
+                        setMenu(null)
+                        requestDocumentDesensitizationRun(menu.node.path)
+                        setActiveView("document-desensitization")
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      文档脱敏
                     </button>
                   )}
                   <button

@@ -27,6 +27,7 @@ type ActiveView =
   | "ocr-cache"
   | "knowledge"
   | "contract-review"
+  | "document-desensitization"
   | "settings"
 type SettingsSection = "llm"
 
@@ -43,6 +44,9 @@ interface AppState {
   settingsSection: SettingsSection
   searchQuery: string
   contractReviewFile: string | null
+  documentDesensitizationFile: string | null
+  documentDesensitizationRunToken: number
+  documentDesensitizationRunPending: boolean
   llmConfig: LlmConfig
   dataVersion: number
   skillsVersion: number
@@ -62,6 +66,9 @@ interface AppState {
   setSettingsSection: (section: SettingsSection) => void
   setSearchQuery: (query: string) => void
   setContractReviewFile: (path: string | null) => void
+  setDocumentDesensitizationFile: (path: string | null) => void
+  requestDocumentDesensitizationRun: (path: string) => void
+  consumeDocumentDesensitizationRun: (token: number) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
   notifySkillsChanged: () => void
@@ -93,6 +100,9 @@ export const useAppStore = create<AppState>((set) => ({
   settingsSection: "llm",
   searchQuery: "",
   contractReviewFile: null,
+  documentDesensitizationFile: null,
+  documentDesensitizationRunToken: 0,
+  documentDesensitizationRunPending: false,
   llmConfig: DEFAULT_LLM_CONFIG,
 
   dataVersion: 0,
@@ -121,6 +131,25 @@ export const useAppStore = create<AppState>((set) => ({
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setContractReviewFile: (contractReviewFile) => set({ contractReviewFile }),
+  setDocumentDesensitizationFile: (documentDesensitizationFile) =>
+    set({
+      documentDesensitizationFile,
+      ...(documentDesensitizationFile === null
+        ? { documentDesensitizationRunPending: false }
+        : {}),
+    }),
+  requestDocumentDesensitizationRun: (documentDesensitizationFile) =>
+    set((state) => ({
+      documentDesensitizationFile,
+      documentDesensitizationRunToken: state.documentDesensitizationRunToken + 1,
+      documentDesensitizationRunPending: true,
+    })),
+  consumeDocumentDesensitizationRun: (token) =>
+    set((state) => (
+      state.documentDesensitizationRunToken === token
+        ? { documentDesensitizationRunPending: false }
+        : {}
+    )),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
   notifySkillsChanged: () => set((state) => ({ skillsVersion: state.skillsVersion + 1 })),

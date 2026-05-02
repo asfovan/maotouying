@@ -28,6 +28,11 @@ const ContractReviewHistorySidebar = lazy(() =>
     default: module.ContractReviewHistorySidebar,
   })),
 )
+const DocumentDesensitizationHistorySidebar = lazy(() =>
+  import("@/components/document-desensitization/document-desensitization-history-sidebar").then((module) => ({
+    default: module.DocumentDesensitizationHistorySidebar,
+  })),
+)
 const EvidenceFileList = lazy(() =>
   import("@/components/evidence/evidence-file-list").then((module) => ({
     default: module.EvidenceFileList,
@@ -235,6 +240,10 @@ export function SidebarPanel() {
 
   if (activeView === "contract-review") {
     return renderLazySidebar(<ContractReviewHistorySidebar />)
+  }
+
+  if (activeView === "document-desensitization") {
+    return renderLazySidebar(<DocumentDesensitizationHistorySidebar />)
   }
 
   return (
