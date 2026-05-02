@@ -157,7 +157,6 @@ export async function buildSystemMessages(params: {
 
 export function useChatSend() {
   const currentCase = useAppStore((state) => state.currentCase)
-  const llmConfig = useAppStore((state) => state.llmConfig)
   const setFileTree = useAppStore((state) => state.setFileTree)
   const addMessage = useChatStore((state) => state.addMessage)
   const setStreaming = useChatStore((state) => state.setStreaming)
@@ -190,7 +189,8 @@ export function useChatSend() {
         return
       }
 
-      const configError = validateChatLlmConfig(llmConfig)
+      const activeLlmConfig = useAppStore.getState().llmConfig
+      const configError = validateChatLlmConfig(activeLlmConfig)
       if (configError) {
         if (!useChatStore.getState().activeConversationId) {
           createConversation()
@@ -285,7 +285,7 @@ export function useChatSend() {
         ]
 
         await runConversation({
-          config: llmConfig,
+          config: activeLlmConfig,
           messages: llmMessages,
           tools: TOOL_DEFINITIONS,
           signal: controller.signal,
@@ -460,7 +460,6 @@ export function useChatSend() {
       currentCase,
       finalizeAssistantResponse,
       finalizeStream,
-      llmConfig,
       maxHistoryMessages,
       setStreaming,
       setStreamingStatusText,

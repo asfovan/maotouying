@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { saveLlmConfig } from "@/lib/project-store"
@@ -6,6 +6,7 @@ import { OCR_API_URL, OCR_MODEL, UNIFIED_ENDPOINT } from "@/lib/zhenguo-models"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 
 export function SettingsView() {
   const llmConfig = useAppStore((state) => state.llmConfig)
@@ -24,8 +25,8 @@ export function SettingsView() {
     setOcrApiKey(llmConfig.ocrApiKey)
   }, [llmConfig])
 
-  async function handleSave() {
-    const newConfig: LlmConfig = {
+  const draftLlmConfig = useMemo<LlmConfig>(
+    () => ({
       ...llmConfig,
       endpoint: endpoint.trim() || UNIFIED_ENDPOINT,
       apiKey,
@@ -33,10 +34,30 @@ export function SettingsView() {
       ocrApiUrl: OCR_API_URL,
       ocrApiKey,
       ocrModel: OCR_MODEL,
-    }
+    }),
+    [apiKey, endpoint, llmConfig, maxContextSize, ocrApiKey],
+  )
 
-    setLlmConfig(newConfig)
-    await saveLlmConfig(newConfig)
+  const persistLlmConfig = useCallback(
+    (nextConfig: LlmConfig) => {
+      const normalizedConfig: LlmConfig = {
+        ...nextConfig,
+        endpoint: nextConfig.endpoint.trim() || UNIFIED_ENDPOINT,
+        ocrApiUrl: OCR_API_URL,
+        ocrModel: OCR_MODEL,
+      }
+
+      setLlmConfig(normalizedConfig)
+      void saveLlmConfig(normalizedConfig).catch((error) => {
+        console.error("Failed to persist LLM config:", error)
+      })
+    },
+    [setLlmConfig],
+  )
+
+  async function handleSave() {
+    await saveLlmConfig(draftLlmConfig)
+    setLlmConfig(draftLlmConfig)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
   }
@@ -55,6 +76,18 @@ export function SettingsView() {
               <h3 className="font-semibold">聊天模型</h3>
               <p className="text-xs text-muted-foreground">
                 用于配置助手对话、文书起草和法律分析使用的统一模型服务。
+              </p>
+            </div>
+
+            <div className="space-y-2">
+              <Label>模型选择</Label>
+              <LlmModelSelector
+                className="rounded-md border bg-muted/20 px-2 py-2"
+                config={draftLlmConfig}
+                onChange={persistLlmConfig}
+              />
+              <p className="text-xs text-muted-foreground">
+                这里和右侧 chat panel 的模型选择保持同步，默认提供商为 OpenAI。
               </p>
             </div>
 
