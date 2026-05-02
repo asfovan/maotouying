@@ -164,6 +164,8 @@ export function useChatSend() {
   const clearStreamingStatusText = useChatStore((state) => state.clearStreamingStatusText)
   const appendStreamToken = useChatStore((state) => state.appendStreamToken)
   const clearStreamingContent = useChatStore((state) => state.clearStreamingContent)
+  const setStreamingThinkingBlocks = useChatStore((state) => state.setStreamingThinkingBlocks)
+  const clearStreamingThinkingBlocks = useChatStore((state) => state.clearStreamingThinkingBlocks)
   const finalizeStream = useChatStore((state) => state.finalizeStream)
   const updateMessageToolCall = useChatStore((state) => state.updateMessageToolCall)
   const createConversation = useChatStore((state) => state.createConversation)
@@ -171,7 +173,14 @@ export function useChatSend() {
 
   const finalizeAssistantResponse = useCallback(
     async (content: string, options: SendMessageOptions, conversationId?: string | null) => {
-      finalizeStream(content, { skillMeta: options.skillMeta }, conversationId)
+      finalizeStream(
+        content,
+        {
+          skillMeta: options.skillMeta,
+          thinkingBlocks: options.thinkingBlocks,
+        },
+        conversationId,
+      )
     },
     [finalizeStream],
   )
@@ -207,6 +216,7 @@ export function useChatSend() {
         skillMeta: options.skillMeta,
       })
       clearStreamingContent()
+      clearStreamingThinkingBlocks()
       clearStreamingStatusText()
       setStreaming(true, conversationId)
       setStreamingStatusText("思考中...")
@@ -331,7 +341,11 @@ export function useChatSend() {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
+            if (activeLlmConfig.thinkingLevel === "off") {
+              return
+            }
             finalThinkingBlocks = blocks
+            setStreamingThinkingBlocks(blocks)
           },
           onAssistantToolCalls: (calls, content, thinkingBlocks) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -347,13 +361,16 @@ export function useChatSend() {
             }
             discardStreamBuffer()
             clearStreamingContent()
+            clearStreamingThinkingBlocks()
             finalContent = ""
             finalThinkingBlocks = []
 
             const toolCalls = createToolCallRecords(calls)
+            const filteredThinkingBlocks =
+              activeLlmConfig.thinkingLevel === "off" ? undefined : thinkingBlocks
             const messageId = addMessage("assistant", content, {
               toolCalls,
-              thinkingBlocks,
+              thinkingBlocks: filteredThinkingBlocks,
               skillMeta: options.skillMeta,
             })
             if (!messageId) {

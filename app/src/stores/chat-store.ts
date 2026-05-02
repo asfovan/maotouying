@@ -68,6 +68,7 @@ interface ChatState {
   streamingConversationId: string | null
   streamingStartedAt: number | null
   streamingContent: string
+  streamingThinkingBlocks: ThinkingBlock[]
   streamingStatusText: string
   ocrCachingFile: string | null
   maxHistoryMessages: number
@@ -96,6 +97,8 @@ interface ChatState {
   setOcrCachingFile: (file: string | null) => void
   appendStreamToken: (token: string) => void
   clearStreamingContent: () => void
+  setStreamingThinkingBlocks: (blocks: ThinkingBlock[]) => void
+  clearStreamingThinkingBlocks: () => void
   finalizeStream: (
     content: string,
     options?: AddMessageOptions,
@@ -155,6 +158,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingConversationId: null,
   streamingStartedAt: null,
   streamingContent: "",
+  streamingThinkingBlocks: [],
   streamingStatusText: "",
   ocrCachingFile: null,
   maxHistoryMessages: 10,
@@ -257,6 +261,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingConversationId: isStreaming ? conversationId : null,
       streamingStartedAt: isStreaming ? Date.now() : null,
       streamingStatusText: isStreaming ? get().streamingStatusText : "",
+      streamingThinkingBlocks: isStreaming ? get().streamingThinkingBlocks : [],
       ocrCachingFile: isStreaming ? get().ocrCachingFile : null,
     }),
 
@@ -273,6 +278,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   clearStreamingContent: () => set({ streamingContent: "" }),
 
+  setStreamingThinkingBlocks: (streamingThinkingBlocks) => set({ streamingThinkingBlocks }),
+
+  clearStreamingThinkingBlocks: () => set({ streamingThinkingBlocks: [] }),
+
   finalizeStream: (content, options, conversationId) =>
     set((state) => {
       const targetConversationId = conversationId ?? state.streamingConversationId ?? state.activeConversationId
@@ -283,6 +292,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingConversationId: null,
           streamingStartedAt: null,
           streamingContent: "",
+          streamingThinkingBlocks: [],
           streamingStatusText: "",
           ocrCachingFile: null,
         }
@@ -294,6 +304,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingConversationId: null,
           streamingStartedAt: null,
           streamingContent: "",
+          streamingThinkingBlocks: [],
           streamingStatusText: "",
           ocrCachingFile: null,
         }
@@ -306,6 +317,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         streamingConversationId: null,
         streamingStartedAt: null,
         streamingContent: "",
+        streamingThinkingBlocks: [],
         streamingStatusText: "",
         ocrCachingFile: null,
         messages: [...state.messages, newMessage],
@@ -409,6 +421,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingConversationId: null,
       streamingStartedAt: null,
       streamingContent: "",
+      streamingThinkingBlocks: [],
       streamingStatusText: "",
       ocrCachingFile: null,
     }),

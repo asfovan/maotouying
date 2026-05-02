@@ -59,7 +59,7 @@ function makeConfig(provider: "deepseek" | "glm" | "openai"): LlmConfig {
         : provider === "deepseek"
           ? "deepseek-v4-pro"
           : "glm-5.1",
-    thinkingEnabled: true,
+    thinkingLevel: "high",
   }
 }
 
@@ -75,7 +75,7 @@ describe("zhenguo body builders", () => {
     expect(body.system).toBe("System prompt A\n\nSystem prompt B")
     expect(body.max_tokens).toBe(25600)
     expect(body.tool_choice).toEqual({ type: "any" })
-    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 16000 })
+    expect(body.thinking).toEqual({ type: "enabled" })
     expect(body.tools).toEqual([
       {
         name: "read_file",
@@ -139,7 +139,7 @@ describe("zhenguo body builders", () => {
     ]) as Record<string, unknown>
 
     expect(body.model).toBe("deepseek-v4-pro")
-    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 16000 })
+    expect(body.thinking).toEqual({ type: "enabled" })
     expect(body.messages).toEqual([
       {
         role: "assistant",
@@ -162,7 +162,7 @@ describe("zhenguo body builders", () => {
   it("omits prior thinking blocks when thinking mode is disabled", () => {
     const provider = getProviderConfig({
       ...makeConfig("deepseek"),
-      thinkingEnabled: false,
+      thinkingLevel: "off",
     })
     const body = provider.buildBody([
       {
@@ -192,6 +192,31 @@ describe("zhenguo body builders", () => {
     ])
   })
 
+  it("anthropic-style providers send thinking only as {type:enabled} per gateway spec", () => {
+    const offProvider = getProviderConfig({ ...makeConfig("glm"), thinkingLevel: "off" })
+    const offBody = offProvider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+    expect(offBody.thinking).toBeUndefined()
+
+    for (const level of ["high", "xhigh"] as const) {
+      const provider = getProviderConfig({ ...makeConfig("glm"), thinkingLevel: level })
+      const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+      expect(body.thinking).toEqual({ type: "enabled" })
+      expect(body.thinking).not.toHaveProperty("budget_tokens")
+    }
+  })
+
+  it("maps thinking levels to responses reasoning effort and includes summary auto", () => {
+    for (const level of ["high", "xhigh"] as const) {
+      const provider = getProviderConfig({ ...makeConfig("openai"), thinkingLevel: level })
+      const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+      expect(body.reasoning).toEqual({ effort: level, summary: "auto" })
+    }
+
+    const offProvider = getProviderConfig({ ...makeConfig("openai"), thinkingLevel: "off" })
+    const offBody = offProvider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+    expect(offBody.reasoning).toBeUndefined()
+  })
+
   it("builds responses input with function call items and reasoning", () => {
     const provider = getProviderConfig(makeConfig("openai"))
     const body = provider.buildBody(mixedMessages, {
@@ -201,7 +226,7 @@ describe("zhenguo body builders", () => {
 
     expect(body.model).toBe("gpt-5.4")
     expect(body.store).toBe(false)
-    expect(body.reasoning).toEqual({ effort: "high" })
+    expect(body.reasoning).toEqual({ effort: "high", summary: "auto" })
     expect(body.tool_choice).toBe("required")
     expect(body.instructions).toBe("System prompt A\n\nSystem prompt B")
     expect(body.tools).toEqual([

@@ -2,6 +2,7 @@ import { useCallback, useState } from "react"
 import { Bot, User, Copy, Check, RefreshCw } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
+import { ThinkingBlock } from "@/components/chat/thinking-block"
 import type { DisplayMessage } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
@@ -60,6 +61,9 @@ export function ChatMessage({
         {isUser ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
       </div>
       <div className="max-w-[85%] space-y-2">
+        {isAssistant && message.thinkingBlocks?.length ? (
+          <ThinkingBlock blocks={message.thinkingBlocks} />
+        ) : null}
         {isUser && message.mentionedFiles?.length ? (
           <div className={`flex flex-wrap gap-2 ${isUser ? "justify-end" : "justify-start"}`}>
             {message.mentionedFiles.map((mention) => (
@@ -132,14 +136,23 @@ export function ChatMessage({
   )
 }
 
-export function StreamingMessage({ content }: { content: string }) {
+export function StreamingMessage({
+  content,
+  thinkingBlocks,
+}: {
+  content: string
+  thinkingBlocks?: import("@/lib/llm-providers").ThinkingBlock[]
+}) {
   return (
     <div className="flex gap-2">
       <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
         <Bot className="h-4 w-4" />
       </div>
-      <div className="max-w-[85%] rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
-        <p className="whitespace-pre-wrap break-words leading-7">{content || "思考中..."}</p>
+      <div className="max-w-[85%] space-y-2">
+        {thinkingBlocks?.length ? <ThinkingBlock blocks={thinkingBlocks} /> : null}
+        <div className="rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+          <p className="whitespace-pre-wrap break-words leading-7">{content || "思考中..."}</p>
+        </div>
       </div>
     </div>
   )

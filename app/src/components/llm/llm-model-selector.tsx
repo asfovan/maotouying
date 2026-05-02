@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { cn } from "@/lib/utils"
-import type { LlmConfig } from "@/stores/app-store"
+import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
 import {
   getModelLabel,
   getProvider,
@@ -16,6 +16,17 @@ import {
   PROVIDERS,
   type ProviderId,
 } from "@/lib/zhenguo-models"
+
+const OPENAI_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high", "xhigh"]
+const OPENAI_THINKING_LABELS: Record<ThinkingLevel, string> = {
+  off: "OFF",
+  high: "HIGH",
+  xhigh: "XHIGH",
+}
+
+function isOpenAIThinkingLevel(value: unknown): value is ThinkingLevel {
+  return typeof value === "string" && (OPENAI_THINKING_LEVELS as readonly string[]).includes(value)
+}
 
 interface LlmModelSelectorProps {
   className?: string
@@ -94,16 +105,38 @@ export function LlmModelSelector({
           <span className="whitespace-nowrap font-mono text-[11px] uppercase text-muted-foreground">
             Thinking
           </span>
-          <Switch
-            checked={config.thinkingEnabled}
-            onCheckedChange={(checked) =>
-              onChange({
-                ...config,
-                thinkingEnabled: checked,
-              })
-            }
-            aria-label="切换深度思考"
-          />
+          {config.selectedProvider === "openai" ? (
+            <TechSelect
+              ariaLabel="选择深度思考档位"
+              value={config.thinkingLevel}
+              valueLabel={OPENAI_THINKING_LABELS[config.thinkingLevel]}
+              onValueChange={(value) => {
+                if (!isOpenAIThinkingLevel(value)) return
+                onChange({ ...config, thinkingLevel: value })
+              }}
+            >
+              {OPENAI_THINKING_LEVELS.map((level) => (
+                <TechSelectItem
+                  key={level}
+                  value={level}
+                  selected={level === config.thinkingLevel}
+                >
+                  {OPENAI_THINKING_LABELS[level]}
+                </TechSelectItem>
+              ))}
+            </TechSelect>
+          ) : (
+            <Switch
+              checked={config.thinkingLevel !== "off"}
+              onCheckedChange={(checked) =>
+                onChange({
+                  ...config,
+                  thinkingLevel: checked ? "high" : "off",
+                })
+              }
+              aria-label="切换深度思考"
+            />
+          )}
         </div>
       )}
     </div>
