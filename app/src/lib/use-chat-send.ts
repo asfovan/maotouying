@@ -6,7 +6,7 @@ import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getMemoryForPrompt } from "@/lib/memory-store"
 import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
-import type { ChatMessage as LLMMessage } from "@/lib/llm-client"
+import type { ChatMessage as LLMMessage, ThinkingBlock } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
@@ -216,6 +216,7 @@ export function useChatSend() {
 
       const toolCallMessageIds = new Map<string, string>()
       let finalContent = ""
+      let finalThinkingBlocks: ThinkingBlock[] = []
       let toolLimitExceeded = false
       let streamBuffer = ""
       let streamFlushTimer: ReturnType<typeof setTimeout> | null = null
@@ -326,7 +327,13 @@ export function useChatSend() {
             streamBuffer += token
             scheduleStreamFlush()
           },
-          onAssistantToolCalls: (calls, content) => {
+          onAssistantThinkingBlocks: (blocks) => {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+              return
+            }
+            finalThinkingBlocks = blocks
+          },
+          onAssistantToolCalls: (calls, content, thinkingBlocks) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
@@ -341,10 +348,12 @@ export function useChatSend() {
             discardStreamBuffer()
             clearStreamingContent()
             finalContent = ""
+            finalThinkingBlocks = []
 
             const toolCalls = createToolCallRecords(calls)
             const messageId = addMessage("assistant", content, {
               toolCalls,
+              thinkingBlocks,
               skillMeta: options.skillMeta,
             })
             if (!messageId) {
@@ -398,7 +407,14 @@ export function useChatSend() {
         if (controller.signal.aborted) {
           flushStreamBuffer()
           if (finalContent.trim()) {
-            await finalizeAssistantResponse(finalContent, options, conversationId)
+            await finalizeAssistantResponse(
+              finalContent,
+              {
+                ...options,
+                thinkingBlocks: finalThinkingBlocks,
+              },
+              conversationId,
+            )
           } else {
             clearStreamingStatusText()
             clearStreamingContent()
@@ -409,7 +425,14 @@ export function useChatSend() {
 
         flushStreamBuffer()
         if (finalContent.trim()) {
-          await finalizeAssistantResponse(finalContent, options, conversationId)
+          await finalizeAssistantResponse(
+            finalContent,
+            {
+              ...options,
+              thinkingBlocks: finalThinkingBlocks,
+            },
+            conversationId,
+          )
         } else {
           clearStreamingContent()
           setStreaming(false)
@@ -426,7 +449,14 @@ export function useChatSend() {
         if (controller.signal.aborted) {
           flushStreamBuffer()
           if (finalContent.trim()) {
-            await finalizeAssistantResponse(finalContent, options, conversationId)
+            await finalizeAssistantResponse(
+              finalContent,
+              {
+                ...options,
+                thinkingBlocks: finalThinkingBlocks,
+              },
+              conversationId,
+            )
           } else {
             clearStreamingStatusText()
             clearStreamingContent()

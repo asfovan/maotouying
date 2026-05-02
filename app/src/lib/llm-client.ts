@@ -6,13 +6,15 @@ import {
   type BuildBodyOptions,
   type ChatMessage,
   type StreamEvent,
+  type ThinkingBlock,
   type ToolCallRequest,
 } from "./llm-providers"
 
-export type { ChatMessage, ToolCallRequest, ToolDefinition } from "./llm-providers"
+export type { ChatMessage, ThinkingBlock, ToolCallRequest, ToolDefinition } from "./llm-providers"
 
 export interface StreamCallbacks {
   onToken: (token: string) => void
+  onThinkingBlocks?: (blocks: ThinkingBlock[]) => void
   onToolCallDelta?: (call: ToolCallRequest) => void
   onToolCalls?: (calls: ToolCallRequest[]) => void
   onFinishReason?: (reason: "stop" | "tool_calls" | "length") => void
@@ -55,6 +57,35 @@ function mergeToolCallDelta(
   pendingCalls.set(event.index, current)
 }
 
+function mergeThinkingDelta(
+  pendingBlocks: Map<number, ThinkingBlock>,
+  event: Extract<StreamEvent, { type: "thinking" }>,
+): void {
+  const current = pendingBlocks.get(event.index) ?? event.block ?? {
+    type: "thinking",
+    thinking: "",
+  }
+
+  if (event.block) {
+    pendingBlocks.set(event.index, event.block)
+    return
+  }
+
+  if (current.type !== "thinking") {
+    pendingBlocks.set(event.index, current)
+    return
+  }
+
+  if (event.thinkingDelta) {
+    current.thinking += event.thinkingDelta
+  }
+  if (event.signatureDelta) {
+    current.signature = `${current.signature ?? ""}${event.signatureDelta}`
+  }
+
+  pendingBlocks.set(event.index, current)
+}
+
 function cloneToolCall(call: ToolCallRequest): ToolCallRequest {
   return {
     id: call.id,
@@ -69,6 +100,7 @@ function cloneToolCall(call: ToolCallRequest): ToolCallRequest {
 function emitParsedEvent(
   event: StreamEvent,
   pendingCalls: Map<number, ToolCallRequest>,
+  pendingThinkingBlocks: Map<number, ThinkingBlock>,
   onToken: (token: string) => void,
   onToolCallDelta?: (call: ToolCallRequest) => void,
 ): "stop" | "tool_calls" | "length" | null {
@@ -79,6 +111,9 @@ function emitParsedEvent(
   switch (event.type) {
     case "content":
       onToken(event.delta)
+      return null
+    case "thinking":
+      mergeThinkingDelta(pendingThinkingBlocks, event)
       return null
     case "tool_call":
       mergeToolCallDelta(pendingCalls, event)
@@ -127,9 +162,10 @@ async function streamChatViaTauri(
   options: StreamChatOptions = {},
 ): Promise<void> {
   const { onToken, onToolCalls, onFinishReason, onDone, onError } = callbacks
-  const { onToolCallDelta } = callbacks
+  const { onThinkingBlocks, onToolCallDelta } = callbacks
   const requestId = crypto.randomUUID()
   const pendingCalls = new Map<number, ToolCallRequest>()
+  const pendingThinkingBlocks = new Map<number, ThinkingBlock>()
   const requestBody = providerConfig.buildBody(messages, options)
   const decoder = new TextDecoder()
   let lineBuffer = ""
@@ -171,6 +207,7 @@ async function streamChatViaTauri(
         finishReason = emitParsedEvent(
           providerConfig.parseStream(trimmed),
           pendingCalls,
+          pendingThinkingBlocks,
           onToken,
           onToolCallDelta,
         ) ?? finishReason
@@ -202,6 +239,9 @@ async function streamChatViaTauri(
         if (parsed.content) {
           onToken(parsed.content)
         }
+        if (parsed.thinkingBlocks?.length) {
+          onThinkingBlocks?.(parsed.thinkingBlocks)
+        }
         if (parsed.toolCalls.length > 0) {
           onToolCalls?.(parsed.toolCalls)
         }
@@ -223,6 +263,7 @@ async function streamChatViaTauri(
         finishReason = emitParsedEvent(
           providerConfig.parseStream(trimmed),
           pendingCalls,
+          pendingThinkingBlocks,
           onToken,
           onToolCallDelta,
         ) ?? finishReason
@@ -233,9 +274,16 @@ async function streamChatViaTauri(
       finishReason = emitParsedEvent(
         providerConfig.parseStream(lineBuffer.trim()),
         pendingCalls,
+        pendingThinkingBlocks,
         onToken,
         onToolCallDelta,
       ) ?? finishReason
+    }
+
+    if (pendingThinkingBlocks.size > 0) {
+      onThinkingBlocks?.([...pendingThinkingBlocks.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, block]) => block))
     }
 
     if ((finishReason === "tool_calls" || pendingCalls.size > 0) && pendingCalls.size > 0) {

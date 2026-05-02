@@ -48,12 +48,17 @@ const mixedMessages: ChatMessage[] = [
   { role: "user", content: "继续分析" },
 ]
 
-function makeConfig(provider: "glm" | "openai"): LlmConfig {
+function makeConfig(provider: "deepseek" | "glm" | "openai"): LlmConfig {
   return {
     ...DEFAULT_LLM_CONFIG,
     apiKey: "sk-test",
     selectedProvider: provider,
-    selectedModel: provider === "openai" ? "gpt-5.4" : "glm-5.1",
+    selectedModel:
+      provider === "openai"
+        ? "gpt-5.4"
+        : provider === "deepseek"
+          ? "deepseek-v4-pro"
+          : "glm-5.1",
     thinkingEnabled: true,
   }
 }
@@ -108,6 +113,77 @@ describe("zhenguo body builders", () => {
           { type: "tool_result", tool_use_id: "call_1", content: "合同 A 内容" },
           { type: "tool_result", tool_use_id: "call_2", content: "合同 B 内容" },
         ],
+      },
+      {
+        role: "user",
+        content: [{ type: "text", text: "继续分析" }],
+      },
+    ])
+  })
+
+  it("keeps DeepSeek thinking mode enabled and passes prior thinking blocks back", () => {
+    const provider = getProviderConfig(makeConfig("deepseek"))
+    const body = provider.buildBody([
+      {
+        role: "assistant",
+        content: "我会先检查材料。",
+        thinkingBlocks: [
+          {
+            type: "thinking",
+            thinking: "Need inspect the contract before answering.",
+            signature: "sig_abc",
+          },
+        ],
+      },
+      { role: "user", content: "继续分析" },
+    ]) as Record<string, unknown>
+
+    expect(body.model).toBe("deepseek-v4-pro")
+    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 16000 })
+    expect(body.messages).toEqual([
+      {
+        role: "assistant",
+        content: [
+          {
+            type: "thinking",
+            thinking: "Need inspect the contract before answering.",
+            signature: "sig_abc",
+          },
+          { type: "text", text: "我会先检查材料。" },
+        ],
+      },
+      {
+        role: "user",
+        content: [{ type: "text", text: "继续分析" }],
+      },
+    ])
+  })
+
+  it("omits prior thinking blocks when thinking mode is disabled", () => {
+    const provider = getProviderConfig({
+      ...makeConfig("deepseek"),
+      thinkingEnabled: false,
+    })
+    const body = provider.buildBody([
+      {
+        role: "assistant",
+        content: "我会先检查材料。",
+        thinkingBlocks: [
+          {
+            type: "thinking",
+            thinking: "Need inspect the contract before answering.",
+            signature: "sig_abc",
+          },
+        ],
+      },
+      { role: "user", content: "继续分析" },
+    ]) as Record<string, unknown>
+
+    expect(body.thinking).toBeUndefined()
+    expect(body.messages).toEqual([
+      {
+        role: "assistant",
+        content: [{ type: "text", text: "我会先检查材料。" }],
       },
       {
         role: "user",

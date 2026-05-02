@@ -2,6 +2,7 @@ import type { LlmConfig } from "@/stores/app-store"
 import {
   streamChat,
   type ChatMessage,
+  type ThinkingBlock,
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
@@ -15,8 +16,14 @@ interface RunConversationParams {
   signal?: AbortSignal
   executeToolCall: (call: ToolCallRequest) => Promise<string>
   onAssistantContent?: (token: string, round: number) => void
+  onAssistantThinkingBlocks?: (blocks: ThinkingBlock[], round: number) => void
   onToolCallDelta?: (call: ToolCallRequest, round: number) => void
-  onAssistantToolCalls?: (calls: ToolCallRequest[], content: string, round: number) => void
+  onAssistantToolCalls?: (
+    calls: ToolCallRequest[],
+    content: string,
+    thinkingBlocks: ThinkingBlock[],
+    round: number,
+  ) => void
   onToolExecuting?: (call: ToolCallRequest, round: number, index: number, total: number) => void
   onToolResult?: (call: ToolCallRequest, result: string, round: number) => void
   onToolError?: (call: ToolCallRequest, error: string, round: number) => void
@@ -31,6 +38,7 @@ export async function runConversation({
   signal,
   executeToolCall,
   onAssistantContent,
+  onAssistantThinkingBlocks,
   onToolCallDelta,
   onAssistantToolCalls,
   onToolExecuting,
@@ -43,6 +51,7 @@ export async function runConversation({
 
   for (let round = 1; round <= MAX_TOOL_ROUNDS; round += 1) {
     let assistantContent = ""
+    let thinkingBlocks: ThinkingBlock[] = []
     let toolCalls: ToolCallRequest[] = []
     let streamError: Error | null = null
     const finalRound = round === MAX_TOOL_ROUNDS
@@ -54,6 +63,9 @@ export async function runConversation({
         onToken: (token) => {
           assistantContent += token
           onAssistantContent?.(token, round)
+        },
+        onThinkingBlocks: (blocks) => {
+          thinkingBlocks = blocks
         },
         onToolCallDelta: (call) => {
           onToolCallDelta?.(call, round)
@@ -80,6 +92,10 @@ export async function runConversation({
       return
     }
 
+    if (thinkingBlocks.length > 0) {
+      onAssistantThinkingBlocks?.(thinkingBlocks, round)
+    }
+
     if (toolCalls.length === 0) {
       onRoundComplete?.(round)
       return
@@ -91,11 +107,12 @@ export async function runConversation({
       return
     }
 
-    onAssistantToolCalls?.(toolCalls, assistantContent, round)
+    onAssistantToolCalls?.(toolCalls, assistantContent, thinkingBlocks, round)
     conversationMessages.push({
       role: "assistant",
       content: assistantContent,
       tool_calls: toolCalls,
+      thinkingBlocks,
     })
 
     const toolResults = await Promise.all(

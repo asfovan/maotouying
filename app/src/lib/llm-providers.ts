@@ -23,15 +23,34 @@ export interface ToolCallRequest {
   }
 }
 
+export type ThinkingBlock =
+  | {
+      type: "thinking"
+      thinking: string
+      signature?: string
+    }
+  | {
+      type: "redacted_thinking"
+      data: string
+    }
+
 export interface ChatMessage {
   role: "system" | "user" | "assistant" | "tool"
   content: string
   tool_calls?: ToolCallRequest[]
   tool_call_id?: string
+  thinkingBlocks?: ThinkingBlock[]
 }
 
 export type StreamEvent =
   | { type: "content"; delta: string }
+  | {
+      type: "thinking"
+      index: number
+      thinkingDelta?: string
+      signatureDelta?: string
+      block?: ThinkingBlock
+    }
   | { type: "tool_call"; index: number; id?: string; name?: string; argumentsDelta?: string }
   | { type: "finish"; reason: "stop" | "tool_calls" | "length" }
   | null
@@ -60,7 +79,11 @@ interface ProviderConfig {
   headers: Record<string, string>
   buildBody: (messages: ChatMessage[], options?: BuildBodyOptions) => unknown
   parseStream: (line: string) => StreamEvent
-  parseResponse: (payload: unknown) => { content: string; toolCalls: ToolCallRequest[] }
+  parseResponse: (payload: unknown) => {
+    content: string
+    toolCalls: ToolCallRequest[]
+    thinkingBlocks?: ThinkingBlock[]
+  }
 }
 
 const JSON_CONTENT_TYPE = "application/json"
@@ -132,6 +155,24 @@ function buildAnthropicMessagesBody(
     }
 
     const content: Array<Record<string, unknown>> = []
+    for (const thinkingBlock of config.thinkingEnabled ? (message.thinkingBlocks ?? []) : []) {
+      if (thinkingBlock.type === "thinking" && thinkingBlock.thinking) {
+        content.push({
+          type: "thinking",
+          thinking: thinkingBlock.thinking,
+          ...(thinkingBlock.signature ? { signature: thinkingBlock.signature } : {}),
+        })
+        continue
+      }
+
+      if (thinkingBlock.type === "redacted_thinking" && thinkingBlock.data) {
+        content.push({
+          type: "redacted_thinking",
+          data: thinkingBlock.data,
+        })
+      }
+    }
+
     if (message.content) {
       content.push({ type: "text", text: message.content })
     }
@@ -219,10 +260,15 @@ function parseAnthropicLine(line: string): StreamEvent {
         index?: number
         id?: string
         name?: string
+        thinking?: string
+        signature?: string
+        data?: string
       }
       delta?: {
         type?: string
         text?: string
+        thinking?: string
+        signature?: string
         partial_json?: string
         stop_reason?: unknown
       }
@@ -230,6 +276,39 @@ function parseAnthropicLine(line: string): StreamEvent {
 
     switch (parsed.type) {
       case "content_block_start": {
+        if (parsed.content_block?.type === "thinking") {
+          return {
+            type: "thinking",
+            index:
+              typeof parsed.index === "number"
+                ? parsed.index
+                : typeof parsed.content_block.index === "number"
+                  ? parsed.content_block.index
+                  : 0,
+            block: {
+              type: "thinking",
+              thinking: parsed.content_block.thinking ?? "",
+              signature: parsed.content_block.signature,
+            },
+          }
+        }
+
+        if (parsed.content_block?.type === "redacted_thinking") {
+          return {
+            type: "thinking",
+            index:
+              typeof parsed.index === "number"
+                ? parsed.index
+                : typeof parsed.content_block.index === "number"
+                  ? parsed.content_block.index
+                  : 0,
+            block: {
+              type: "redacted_thinking",
+              data: parsed.content_block.data ?? "",
+            },
+          }
+        }
+
         if (parsed.content_block?.type !== "tool_use") {
           return null
         }
@@ -250,6 +329,32 @@ function parseAnthropicLine(line: string): StreamEvent {
       case "content_block_delta": {
         if (parsed.delta?.type === "text_delta" && parsed.delta.text) {
           return { type: "content", delta: parsed.delta.text }
+        }
+
+        if (parsed.delta?.type === "thinking_delta") {
+          return {
+            type: "thinking",
+            index:
+              typeof parsed.content_block_index === "number"
+                ? parsed.content_block_index
+                : typeof parsed.index === "number"
+                  ? parsed.index
+                  : 0,
+            thinkingDelta: parsed.delta.thinking ?? "",
+          }
+        }
+
+        if (parsed.delta?.type === "signature_delta") {
+          return {
+            type: "thinking",
+            index:
+              typeof parsed.content_block_index === "number"
+                ? parsed.content_block_index
+                : typeof parsed.index === "number"
+                  ? parsed.index
+                  : 0,
+            signatureDelta: parsed.delta.signature ?? "",
+          }
         }
 
         if (parsed.delta?.type === "input_json_delta") {
@@ -283,11 +388,18 @@ function parseAnthropicLine(line: string): StreamEvent {
   }
 }
 
-function parseAnthropicResponse(payload: unknown): { content: string; toolCalls: ToolCallRequest[] } {
+function parseAnthropicResponse(payload: unknown): {
+  content: string
+  toolCalls: ToolCallRequest[]
+  thinkingBlocks?: ThinkingBlock[]
+} {
   const parsed = payload as {
     content?: Array<{
       type?: string
       text?: string
+      thinking?: string
+      signature?: string
+      data?: string
       id?: string
       name?: string
       input?: unknown
@@ -310,7 +422,31 @@ function parseAnthropicResponse(payload: unknown): { content: string; toolCalls:
       },
     }))
 
-  return { content, toolCalls }
+  const thinkingBlocks: ThinkingBlock[] = (parsed.content ?? [])
+    .filter((block) =>
+      (block.type === "thinking" && typeof block.thinking === "string") ||
+      (block.type === "redacted_thinking" && typeof block.data === "string"),
+    )
+    .map((block) => {
+      if (block.type === "redacted_thinking") {
+        return {
+          type: "redacted_thinking" as const,
+          data: block.data ?? "",
+        }
+      }
+
+      return {
+        type: "thinking" as const,
+        thinking: block.thinking ?? "",
+        signature: block.signature,
+      }
+    })
+
+  return {
+    content,
+    toolCalls,
+    ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+  }
 }
 
 function buildResponsesBody(

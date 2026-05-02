@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import type { ChatMessage, ToolCallRequest } from "@/lib/llm-client"
+import type { ChatMessage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
 import {
   compactToolResultForBudget,
   createOmittedToolResultForBudget,
@@ -47,6 +47,7 @@ export interface DisplayMessage {
   references?: MessageReference[]
   mentionedFiles?: MessageReference[]
   toolCalls?: ToolCallRecord[]
+  thinkingBlocks?: ThinkingBlock[]
   skillMeta?: SkillExecutionMeta
 }
 
@@ -55,6 +56,7 @@ export interface AddMessageOptions {
   mentionedFiles?: MessageReference[]
   references?: MessageReference[]
   toolCalls?: ToolCallRecord[]
+  thinkingBlocks?: ThinkingBlock[]
   skillMeta?: SkillExecutionMeta
 }
 
@@ -140,6 +142,7 @@ function createDisplayMessage(
     references: options?.references,
     mentionedFiles: options?.mentionedFiles,
     toolCalls: options?.toolCalls,
+    thinkingBlocks: options?.thinkingBlocks,
     skillMeta: options?.skillMeta,
   }
 }
@@ -530,6 +533,7 @@ export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
         role: "assistant",
         content: message.content,
         tool_calls: toolCalls,
+        thinkingBlocks: message.thinkingBlocks,
       })
 
       for (const toolCall of message.toolCalls ?? []) {

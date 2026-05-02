@@ -169,6 +169,56 @@ describe("chat-store", () => {
     })
   })
 
+  it("passes assistant thinking blocks through to LLM history", () => {
+    const messages = chatMessagesToLLM([
+      {
+        id: "m1",
+        role: "assistant",
+        content: "我先读取文件。",
+        timestamp: Date.now(),
+        conversationId: "conv",
+        thinkingBlocks: [
+          {
+            type: "thinking",
+            thinking: "Need read the contract before analysis.",
+            signature: "sig_123",
+          },
+        ],
+        toolCalls: [
+          {
+            id: "tool-1",
+            name: "read_file",
+            arguments: { path: "notes/a.md" },
+            result: "small result",
+            startedAt: Date.now(),
+            endedAt: Date.now(),
+          },
+        ],
+      },
+    ])
+
+    expect(messages[0]).toMatchObject({
+      role: "assistant",
+      content: "我先读取文件。",
+      thinkingBlocks: [
+        {
+          type: "thinking",
+          thinking: "Need read the contract before analysis.",
+          signature: "sig_123",
+        },
+      ],
+      tool_calls: [
+        {
+          id: "tool-1",
+          function: {
+            name: "read_file",
+            arguments: "{\"path\":\"notes/a.md\"}",
+          },
+        },
+      ],
+    })
+  })
+
   it("compacts large tool results before adding them to LLM history", () => {
     const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
     const messages = chatMessagesToLLM([
