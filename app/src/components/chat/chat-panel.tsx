@@ -9,6 +9,7 @@ import { useChatSend } from "@/lib/use-chat-send"
 import { formatWorkingElapsed } from "@/lib/chat-working-status"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"
+import { PermissionInlinePrompt } from "./permission-inline-prompt"
 
 function ConversationSidebar() {
   const conversations = useChatStore((state) => state.conversations)
@@ -204,6 +205,7 @@ export function ChatPanel({
                   thinkingBlocks={streamingThinkingBlocks}
                 />
               )}
+              <PermissionInlinePrompt />
             </>
           )}
         </div>

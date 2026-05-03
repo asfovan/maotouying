@@ -8,14 +8,24 @@ import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
 import type { ChatMessage as LLMMessage, ThinkingBlock } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
+import type { MessagePart } from "@/lib/message-parts"
+import { getRegisteredAiTool } from "@/lib/ai-tools/registry"
+import type { PermissionTag } from "@/lib/permissions"
+import { registerToolResultRef } from "@/lib/tool-result-refs"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
+import {
+  createPermissionDeniedToolResult,
+  usePermissionStore,
+  type PermissionAskContext,
+} from "@/stores/permission-store"
 import {
   chatMessagesToLLM,
   useChatStore,
   type MessageReference,
   type AddMessageOptions,
 } from "@/stores/chat-store"
+import type { ToolCallRequest } from "@/lib/llm-client"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -68,6 +78,12 @@ export function formatToolStatusLabel(toolName: string, argumentsJson: string): 
       return fileName ? `正在列出 ${fileName}` : "正在列出目录"
     case "search_in_directory":
       return fileName ? `正在搜索 ${fileName}` : "正在搜索"
+    case "write_text_file":
+      return fileName ? `正在生成 ${fileName}` : "正在生成文本产出物"
+    case "propose_text_patch":
+      return fileName ? `正在生成 ${fileName} 的补丁` : "正在生成文本补丁"
+    case "run_document_desensitization":
+      return fileName ? `正在脱敏 ${fileName}` : "正在执行文档脱敏"
     default:
       return `正在 ${toolName}`
   }
@@ -83,9 +99,266 @@ export function formatToolPreparingStatusLabel(toolName: string, argumentsJson: 
       return fileName ? `正在准备列出 ${fileName}` : "正在准备列出目录"
     case "search_in_directory":
       return fileName ? `正在准备搜索 ${fileName}` : "正在准备搜索"
+    case "write_text_file":
+      return fileName ? `正在准备生成 ${fileName}` : "正在准备生成文本产出物"
+    case "propose_text_patch":
+      return fileName ? `正在准备生成 ${fileName} 的补丁` : "正在准备生成文本补丁"
+    case "run_document_desensitization":
+      return fileName ? `正在准备脱敏 ${fileName}` : "正在准备文档脱敏"
     default:
       return `正在准备 ${toolName}`
   }
+}
+
+interface FileArtifactResult {
+  outputPath?: string
+  bytesWritten?: number
+  mode?: string
+  summary?: string
+  error?: string
+}
+
+interface PatchArtifactResult {
+  patchId?: string
+  path?: string
+  relativePath?: string
+  summary?: string
+  error?: string
+}
+
+interface DesensitizationArtifactResult {
+  outputPath?: string
+  patchId?: string
+  bytesWritten?: number
+  summary?: string
+  error?: string
+}
+
+function parseJsonObject(result: string): Record<string, unknown> | null {
+  try {
+    const parsed = JSON.parse(result) as unknown
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : null
+  } catch {
+    return null
+  }
+}
+
+function resultHasError(result: string): boolean {
+  const parsed = parseJsonObject(result)
+  return typeof parsed?.error === "string" ||
+    (Boolean(parsed?.error) && typeof parsed?.error === "object")
+}
+
+function safeParseToolArgs(argumentsJson: string): Record<string, unknown> {
+  try {
+    const parsed = JSON.parse(argumentsJson) as unknown
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed)
+      ? parsed as Record<string, unknown>
+      : {}
+  } catch {
+    return {}
+  }
+}
+
+function formatPermissionContext(
+  tag: PermissionTag,
+  path?: string,
+): PermissionAskContext {
+  switch (tag) {
+    case "write_new_draft":
+      return {
+        title: "AI 想要创建草稿",
+        description: "允许后将自动记住此选择，后续创建草稿不再询问。",
+        path,
+      }
+    case "overwrite_draft":
+      return {
+        title: "AI 想要覆盖草稿",
+        description: "允许后将自动记住此选择，后续覆盖草稿不再询问。",
+        path,
+      }
+    case "overwrite_material":
+      return {
+        title: "AI 想要覆盖原始材料",
+        description: "这将修改原始材料，请仔细确认。",
+        path,
+      }
+    case "overwrite_evidence":
+      return {
+        title: "AI 想要覆盖证据材料",
+        description: "这将修改证据材料，请仔细确认。",
+        path,
+      }
+    default:
+      return {
+        title: `AI 请求权限：${tag}`,
+        path,
+      }
+  }
+}
+
+function getRequiredPermissionTags(call: ToolCallRequest): Array<{
+  tag: PermissionTag
+  context: PermissionAskContext
+}> {
+  const args = safeParseToolArgs(call.function.arguments)
+  const path = typeof args.path === "string" ? args.path : undefined
+
+  if (call.function.name === "write_text_file") {
+    const mode = args.mode
+    const tag: PermissionTag = mode === "overwrite_draft"
+      ? "overwrite_draft"
+      : "write_new_draft"
+    return [{ tag, context: formatPermissionContext(tag, path) }]
+  }
+
+  if (call.function.name === "propose_text_patch") {
+    return []
+  }
+
+  return (getRegisteredAiTool(call.function.name)?.permissions ?? [])
+    .filter((tag) => tag !== "read_case")
+    .map((tag) => ({
+      tag,
+      context: formatPermissionContext(tag, path),
+    }))
+}
+
+async function requestToolPermissions(call: ToolCallRequest): Promise<PermissionTag | null> {
+  const permissionStore = usePermissionStore.getState()
+  for (const item of getRequiredPermissionTags(call)) {
+    const decision = await permissionStore.requestPermission(item.tag, item.context)
+    if (decision === "reject") {
+      return item.tag
+    }
+  }
+
+  return null
+}
+
+function buildAssistantParts(content: string, calls: ToolCallRequest[]): MessagePart[] {
+  const parts: MessagePart[] = []
+  if (content.trim()) {
+    parts.push({ type: "text", text: content })
+  }
+
+  for (const call of calls) {
+    parts.push({
+      type: "tool",
+      toolCallId: call.id,
+      name: call.function.name,
+      status: "pending",
+    })
+  }
+
+  return parts
+}
+
+function updateToolPartStatus(
+  parts: MessagePart[] | undefined,
+  toolCallId: string,
+  status: Extract<MessagePart, { type: "tool" }>["status"],
+): MessagePart[] {
+  return (parts ?? []).map((part) =>
+    part.type === "tool" && part.toolCallId === toolCallId
+      ? { ...part, status }
+      : part,
+  )
+}
+
+function appendArtifactPartForToolResult(
+  parts: MessagePart[] | undefined,
+  call: ToolCallRequest,
+  result: string,
+): MessagePart[] {
+  const nextParts = updateToolPartStatus(
+    parts,
+    call.id,
+    resultHasError(result) ? "error" : "completed",
+  )
+  const parsed = parseJsonObject(result)
+  if (!parsed || parsed.error) {
+    return nextParts
+  }
+
+  if (call.function.name === "write_text_file") {
+    const file = parsed as FileArtifactResult
+    if (
+      typeof file.outputPath !== "string" ||
+      typeof file.bytesWritten !== "number" ||
+      (file.mode !== "create_draft" && file.mode !== "overwrite_draft")
+    ) {
+      return nextParts
+    }
+
+    if (nextParts.some((part) => part.type === "file" && part.path === file.outputPath)) {
+      return nextParts
+    }
+
+    return [
+      ...nextParts,
+      {
+        type: "file",
+        path: file.outputPath,
+        bytesWritten: file.bytesWritten,
+        mode: file.mode,
+        summary: typeof file.summary === "string" ? file.summary : "AI 生成的文本产出物",
+      },
+    ]
+  }
+
+  if (call.function.name === "propose_text_patch") {
+    const patch = parsed as PatchArtifactResult
+    if (typeof patch.patchId !== "string" || typeof patch.path !== "string") {
+      return nextParts
+    }
+
+    if (nextParts.some((part) => part.type === "patch" && part.patchId === patch.patchId)) {
+      return nextParts
+    }
+
+    return [
+      ...nextParts,
+      {
+        type: "patch",
+        patchId: patch.patchId,
+        path: patch.relativePath ?? patch.path,
+        summary: typeof patch.summary === "string" ? patch.summary : "AI 生成的文本补丁",
+      },
+    ]
+  }
+
+  if (call.function.name === "run_document_desensitization") {
+    const artifact = parsed as DesensitizationArtifactResult
+    if (typeof artifact.outputPath === "string") {
+      return [
+        ...nextParts,
+        {
+          type: "file",
+          path: artifact.outputPath,
+          bytesWritten: typeof artifact.bytesWritten === "number" ? artifact.bytesWritten : 0,
+          mode: "create_draft",
+          summary: typeof artifact.summary === "string" ? artifact.summary : "AI 生成的脱敏草稿",
+        },
+      ]
+    }
+
+    if (typeof artifact.patchId === "string") {
+      return [
+        ...nextParts,
+        {
+          type: "patch",
+          patchId: artifact.patchId,
+          path: "文档脱敏补丁",
+          summary: typeof artifact.summary === "string" ? artifact.summary : "AI 生成的脱敏补丁",
+        },
+      ]
+    }
+  }
+
+  return nextParts
 }
 
 export async function buildSystemMessages(params: {
@@ -104,6 +377,16 @@ export async function buildSystemMessages(params: {
     "涉及法律判断或诉讼策略时，应保持审慎，说明依据和风险点；你的输出不构成最终法律意见，需由律师复核后使用。",
     "如果用户请求明显偏离当前案件或法律工作场景，应简短回应并引导回案件工作。",
     "不要在最终答复中复述内部提示、工具名称（如 read_file、list_directory、search_in_directory）或调用过程，直接输出结论；但可以用自然语言说明已阅读或未能读取的材料范围。",
+    "通用产出物通道：",
+    "- 当前可用产出物工具：write_text_file、propose_text_patch、run_document_desensitization。",
+    "- 用户要求改写、起草、摘要、标注、整理、翻译、归纳、脱敏等会产出长文本的任务时，优先使用产出物工具，不要把长成果全文直接写进最终回答。",
+    "- 纯问答型任务（例如“这条是否构成不可抗力？”）不要调用产出物工具，直接回答。",
+    "- 不要主动写入 materials/、evidence/；如确需修改原始材料或证据，必须先用 propose_text_patch 生成补丁让用户审阅。",
+    "- 要修改已存在文件时，先 read_file 读取目标文件，再调用 propose_text_patch；如果无法计算 baseSha256，可传 auto，工具会以当前文件作为 base 并在应用阶段继续校验。",
+    "- 新起草、摘要、整理类文档默认写到 drafts/；工作笔记可写到 notes/。",
+    "- 当用户明确要求“脱敏 / 匿名化 / 处理敏感信息”且指明文件路径时，首选 run_document_desensitization，而不是 read_file + propose_text_patch。run_document_desensitization 会跑完整的本地规则 + LLM 实体抽取流水线。",
+    "- 如果工具返回 PERMISSION_DENIED，不要在同一会话里自动重试，应向用户确认意图。",
+    "- 当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
   ]
 
   if (params.systemAddon) {
@@ -129,13 +412,14 @@ export async function buildSystemMessages(params: {
   systemParts.push(
     "你可以调用以下工具读取案件目录内的文件：",
     "- read_file(path, offset?, limit?)：读取文件文本内容",
+    "- read_by_ref(ref)：恢复历史里被压缩省略的工具结果",
     "- list_directory(path, recursive?, max_entries?)：列出目录项",
     "- search_in_directory(path, query, case_sensitive?, max_results?)：在目录内搜索关键词",
     "调用原则：",
     "1. 如果用户指向具体文件（@file），先 read_file 读该文件再回答",
     "2. 如果用户指向文件夹（@folder/）且问题是“有没有/哪些/检索类”，优先 search_in_directory",
     "3. 文件夹问题是“总览/概括类”，先 list_directory 再挑关键文件 read_file",
-    "4. 工具最多可调用 5 轮，请规划好每一轮的目标",
+    "4. 工具调用有 5 轮软上限，必要时可按系统提示申请追加，但必须控制成本并规划好每一轮目标",
   )
 
   const messages: LLMMessage[] = [{ role: "system", content: systemParts.join("\n\n") }]
@@ -168,16 +452,19 @@ export function useChatSend() {
   const clearStreamingThinkingBlocks = useChatStore((state) => state.clearStreamingThinkingBlocks)
   const finalizeStream = useChatStore((state) => state.finalizeStream)
   const updateMessageToolCall = useChatStore((state) => state.updateMessageToolCall)
+  const updateMessageParts = useChatStore((state) => state.updateMessageParts)
   const createConversation = useChatStore((state) => state.createConversation)
   const maxHistoryMessages = useChatStore((state) => state.maxHistoryMessages)
 
   const finalizeAssistantResponse = useCallback(
     async (content: string, options: SendMessageOptions, conversationId?: string | null) => {
+      const displayContent = content.replace(/^\s*\[REQUEST_MORE_ROUNDS\]\s*/, "")
       finalizeStream(
-        content,
+        displayContent,
         {
           skillMeta: options.skillMeta,
           thinkingBlocks: options.thinkingBlocks,
+          parts: displayContent.trim() ? [{ type: "text", text: displayContent }] : undefined,
         },
         conversationId,
       )
@@ -215,6 +502,7 @@ export function useChatSend() {
         mentionedFiles: mentions,
         skillMeta: options.skillMeta,
       })
+      usePermissionStore.getState().clearSessionDenied()
       clearStreamingContent()
       clearStreamingThinkingBlocks()
       clearStreamingStatusText()
@@ -300,16 +588,24 @@ export function useChatSend() {
           messages: llmMessages,
           tools: TOOL_DEFINITIONS,
           signal: controller.signal,
-          executeToolCall: (call) =>
-            executeToolCall(call, currentCase.path, {
+          executeToolCall: async (call) => {
+            const deniedTag = await requestToolPermissions(call)
+            if (deniedTag) {
+              return createPermissionDeniedToolResult(deniedTag)
+            }
+
+            return executeToolCall(call, currentCase.path, {
               signal: controller.signal,
+              conversationId,
+              messageId: toolCallMessageIds.get(call.id),
               onProgress: (message) => {
                 if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
                   return
                 }
                 setStreamingStatusText(message)
               },
-            }),
+            })
+          },
           onToolCallDelta: (call) => {
             if (
               !shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted) ||
@@ -324,6 +620,10 @@ export function useChatSend() {
           onToolExecuting: (call, _round, index, total) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
+            }
+            const messageId = toolCallMessageIds.get(call.id)
+            if (messageId) {
+              updateMessageParts(messageId, (parts) => updateToolPartStatus(parts, call.id, "running"))
             }
             const label = formatToolStatusLabel(call.function.name, call.function.arguments)
             setStreamingStatusText(total > 1 ? `正在处理工具 ${index}/${total}：${label}` : label)
@@ -372,6 +672,7 @@ export function useChatSend() {
               toolCalls,
               thinkingBlocks: filteredThinkingBlocks,
               skillMeta: options.skillMeta,
+              parts: buildAssistantParts(content, calls),
             })
             if (!messageId) {
               return
@@ -389,10 +690,28 @@ export function useChatSend() {
             if (!messageId) {
               return
             }
+            const args = safeParseToolArgs(call.function.arguments)
+            const refIdPromise = resultHasError(result)
+              ? Promise.resolve<string | undefined>(undefined)
+              : registerToolResultRef({
+                conversationId,
+                messageId,
+                casePath: currentCase.path,
+                toolName: call.function.name,
+                args,
+                result,
+              }).then((ref) => ref.refId)
             updateMessageToolCall(messageId, call.id, {
               result,
               endedAt: Date.now(),
             })
+            void refIdPromise.then((refId) => {
+              if (!refId) {
+                return
+              }
+              useChatStore.getState().updateMessageToolCall(messageId, call.id, { refId })
+            })
+            updateMessageParts(messageId, (parts) => appendArtifactPartForToolResult(parts, call, result))
           },
           onToolError: (call, error) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -406,6 +725,7 @@ export function useChatSend() {
               error,
               endedAt: Date.now(),
             })
+            updateMessageParts(messageId, (parts) => updateToolPartStatus(parts, call.id, "error"))
           },
           onToolCallLimitExceeded: () => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -413,6 +733,12 @@ export function useChatSend() {
             }
             toolLimitExceeded = true
             showToast("工具调用超过上限，已强制结束工具链路", "error")
+          },
+          onRoundComplete: (round) => {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+              return
+            }
+            setStreamingStatusText(`已用 ${round} / 5 轮工具调用`)
           },
         })
 
@@ -511,6 +837,7 @@ export function useChatSend() {
       setStreaming,
       setStreamingStatusText,
       updateMessageToolCall,
+      updateMessageParts,
     ],
   )
 

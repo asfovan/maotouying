@@ -56,6 +56,8 @@ export interface DocumentDesensitizationReplacementRegistry {
   personReplacements: Map<string, string>
   companyLetters: Map<string, string>
   companyAliases: Map<string, string>
+  companyReplacements: Map<string, string>
+  companyConflictNotes: Set<string>
   customByFieldId: Map<string, Set<string>>
   nextCompanyIndex: number
 }
@@ -566,7 +568,7 @@ function inferCompanyPrefix(fullName: string, explicitPrefix: string | undefined
 function registerCompany(
   registry: DocumentDesensitizationReplacementRegistry,
   company: ExtractedCompanyEntity,
-) {
+): { replacement: string; conflictNote?: string } {
   const fullName = company.fullName.trim()
   const aliases = (company.aliases ?? []).map((alias) => alias.trim()).filter(Boolean)
   const knownCanonical = [fullName, ...aliases]
@@ -584,7 +586,23 @@ function registerCompany(
     registry.companyAliases.set(alias, canonical)
   }
 
-  return registry.companyLetters.get(canonical) ?? "A"
+  const letter = registry.companyLetters.get(canonical) ?? "A"
+  const prefix = inferCompanyPrefix(fullName, company.prefix)
+  const candidateReplacement = `${prefix}${letter}公司`
+  const existingReplacement = registry.companyReplacements.get(canonical)
+  if (!existingReplacement) {
+    registry.companyReplacements.set(canonical, candidateReplacement)
+    return { replacement: candidateReplacement }
+  }
+
+  if (candidateReplacement && candidateReplacement !== existingReplacement) {
+    const candidates = [...new Set([existingReplacement, candidateReplacement])].slice(0, 5)
+    const note = `实体『${canonical}』在分块抽取时出现了多个化名：[${candidates.join(", ")}]。已统一为『${existingReplacement}』。请确认无误。`
+    registry.companyConflictNotes.add(note)
+    return { replacement: existingReplacement, conflictNote: note }
+  }
+
+  return { replacement: existingReplacement }
 }
 
 function collectAddressCandidates(
@@ -635,6 +653,8 @@ export function createDocumentDesensitizationRegistry(): DocumentDesensitization
     personReplacements: new Map(),
     companyLetters: new Map(),
     companyAliases: new Map(),
+    companyReplacements: new Map(),
+    companyConflictNotes: new Set(),
     customByFieldId: new Map(),
     nextCompanyIndex: 0,
   }
@@ -681,9 +701,10 @@ export function applyLocalEntityReplacements(
         continue
       }
 
-      const letter = registerCompany(registry, company)
-      const prefix = inferCompanyPrefix(fullName, company.prefix)
-      const replacement = `${prefix}${letter}公司`
+      const { replacement, conflictNote } = registerCompany(registry, company)
+      if (conflictNote) {
+        addNote(notes, fieldKey, conflictNote)
+      }
       collectExactCandidates(
         text,
         fullName,

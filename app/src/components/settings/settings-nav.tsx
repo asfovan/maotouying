@@ -1,4 +1,4 @@
-import { Bot, Settings2 } from "lucide-react"
+import { Bot, Settings2, ShieldCheck } from "lucide-react"
 import { useAppStore } from "@/stores/app-store"
 
 export function SettingsNav() {
@@ -27,6 +27,18 @@ export function SettingsNav() {
           >
             <Bot className="h-3.5 w-3.5 shrink-0" />
             <span>LLM 设置</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setSettingsSection("permissions")}
+            className={`flex w-full items-center gap-2 rounded-md px-8 py-1.5 text-sm transition-colors ${
+              settingsSection === "permissions"
+                ? "bg-primary/10 text-primary"
+                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+            }`}
+          >
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+            <span>权限管理</span>
           </button>
         </div>
       </div>

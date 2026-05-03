@@ -6,8 +6,14 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import { Semaphore } from "@/lib/concurrency"
 
-const MAX_TOOL_ROUNDS = 5
+const DOOM_LOOP_THRESHOLD = 3
+const TOOL_CONCURRENCY_PER_NAME = 4
+const SOFT_TOOL_ROUND_LIMIT = 5
+const HARD_TOOL_ROUND_LIMIT = 15
+const MORE_ROUNDS_MARKER = "[REQUEST_MORE_ROUNDS]"
+const signatureEncoder = new TextEncoder()
 
 interface RunConversationParams {
   config: LlmConfig
@@ -31,6 +37,68 @@ interface RunConversationParams {
   onToolCallLimitExceeded?: (calls: ToolCallRequest[], content: string) => void
 }
 
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value)
+  }
+
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalJson(item)).join(",")}]`
+  }
+
+  const entries = Object.entries(value as Record<string, unknown>)
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`)
+  return `{${entries.join(",")}}`
+}
+
+function canonicalToolArguments(argumentsText: string): string {
+  try {
+    return canonicalJson(JSON.parse(argumentsText) as unknown)
+  } catch {
+    return argumentsText.trim()
+  }
+}
+
+async function sha1Hex(text: string): Promise<string> {
+  if (!globalThis.crypto?.subtle) {
+    return text
+  }
+
+  const digest = await globalThis.crypto.subtle.digest("SHA-1", signatureEncoder.encode(text))
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("")
+}
+
+async function getToolCallSignature(call: ToolCallRequest): Promise<string> {
+  return sha1Hex(`${call.function.name}:${canonicalToolArguments(call.function.arguments)}`)
+}
+
+function createDoomLoopResult(): string {
+  return JSON.stringify({
+    error: "DOOM_LOOP",
+    message: "detected repeated tool call with identical arguments (3 times). aborted to avoid infinite loop. consider changing arguments or producing the final answer.",
+  })
+}
+
+function createSoftLimitPrompt(limit: number): ChatMessage {
+  return {
+    role: "system",
+    content: [
+      `你已经使用了 ${limit} 轮工具调用。请决定：`,
+      "1. 立刻产出最终结果（直接回答或调用产出物工具）",
+      `2. 申请追加 ${SOFT_TOOL_ROUND_LIMIT} 轮（在回答开头放一行 ${MORE_ROUNDS_MARKER}，否则视为放弃追加）`,
+    ].join("\n"),
+  }
+}
+
+function stripMoreRoundsMarker(content: string): string {
+  return content.trimStart().startsWith(MORE_ROUNDS_MARKER)
+    ? content.replace(/^\s*\[REQUEST_MORE_ROUNDS\]\s*/, "")
+    : content
+}
+
 export async function runConversation({
   config,
   messages,
@@ -48,13 +116,21 @@ export async function runConversation({
   onToolCallLimitExceeded,
 }: RunConversationParams): Promise<void> {
   const conversationMessages = [...messages]
+  const repeatedToolCalls = new Map<string, number>()
+  const semaphoresByToolName = new Map<string, Semaphore>()
+  let currentSoftLimit = SOFT_TOOL_ROUND_LIMIT
 
-  for (let round = 1; round <= MAX_TOOL_ROUNDS; round += 1) {
+  for (let round = 1; round <= HARD_TOOL_ROUND_LIMIT; round += 1) {
     let assistantContent = ""
     let thinkingBlocks: ThinkingBlock[] = []
     let toolCalls: ToolCallRequest[] = []
     let streamError: Error | null = null
-    const finalRound = round === MAX_TOOL_ROUNDS
+    const hardFinalRound = round === HARD_TOOL_ROUND_LIMIT
+    const softLimitDecisionRound = round > currentSoftLimit
+
+    if (softLimitDecisionRound) {
+      conversationMessages.push(createSoftLimitPrompt(currentSoftLimit))
+    }
 
     await streamChat(
       config,
@@ -84,7 +160,7 @@ export async function runConversation({
       {
         signal,
         tools,
-        ...(finalRound ? { toolChoice: "none" as const } : {}),
+        ...(hardFinalRound ? { toolChoice: "none" as const } : {}),
       },
     )
 
@@ -99,12 +175,28 @@ export async function runConversation({
       onAssistantThinkingBlocks?.(thinkingBlocks, round)
     }
 
+    const requestedMoreRounds =
+      softLimitDecisionRound && assistantContent.trimStart().startsWith(MORE_ROUNDS_MARKER)
+    if (requestedMoreRounds) {
+      currentSoftLimit = Math.min(currentSoftLimit + SOFT_TOOL_ROUND_LIMIT, HARD_TOOL_ROUND_LIMIT)
+      assistantContent = stripMoreRoundsMarker(assistantContent)
+    }
+
     if (toolCalls.length === 0) {
+      if (requestedMoreRounds && round < HARD_TOOL_ROUND_LIMIT) {
+        conversationMessages.push({
+          role: "system",
+          content: `追加工具轮次已批准，当前上限为 ${currentSoftLimit} 轮。请继续完成任务。`,
+        })
+        onRoundComplete?.(round)
+        continue
+      }
+
       onRoundComplete?.(round)
       return
     }
 
-    if (finalRound) {
+    if (hardFinalRound || (softLimitDecisionRound && !requestedMoreRounds)) {
       onToolCallLimitExceeded?.(toolCalls, assistantContent)
       onRoundComplete?.(round)
       return
@@ -118,8 +210,33 @@ export async function runConversation({
       thinkingBlocks,
     })
 
+    const preparedToolCalls = await Promise.all(
+      toolCalls.map(async (call) => {
+        const signature = await getToolCallSignature(call)
+        const count = (repeatedToolCalls.get(signature) ?? 0) + 1
+        repeatedToolCalls.set(signature, count)
+        return {
+          call,
+          doomLoop: count >= DOOM_LOOP_THRESHOLD,
+        }
+      }),
+    )
+
     const toolResults = await Promise.all(
-      toolCalls.map(async (call, index) => {
+      preparedToolCalls.map(async ({ call, doomLoop }, index) => {
+        if (doomLoop) {
+          const result = createDoomLoopResult()
+          onToolResult?.(call, result, round)
+          return {
+            call,
+            content: result,
+          }
+        }
+
+        const toolName = call.function.name
+        const semaphore = semaphoresByToolName.get(toolName) ?? new Semaphore(TOOL_CONCURRENCY_PER_NAME)
+        semaphoresByToolName.set(toolName, semaphore)
+        await semaphore.acquire()
         onToolExecuting?.(call, round, index + 1, toolCalls.length)
 
         try {
@@ -136,6 +253,8 @@ export async function runConversation({
             call,
             content: JSON.stringify({ error: message }),
           }
+        } finally {
+          semaphore.release()
         }
       }),
     )

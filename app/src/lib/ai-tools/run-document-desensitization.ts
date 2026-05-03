@@ -1,0 +1,146 @@
+import type { AiToolDef } from "@/lib/ai-tools/registry"
+import { getToolSpec } from "@/lib/ai-tools/definitions"
+import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
+import { getRequiredString } from "@/lib/ai-tools/shared/common"
+import {
+  runDocumentDesensitizationTask,
+  type DesensitizationTaskInput,
+} from "@/lib/document-desensitization-task"
+import type {
+  CustomDesensitizationField,
+  DesensitizationFieldId,
+} from "@/lib/document-desensitization-prompts"
+
+const FIELD_IDS = new Set<DesensitizationFieldId>([
+  "company_name",
+  "unified_credit_code",
+  "personal_name",
+  "id_number",
+  "phone_number",
+  "birth_date",
+  "address",
+  "case_number",
+  "document_number",
+  "bill_number",
+])
+
+function parseCustomFields(value: unknown): CustomDesensitizationField[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined
+  }
+
+  return value.flatMap((item, index): CustomDesensitizationField[] => {
+    if (!item || typeof item !== "object" || Array.isArray(item)) {
+      return []
+    }
+
+    const field = item as Record<string, unknown>
+    const title = typeof field.title === "string" ? field.title.trim() : ""
+    const description = typeof field.description === "string" ? field.description.trim() : ""
+    if (!title || !description) {
+      return []
+    }
+
+    return [{
+      id: typeof field.id === "string" && field.id.trim()
+        ? field.id.trim()
+        : `custom-${index + 1}`,
+      title,
+      description,
+    }]
+  })
+}
+
+function parseSelectedFieldIds(value: unknown): DesensitizationFieldId[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined
+  }
+
+  return value.filter((item): item is DesensitizationFieldId =>
+    typeof item === "string" && FIELD_IDS.has(item as DesensitizationFieldId),
+  )
+}
+
+function parseArgs(args: Record<string, unknown>): DesensitizationTaskInput {
+  const configOverride =
+    args.configOverride && typeof args.configOverride === "object" && !Array.isArray(args.configOverride)
+      ? args.configOverride as Record<string, unknown>
+      : undefined
+  const outputMode = args.outputMode === "patch_proposal" ? "patch_proposal" : "new_draft"
+
+  return {
+    path: getRequiredString(args, "path"),
+    outputMode,
+    configOverride: configOverride
+      ? {
+        selectedFieldIds: parseSelectedFieldIds(configOverride.selectedFieldIds),
+        customFields: parseCustomFields(configOverride.customFields),
+      }
+      : undefined,
+  }
+}
+
+async function executeRunDocumentDesensitization(
+  input: DesensitizationTaskInput,
+  casePath: string,
+  ctx: { signal?: AbortSignal; onProgress?: (message: string) => void; conversationId?: string; messageId?: string },
+): Promise<string> {
+  const path = await assertWithinCase(input.path, casePath)
+  const result = await runDocumentDesensitizationTask(
+    { ...input, path },
+    {
+      casePath,
+      abortSignal: ctx.signal,
+      conversationId: ctx.conversationId,
+      messageId: ctx.messageId,
+      onProgress: (progress) => ctx.onProgress?.(progress.message),
+    },
+  )
+
+  if (result.status === "failed") {
+    return JSON.stringify(
+      {
+        ok: false,
+        error: {
+          code: result.error?.code ?? "DOCUMENT_DESENSITIZATION_FAILED",
+          message: result.error?.message ?? "document desensitization failed",
+          retryable: false,
+        },
+      },
+      null,
+      2,
+    )
+  }
+
+  return JSON.stringify(
+    {
+      taskId: result.taskId,
+      outputPath: result.outputPath,
+      patchId: result.patchId,
+      bytesWritten: result.bytesWritten,
+      replacementCount: result.replacementCount,
+      fields: result.fields,
+      reviewNotes: result.reviewNotes,
+      summary: result.summary,
+    },
+    null,
+    2,
+  )
+}
+
+const spec = getToolSpec("run_document_desensitization")
+
+export const runDocumentDesensitizationTool: AiToolDef<Record<string, unknown>, string> = {
+  name: "run_document_desensitization",
+  description: spec.function.description,
+  parameters: spec.function.parameters,
+  permissions: ["write_new_draft"],
+  toolsets: ["general_chat", "document_task"],
+  execute: (args, ctx) =>
+    executeRunDocumentDesensitization(parseArgs(args), ctx.casePath, {
+      signal: ctx.signal,
+      onProgress: ctx.onProgress,
+      conversationId: ctx.conversationId,
+      messageId: ctx.messageId,
+    }),
+}

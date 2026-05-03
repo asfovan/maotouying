@@ -33,7 +33,7 @@ type ActiveView =
   | "contract-review"
   | "document-desensitization"
   | "settings"
-type SettingsSection = "llm"
+type SettingsSection = "llm" | "permissions"
 
 interface AppState {
   currentCase: Case | null

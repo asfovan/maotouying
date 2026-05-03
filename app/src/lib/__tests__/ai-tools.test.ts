@@ -2,20 +2,28 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   canonicalizePath: vi.fn(),
+  createDirectory: vi.fn(),
+  fileExists: vi.fn(),
   listDirectoryEntries: vi.fn(),
+  listDirectory: vi.fn(),
   readCaseDocumentText: vi.fn(),
   readFile: vi.fn(),
   readTextFileRange: vi.fn(),
   searchInDirectory: vi.fn(),
+  writeFile: vi.fn(),
   getLlmConfigForOcr: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
   canonicalizePath: mocks.canonicalizePath,
+  createDirectory: mocks.createDirectory,
+  fileExists: mocks.fileExists,
   listDirectoryEntries: mocks.listDirectoryEntries,
+  listDirectory: mocks.listDirectory,
   readFile: mocks.readFile,
   readTextFileRange: mocks.readTextFileRange,
   searchInDirectory: mocks.searchInDirectory,
+  writeFile: mocks.writeFile,
 }))
 
 vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
@@ -30,16 +38,35 @@ vi.mock("@/lib/document-text", () => ({
 import { useChatStore } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import { assertWithinCase, executeToolCall } from "@/lib/ai-tools"
+import { getToolDefinitionsForToolset, registerAiTool } from "@/lib/ai-tools/registry"
+import { sha256Text } from "@/lib/text-artifacts"
+import { clearToolResultRefs, registerToolResultRef } from "@/lib/tool-result-refs"
+import { applyPendingPatch, usePendingPatchStore } from "@/stores/pending-patch-store"
+import { usePermissionStore } from "@/stores/permission-store"
 
 describe("ai-tools", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    clearToolResultRefs()
     useChatStore.getState().reset()
+    usePendingPatchStore.setState({ patches: [] })
+    usePermissionStore.setState({
+      alwaysAllowed: [],
+      alwaysAllowedGrantedAt: {},
+      sessionDenied: [],
+      pendingAsks: [],
+      initialized: true,
+    })
     useAppStore.setState({
       currentCase: null,
       fileTree: [],
     })
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
+    mocks.fileExists.mockResolvedValue(false)
+    mocks.createDirectory.mockResolvedValue(undefined)
+    mocks.listDirectory.mockResolvedValue([])
+    mocks.writeFile.mockResolvedValue(undefined)
+    mocks.readFile.mockResolvedValue("plain file")
     mocks.readTextFileRange.mockResolvedValue({
       text: "hello",
       totalBytes: 5,
@@ -433,5 +460,256 @@ describe("ai-tools", () => {
         onProgress,
       },
     )
+  })
+
+  it("filters registered tools by toolset", () => {
+    registerAiTool({
+      name: "test_echo_document_task",
+      description: "test echo",
+      parameters: {
+        type: "object",
+        properties: {},
+      },
+      permissions: ["read_case"],
+      toolsets: ["document_task"],
+      execute: async () => "ok",
+    })
+
+    expect(
+      getToolDefinitionsForToolset("general_chat").some(
+        (tool) => tool.function.name === "test_echo_document_task",
+      ),
+    ).toBe(false)
+    expect(
+      getToolDefinitionsForToolset("document_task").some(
+        (tool) => tool.function.name === "test_echo_document_task",
+      ),
+    ).toBe(true)
+  })
+
+  it("exposes the five default general chat tools through the registry", () => {
+    const names = getToolDefinitionsForToolset("general_chat").map((tool) => tool.function.name)
+
+    expect(names).toEqual(
+      expect.arrayContaining([
+        "read_by_ref",
+        "read_file",
+        "list_directory",
+        "search_in_directory",
+        "write_text_file",
+        "propose_text_patch",
+        "run_document_desensitization",
+      ]),
+    )
+  })
+
+  it("reads omitted historical tool results by ref", async () => {
+    const ref = await registerToolResultRef({
+      conversationId: "conv",
+      messageId: "msg",
+      casePath: "/cases/demo",
+      toolName: "read_file",
+      args: { path: "notes/sample.md" },
+      result: "hello",
+    })
+    mocks.canonicalizePath
+      .mockResolvedValueOnce("/cases/demo")
+      .mockResolvedValueOnce("/cases/demo/notes/sample.md")
+
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "read_by_ref",
+          arguments: JSON.stringify({ ref: ref.refId }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(JSON.parse(result)).toMatchObject({
+      tool: "read_file",
+      args: { path: "notes/sample.md" },
+      result: "hello",
+      stale: false,
+    })
+  })
+
+  it("returns REF_NOT_FOUND for unknown refs", async () => {
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "read_by_ref",
+          arguments: JSON.stringify({ ref: "ref-missing" }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(JSON.parse(result)).toMatchObject({
+      ok: false,
+      error: {
+        code: "REF_NOT_FOUND",
+      },
+    })
+  })
+
+  it("creates a new draft with write_text_file and returns a SHA-256 hash", async () => {
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "write_text_file",
+          arguments: JSON.stringify({
+            path: "drafts/摘要.md",
+            content: "第一行\r\n第二行",
+            mode: "create_draft",
+            summary: "案件摘要",
+          }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    const parsed = JSON.parse(result) as {
+      outputPath: string
+      relativePath: string
+      bytesWritten: number
+      sha256After: string
+    }
+
+    expect(parsed).toMatchObject({
+      outputPath: "/cases/demo/drafts/摘要.md",
+      relativePath: "drafts/摘要.md",
+      bytesWritten: 19,
+      sha256After: await sha256Text("第一行\n第二行"),
+    })
+    expect(mocks.writeFile).toHaveBeenCalledWith("/cases/demo/drafts/摘要.md", "第一行\n第二行")
+  })
+
+  it("rejects write_text_file targets outside drafts and notes for create_draft", async () => {
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "write_text_file",
+            arguments: JSON.stringify({
+              path: "materials/摘要.md",
+              content: "内容",
+              mode: "create_draft",
+              summary: "错误位置",
+            }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).rejects.toThrow("create_draft 只能写入 drafts/ 或 notes/")
+  })
+
+  it("creates a pending patch with successful and failed replacements", async () => {
+    const content = "甲方：张三\n乙方：李四\n甲方签字：张三"
+    const baseSha256 = await sha256Text(content)
+    mocks.readFile.mockResolvedValue(content)
+
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "propose_text_patch",
+          arguments: JSON.stringify({
+            path: "drafts/合同.md",
+            baseSha256,
+            replacements: [
+              { original: "张三", replacement: "某甲", occurrence: "all", reason: "脱敏姓名" },
+              { original: "不存在", replacement: "替换", occurrence: "first", reason: "测试失败" },
+            ],
+            summary: "脱敏合同姓名",
+            reviewNotes: [{ severity: "need_review", message: "请核对化名一致性" }],
+          }),
+        },
+      },
+      "/cases/demo",
+      {
+        conversationId: "conv",
+        messageId: "msg",
+      },
+    )
+
+    const parsed = JSON.parse(result) as {
+      patchId: string
+      replacementsApplied: number
+      replacementsFailed: Array<{ index: number; reason: string }>
+      diffPreview: string
+    }
+    const patch = usePendingPatchStore.getState().getPendingPatch(parsed.patchId)
+
+    expect(parsed.replacementsApplied).toBe(1)
+    expect(parsed.replacementsFailed).toEqual([{ index: 1, reason: "NOT_FOUND" }])
+    expect(parsed.diffPreview).toContain("某甲")
+    expect(patch).toMatchObject({
+      conversationId: "conv",
+      messageId: "msg",
+      path: "/cases/demo/drafts/合同.md",
+      status: "pending",
+      summary: "脱敏合同姓名",
+    })
+  })
+
+  it("writes a patch record when applying a pending patch", async () => {
+    const content = "甲方：张三"
+    const baseSha256 = await sha256Text(content)
+    mocks.readFile.mockResolvedValue(content)
+    usePermissionStore.setState({
+      alwaysAllowed: ["overwrite_draft"],
+      alwaysAllowedGrantedAt: { overwrite_draft: Date.now() },
+      sessionDenied: [],
+      pendingAsks: [],
+      initialized: true,
+    })
+    useAppStore.setState({
+      currentCase: {
+        name: "demo",
+        path: "/cases/demo",
+        createdAt: "2026-05-01T00:00:00.000Z",
+      },
+    })
+    const patchId = usePendingPatchStore.getState().addPendingPatch({
+      casePath: "/cases/demo",
+      conversationId: "conv",
+      messageId: "msg",
+      path: "/cases/demo/drafts/合同.md",
+      baseSha256,
+      replacements: [{ original: "张三", replacement: "张某", reason: "脱敏姓名" }],
+      summary: "脱敏合同姓名",
+      reviewNotes: [{ severity: "need_review", message: "请复核" }],
+      diffPreview: "---",
+    })
+
+    await expect(applyPendingPatch(patchId)).resolves.toEqual({ status: "applied" })
+
+    expect(mocks.createDirectory).toHaveBeenCalledWith(`/cases/demo/.zhenguo/ai-edits/${patchId}`)
+    expect(mocks.writeFile).toHaveBeenCalledWith("/cases/demo/drafts/合同.md", "甲方：张某")
+    expect(mocks.writeFile).toHaveBeenCalledWith(
+      `/cases/demo/.zhenguo/ai-edits/${patchId}/before/合同.md`,
+      content,
+    )
+    expect(mocks.writeFile).toHaveBeenCalledWith(
+      `/cases/demo/.zhenguo/ai-edits/${patchId}/after/合同.md`,
+      "甲方：张某",
+    )
+    const recordCall = mocks.writeFile.mock.calls.find(([path]) =>
+      String(path).endsWith("record.json"),
+    )
+    const record = JSON.parse(String(recordCall?.[1])) as Record<string, unknown>
+    expect(record).toMatchObject({
+      patchId,
+      schemaVersion: 1,
+      conversationId: "conv",
+      messageId: "msg",
+      path: "drafts/合同.md",
+      summary: "脱敏合同姓名",
+      appliedBy: "user",
+      permission: {
+        tag: "overwrite_draft",
+        decision: "always",
+      },
+    })
   })
 })

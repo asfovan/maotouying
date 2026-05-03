@@ -142,4 +142,41 @@ describe("document-desensitization-entity-replace", () => {
       "广州李四科技有限公司",
     ])
   })
+
+  it("keeps the first company pseudonym when later chunks imply a conflicting one", () => {
+    const registry = createDocumentDesensitizationRegistry()
+    const currentConfig = config(["company_name"])
+
+    const first = applyLocalEntityReplacements(
+      "深圳市张三工程有限公司签约。",
+      {
+        persons: [],
+        companies: [{ fullName: "深圳市张三工程有限公司", prefix: "深圳" }],
+        addresses: [],
+        customMatches: [],
+        notes: "",
+        needsHumanReview: [],
+      },
+      registry,
+      currentConfig,
+    )
+    const second = applyLocalEntityReplacements(
+      "深圳市张三工程有限公司履约。",
+      {
+        persons: [],
+        companies: [{ fullName: "深圳市张三工程有限公司", prefix: "深圳市" }],
+        addresses: [],
+        customMatches: [],
+        notes: "",
+        needsHumanReview: [],
+      },
+      registry,
+      currentConfig,
+    )
+
+    expect(first.text).toBe("深圳A公司签约。")
+    expect(second.text).toBe("深圳A公司履约。")
+    expect(second.notes.join("；")).toContain("出现了多个化名")
+    expect(second.notes.join("；")).toContain("已统一为『深圳A公司』")
+  })
 })

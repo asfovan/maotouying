@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import type { ChatMessage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
+import type { MessagePart } from "@/lib/message-parts"
 import {
   compactToolResultForBudget,
   createOmittedToolResultForBudget,
@@ -25,6 +26,7 @@ export interface ToolCallRecord {
   id: string
   name: string
   arguments: Record<string, unknown>
+  refId?: string
   result?: string
   error?: string
   startedAt: number
@@ -49,6 +51,7 @@ export interface DisplayMessage {
   toolCalls?: ToolCallRecord[]
   thinkingBlocks?: ThinkingBlock[]
   skillMeta?: SkillExecutionMeta
+  parts?: MessagePart[]
 }
 
 export interface AddMessageOptions {
@@ -58,6 +61,7 @@ export interface AddMessageOptions {
   toolCalls?: ToolCallRecord[]
   thinkingBlocks?: ThinkingBlock[]
   skillMeta?: SkillExecutionMeta
+  parts?: MessagePart[]
 }
 
 interface ChatState {
@@ -109,6 +113,10 @@ interface ChatState {
     toolCallId: string,
     patch: Partial<ToolCallRecord>,
   ) => void
+  updateMessageParts: (
+    messageId: string,
+    updater: (parts: MessagePart[] | undefined) => MessagePart[],
+  ) => void
   failPendingToolCallsInConversation: (conversationId: string | null, error: string) => void
   clearMessages: () => void
   setMaxHistoryMessages: (n: number) => void
@@ -147,6 +155,7 @@ function createDisplayMessage(
     toolCalls: options?.toolCalls,
     thinkingBlocks: options?.thinkingBlocks,
     skillMeta: options?.skillMeta,
+    parts: options?.parts,
   }
 }
 
@@ -347,6 +356,18 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }),
     })),
 
+  updateMessageParts: (messageId, updater) =>
+    set((state) => ({
+      messages: state.messages.map((message) =>
+        message.id === messageId
+          ? {
+              ...message,
+              parts: updater(message.parts),
+            }
+          : message,
+      ),
+    })),
+
   failPendingToolCallsInConversation: (conversationId, error) =>
     set((state) => {
       if (!conversationId) {
@@ -477,13 +498,18 @@ function getToolResultContentByKey(messages: DisplayMessage[]): Map<string, stri
 
       const baselineContent = toolCall.error
         ? JSON.stringify({ error: toolCall.error })
-        : createOmittedToolResultForBudget(toolCall.name, toolCall.result ?? "", toolCall.arguments)
+        : createOmittedToolResultForBudget(
+          toolCall.name,
+          toolCall.result ?? "",
+          toolCall.arguments,
+          toolCall.refId,
+        )
 
       entries.push({
         key: getToolResultKey(message.id, toolCall.id),
         toolCall,
         baselineContent,
-        baselineBytes: getToolResultByteLength(baselineContent),
+        baselineBytes: toolCall.error ? getToolResultByteLength(baselineContent) : 0,
       })
     }
   }
