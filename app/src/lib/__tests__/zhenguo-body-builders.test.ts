@@ -159,7 +159,7 @@ describe("zhenguo body builders", () => {
     ])
   })
 
-  it("omits prior thinking blocks when thinking mode is disabled", () => {
+  it("keeps prior thinking blocks when thinking mode is disabled without enabling new thinking", () => {
     const provider = getProviderConfig({
       ...makeConfig("deepseek"),
       thinkingLevel: "off",
@@ -183,7 +183,14 @@ describe("zhenguo body builders", () => {
     expect(body.messages).toEqual([
       {
         role: "assistant",
-        content: [{ type: "text", text: "我会先检查材料。" }],
+        content: [
+          {
+            type: "thinking",
+            thinking: "Need inspect the contract before answering.",
+            signature: "sig_abc",
+          },
+          { type: "text", text: "我会先检查材料。" },
+        ],
       },
       {
         role: "user",

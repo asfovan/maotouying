@@ -22,9 +22,26 @@ describe("document-desensitization-processing", () => {
   })
 
   it("derives a conservative chunk size from context settings", () => {
-    expect(getDocumentDesensitizationChunkSize(204800)).toBe(12000)
-    expect(getDocumentDesensitizationChunkSize(32000)).toBe(3200)
+    expect(getDocumentDesensitizationChunkSize(204800)).toBe(153600)
+    expect(getDocumentDesensitizationChunkSize(32000)).toBe(24000)
     expect(getDocumentDesensitizationChunkSize(0)).toBe(12000)
+  })
+
+  it("derives smaller chunks for CJK-heavy text than English text", () => {
+    const chinese = "这是一个中文法律文档段落。".repeat(3000)
+    const english = "This is an English legal document paragraph. ".repeat(3000)
+
+    expect(getDocumentDesensitizationChunkSize(16000, chinese)).toBeLessThan(
+      getDocumentDesensitizationChunkSize(16000, english),
+    )
+  })
+
+  it("hard-cuts very long text without readable separators", () => {
+    const source = "张".repeat(30000)
+    const chunks = splitTextForDesensitization(source, 6000)
+
+    expect(chunks.join("")).toBe(source)
+    expect(chunks.every((chunk) => chunk.length <= 6000)).toBe(true)
   })
 
   it("merges chunk results in order and accumulates field counts", () => {

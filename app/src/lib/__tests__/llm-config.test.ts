@@ -23,6 +23,12 @@ describe("llm config helpers", () => {
     )
   })
 
+  it("rejects non-unified LLM endpoints", () => {
+    expect(validateChatLlmConfig(makeConfig({ endpoint: "https://api.example.com" }))).toBe(
+      "所有 LLM 请求需经 api.zhenguo.ai 中转。",
+    )
+  })
+
   it("accepts a configured unified LLM config", () => {
     expect(validateChatLlmConfig(makeConfig())).toBeNull()
   })

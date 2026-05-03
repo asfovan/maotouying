@@ -51,3 +51,4 @@ app/src-tauri/.cargo/
 **/.cache/
 **/.turbo/
 **/.parcel-cache/
+**/.zhenguo/

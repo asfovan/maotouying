@@ -74,7 +74,10 @@ const LLM_CONFIG_KEY = "llmConfig"
 
 export async function saveLlmConfig(config: LlmConfig): Promise<void> {
   const store = await getStore()
-  await store.set(LLM_CONFIG_KEY, config)
+  await store.set(LLM_CONFIG_KEY, {
+    ...config,
+    endpoint: DEFAULT_LLM_CONFIG.endpoint,
+  })
 }
 
 function normalizeLlmConfig(raw: unknown): LlmConfig | null {
@@ -84,10 +87,7 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
   const selectedProvider = normalizeSavedProvider(candidate)
 
   return {
-    endpoint:
-      typeof candidate.endpoint === "string" && candidate.endpoint.trim()
-        ? candidate.endpoint
-        : DEFAULT_LLM_CONFIG.endpoint,
+    endpoint: DEFAULT_LLM_CONFIG.endpoint,
     apiKey: getSavedApiKey(candidate, selectedProvider),
     maxContextSize:
       typeof candidate.maxContextSize === "number" && Number.isFinite(candidate.maxContextSize)

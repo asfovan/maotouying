@@ -2,13 +2,14 @@ import type {
   DocumentDesensitizationFieldResult,
   DocumentDesensitizationResult,
 } from "@/lib/document-desensitization-prompts"
+import { estimateTokens } from "@/lib/cjk-token-estimator"
 
 export const DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE =
   "模型输出达到长度限制，当前分块可能不完整。已停止保存，请缩小分块后重试。"
 
 const DEFAULT_MAX_CHUNK_CHARS = 12000
 const MIN_CHUNK_CHARS = 3000
-const CHUNK_CONTEXT_RATIO = 10
+const TARGET_CONTEXT_RATIO = 0.6
 
 export function createLlmLengthLimitError(): Error {
   return new Error(DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE)
@@ -21,15 +22,26 @@ export function isLlmLengthLimitError(error: unknown): boolean {
   )
 }
 
-export function getDocumentDesensitizationChunkSize(maxContextSize: number): number {
+export function getDocumentDesensitizationChunkSize(
+  maxContextSize: number,
+  text = "",
+): number {
   if (!Number.isFinite(maxContextSize) || maxContextSize <= 0) {
     return DEFAULT_MAX_CHUNK_CHARS
   }
 
-  return Math.max(
-    MIN_CHUNK_CHARS,
-    Math.min(DEFAULT_MAX_CHUNK_CHARS, Math.floor(maxContextSize / CHUNK_CONTEXT_RATIO)),
-  )
+  const targetTokens = Math.max(2000, Math.floor(maxContextSize * TARGET_CONTEXT_RATIO))
+  if (!text) {
+    return Math.max(MIN_CHUNK_CHARS, Math.floor(targetTokens / 0.8))
+  }
+
+  const totalTokens = estimateTokens(text)
+  if (totalTokens <= targetTokens) {
+    return Math.max(MIN_CHUNK_CHARS, text.length)
+  }
+
+  const ratio = totalTokens / Math.max(text.length, 1)
+  return Math.max(MIN_CHUNK_CHARS, Math.floor(targetTokens / Math.max(ratio, 0.1)))
 }
 
 function findSplitPoint(text: string, start: number, targetEnd: number, maxEnd: number): number {
@@ -78,7 +90,7 @@ export function splitTextForDesensitization(text: string, maxChunkChars: number)
       text,
       cursor,
       targetEnd,
-      cursor + Math.floor(safeMaxChunkChars * 1.15),
+      cursor + Math.floor(safeMaxChunkChars * 1.5),
     )
     chunks.push(text.slice(cursor, splitPoint))
     cursor = splitPoint

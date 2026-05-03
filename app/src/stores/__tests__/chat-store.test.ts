@@ -219,6 +219,37 @@ describe("chat-store", () => {
     })
   })
 
+  it("stores message parts while keeping LLM history based on content and tool calls", () => {
+    const messages = chatMessagesToLLM([
+      {
+        id: "m1",
+        role: "assistant",
+        content: "已生成草稿。",
+        timestamp: Date.now(),
+        conversationId: "conv",
+        parts: [
+          { type: "text", text: "UI 文本" },
+          {
+            type: "file",
+            path: "/cases/demo/drafts/a.md",
+            bytesWritten: 12,
+            mode: "create_draft",
+            summary: "草稿",
+          },
+        ],
+      },
+    ])
+
+    expect(messages).toEqual([
+      {
+        role: "assistant",
+        content: "已生成草稿。",
+        tool_calls: undefined,
+        thinkingBlocks: undefined,
+      },
+    ])
+  })
+
   it("compacts large tool results before adding them to LLM history", () => {
     const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
     const messages = chatMessagesToLLM([
@@ -233,6 +264,7 @@ describe("chat-store", () => {
             id: "tool-1",
             name: "read_file",
             arguments: { path: "materials/large.md" },
+            refId: "ref-abc12345",
             result: largeResult,
             startedAt: Date.now(),
             endedAt: Date.now(),
@@ -257,6 +289,34 @@ describe("chat-store", () => {
       originalBytes: expect.any(Number),
     })
     expect(summary.preview).toBeTruthy()
+  })
+
+  it("adds read_by_ref hints when old large tool results are omitted", () => {
+    const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
+    const messages = chatMessagesToLLM([
+      {
+        id: "m1",
+        role: "assistant",
+        content: "",
+        timestamp: Date.now(),
+        conversationId: "conv",
+        toolCalls: Array.from({ length: 5 }, (_, index) => ({
+          id: `tool-${index}`,
+          name: "read_file",
+          arguments: { path: `materials/${index}.md` },
+          refId: `ref-abc1234${index}`,
+          result: largeResult,
+          startedAt: Date.now(),
+          endedAt: Date.now(),
+        })),
+      },
+    ])
+
+    const omitted = messages.find(
+      (message) => message.role === "tool" && message.content.includes("omitted_tool_result"),
+    )
+    expect(omitted?.content).toContain("ref=")
+    expect(omitted?.content).toContain("read_by_ref")
   })
 
   it("does not emit incomplete tool calls without matching tool results", () => {
@@ -315,22 +375,24 @@ describe("chat-store", () => {
 
     const messages = chatMessagesToLLM(sourceMessages)
     const toolMessages = messages.filter((message) => message.role === "tool")
-    const totalToolResultBytes = toolMessages.reduce(
+    const totalBudgetedToolResultBytes = toolMessages
+      .filter((message) => !message.content.startsWith("<omitted_tool_result"))
+      .reduce(
       (total, message) => total + getToolResultByteLength(message.content),
       0,
     )
 
-    expect(totalToolResultBytes).toBeLessThanOrEqual(TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES)
+    expect(totalBudgetedToolResultBytes).toBeLessThanOrEqual(TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES)
 
     const oldestToolMessage = toolMessages.find((message) => message.tool_call_id === "tool-1")
     const newestToolMessage = toolMessages.find((message) => message.tool_call_id === "tool-4")
-    const oldestSummary = JSON.parse(oldestToolMessage?.content ?? "{}") as { omitted?: boolean }
     const newestSummary = JSON.parse(newestToolMessage?.content ?? "{}") as {
       truncated?: boolean
       preview?: string
     }
 
-    expect(oldestSummary.omitted).toBe(true)
+    expect(oldestToolMessage?.content).toContain("<omitted_tool_result")
+    expect(oldestToolMessage?.content).toContain("args_summary=\"materials/1.md:0-default\"")
     expect(newestSummary.truncated).toBe(true)
     expect(newestSummary.preview).toBeTruthy()
 

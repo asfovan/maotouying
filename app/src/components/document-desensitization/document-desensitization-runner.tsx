@@ -310,7 +310,10 @@ async function desensitizeDocumentText({
   const regexResult = applyRegexFields(documentText, config)
   applyFieldStatUpdates(fieldStats, regexResult.fieldStats)
 
-  const chunkSize = getDocumentDesensitizationChunkSize(llmConfig.maxContextSize)
+  const chunkSize = getDocumentDesensitizationChunkSize(
+    llmConfig.maxContextSize,
+    regexResult.text,
+  )
   const shouldExtractEntities = hasEntityExtractionWork(config)
   const chunks = shouldExtractEntities
     ? splitTextForDesensitization(regexResult.text, chunkSize)

@@ -1,12 +1,14 @@
 import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
 import { UNIFIED_ENDPOINT, normalizeModel } from "@/lib/zhenguo-models"
 
+// AGENTS.md 明确要求所有 LLM provider 统一经 api.zhenguo.ai 中转；不要在这里开放任意 baseURL。
 function thinkingActive(level: ThinkingLevel): boolean {
   return level !== "off"
 }
 
 export interface ToolDefinition {
   type: "function"
+  permissions?: string[]
   function: {
     name: string
     description: string
@@ -159,7 +161,7 @@ function buildAnthropicMessagesBody(
     }
 
     const content: Array<Record<string, unknown>> = []
-    for (const thinkingBlock of thinkingActive(config.thinkingLevel) ? (message.thinkingBlocks ?? []) : []) {
+    for (const thinkingBlock of message.thinkingBlocks ?? []) {
       if (thinkingBlock.type === "thinking" && thinkingBlock.thinking) {
         content.push({
           type: "thinking",

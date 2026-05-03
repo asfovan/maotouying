@@ -1,0 +1,186 @@
+import type { ToolDefinition } from "@/lib/llm-client"
+
+export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
+  {
+    type: "function",
+    function: {
+      name: "read_by_ref",
+      description: "读取历史工具结果省略占位中的 refId。适合在长会话历史中出现 <omitted_tool_result ref=\"ref-...\"> 时恢复被压缩的旧工具结果。",
+      parameters: {
+        type: "object",
+        properties: {
+          ref: { type: "string", description: "历史工具结果占位中的 refId，形如 ref-xxxxxxxx" },
+        },
+        required: ["ref"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "read_file",
+      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / DOC / XLS / XLSX / JPG / PNG 会按能力自动提取正文。大文件可通过 offset + limit 分段读取。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "文件路径，支持绝对路径或相对当前案件目录的路径" },
+          offset: { type: "integer", description: "起始字节偏移，默认 0", default: 0 },
+          limit: { type: "integer", description: "最多读取字节数，默认 8192，上限 65536", default: 8192 },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "list_directory",
+      description: "列出案件目录下某个目录的文件和子目录。默认浅列（不递归）。返回每项的名称、类型、大小、扩展名。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "目录路径，支持绝对路径或相对当前案件目录的路径" },
+          recursive: { type: "boolean", description: "是否递归列出子目录，默认 false", default: false },
+          max_entries: { type: "integer", description: "最多返回条目数，默认 100，上限 500", default: 100 },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "search_in_directory",
+      description: "在案件目录下的某个目录中，使用关键词或正则表达式搜索文件内容。返回每个命中的文件路径、行号、上下文。对 PDF/DOCX 会先自动转文本再搜索。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "搜索范围目录路径，支持绝对路径或相对当前案件目录的路径" },
+          query: { type: "string", description: "搜索关键词或正则表达式" },
+          case_sensitive: { type: "boolean", description: "是否区分大小写，默认 false", default: false },
+          max_results: { type: "integer", description: "最多返回命中数，默认 50，上限 200", default: 50 },
+        },
+        required: ["path", "query"],
+      },
+    },
+  },
+  {
+    type: "function",
+    permissions: ["write_new_draft", "overwrite_draft"],
+    function: {
+      name: "write_text_file",
+      description: "在当前案件 drafts/ 或 notes/ 下生成文本产出物，或在 baseSha256 校验通过后覆盖 drafts/ 内草稿。适合起草、摘要、整理、翻译、归纳等长文本产出，不用于覆盖原始材料或证据。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "案件目录内目标路径；create_draft 建议使用 drafts/xxx.md 或 notes/xxx.md" },
+          content: { type: "string", description: "UTF-8 文本内容，上限 1 MB" },
+          mode: {
+            type: "string",
+            enum: ["create_draft", "overwrite_draft"],
+            description: "create_draft 新建草稿且绝不覆盖；overwrite_draft 仅允许覆盖 drafts/ 内已存在草稿",
+          },
+          baseSha256: { type: "string", description: "overwrite_draft 必填；目标文件当前内容的 SHA-256" },
+          summary: { type: "string", description: "1-2 句话说明这份产出物的目的" },
+        },
+        required: ["path", "content", "mode", "summary"],
+      },
+    },
+  },
+  {
+    type: "function",
+    permissions: ["write_new_draft", "overwrite_draft"],
+    function: {
+      name: "propose_text_patch",
+      description: "为案件目录内已存在文本文件生成待用户审阅的替换补丁。工具只创建 pending patch 和 diff 预览，不直接写盘；适合改写、批注、脱敏、局部修订。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "目标文件路径，必须存在且位于当前案件目录内" },
+          baseSha256: { type: "string", description: "目标文件当前内容的 SHA-256；如果无法计算，可传 auto，工具会以当前文件作为 base 并在应用阶段继续防止 stale 覆盖" },
+          replacements: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                original: { type: "string", description: "要替换的原文片段" },
+                replacement: { type: "string", description: "替换后的内容" },
+                occurrence: {
+                  anyOf: [
+                    { type: "string", enum: ["first", "all"] },
+                    { type: "integer", minimum: 0 },
+                  ],
+                  description: "替换第几次出现；first 替换第一次，all 替换所有，数字为 0 索引",
+                },
+                reason: { type: "string", description: "1 句话说明为什么改这一处" },
+              },
+              required: ["original", "replacement"],
+            },
+          },
+          summary: { type: "string", description: "整体补丁目的" },
+          reviewNotes: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                severity: { type: "string", enum: ["info", "warn", "need_review"] },
+                message: { type: "string" },
+              },
+              required: ["severity", "message"],
+            },
+          },
+        },
+        required: ["path", "baseSha256", "replacements", "summary"],
+      },
+    },
+  },
+  {
+    type: "function",
+    permissions: ["write_new_draft"],
+    function: {
+      name: "run_document_desensitization",
+      description: "对案件目录内的文档运行完整脱敏流水线：读取/整理正文、规则替换、LLM 实体抽取、本地一致替换，并生成新草稿或补丁。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: { type: "string", description: "案件目录内的 .md/.txt/.pdf/.docx 等文件路径" },
+          configOverride: {
+            type: "object",
+            properties: {
+              selectedFieldIds: {
+                type: "array",
+                items: { type: "string" },
+                description: "可选；不传则使用默认全字段脱敏",
+              },
+              customFields: {
+                type: "array",
+                items: {
+                  type: "object",
+                  properties: {
+                    title: { type: "string" },
+                    description: { type: "string" },
+                  },
+                  required: ["title", "description"],
+                },
+              },
+            },
+          },
+          outputMode: {
+            type: "string",
+            enum: ["new_draft", "patch_proposal"],
+            description: "默认 new_draft；patch_proposal 只生成待审阅补丁",
+          },
+        },
+        required: ["path"],
+      },
+    },
+  },
+]
+
+export function getToolSpec(name: string): ToolDefinition {
+  const spec = TOOL_DEFINITION_SPECS.find((tool) => tool.function.name === name)
+  if (!spec) {
+    throw new Error(`工具定义不存在：${name}`)
+  }
+  return spec
+}

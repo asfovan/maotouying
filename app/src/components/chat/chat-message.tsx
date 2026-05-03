@@ -11,12 +11,43 @@ import type { SaveTarget } from "@/lib/save-target"
 import { SaveAssistantMessageDialog } from "@/components/chat/save-assistant-message-dialog"
 import { CommitToMemoryButton } from "@/components/memory/commit-to-memory-button"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
+import { FileOutputCard } from "@/components/chat/file-output-card"
+import { PatchProposalCard } from "@/components/chat/patch-proposal-card"
+import {
+  hasRenderableParts,
+  MessagePartsRenderer,
+} from "@/components/chat/parts/message-parts-renderer"
 
 interface ChatMessageProps {
   message: DisplayMessage
   isLastAssistant?: boolean
   onRegenerate?: () => void
   onSaved?: (savedPath: string) => void
+}
+
+const ARTIFACT_TOOL_NAMES = new Set(["write_text_file", "propose_text_patch"])
+
+function parseToolResultError(result?: string): string | undefined {
+  if (!result) {
+    return undefined
+  }
+
+  try {
+    const parsed = JSON.parse(result) as { error?: unknown }
+    return typeof parsed.error === "string" ? parsed.error : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function shouldRenderToolCallMessage(message: DisplayMessage): boolean {
+  return Boolean(
+    message.toolCalls?.some((toolCall) =>
+      ARTIFACT_TOOL_NAMES.has(toolCall.name) ||
+      toolCall.error ||
+      parseToolResultError(toolCall.result),
+    ),
+  )
 }
 
 export function ChatMessage({
@@ -28,6 +59,9 @@ export function ChatMessage({
   const isUser = message.role === "user"
   const isAssistant = message.role === "assistant"
   const isToolProgressMessage = isAssistant && Boolean(message.toolCalls?.length)
+  const hasParts = isAssistant && Boolean(message.parts?.length)
+  const showParts = hasParts && hasRenderableParts(message.parts)
+  const showToolCards = !hasParts && isToolProgressMessage && shouldRenderToolCallMessage(message)
   const [hovered, setHovered] = useState(false)
   const [saveTarget, setSaveTarget] = useState<SaveTarget | null>(null)
   const currentCase = useAppStore((s) => s.currentCase)
@@ -41,7 +75,11 @@ export function ChatMessage({
     ? (message.displayContent ?? fallbackSkillLabel ?? message.content)
     : message.content
 
-  if (isToolProgressMessage) {
+  if (hasParts && !showParts && !message.content.trim()) {
+    return null
+  }
+
+  if (!hasParts && isToolProgressMessage && !showToolCards) {
     return null
   }
 
@@ -78,7 +116,14 @@ export function ChatMessage({
           </div>
         ) : null}
 
-        {(isUser || message.content.trim()) && (
+        {hasParts && showParts ? (
+          <MessagePartsRenderer
+            parts={message.parts ?? []}
+            onRegenerate={onRegenerate}
+          />
+        ) : null}
+
+        {!hasParts && (isUser || message.content.trim()) && (
           <div
             className={`rounded-lg px-3 py-2 text-sm ${
               isUser
@@ -94,9 +139,13 @@ export function ChatMessage({
           </div>
         )}
 
+        {!hasParts && showToolCards ? (
+          <ToolCallCards message={message} onRegenerate={onRegenerate} />
+        ) : null}
+
         {isAssistant && (
           <div className="flex items-center gap-1">
-            <CopyButton content={message.content} />
+            {message.content.trim() ? <CopyButton content={message.content} /> : null}
             {currentCase && message.content.trim() && <SaveAssistantActions onSelectTarget={setSaveTarget} />}
             {currentCase && message.content.trim() && (
               <CommitToMemoryButton casePath={currentCase.path} content={message.content} />
@@ -134,6 +183,50 @@ export function ChatMessage({
       )}
     </div>
   )
+}
+
+function ToolCallCards({
+  message,
+  onRegenerate,
+}: {
+  message: DisplayMessage
+  onRegenerate?: () => void
+}) {
+  const cards = message.toolCalls?.map((toolCall) => {
+    if (toolCall.name === "write_text_file") {
+      return <FileOutputCard key={toolCall.id} toolCall={toolCall} />
+    }
+    if (toolCall.name === "propose_text_patch") {
+      return (
+        <PatchProposalCard
+          key={toolCall.id}
+          toolCall={toolCall}
+          onRegenerate={onRegenerate}
+        />
+      )
+    }
+
+    const error = toolCall.error ?? parseToolResultError(toolCall.result)
+    if (!error) {
+      return null
+    }
+
+    return (
+      <div
+        key={toolCall.id}
+        className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"
+      >
+        <p className="font-medium text-destructive">{toolCall.name} 调用失败</p>
+        <p className="mt-1 break-words text-muted-foreground">{error}</p>
+      </div>
+    )
+  }).filter(Boolean)
+
+  if (!cards?.length) {
+    return null
+  }
+
+  return <div className="space-y-2">{cards}</div>
 }
 
 export function StreamingMessage({

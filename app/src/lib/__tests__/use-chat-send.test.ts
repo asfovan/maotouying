@@ -22,6 +22,8 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("材料名称或相对路径")
     expect(systemMessage?.content).toContain("需由律师复核后使用")
     expect(systemMessage?.content).toContain("明显偏离当前案件或法律工作场景")
+    expect(systemMessage?.content).toContain("write_text_file")
+    expect(systemMessage?.content).toContain("PERMISSION_DENIED")
   })
 
   it("formats read_file status with the target filename", () => {
