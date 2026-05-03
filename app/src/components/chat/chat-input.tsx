@@ -1,5 +1,5 @@
 import { useCallback, useRef, useState } from "react"
-import { Send, Square, X } from "lucide-react"
+import { Send, Square, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ChatModelToolbar } from "@/components/chat/chat-model-toolbar"
 import { useAppStore } from "@/stores/app-store"
@@ -71,24 +71,35 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
     <div className="flex items-end gap-2 p-3">
       <div className="flex-1 rounded-md border bg-background px-3 py-2">
         {pendingChatMentions.length > 0 && (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {pendingChatMentions.map((mention) => (
-              <span
-                key={mention.path}
-                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300"
-              >
-                <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
-                <span>{mention.kind === "directory" ? `\`@${mention.title}/\`` : `\`@${mention.title}\``}</span>
-                <button
-                  type="button"
-                  onClick={() => removePendingChatMention(mention.path)}
-                  className="rounded p-0.5 opacity-70 hover:bg-background hover:opacity-100"
-                  aria-label={`移除 ${mention.title}`}
+          <div className="relative mb-2 rounded-md border bg-muted/20 p-2 pr-9">
+            <div className="flex flex-wrap gap-2">
+              {pendingChatMentions.map((mention) => (
+                <span
+                  key={mention.path}
+                  className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300"
                 >
-                  <X className="h-3 w-3" />
-                </button>
-              </span>
-            ))}
+                  <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
+                  <span>{mention.kind === "directory" ? `\`@${mention.title}/\`` : `\`@${mention.title}\``}</span>
+                  <button
+                    type="button"
+                    onClick={() => removePendingChatMention(mention.path)}
+                    className="rounded p-0.5 opacity-70 hover:bg-background hover:opacity-100"
+                    aria-label={`移除 ${mention.title}`}
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={clearPendingChatMentions}
+              className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+              aria-label="移除全部引用文件"
+              title="全部移除"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
           </div>
         )}
         <textarea

@@ -180,7 +180,7 @@ export function ChatPanel({
               <div className="space-y-1">
                 <p className="text-sm font-medium text-foreground">AI 办案助手已就绪</p>
                 <p className="text-xs">
-                  你可以就当前案件提问，也可以从文件树右键选择“问 AI”引用材料。
+                  你可以就当前案件提问，也可以从文件树点击或右键选择“问 AI”引用材料。
                 </p>
               </div>
             </div>

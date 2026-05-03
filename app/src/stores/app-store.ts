@@ -42,6 +42,7 @@ interface AppState {
   fileContent: string
   leftPanelCollapsed: boolean
   pendingChatMentions: MessageReference[]
+  chatMentionMultiSelect: boolean
   rightPanelCollapsed: boolean
   activeView: ActiveView
   activeSkillGroup: SkillGroupLabel
@@ -64,6 +65,7 @@ interface AppState {
   addPendingChatMention: (mention: MessageReference) => void
   removePendingChatMention: (path: string) => void
   clearPendingChatMentions: () => void
+  setChatMentionMultiSelect: (enabled: boolean) => void
   setRightPanelCollapsed: (collapsed: boolean) => void
   setActiveView: (view: ActiveView) => void
   setActiveSkillGroup: (group: SkillGroupLabel) => void
@@ -98,6 +100,7 @@ export const useAppStore = create<AppState>((set) => ({
   fileContent: "",
   leftPanelCollapsed: false,
   pendingChatMentions: [],
+  chatMentionMultiSelect: false,
   rightPanelCollapsed: false,
   activeView: "overview",
   activeSkillGroup: getDefaultSkillGroup(),
@@ -120,15 +123,24 @@ export const useAppStore = create<AppState>((set) => ({
   setLeftPanelCollapsed: (leftPanelCollapsed) => set({ leftPanelCollapsed }),
   addPendingChatMention: (mention) =>
     set((state) => ({
-      pendingChatMentions: state.pendingChatMentions.some((item) => item.path === mention.path)
-        ? state.pendingChatMentions
-        : [...state.pendingChatMentions, mention],
+      pendingChatMentions: state.chatMentionMultiSelect
+        ? state.pendingChatMentions.some((item) => item.path === mention.path)
+          ? state.pendingChatMentions
+          : [...state.pendingChatMentions, mention]
+        : [mention],
     })),
   removePendingChatMention: (path) =>
     set((state) => ({
       pendingChatMentions: state.pendingChatMentions.filter((item) => item.path !== path),
     })),
   clearPendingChatMentions: () => set({ pendingChatMentions: [] }),
+  setChatMentionMultiSelect: (chatMentionMultiSelect) =>
+    set((state) => ({
+      chatMentionMultiSelect,
+      pendingChatMentions: chatMentionMultiSelect
+        ? state.pendingChatMentions
+        : state.pendingChatMentions.slice(-1),
+    })),
   setRightPanelCollapsed: (rightPanelCollapsed) => set({ rightPanelCollapsed }),
   setActiveView: (activeView) => set({ activeView }),
   setActiveSkillGroup: (activeSkillGroup) => set({ activeSkillGroup }),

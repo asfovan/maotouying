@@ -82,11 +82,13 @@ function TreeNode({
   node,
   depth,
   casePath,
+  onSelectFile,
   onOpenMenu,
 }: {
   node: FileNode
   depth: number
   casePath: string
+  onSelectFile: (node: FileNode) => void
   onOpenMenu: (event: React.MouseEvent, target: "file" | "dir", node: FileNode) => void
 }) {
   const activeView = useAppStore((s) => s.activeView)
@@ -139,6 +141,7 @@ function TreeNode({
             node={child}
             depth={depth + 1}
             casePath={casePath}
+            onSelectFile={onSelectFile}
             onOpenMenu={onOpenMenu}
           />
         ))}
@@ -148,7 +151,7 @@ function TreeNode({
 
   return (
     <button
-      onClick={() => setSelectedFile(node.path)}
+      onClick={() => onSelectFile(node)}
       onContextMenu={(event) => {
         setSelectedFile(node.path)
         onOpenMenu(event, "file", node)
@@ -392,6 +395,20 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
     setDeleteTarget(node)
   }
 
+  function addNodeToChat(node: FileNode, kind: "file" | "directory") {
+    addPendingChatMention({
+      title: getFileName(node.path),
+      path: node.path,
+      kind,
+    })
+    setRightPanelCollapsed(false)
+  }
+
+  function handleSelectFile(node: FileNode) {
+    setSelectedFile(node.path)
+    addNodeToChat(node, "file")
+  }
+
   async function handleConfirmDelete() {
     if (!deleteTarget) {
       return
@@ -472,6 +489,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
               node={node}
               depth={0}
               casePath={currentCase.path}
+              onSelectFile={handleSelectFile}
               onOpenMenu={(event, target, targetNode) => {
                 event.preventDefault()
                 event.stopPropagation()
@@ -513,12 +531,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     onFocus={closeSkillMenu}
                     onClick={() => {
                       setMenu(null)
-                      addPendingChatMention({
-                        title: getFileName(menu.node.path),
-                        path: menu.node.path,
-                        kind: "file",
-                      })
-                      setRightPanelCollapsed(false)
+                      addNodeToChat(menu.node, "file")
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                   >
@@ -670,12 +683,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     onFocus={closeSkillMenu}
                     onClick={() => {
                       setMenu(null)
-                      addPendingChatMention({
-                        title: getFileName(menu.node.path),
-                        path: menu.node.path,
-                        kind: "directory",
-                      })
-                      setRightPanelCollapsed(false)
+                      addNodeToChat(menu.node, "directory")
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                   >

@@ -33,6 +33,7 @@ interface LlmModelSelectorProps {
   config: LlmConfig
   onChange: (nextConfig: LlmConfig) => void
   showThinkingToggle?: boolean
+  trailingContent?: ReactNode
 }
 
 export function LlmModelSelector({
@@ -40,6 +41,7 @@ export function LlmModelSelector({
   config,
   onChange,
   showThinkingToggle = true,
+  trailingContent,
 }: LlmModelSelectorProps) {
   const provider = getProvider(config.selectedProvider)
   const selectedModel = normalizeModel(config.selectedProvider, config.selectedModel)
@@ -139,6 +141,8 @@ export function LlmModelSelector({
           )}
         </div>
       )}
+
+      {trailingContent}
     </div>
   )
 }
