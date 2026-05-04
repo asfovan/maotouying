@@ -103,6 +103,13 @@ npm install
 npm run tauri dev
 ```
 
+生成 logo
+在 E:\zhenguo\app 下运行
+
+```bash
+npm run tauri -- icon logo.png
+```
+
 WSL 到 Windows 的桥接命令：
 
 ```bash

@@ -103,7 +103,7 @@ export function LlmModelSelector({
       </TechSelect>
 
       {showThinkingToggle && (
-        <div className="ml-auto flex h-8 items-center gap-2 rounded-md bg-background px-2">
+        <div className="flex h-8 items-center gap-2 rounded-md bg-background px-2">
           <span className="whitespace-nowrap font-mono text-[11px] uppercase text-muted-foreground">
             Thinking
           </span>

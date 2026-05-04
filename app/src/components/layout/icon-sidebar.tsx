@@ -1,18 +1,18 @@
 import {
   ArrowLeftRight,
-  BriefcaseBusiness,
-  FileSearch,
+  Bot,
+  FileSpreadsheet,
   FolderOpen,
   LayoutDashboard,
-  MessageSquare,
+  LineSquiggle,
   PanelLeftClose,
   PanelLeftOpen,
+  ScanSearch,
   ScanText,
-  Search,
   Settings,
-  ShieldCheck,
-  Terminal,
+  ShieldAlert,
   Timer,
+  Umbrella,
 } from "lucide-react"
 import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
@@ -30,14 +30,14 @@ const NAV_ITEMS: {
 }[] = [
   { view: "overview", icon: LayoutDashboard, label: "案件总览" },
   { view: "materials", icon: FolderOpen, label: "材料" },
-  { view: "search", icon: Search, label: "搜索" },
-  { view: "assistant", icon: MessageSquare, label: "AI 助手" },
-  { view: "commands", icon: Terminal, label: "技能" },
-  { view: "evidence", icon: BriefcaseBusiness, label: "证据册" },
+  { view: "search", icon: ScanSearch, label: "搜索" },
+  { view: "assistant", icon: Bot, label: "AI 助手" },
+  { view: "commands", icon: LineSquiggle, label: "技能" },
+  { view: "evidence", icon: FileSpreadsheet, label: "证据册" },
   { view: "timeline", icon: Timer, label: "时间线" },
   { view: "ocr-cache", icon: ScanText, label: "OCR 预处理" },
-  { view: "contract-review", icon: FileSearch, label: "合同审查" },
-  { view: "document-desensitization", icon: ShieldCheck, label: "文档脱敏" },
+  { view: "contract-review", icon: ShieldAlert, label: "合同审查" },
+  { view: "document-desensitization", icon: Umbrella, label: "文档脱敏" },
 ]
 
 interface IconSidebarProps {
@@ -74,15 +74,6 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
   return (
     <TooltipProvider delay={300}>
       <div className="flex h-full w-12 flex-col items-center border-r bg-muted/50 py-2">
-        <div className="mb-2 flex items-center justify-center">
-          <div
-            aria-label="榛果"
-            className="flex h-8 w-8 items-center justify-center rounded-[22%] bg-[linear-gradient(145deg,#7c4a1d,#d39a52)] text-sm font-semibold text-white shadow-sm"
-            title="榛果"
-          >
-            榛
-          </div>
-        </div>
         <div className="flex flex-1 flex-col items-center gap-1">
           {NAV_ITEMS.map(({ view, icon: Icon, label }) => (
             <Tooltip key={view}>

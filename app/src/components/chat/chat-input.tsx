@@ -8,13 +8,24 @@ import type { MessageReference } from "@/stores/chat-store"
 import { saveLlmConfig } from "@/lib/project-store"
 
 interface ChatInputProps {
+  conversationSidebarVisible?: boolean
   onSend: (text: string, mentionedFiles?: MessageReference[]) => void
   onStop: () => void
+  onCreateConversation?: () => void
+  onToggleConversationSidebar?: () => void
   isStreaming: boolean
   placeholder?: string
 }
 
-export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInputProps) {
+export function ChatInput({
+  conversationSidebarVisible,
+  onSend,
+  onStop,
+  onCreateConversation,
+  onToggleConversationSidebar,
+  isStreaming,
+  placeholder,
+}: ChatInputProps) {
   const [value, setValue] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const llmConfig = useAppStore((state) => state.llmConfig)
@@ -113,7 +124,13 @@ export function ChatInput({ onSend, onStop, isStreaming, placeholder }: ChatInpu
           className="w-full resize-none bg-transparent text-sm placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
           style={{ maxHeight: "120px", overflowY: "auto" }}
         />
-        <ChatModelToolbar config={llmConfig} onChange={persistLlmConfig} />
+        <ChatModelToolbar
+          config={llmConfig}
+          conversationSidebarVisible={conversationSidebarVisible}
+          onChange={persistLlmConfig}
+          onCreateConversation={onCreateConversation}
+          onToggleConversationSidebar={onToggleConversationSidebar}
+        />
       </div>
       {isStreaming ? (
         <Button

@@ -1,4 +1,5 @@
-import { List } from "lucide-react"
+import type { ReactNode } from "react"
+import { History, List, SquarePlus } from "lucide-react"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -8,9 +9,58 @@ import type { LlmConfig } from "@/stores/app-store"
 interface ChatModelToolbarProps {
   config: LlmConfig
   onChange: (nextConfig: LlmConfig) => void
+  conversationSidebarVisible?: boolean
+  onCreateConversation?: () => void
+  onToggleConversationSidebar?: () => void
 }
 
-export function ChatModelToolbar({ config, onChange }: ChatModelToolbarProps) {
+interface ToolbarIconButtonProps {
+  active?: boolean
+  ariaLabel: string
+  children: ReactNode
+  onClick: () => void
+  tooltip: string
+}
+
+function ToolbarIconButton({
+  active,
+  ariaLabel,
+  children,
+  onClick,
+  tooltip,
+}: ToolbarIconButtonProps) {
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={ariaLabel}
+            aria-pressed={active}
+            onClick={onClick}
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active
+                ? "text-emerald-500 hover:text-emerald-600"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          />
+        }
+      >
+        {children}
+      </TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+export function ChatModelToolbar({
+  config,
+  conversationSidebarVisible,
+  onChange,
+  onCreateConversation,
+  onToggleConversationSidebar,
+}: ChatModelToolbarProps) {
   const chatMentionMultiSelect = useAppStore((state) => state.chatMentionMultiSelect)
   const setChatMentionMultiSelect = useAppStore((state) => state.setChatMentionMultiSelect)
 
@@ -20,27 +70,37 @@ export function ChatModelToolbar({ config, onChange }: ChatModelToolbarProps) {
       config={config}
       onChange={onChange}
       trailingContent={
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <button
-                type="button"
-                aria-label={chatMentionMultiSelect ? "关闭多选引用" : "开启多选引用"}
-                aria-pressed={chatMentionMultiSelect}
-                onClick={() => setChatMentionMultiSelect(!chatMentionMultiSelect)}
-                className={cn(
-                  "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  chatMentionMultiSelect
-                    ? "text-emerald-500 hover:text-emerald-600"
-                    : "text-muted-foreground hover:text-foreground",
-                )}
-              />
-            }
+        <div className="ml-auto inline-flex shrink-0 items-center gap-1">
+          <ToolbarIconButton
+            active={chatMentionMultiSelect}
+            ariaLabel={chatMentionMultiSelect ? "关闭多选引用" : "开启多选引用"}
+            onClick={() => setChatMentionMultiSelect(!chatMentionMultiSelect)}
+            tooltip="开启后，可以引用多个文件"
           >
             <List className="h-3.5 w-3.5" />
-          </TooltipTrigger>
-          <TooltipContent>开启后，可以引用多个文件</TooltipContent>
-        </Tooltip>
+          </ToolbarIconButton>
+
+          {onToggleConversationSidebar ? (
+            <ToolbarIconButton
+              active={conversationSidebarVisible}
+              ariaLabel={conversationSidebarVisible ? "隐藏历史对话" : "显示历史对话"}
+              onClick={onToggleConversationSidebar}
+              tooltip="历史对话"
+            >
+              <History className="h-3.5 w-3.5" />
+            </ToolbarIconButton>
+          ) : null}
+
+          {onCreateConversation ? (
+            <ToolbarIconButton
+              ariaLabel="新对话"
+              onClick={onCreateConversation}
+              tooltip="新对话"
+            >
+              <SquarePlus className="h-3.5 w-3.5" />
+            </ToolbarIconButton>
+          ) : null}
+        </div>
       }
     />
   )

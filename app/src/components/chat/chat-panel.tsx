@@ -95,14 +95,17 @@ function ConversationSidebar() {
 
 interface ChatPanelProps {
   compact?: boolean
+  onToggleConversationSidebar?: () => void
   showConversationSidebar?: boolean
 }
 
 export function ChatPanel({
   compact = false,
+  onToggleConversationSidebar,
   showConversationSidebar,
 }: ChatPanelProps) {
   const activeConversationId = useChatStore((state) => state.activeConversationId)
+  const createConversation = useChatStore((state) => state.createConversation)
   const allMessages = useChatStore((state) => state.messages)
   const isStreaming = useChatStore((state) => state.isStreaming)
   const streamingConversationId = useChatStore((state) => state.streamingConversationId)
@@ -113,6 +116,7 @@ export function ChatPanel({
   const ocrCachingFile = useChatStore((state) => state.ocrCachingFile)
   const scrollContainerRef = useRef<HTMLDivElement>(null)
   const [timerNow, setTimerNow] = useState(() => Date.now())
+  const [localShowConversationSidebar, setLocalShowConversationSidebar] = useState(() => !compact)
   const { sendMessage, stopMessage, regenerateMessage, refreshFileTree } = useChatSend()
 
   const activeMessages = useMemo(
@@ -135,7 +139,7 @@ export function ChatPanel({
     }
   }, [activeMessages.length, lastMessageId, streamingContent])
 
-  const shouldShowConversationSidebar = showConversationSidebar ?? !compact
+  const shouldShowConversationSidebar = showConversationSidebar ?? localShowConversationSidebar
   const isActiveConversationStreaming =
     isStreaming && streamingConversationId !== null && streamingConversationId === activeConversationId
 
@@ -153,6 +157,27 @@ export function ChatPanel({
       ? `working... ${formatWorkingElapsed(workingElapsedSeconds)}`
       : null
   const showStreamingMessage = isActiveConversationStreaming
+
+  useEffect(() => {
+    if (showConversationSidebar !== undefined) {
+      return
+    }
+
+    setLocalShowConversationSidebar(!compact)
+  }, [compact, showConversationSidebar])
+
+  const handleToggleConversationSidebar = useCallback(() => {
+    if (onToggleConversationSidebar) {
+      onToggleConversationSidebar()
+      return
+    }
+
+    setLocalShowConversationSidebar((value) => !value)
+  }, [onToggleConversationSidebar])
+
+  const handleCreateConversation = useCallback(() => {
+    createConversation()
+  }, [createConversation])
 
   useEffect(() => {
     if (!isActiveConversationStreaming || !streamingStartedAt) {
@@ -217,10 +242,13 @@ export function ChatPanel({
             </div>
           )}
           <ChatInput
+            conversationSidebarVisible={shouldShowConversationSidebar}
             onSend={(text, mentionedFiles) => {
               void sendMessage(text, { mentionedFiles })
             }}
             onStop={stopMessage}
+            onCreateConversation={handleCreateConversation}
+            onToggleConversationSidebar={handleToggleConversationSidebar}
             isStreaming={isStreaming}
             placeholder="输入案件问题..."
           />

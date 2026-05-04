@@ -70,7 +70,11 @@ export function RightPanel({ width, onResizeStart }: RightPanelProps) {
                   </div>
                 }
               >
-                <ChatPanel compact showConversationSidebar={showConversationSidebar} />
+                <ChatPanel
+                  compact
+                  onToggleConversationSidebar={() => setShowConversationSidebar((value) => !value)}
+                  showConversationSidebar={showConversationSidebar}
+                />
               </Suspense>
             </ErrorBoundary>
           </div>
