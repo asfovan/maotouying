@@ -23,6 +23,10 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("需由律师复核后使用")
     expect(systemMessage?.content).toContain("明显偏离当前案件或法律工作场景")
     expect(systemMessage?.content).toContain("write_text_file")
+    expect(systemMessage?.content).toContain("run_contract_review")
+    expect(systemMessage?.content).toContain("不要误用 run_contract_review")
+    expect(systemMessage?.content).toContain("run_timeline_extraction")
+    expect(systemMessage?.content).toContain("不要误用 run_timeline_extraction")
     expect(systemMessage?.content).toContain("PERMISSION_DENIED")
   })
 
@@ -68,6 +72,22 @@ describe("use-chat-send helpers", () => {
     ).toBe("正在准备读取 合同.pdf")
 
     expect(formatToolPreparingStatusLabel("search_in_directory", "{}")).toBe("正在准备搜索")
+  })
+
+  it("formats contract review tool labels", () => {
+    const args = JSON.stringify({ path: "/cases/demo/materials/合同.docx" })
+
+    expect(formatToolStatusLabel("run_contract_review", args)).toBe("正在审查 合同.docx")
+    expect(formatToolPreparingStatusLabel("run_contract_review", args)).toBe("正在准备审查 合同.docx")
+  })
+
+  it("formats timeline extraction tool labels", () => {
+    const args = JSON.stringify({ path: "/cases/demo/materials/笔录.docx" })
+
+    expect(formatToolStatusLabel("run_timeline_extraction", args)).toBe("正在提取 笔录.docx 的时间线")
+    expect(formatToolPreparingStatusLabel("run_timeline_extraction", args)).toBe(
+      "正在准备提取 笔录.docx 的时间线",
+    )
   })
 
   it("uses explicit stop texts for manual cancellation", () => {

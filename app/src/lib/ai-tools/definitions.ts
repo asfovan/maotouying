@@ -175,6 +175,57 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
       },
     },
   },
+  {
+    type: "function",
+    permissions: ["read_case"],
+    function: {
+      name: "run_contract_review",
+      description: "对案件目录内的合同运行完整合同审查流水线，提取关键条款并输出结构化风险清单。适合用户明确要求合同审查、风险分析、找问题或全面检查合同。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description: "案件目录内合同文件路径，支持 .pdf/.docx/.md/.txt",
+          },
+          reviewProfile: {
+            type: "string",
+            enum: ["standard", "strict", "lenient"],
+            description: "审查强度；默认 standard，strict 会覆盖更多风险维度，lenient 更偏概览",
+          },
+          focusClauses: {
+            type: "array",
+            items: { type: "string" },
+            description: "可选；聚焦特定条款编号或位置，如 [\"第3条\", \"第7条\"]",
+          },
+        },
+        required: ["path"],
+      },
+    },
+  },
+  {
+    type: "function",
+    permissions: ["read_case"],
+    function: {
+      name: "run_timeline_extraction",
+      description: "从当前案件材料中提取时间事件并增量合并到案件时间线。适合用户明确要求梳理时间线、生成时间线、提取时间事件或按时间整理材料。",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: {
+            type: "string",
+            enum: ["file", "directory", "case"],
+            description: "提取范围：file 处理单个文件，directory 扫描目录，case 扫描整个当前案件",
+          },
+          path: {
+            type: "string",
+            description: "scope=file/directory 时必填；scope=case 时忽略。支持绝对路径或相对当前案件目录的路径。",
+          },
+        },
+        required: ["scope"],
+      },
+    },
+  },
 ]
 
 export function getToolSpec(name: string): ToolDefinition {

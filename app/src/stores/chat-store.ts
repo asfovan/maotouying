@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { ChatMessage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
 import type { MessagePart } from "@/lib/message-parts"
+import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import {
   compactToolResultForBudget,
   createOmittedToolResultForBudget,
@@ -188,7 +189,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return id
   },
 
-  deleteConversation: (id) =>
+  deleteConversation: (id) => {
+    useAnalysisResultStore.getState().removeConversation(id)
     set((state) => {
       const remaining = state.conversations.filter((conversation) => conversation.id !== id)
       const newActiveId =
@@ -200,7 +202,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         messages: state.messages.filter((message) => message.conversationId !== id),
         activeConversationId: newActiveId,
       }
-    }),
+    })
+  },
 
   setActiveConversation: (id) => set({ activeConversationId: id }),
 
@@ -399,12 +402,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
       }
     }),
 
-  clearMessages: () =>
+  clearMessages: () => {
+    const activeConversationId = get().activeConversationId
+    if (activeConversationId) {
+      useAnalysisResultStore.getState().removeConversation(activeConversationId)
+    }
     set((state) => ({
       messages: state.messages.filter(
         (message) => message.conversationId !== state.activeConversationId,
       ),
-    })),
+    }))
+  },
 
   setMaxHistoryMessages: (maxHistoryMessages) => set({ maxHistoryMessages }),
 

@@ -487,7 +487,7 @@ describe("ai-tools", () => {
     ).toBe(true)
   })
 
-  it("exposes the five default general chat tools through the registry", () => {
+  it("exposes the default general chat tools through the registry", () => {
     const names = getToolDefinitionsForToolset("general_chat").map((tool) => tool.function.name)
 
     expect(names).toEqual(
@@ -499,6 +499,8 @@ describe("ai-tools", () => {
         "write_text_file",
         "propose_text_patch",
         "run_document_desensitization",
+        "run_contract_review",
+        "run_timeline_extraction",
       ]),
     )
   })

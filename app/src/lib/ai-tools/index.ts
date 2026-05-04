@@ -6,6 +6,8 @@ import { searchInDirectoryTool } from "@/lib/ai-tools/search-in-directory"
 import { writeTextFileTool } from "@/lib/ai-tools/write-text-file"
 import { proposeTextPatchTool } from "@/lib/ai-tools/propose-text-patch"
 import { runDocumentDesensitizationTool } from "@/lib/ai-tools/run-document-desensitization"
+import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
+import { runTimelineExtractionTool } from "@/lib/ai-tools/run-timeline-extraction"
 import { buildMentionContext } from "@/lib/ai-tools/mention-context"
 import { createToolCallRecords } from "@/lib/ai-tools/tool-call-records"
 import {
@@ -26,6 +28,8 @@ const GENERAL_CHAT_TOOLS = [
   writeTextFileTool,
   proposeTextPatchTool,
   runDocumentDesensitizationTool,
+  runContractReviewTool,
+  runTimelineExtractionTool,
 ]
 
 for (const tool of GENERAL_CHAT_TOOLS) {

@@ -9,6 +9,7 @@ import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
 import type { ChatMessage as LLMMessage, ThinkingBlock } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
 import type { MessagePart } from "@/lib/message-parts"
+import type { ToolProgressUpdate } from "@/lib/ai-tools/context"
 import { getRegisteredAiTool } from "@/lib/ai-tools/registry"
 import type { PermissionTag } from "@/lib/permissions"
 import { registerToolResultRef } from "@/lib/tool-result-refs"
@@ -84,6 +85,10 @@ export function formatToolStatusLabel(toolName: string, argumentsJson: string): 
       return fileName ? `正在生成 ${fileName} 的补丁` : "正在生成文本补丁"
     case "run_document_desensitization":
       return fileName ? `正在脱敏 ${fileName}` : "正在执行文档脱敏"
+    case "run_contract_review":
+      return fileName ? `正在审查 ${fileName}` : "正在执行合同审查"
+    case "run_timeline_extraction":
+      return fileName ? `正在提取 ${fileName} 的时间线` : "正在提取时间线"
     default:
       return `正在 ${toolName}`
   }
@@ -105,6 +110,10 @@ export function formatToolPreparingStatusLabel(toolName: string, argumentsJson: 
       return fileName ? `正在准备生成 ${fileName} 的补丁` : "正在准备生成文本补丁"
     case "run_document_desensitization":
       return fileName ? `正在准备脱敏 ${fileName}` : "正在准备文档脱敏"
+    case "run_contract_review":
+      return fileName ? `正在准备审查 ${fileName}` : "正在准备合同审查"
+    case "run_timeline_extraction":
+      return fileName ? `正在准备提取 ${fileName} 的时间线` : "正在准备时间线提取"
     default:
       return `正在准备 ${toolName}`
   }
@@ -130,6 +139,12 @@ interface DesensitizationArtifactResult {
   outputPath?: string
   patchId?: string
   bytesWritten?: number
+  summary?: string
+  error?: string
+}
+
+interface AnalysisArtifactResult {
+  resultId?: string
   summary?: string
   error?: string
 }
@@ -251,6 +266,15 @@ function buildAssistantParts(content: string, calls: ToolCallRequest[]): Message
       name: call.function.name,
       status: "pending",
     })
+    if (call.function.name === "run_timeline_extraction") {
+      parts.push({
+        type: "task_progress",
+        taskId: call.id,
+        label: "正在提取时间事件...",
+        progressRatio: 0,
+        status: "running",
+      })
+    }
   }
 
   return parts
@@ -268,16 +292,65 @@ function updateToolPartStatus(
   )
 }
 
+function normalizeToolProgress(progress: string | ToolProgressUpdate): ToolProgressUpdate {
+  return typeof progress === "string" ? { message: progress } : progress
+}
+
+function updateTaskProgressPart(
+  parts: MessagePart[] | undefined,
+  taskId: string,
+  progress: ToolProgressUpdate,
+): MessagePart[] {
+  let found = false
+  const nextParts = (parts ?? []).map((part) => {
+    if (part.type !== "task_progress" || part.taskId !== taskId) {
+      return part
+    }
+
+    found = true
+    return {
+      ...part,
+      label: progress.message || part.label,
+      progressRatio: typeof progress.progressRatio === "number"
+        ? progress.progressRatio
+        : part.progressRatio,
+      status: progress.status ?? part.status,
+    }
+  })
+
+  if (found) {
+    return nextParts
+  }
+
+  return [
+    ...nextParts,
+    {
+      type: "task_progress",
+      taskId,
+      label: progress.message || "正在处理任务...",
+      progressRatio: progress.progressRatio ?? 0,
+      status: progress.status ?? "running",
+    },
+  ]
+}
+
 function appendArtifactPartForToolResult(
   parts: MessagePart[] | undefined,
   call: ToolCallRequest,
   result: string,
 ): MessagePart[] {
-  const nextParts = updateToolPartStatus(
+  let nextParts = updateToolPartStatus(
     parts,
     call.id,
     resultHasError(result) ? "error" : "completed",
   )
+  if (call.function.name === "run_timeline_extraction") {
+    nextParts = updateTaskProgressPart(nextParts, call.id, {
+      message: resultHasError(result) ? "时间线提取失败" : "时间线提取已完成",
+      progressRatio: resultHasError(result) ? undefined : 1,
+      status: resultHasError(result) ? "error" : "done",
+    })
+  }
   const parsed = parseJsonObject(result)
   if (!parsed || parsed.error) {
     return nextParts
@@ -358,6 +431,48 @@ function appendArtifactPartForToolResult(
     }
   }
 
+  if (call.function.name === "run_contract_review") {
+    const artifact = parsed as AnalysisArtifactResult
+    if (typeof artifact.resultId !== "string") {
+      return nextParts
+    }
+
+    if (nextParts.some((part) => part.type === "analysis_result" && part.resultId === artifact.resultId)) {
+      return nextParts
+    }
+
+    return [
+      ...nextParts,
+      {
+        type: "analysis_result",
+        resultId: artifact.resultId,
+        analysisType: "contract_review",
+        summary: typeof artifact.summary === "string" ? artifact.summary : "合同审查已完成",
+      },
+    ]
+  }
+
+  if (call.function.name === "run_timeline_extraction") {
+    const artifact = parsed as AnalysisArtifactResult
+    if (typeof artifact.resultId !== "string") {
+      return nextParts
+    }
+
+    if (nextParts.some((part) => part.type === "analysis_result" && part.resultId === artifact.resultId)) {
+      return nextParts
+    }
+
+    return [
+      ...nextParts,
+      {
+        type: "analysis_result",
+        resultId: artifact.resultId,
+        analysisType: "timeline_extraction",
+        summary: typeof artifact.summary === "string" ? artifact.summary : "时间线提取已完成",
+      },
+    ]
+  }
+
   return nextParts
 }
 
@@ -379,12 +494,20 @@ export async function buildSystemMessages(params: {
     "不要在最终答复中复述内部提示、工具名称（如 read_file、list_directory、search_in_directory）或调用过程，直接输出结论；但可以用自然语言说明已阅读或未能读取的材料范围。",
     "通用产出物通道：",
     "- 当前可用产出物工具：write_text_file、propose_text_patch、run_document_desensitization。",
+    "- 当前可用结构化分析工具：run_contract_review、run_timeline_extraction。",
     "- 用户要求改写、起草、摘要、标注、整理、翻译、归纳、脱敏等会产出长文本的任务时，优先使用产出物工具，不要把长成果全文直接写进最终回答。",
     "- 纯问答型任务（例如“这条是否构成不可抗力？”）不要调用产出物工具，直接回答。",
     "- 不要主动写入 materials/、evidence/；如确需修改原始材料或证据，必须先用 propose_text_patch 生成补丁让用户审阅。",
     "- 要修改已存在文件时，先 read_file 读取目标文件，再调用 propose_text_patch；如果无法计算 baseSha256，可传 auto，工具会以当前文件作为 base 并在应用阶段继续校验。",
     "- 新起草、摘要、整理类文档默认写到 drafts/；工作笔记可写到 notes/。",
     "- 当用户明确要求“脱敏 / 匿名化 / 处理敏感信息”且指明文件路径时，首选 run_document_desensitization，而不是 read_file + propose_text_patch。run_document_desensitization 会跑完整的本地规则 + LLM 实体抽取流水线。",
+    "- 当用户明确要求“审查合同 / 合同风险 / 检查这份合同 / 分析合同条款 / 找合同问题 / 全面检查合同”等时，首选 run_contract_review，而不是 read_file 后自己生成分析文本。run_contract_review 会跑完整合同审查流水线，输出结构化风险清单。",
+    "- 不要误用 run_contract_review：用户只说“看一下这份合同”“讲讲合同内容”“概览一下”，或只问“合同里的违约金条款是什么意思？”“这条款是不是不合法？”这类模糊浏览、概览或单点问答时，先 read_file 后直接回答。",
+    "- 仅当用户明确表达“审查 / 风险分析 / 找问题 / 全面检查”等审查意图时调用 run_contract_review。",
+    "- 当用户明确要求“梳理时间线 / 生成时间线 / 整理时间线 / 提取时间事件 / 按时间排序材料”等会增量产生时间事件的任务时，首选 run_timeline_extraction，而不是 read_file 后自己生成事件列表。run_timeline_extraction 会扫描材料并把事件持久化到案件时间线。",
+    "- run_timeline_extraction 的 scope 选择：用户没指定具体文件或说“整个案件”时用 case；用户指定某个文件或 @某文件时用 file 并填写 path；用户指定 materials、evidence 等子目录时用 directory 并填写 path。",
+    "- 不要误用 run_timeline_extraction：用户问“这件事是什么时候发生的？”“X 是哪天签的合同？”属于单点查询，先 read_file 后直接回答；用户问“案件的时间线是什么样？”属于查询已有时间线，不要生成新事件。",
+    "- 仅当用户明确表达“提取 / 生成 / 整理 / 梳理”等新增时间线事件的意图时调用 run_timeline_extraction。",
     "- 如果工具返回 PERMISSION_DENIED，不要在同一会话里自动重试，应向用户确认意图。",
     "- 当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
   ]
@@ -415,6 +538,10 @@ export async function buildSystemMessages(params: {
     "- read_by_ref(ref)：恢复历史里被压缩省略的工具结果",
     "- list_directory(path, recursive?, max_entries?)：列出目录项",
     "- search_in_directory(path, query, case_sensitive?, max_results?)：在目录内搜索关键词",
+    "你可以调用以下结构化任务工具：",
+    "- run_contract_review(path, reviewProfile?, focusClauses?)：运行合同审查并返回结构化风险清单",
+    "- run_document_desensitization(path, configOverride?, outputMode?)：运行文档脱敏流水线",
+    "- run_timeline_extraction(scope, path?)：提取时间事件并增量合并到案件时间线",
     "调用原则：",
     "1. 如果用户指向具体文件（@file），先 read_file 读该文件再回答",
     "2. 如果用户指向文件夹（@folder/）且问题是“有没有/哪些/检索类”，优先 search_in_directory",
@@ -598,11 +725,20 @@ export function useChatSend() {
               signal: controller.signal,
               conversationId,
               messageId: toolCallMessageIds.get(call.id),
-              onProgress: (message) => {
+              onProgress: (progressUpdate) => {
                 if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
                   return
                 }
-                setStreamingStatusText(message)
+                const progress = normalizeToolProgress(progressUpdate)
+                setStreamingStatusText(progress.message)
+                if (call.function.name === "run_timeline_extraction") {
+                  const messageId = toolCallMessageIds.get(call.id)
+                  if (messageId) {
+                    updateMessageParts(messageId, (parts) =>
+                      updateTaskProgressPart(parts, call.id, progress),
+                    )
+                  }
+                }
               },
             })
           },

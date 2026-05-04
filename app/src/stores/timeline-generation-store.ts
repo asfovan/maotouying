@@ -1,7 +1,7 @@
 import { create } from "zustand"
-import { generateTimeline, type TimelineGenerationProgress } from "@/lib/timeline-generator"
+import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
+import { runTimelineExtractionTask } from "@/lib/timeline-task"
 import type { LlmConfig } from "@/stores/app-store"
-import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 
 interface TimelineGenerationStore {
@@ -101,12 +101,17 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
     }
 
     try {
-      await generateTimeline({
+      const result = await runTimelineExtractionTask({
+        scope: targetFile
+          ? "file"
+          : targetDirectory === casePath
+            ? "case"
+            : "directory",
+        path: targetFile ?? (targetDirectory === casePath ? undefined : targetDirectory),
+      }, {
         casePath,
-        targetDirectory,
-        targetFile,
-        config,
-        signal: controller.signal,
+        llmConfig: config,
+        abortSignal: controller.signal,
         onProgress: (progress) => {
           if (useTimelineGenerationStore.getState().abortController !== controller) {
             return
@@ -120,13 +125,16 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
         },
       })
 
-      if (controller.signal.aborted) {
+      if (controller.signal.aborted || result.error?.code === "ABORTED") {
         handleAbort()
         return false
       }
 
+      if (result.status === "failed") {
+        throw new Error(result.error?.message ?? "时间线生成失败")
+      }
+
       const finalProgress = useTimelineGenerationStore.getState().progress
-      useAppStore.getState().bumpDataVersion()
       showToast(
         `时间线已更新：从 ${finalProgress?.totalFiles ?? 0} 个文件提取 ${finalProgress?.extractedEvents ?? 0} 条事件。`,
         "success",

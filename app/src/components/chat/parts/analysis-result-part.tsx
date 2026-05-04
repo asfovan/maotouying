@@ -1,0 +1,52 @@
+import type { MessagePart } from "@/lib/message-parts"
+import {
+  ContractReviewResultCard,
+  DegradedContractReviewResultCard,
+} from "@/components/chat/cards/contract-review-result-card"
+import {
+  DegradedTimelineEventsCard,
+  TimelineEventsCard,
+} from "@/components/chat/cards/timeline-events-card"
+import { useAnalysisResultStore } from "@/stores/analysis-result-store"
+
+interface AnalysisResultPartProps {
+  part: Extract<MessagePart, { type: "analysis_result" }>
+}
+
+function UnknownAnalysisResultCard({ summary }: { summary: string }) {
+  return (
+    <div className="rounded-lg border bg-background p-3 text-sm shadow-sm">
+      <div className="font-medium text-foreground">分析结果</div>
+      <p className="mt-2 whitespace-pre-wrap leading-6 text-muted-foreground">
+        {summary || "当前版本暂不支持展示这类分析结果详情。"}
+      </p>
+    </div>
+  )
+}
+
+export function AnalysisResultPart({ part }: AnalysisResultPartProps) {
+  const record = useAnalysisResultStore((state) => state.get(part.resultId))
+
+  if (!record) {
+    if (part.analysisType === "contract_review") {
+      return <DegradedContractReviewResultCard summary={part.summary} />
+    }
+    if (part.analysisType === "timeline_extraction") {
+      return <DegradedTimelineEventsCard summary={part.summary} />
+    }
+    return <UnknownAnalysisResultCard summary={part.summary} />
+  }
+
+  switch (part.analysisType) {
+    case "contract_review":
+      return record.data.type === "contract_review"
+        ? <ContractReviewResultCard data={record.data} />
+        : <UnknownAnalysisResultCard summary={part.summary} />
+    case "timeline_extraction":
+      return record.data.type === "timeline_extraction"
+        ? <TimelineEventsCard data={record.data} />
+        : <UnknownAnalysisResultCard summary={part.summary} />
+    default:
+      return <UnknownAnalysisResultCard summary={part.summary} />
+  }
+}

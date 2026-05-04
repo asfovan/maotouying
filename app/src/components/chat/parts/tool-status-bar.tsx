@@ -21,6 +21,12 @@ function getToolLabel(part: Extract<MessagePart, { type: "tool" }>): string {
       return "正在生成文本产出物"
     case "propose_text_patch":
       return "正在生成文本补丁"
+    case "run_document_desensitization":
+      return "正在执行文档脱敏"
+    case "run_contract_review":
+      return "正在执行合同审查"
+    case "run_timeline_extraction":
+      return "正在提取时间线"
     default:
       return `正在执行 ${part.name}`
   }

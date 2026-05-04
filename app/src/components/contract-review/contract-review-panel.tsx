@@ -1,33 +1,17 @@
 import { useEffect, useState } from "react"
 import { FileSearch, RefreshCw } from "lucide-react"
-import { fileExists, listDirectory, readFile, writeFile } from "@/commands/fs"
-import {
-  appendContractReviewRecord,
-  type ContractReviewHistoryRecord,
-} from "@/lib/contract-review-history"
-import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
-import {
-  readCaseDocumentText,
-  UNIFIED_DOCUMENT_READ_EXTENSIONS,
-} from "@/lib/document-text"
+import { fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
 import { sanitizeFilename } from "@/lib/file-name"
-import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
-import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
+import { runContractReviewTask } from "@/lib/contract-review-task"
 import {
-  buildElementsMessages,
-  buildRisksMessages,
-  buildSummaryMessages,
   CONTRACT_FOCUS_LABELS,
   CONTRACT_PERSPECTIVE_LABELS,
   CONTRACT_TYPE_LABELS,
-  type ContractElements,
   type ContractReviewConfig,
   type ContractReviewResult,
-  type ContractRisk,
-  type ContractSummary,
 } from "@/lib/contract-review-prompts"
 import { getFileName, getFileStem, joinPath, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
@@ -37,80 +21,6 @@ import { Button } from "@/components/ui/button"
 import { ContractReviewConfig as ContractReviewConfigView } from "./contract-review-config"
 import { ContractReviewProgress } from "./contract-review-progress"
 import { ContractReviewResults } from "./contract-review-results"
-
-function stripCodeFence(content: string) {
-  const trimmed = content.trim()
-  const fenced = trimmed.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i)
-  return fenced?.[1]?.trim() ?? trimmed
-}
-
-function parseJsonObject(content: string) {
-  const normalized = stripCodeFence(content)
-  const start = normalized.indexOf("{")
-  const end = normalized.lastIndexOf("}")
-  const candidate =
-    start >= 0 && end >= start ? normalized.slice(start, end + 1) : normalized
-
-  return JSON.parse(candidate) as Record<string, unknown>
-}
-
-function asString(value: unknown, fallback = "") {
-  return typeof value === "string" ? value.trim() : fallback
-}
-
-function asNullableString(value: unknown) {
-  const normalized = asString(value)
-  return normalized || null
-}
-
-function asStringArray(value: unknown) {
-  if (!Array.isArray(value)) {
-    return []
-  }
-
-  return value
-    .map((item) => (typeof item === "string" ? item.trim() : ""))
-    .filter(Boolean)
-}
-
-function normalizeElements(payload: Record<string, unknown>): ContractElements {
-  return {
-    party_a: asString(payload.party_a, "未识别"),
-    party_b: asString(payload.party_b, "未识别"),
-    contract_type: asString(payload.contract_type, "未识别"),
-    subject: asString(payload.subject, "未识别"),
-    amount: asNullableString(payload.amount),
-    start_date: asNullableString(payload.start_date),
-    end_date: asNullableString(payload.end_date),
-    jurisdiction: asNullableString(payload.jurisdiction),
-    key_obligations: asStringArray(payload.key_obligations),
-  }
-}
-
-function normalizeRisks(payload: Record<string, unknown>): ContractRisk[] {
-  const risks = Array.isArray(payload.risks) ? payload.risks : []
-  return risks.map((item) => {
-    const risk = (item ?? {}) as Record<string, unknown>
-    const severity = asString(risk.severity) as ContractRisk["severity"]
-    return {
-      severity: severity === "high" || severity === "low" ? severity : "medium",
-      category: asString(risk.category, "未分类"),
-      clause_reference: asString(risk.clause_reference, "条款位置未识别"),
-      description: asString(risk.description, "未给出风险说明"),
-      suggestion: asString(risk.suggestion, "未给出修改建议"),
-    }
-  })
-}
-
-function normalizeSummary(payload: Record<string, unknown>): ContractSummary {
-  const overall = asString(payload.overall_assessment) as ContractSummary["overall_assessment"]
-  return {
-    overall_assessment:
-      overall === "high_risk" || overall === "low_risk" ? overall : "medium_risk",
-    summary: asString(payload.summary, "未生成综合评估。"),
-    top_priorities: asStringArray(payload.top_priorities),
-  }
-}
 
 function formatReviewDate(date: Date) {
   return date.toLocaleString("zh-CN")
@@ -122,36 +32,6 @@ function buildReviewBaseName(filePath: string, reviewedAt: Date) {
   return `contract-review-${fileStem}-${dateStamp}`
 }
 
-async function collectModelResponse(
-  config: ReturnType<typeof useAppStore.getState>["llmConfig"],
-  messages: ChatMessage[],
-  signal: AbortSignal,
-) {
-  let response = ""
-  let streamError: Error | null = null
-
-  await streamChat(
-    config,
-    messages,
-    {
-      onToken: (token) => {
-        response += token
-      },
-      onDone: () => {},
-      onError: (error) => {
-        streamError = error
-      },
-    },
-    { signal },
-  )
-
-  if (streamError) {
-    throw streamError
-  }
-
-  return response.trim()
-}
-
 export function ContractReviewPanel() {
   const currentCase = useAppStore((state) => state.currentCase)
   const llmConfig = useAppStore((state) => state.llmConfig)
@@ -159,7 +39,6 @@ export function ContractReviewPanel() {
   const setContractReviewFile = useAppStore((state) => state.setContractReviewFile)
   const setFileTree = useAppStore((state) => state.setFileTree)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
-  const ocrAvailability = useOcrAvailability()
 
   const reviewStore = useContractReviewStore()
   const { phase, config, result, reviewedAt, error, progressMessage, sourceText } = reviewStore
@@ -193,52 +72,6 @@ export function ContractReviewPanel() {
     } catch {
       // Non-fatal.
     }
-  }
-
-  async function readContractContent(filePath: string) {
-    const lowerPath = filePath.toLowerCase()
-    const extension = lowerPath.split(".").pop() ?? ""
-    const canUseUnifiedDocumentRead = UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)
-
-    if (currentCase && canUseUnifiedDocumentRead) {
-      try {
-        const result = await readCaseDocumentText({
-          casePath: currentCase.path,
-          absoluteFilePath: filePath,
-          ocrConfig: ocrAvailability.config,
-          owner: "contract-review",
-          bumpDataVersion: true,
-          onProgress: (progress) => reviewStore.setProgressMessage(progress.message),
-        })
-        if (result.source === "cache") {
-          reviewStore.setProgressMessage("已命中 OCR 缓存，正在准备合同正文...")
-        }
-        if (result.text.trim()) {
-          return result.text
-        }
-      } catch (error) {
-        if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
-          throw error
-        }
-
-        const detail = error instanceof Error ? error.message : String(error)
-        throw new Error(
-          `未能提取合同正文。请确认文件包含可读文本；图片或扫描件需先启用 OCR。${detail ? ` ${detail}` : ""}`,
-        )
-      }
-    }
-
-    const content = (await readFile(filePath)).trim()
-    if (
-      !content ||
-      content.startsWith("[Document:") ||
-      content.startsWith("[Image:") ||
-      content.startsWith("[Binary file:")
-    ) {
-      throw new Error("未能提取合同正文，请先确认文件包含可读文本，或在设置中启用 OCR 后重试。")
-    }
-
-    return content
   }
 
   async function resolveUniqueCasePath(
@@ -333,66 +166,49 @@ export function ContractReviewPanel() {
       return
     }
 
-    const controller = new AbortController()
-    reviewStore.setAbortController(controller)
     reviewStore.setPhase("analyzing_elements")
     reviewStore.setProgressMessage("正在读取合同正文...")
 
     try {
-      const fileLabel = relativePath(currentCase.path, contractReviewFile) ?? getFileName(contractReviewFile)
-      const contractText = await readContractContent(contractReviewFile)
-      reviewStore.setSourceText(contractText)
-
-      reviewStore.setProgressMessage("正在提取合同要素...")
-      const elementsResponse = await collectModelResponse(
-        llmConfig,
-        buildElementsMessages(fileLabel, contractText),
-        controller.signal,
-      )
-      const elements = normalizeElements(parseJsonObject(elementsResponse))
-
-      reviewStore.setPhase("analyzing_risks")
-      reviewStore.setProgressMessage("正在扫描风险条款...")
-      const risksResponse = await collectModelResponse(
-        llmConfig,
-        buildRisksMessages(contractText, elements, config),
-        controller.signal,
-      )
-      const risks = normalizeRisks(parseJsonObject(risksResponse))
-
-      reviewStore.setPhase("analyzing_summary")
-      reviewStore.setProgressMessage("正在生成综合评估...")
-      const summaryResponse = await collectModelResponse(
-        llmConfig,
-        buildSummaryMessages(contractText, elements, risks),
-        controller.signal,
-      )
-      const summary = normalizeSummary(parseJsonObject(summaryResponse))
-      const reviewedAt = new Date()
-      const reviewResult = { elements, risks, summary }
-      reviewStore.setResult(reviewResult, reviewedAt)
-
-      if (currentCase) {
-        const record: ContractReviewHistoryRecord = {
-          id: crypto.randomUUID(),
-          contractFilePath: contractReviewFile,
-          contractFileName: fileLabel,
-          contractType: config.contractType,
-          perspective: config.perspective,
-          reviewedAt: reviewedAt.toISOString(),
-          overallAssessment: summary.overall_assessment,
-          riskCount: risks.length,
+      const taskResult = await runContractReviewTask(
+        {
+          path: contractReviewFile,
           config,
-          result: reviewResult,
+        },
+        {
+          casePath: currentCase.path,
+          llmConfig,
+          onAbortController: (controller) => reviewStore.setAbortController(controller),
+          onSourceText: (text) => reviewStore.setSourceText(text),
+          onProgress: (progress) => {
+            reviewStore.setProgressMessage(progress.message)
+            if (progress.phase === "reading") {
+              reviewStore.setPhase("analyzing_elements")
+              return
+            }
+            reviewStore.setPhase(progress.phase)
+          },
+        },
+      )
+
+      if (taskResult.status === "failed") {
+        if (taskResult.error?.code === "ABORTED") {
+          reviewStore.setAbortController(null)
+          reviewStore.retryFromConfig()
+          return
         }
-        appendContractReviewRecord(currentCase.path, record).catch(() => {})
-      }
-    } catch (reviewError) {
-      if (controller.signal.aborted) {
-        // User cancelled — go back to config instead of error state
-        reviewStore.retryFromConfig()
+        const message = taskResult.error?.message ?? "合同审查失败"
+        reviewStore.setError(message)
+        showToast(`合同审查失败：${message}`, "error")
         return
       }
+
+      if (!taskResult.reviewResult) {
+        throw new Error("合同审查结果缺失")
+      }
+
+      reviewStore.setResult(taskResult.reviewResult, new Date(taskResult.reviewedAt))
+    } catch (reviewError) {
       const message =
         reviewError instanceof Error ? reviewError.message : String(reviewError)
       reviewStore.setError(message)

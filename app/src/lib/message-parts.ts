@@ -1,3 +1,5 @@
+export type AnalysisType = "contract_review" | "timeline_extraction"
+
 export type MessagePart =
   | { type: "text"; text: string }
   | {
@@ -21,4 +23,10 @@ export type MessagePart =
       label: string
       progressRatio: number
       status: "running" | "done" | "error"
+    }
+  | {
+      type: "analysis_result"
+      resultId: string
+      analysisType: AnalysisType
+      summary: string
     }

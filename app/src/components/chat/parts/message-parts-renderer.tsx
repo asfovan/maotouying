@@ -4,6 +4,7 @@ import { PatchProposalCard } from "@/components/chat/patch-proposal-card"
 import { TextPart } from "@/components/chat/parts/text-part"
 import { ToolStatusBar } from "@/components/chat/parts/tool-status-bar"
 import { TaskProgressInline } from "@/components/chat/parts/task-progress-inline"
+import { AnalysisResultPart } from "@/components/chat/parts/analysis-result-part"
 
 interface MessagePartsRendererProps {
   parts: MessagePart[]
@@ -40,10 +41,24 @@ export function MessagePartsRenderer({
             )
           case "task_progress":
             return <TaskProgressInline key={`task-${part.taskId}`} part={part} />
+          case "analysis_result":
+            return <AnalysisResultPart key={`analysis-${part.resultId}`} part={part} />
           default:
-            return null
+            return <UnknownPartFallback key={`unknown-${index}`} part={part} />
         }
       })}
     </div>
   )
+}
+
+function UnknownPartFallback({ part }: { part: unknown }) {
+  const summary = typeof part === "object" && part !== null && "summary" in part
+    ? String((part as { summary?: unknown }).summary ?? "")
+    : ""
+
+  if (!summary.trim()) {
+    return null
+  }
+
+  return <TextPart text={summary} />
 }
