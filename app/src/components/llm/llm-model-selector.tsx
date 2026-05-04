@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { Switch } from "@/components/ui/switch"
+import { Brain } from "lucide-react"
 import {
   Select,
   SelectContent,
@@ -7,8 +7,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
+import type { LlmConfig } from "@/stores/app-store"
 import {
   getModelLabel,
   getProvider,
@@ -16,17 +17,6 @@ import {
   PROVIDERS,
   type ProviderId,
 } from "@/lib/zhenguo-models"
-
-const OPENAI_THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high", "xhigh"]
-const OPENAI_THINKING_LABELS: Record<ThinkingLevel, string> = {
-  off: "OFF",
-  high: "HIGH",
-  xhigh: "XHIGH",
-}
-
-function isOpenAIThinkingLevel(value: unknown): value is ThinkingLevel {
-  return typeof value === "string" && (OPENAI_THINKING_LEVELS as readonly string[]).includes(value)
-}
 
 interface LlmModelSelectorProps {
   className?: string
@@ -103,43 +93,7 @@ export function LlmModelSelector({
       </TechSelect>
 
       {showThinkingToggle && (
-        <div className="flex h-8 items-center gap-2 rounded-md bg-background px-2">
-          <span className="whitespace-nowrap font-mono text-[11px] uppercase text-muted-foreground">
-            Thinking
-          </span>
-          {config.selectedProvider === "openai" ? (
-            <TechSelect
-              ariaLabel="选择深度思考档位"
-              value={config.thinkingLevel}
-              valueLabel={OPENAI_THINKING_LABELS[config.thinkingLevel]}
-              onValueChange={(value) => {
-                if (!isOpenAIThinkingLevel(value)) return
-                onChange({ ...config, thinkingLevel: value })
-              }}
-            >
-              {OPENAI_THINKING_LEVELS.map((level) => (
-                <TechSelectItem
-                  key={level}
-                  value={level}
-                  selected={level === config.thinkingLevel}
-                >
-                  {OPENAI_THINKING_LABELS[level]}
-                </TechSelectItem>
-              ))}
-            </TechSelect>
-          ) : (
-            <Switch
-              checked={config.thinkingLevel !== "off"}
-              onCheckedChange={(checked) =>
-                onChange({
-                  ...config,
-                  thinkingLevel: checked ? "high" : "off",
-                })
-              }
-              aria-label="切换深度思考"
-            />
-          )}
-        </div>
+        <ThinkingToggle config={config} onChange={onChange} />
       )}
 
       {trailingContent}
@@ -195,5 +149,49 @@ function TechSelectItem({ children, selected, value }: TechSelectItemProps) {
         <span>{children}</span>
       </span>
     </SelectItem>
+  )
+}
+
+interface ThinkingToggleProps {
+  config: LlmConfig
+  onChange: (nextConfig: LlmConfig) => void
+}
+
+function ThinkingToggle({ config, onChange }: ThinkingToggleProps) {
+  const active = config.thinkingLevel !== "off"
+
+  function handleToggle() {
+    if (active) {
+      onChange({ ...config, thinkingLevel: "off" })
+      return
+    }
+    const nextLevel = config.selectedProvider === "openai" ? "xhigh" : "high"
+    onChange({ ...config, thinkingLevel: nextLevel })
+  }
+
+  const tooltip = active ? "关闭深度思考" : "开启深度思考"
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={tooltip}
+            aria-pressed={active}
+            onClick={handleToggle}
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              active
+                ? "text-emerald-500 hover:text-emerald-600"
+                : "text-muted-foreground hover:text-foreground",
+            )}
+          />
+        }
+      >
+        <Brain className="h-3.5 w-3.5" />
+      </TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
   )
 }
