@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react"
-import { convertFileSrc } from "@tauri-apps/api/core"
 import { renderAsync } from "docx-preview"
 import { FileText } from "lucide-react"
+import { readDocxFileBytes } from "@/commands/fs"
 
 interface DocxPreviewProps {
   filePath: string
@@ -23,10 +23,8 @@ export function DocxPreview({ filePath, fileName, onFallback }: DocxPreviewProps
       setError(null)
 
       try {
-        const url = convertFileSrc(filePath)
-        const response = await fetch(url)
-        if (!response.ok) throw new Error(`无法读取文件（${response.status}）`)
-        const buffer = await response.arrayBuffer()
+        containerRef.current.replaceChildren()
+        const buffer = await readDocxFileBytes(filePath)
         if (cancelled || !containerRef.current) return
 
         await renderAsync(buffer, containerRef.current, undefined, {

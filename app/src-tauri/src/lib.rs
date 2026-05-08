@@ -20,6 +20,7 @@ pub fn run() {
             commands::fts::fts_search,
             commands::fts::fts_get_index_status,
             commands::fs::read_file,
+            commands::fs::read_docx_file_bytes,
             commands::fs::write_file,
             commands::fs::write_file_bytes,
             commands::fs::list_directory,

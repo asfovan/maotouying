@@ -8,6 +8,18 @@ export async function readFile(path: string): Promise<string> {
   return invoke<string>("read_file", { path })
 }
 
+export async function readDocxFileBytes(path: string): Promise<ArrayBuffer> {
+  const base64 = await invoke<string>("read_docx_file_bytes", { path })
+  const binary = globalThis.atob(base64)
+  const bytes = new Uint8Array(binary.length)
+
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i)
+  }
+
+  return bytes.buffer
+}
+
 export async function writeFile(path: string, contents: string): Promise<void> {
   return invoke<void>("write_file", { path, contents })
 }

@@ -92,6 +92,32 @@ pub fn read_file(path: String) -> Result<String, String> {
     }
 }
 
+#[tauri::command]
+pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+
+    let p = Path::new(&path);
+    if !p.exists() {
+        return Err(format!("Path does not exist: '{}'", path));
+    }
+    if !p.is_file() {
+        return Err(format!("Path is not a file: '{}'", path));
+    }
+
+    let ext = p
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    if ext != "docx" {
+        return Err(format!("Path is not a DOCX file: '{}'", path));
+    }
+
+    fs::read(&path)
+        .map(|bytes| STANDARD.encode(bytes))
+        .map_err(|e| format!("Failed to read DOCX '{}': {}", path, e))
+}
+
 pub(crate) fn decode_text_file(path: &str) -> Result<String, String> {
     let bytes = fs::read(path).map_err(|e| format!("Failed to read file '{}': {}", path, e))?;
 
