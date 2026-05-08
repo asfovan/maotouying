@@ -86,6 +86,28 @@ zhenguo/
 - `docs/` 可被清理、重建或重组；其中内容默认不作为代码实施的硬前置条件
 - 若某份文档需要成为硬规则，必须把规则回写到 `AGENTS.md` 或 `rules/*.md`
 
+### 本地 macOS DMG 打包规则
+
+- macOS 本地打包在 `app/` 目录执行；重新生成 DMG 前，先删除旧的同名产物，避免用户误装旧包：
+
+```bash
+rm -f src-tauri/target/release/bundle/dmg/榛果_0.1.0_aarch64.dmg
+npm run tauri -- build --bundles dmg --ci
+```
+
+- 仅测试 `.app` 时使用 `npm run tauri -- build --bundles app --ci`；用户明确要求生成安装包时才使用 `--bundles dmg`。
+- 运行可能生成或打开 DMG/Finder/安装界面的命令前，必须先告知用户将要执行什么、可能耗时多久、是否可能弹出系统窗口。
+- 除非用户明确要求，Codex 不主动安装、覆盖 `/Applications/榛果.app`、启动新安装的 app，或在弹出的安装界面中进行拖拽/点击操作。
+- 打包完成后必须校验 DMG 内的 app，而不是只看路径是否存在。优先用 `hdiutil attach -nobrowse -readonly` 挂载到临时目录，检查 `Info.plist`、二进制内嵌前端资源名和 CSP 关键字，确认后用 `hdiutil detach` 卸载。
+- 排查“安装后空白页”时，应比较 DMG 内 app 与 `/Applications/榛果.app` 是否一致，至少检查 `CFBundleIdentifier`、前端入口文件名、CSP 中是否包含 Tauri IPC 所需的 `ipc:` / `http://ipc.localhost`。不要因为 DMG 路径相同就假定用户安装的是最新内容。
+- 向用户交付 DMG 时，明确给出产物路径，并提醒退出旧 app 后从新 DMG 拖入 Applications 且选择替换。
+
+### 图片读取规则
+
+- 禁止以 base64 形式读取、转换、输出或粘贴任何图片文件内容，包括但不限于 `base64` 命令、`openssl base64`、脚本读取图片后编码、data URL、或把图片二进制转成大段文本。
+- 需要检查图片时，只能使用文件路径、文件名、尺寸、格式、哈希、普通元数据工具，或支持图片输入的查看工具；不得把图片内容转成 base64 放入上下文。
+- 生成或更新 Tauri 图标时使用文件路径传递图片，例如 `npm run tauri -- icon logo.png`，不要通过 base64 中转图片。
+
 ## 项目范围
 
 本仓库长期维护的核心内容：

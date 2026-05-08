@@ -50,5 +50,4 @@ typst-pdf = "0.14.2"
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
 strip = true

@@ -2,6 +2,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read as IoRead, Seek, SeekFrom};
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
 use calamine::{Reader, open_workbook_auto, Data};
@@ -332,8 +333,25 @@ mod tests {
 fn extract_pdf_text(path: &str) -> Result<String, String> {
     let bytes =
         fs::read(path).map_err(|e| format!("Failed to read PDF '{}': {}", path, e))?;
-    pdf_extract::extract_text_from_mem(&bytes)
-        .map_err(|e| format!("Failed to extract text from PDF '{}': {}", path, e))
+    match catch_unwind(AssertUnwindSafe(|| pdf_extract::extract_text_from_mem(&bytes))) {
+        Ok(result) => result
+            .map_err(|e| format!("Failed to extract text from PDF '{}': {}", path, e)),
+        Err(payload) => Err(format!(
+            "Failed to extract text from PDF '{}': {}",
+            path,
+            panic_payload_message(payload)
+        )),
+    }
+}
+
+fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(message) = payload.downcast_ref::<&str>() {
+        return (*message).to_string();
+    }
+    if let Some(message) = payload.downcast_ref::<String>() {
+        return message.clone();
+    }
+    "PDF parser panicked".to_string()
 }
 
 /// Extract text from Office Open XML formats, converting to Markdown.
