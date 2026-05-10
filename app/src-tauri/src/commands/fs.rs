@@ -2,8 +2,9 @@ use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read as IoRead, Seek, SeekFrom};
-use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::panic::{self, catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use calamine::{Reader, open_workbook_auto, Data};
 use encoding_rs::{GBK, UTF_16BE, UTF_16LE};
@@ -27,6 +28,7 @@ const DIRECTORY_ENTRIES_DEFAULT_DEPTH: usize = 1;
 const DIRECTORY_ENTRIES_HARD_DEPTH: usize = 8;
 const TEXT_RANGE_DEFAULT_LIMIT: u64 = 8192;
 const TEXT_RANGE_HARD_LIMIT: u64 = 65536;
+static PDF_EXTRACT_PANIC_HOOK_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -359,7 +361,7 @@ mod tests {
 fn extract_pdf_text(path: &str) -> Result<String, String> {
     let bytes =
         fs::read(path).map_err(|e| format!("Failed to read PDF '{}': {}", path, e))?;
-    match catch_unwind(AssertUnwindSafe(|| pdf_extract::extract_text_from_mem(&bytes))) {
+    match extract_pdf_text_from_mem(&bytes) {
         Ok(result) => result
             .map_err(|e| format!("Failed to extract text from PDF '{}': {}", path, e)),
         Err(payload) => Err(format!(
@@ -368,6 +370,19 @@ fn extract_pdf_text(path: &str) -> Result<String, String> {
             panic_payload_message(payload)
         )),
     }
+}
+
+fn extract_pdf_text_from_mem(
+    bytes: &[u8],
+) -> Result<Result<String, pdf_extract::OutputError>, Box<dyn std::any::Any + Send>> {
+    let _guard = PDF_EXTRACT_PANIC_HOOK_LOCK.lock().map_err(|_| {
+        Box::new("PDF parser panic hook lock poisoned".to_string()) as Box<dyn std::any::Any + Send>
+    })?;
+    let previous_hook = panic::take_hook();
+    panic::set_hook(Box::new(|_| {}));
+    let result = catch_unwind(AssertUnwindSafe(|| pdf_extract::extract_text_from_mem(bytes)));
+    panic::set_hook(previous_hook);
+    result
 }
 
 fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {

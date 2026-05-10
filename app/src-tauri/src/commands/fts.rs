@@ -80,7 +80,13 @@ enum FileIndexOutcome {
 }
 
 #[tauri::command]
-pub fn fts_index_case(case_path: String) -> Result<FtsIndexStats, String> {
+pub async fn fts_index_case(case_path: String) -> Result<FtsIndexStats, String> {
+    tauri::async_runtime::spawn_blocking(move || fts_index_case_sync(case_path))
+        .await
+        .map_err(|error| format!("案件全文索引线程失败：{}", error))?
+}
+
+fn fts_index_case_sync(case_path: String) -> Result<FtsIndexStats, String> {
     let started_at = Instant::now();
     let case_root = ensure_case_root(&case_path)?;
     let conn = fts_open_or_create_db(&case_root)?;
@@ -140,7 +146,13 @@ pub fn fts_index_case(case_path: String) -> Result<FtsIndexStats, String> {
 }
 
 #[tauri::command]
-pub fn fts_index_file(case_path: String, file_path: String) -> Result<(), String> {
+pub async fn fts_index_file(case_path: String, file_path: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || fts_index_file_sync(case_path, file_path))
+        .await
+        .map_err(|error| format!("文件全文索引线程失败：{}", error))?
+}
+
+fn fts_index_file_sync(case_path: String, file_path: String) -> Result<(), String> {
     let case_root = ensure_case_root(&case_path)?;
     let conn = fts_open_or_create_db(&case_root)?;
     let original_file = resolve_original_case_file(&case_root, &file_path)?;
@@ -333,7 +345,7 @@ fn index_single_file(
     let last_modified = file_modified_unix(absolute_path)?;
     if !force {
         if let Some(existing) = get_file_record(conn, relative_path)? {
-            if existing.last_modified == last_modified && existing.status == "indexed" {
+            if should_skip_existing_record(&existing, last_modified) {
                 return Ok(FileIndexOutcome::SkippedUnchanged);
             }
         }
@@ -429,6 +441,11 @@ fn index_single_file(
 
     remove_file_index(conn, relative_path)?;
     Ok(FileIndexOutcome::Ignored)
+}
+
+fn should_skip_existing_record(existing: &FtsFileRecord, last_modified: i64) -> bool {
+    existing.last_modified == last_modified
+        && matches!(existing.status.as_str(), "indexed" | "needs_ocr" | "failed")
 }
 
 fn index_from_sidecar_or_mark(
@@ -792,4 +809,29 @@ fn current_unix_timestamp() -> i64 {
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record(status: &str, last_modified: i64) -> FtsFileRecord {
+        FtsFileRecord {
+            last_modified,
+            status: status.to_string(),
+        }
+    }
+
+    #[test]
+    fn skips_unchanged_terminal_index_statuses() {
+        for status in ["indexed", "needs_ocr", "failed"] {
+            assert!(should_skip_existing_record(&record(status, 42), 42));
+        }
+    }
+
+    #[test]
+    fn reindexes_stale_or_unknown_statuses() {
+        assert!(!should_skip_existing_record(&record("indexed", 41), 42));
+        assert!(!should_skip_existing_record(&record("running", 42), 42));
+    }
 }

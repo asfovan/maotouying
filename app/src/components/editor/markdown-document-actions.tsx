@@ -1,6 +1,7 @@
 import { useState } from "react"
 import { BookmarkPlus, FileDown, History, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { listDirectory } from "@/commands/fs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   Dialog,
@@ -14,8 +15,9 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
 import { exportToDocx } from "@/lib/draft-export-docx"
-import { getFileName } from "@/lib/path-utils"
+import { getFileName, relativePath } from "@/lib/path-utils"
 import { printDocumentContent } from "@/lib/print-document"
+import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 
 interface MarkdownDocumentActionsProps {
@@ -36,13 +38,21 @@ export function MarkdownDocumentActions({
   const [saveDialogOpen, setSaveDialogOpen] = useState(false)
   const [versionLabel, setVersionLabel] = useState("")
   const [savingVersion, setSavingVersion] = useState(false)
+  const currentCase = useAppStore((state) => state.currentCase)
+  const setFileTree = useAppStore((state) => state.setFileTree)
 
   async function handleExportDocx() {
     try {
       const html = await markdownToHtml(getMarkdown())
       const stem = getFileName(filePath).replace(/\.[^.]+$/, "")
-      await exportToDocx(html, filePath, stem)
-      showToast(`已导出 DOCX：${stem}.docx`, "success")
+      const outputPath = await exportToDocx(html, filePath, stem)
+      if (currentCase) {
+        listDirectory(currentCase.path).then(setFileTree).catch(() => {})
+      }
+      const displayPath = currentCase
+        ? relativePath(currentCase.path, outputPath) ?? outputPath
+        : outputPath
+      showToast(`已导出 DOCX：${displayPath}`, "success")
     } catch (err) {
       showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error")
     }

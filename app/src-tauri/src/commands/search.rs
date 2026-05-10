@@ -3,12 +3,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use grep_regex::RegexMatcherBuilder;
+use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{sinks::UTF8, SearcherBuilder};
 use ignore::WalkBuilder;
 use regex::RegexBuilder;
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::fs::preprocess_file;
 
@@ -95,9 +95,8 @@ pub fn cancel_search_request(
 }
 
 #[tauri::command]
-pub fn search_in_directory(
+pub async fn search_in_directory(
     app: AppHandle,
-    cancel_state: State<'_, SearchCancelState>,
     path: String,
     query: String,
     case_sensitive: Option<bool>,
@@ -105,19 +104,26 @@ pub fn search_in_directory(
     case_path: Option<String>,
     request_id: Option<String>,
 ) -> Result<SearchResult, String> {
-    let result = search_in_directory_impl(
-        &app,
-        &cancel_state,
-        path,
-        query,
-        case_sensitive,
-        max_results,
-        case_path,
-        request_id.clone(),
-    );
+    let app_for_worker = app.clone();
+    let request_id_for_worker = request_id.clone();
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        let cancel_state = app_for_worker.state::<SearchCancelState>();
+        search_in_directory_impl(
+            &app_for_worker,
+            &cancel_state,
+            path,
+            query,
+            case_sensitive,
+            max_results,
+            case_path,
+            request_id_for_worker,
+        )
+    })
+    .await
+    .map_err(|error| format!("目录搜索线程失败：{}", error))?;
 
     if let Some(request_id) = request_id.as_deref() {
-        cancel_state.clear(request_id);
+        app.state::<SearchCancelState>().clear(request_id);
     }
 
     result
@@ -147,10 +153,7 @@ fn search_in_directory_impl(
     let case_sensitive = case_sensitive.unwrap_or(false);
     let max_results = max_results.unwrap_or(50).clamp(1, 200);
     check_search_cancelled(cancel_state, &request_id)?;
-    let regex = RegexBuilder::new(&query)
-        .case_insensitive(!case_sensitive)
-        .build()
-        .map_err(|err| format!("Invalid search query: {}", err))?;
+    let patterns = build_search_patterns(&query, case_sensitive)?;
 
     let mut result = SearchResult {
         matches: Vec::new(),
@@ -230,20 +233,30 @@ fn search_in_directory_impl(
                 result.scanned_files,
                 Some(file_path.clone()),
             );
-            search_preprocessed_file(&file_path, case_root.as_deref(), &regex, max_results, &mut result)?;
+            search_preprocessed_file(
+                &file_path,
+                case_root.as_deref(),
+                &patterns.regex,
+                max_results,
+                &mut result,
+            )?;
         } else if BINARY_EXTS.contains(&ext.as_str()) {
             result.skipped_files.push(SkippedFile {
                 path: file_path,
                 reason: "unsupported_type".to_string(),
             });
         } else if TEXT_EXTS.contains(&ext.as_str()) || is_probably_text_file(entry_path) {
-            search_text_file(
+            if let Err(error) = search_text_file(
                 entry_path,
-                &query,
-                case_sensitive,
+                &patterns.matcher,
                 max_results,
                 &mut result,
-            )?;
+            ) {
+                result.skipped_files.push(SkippedFile {
+                    path: file_path,
+                    reason: format!("search_failed: {}", error),
+                });
+            }
         } else {
             result.skipped_files.push(SkippedFile {
                 path: file_path,
@@ -259,6 +272,39 @@ fn search_in_directory_impl(
     }
 
     Ok(result)
+}
+
+struct SearchPatterns {
+    regex: regex::Regex,
+    matcher: RegexMatcher,
+}
+
+fn build_search_patterns(query: &str, case_sensitive: bool) -> Result<SearchPatterns, String> {
+    match try_build_search_patterns(query, case_sensitive) {
+        Ok(patterns) => Ok(patterns),
+        Err(primary_error) => {
+            let literal_query = regex::escape(query);
+            try_build_search_patterns(&literal_query, case_sensitive).map_err(|fallback_error| {
+                format!(
+                    "Invalid search query: {}; literal fallback also failed: {}",
+                    primary_error, fallback_error
+                )
+            })
+        }
+    }
+}
+
+fn try_build_search_patterns(query: &str, case_sensitive: bool) -> Result<SearchPatterns, String> {
+    let regex = RegexBuilder::new(query)
+        .case_insensitive(!case_sensitive)
+        .build()
+        .map_err(|err| err.to_string())?;
+    let matcher = RegexMatcherBuilder::new()
+        .case_insensitive(!case_sensitive)
+        .build(query)
+        .map_err(|err| err.to_string())?;
+
+    Ok(SearchPatterns { regex, matcher })
 }
 
 fn check_search_cancelled(
@@ -326,15 +372,10 @@ fn read_global_ocr_cache(case_root: &Path, relative_path: &str) -> Option<String
 
 fn search_text_file(
     path: &Path,
-    query: &str,
-    case_sensitive: bool,
+    matcher: &RegexMatcher,
     max_results: usize,
     result: &mut SearchResult,
 ) -> Result<(), String> {
-    let matcher = RegexMatcherBuilder::new()
-        .case_insensitive(!case_sensitive)
-        .build(query)
-        .map_err(|err| format!("Invalid search query: {}", err))?;
     let mut searcher = SearcherBuilder::new()
         .line_number(true)
         .binary_detection(grep_searcher::BinaryDetection::quit(b'\x00'))
@@ -343,7 +384,7 @@ fn search_text_file(
 
     searcher
         .search_path(
-            &matcher,
+            matcher,
             path,
             UTF8(|line_number, line| {
                 if result.total >= max_results {
@@ -373,11 +414,32 @@ fn search_preprocessed_file(
     result: &mut SearchResult,
 ) -> Result<(), String> {
     let text = if let Some(root) = case_root {
-        relative_to_case(root, Path::new(path))
+        match relative_to_case(root, Path::new(path))
             .and_then(|relative_path| read_global_ocr_cache(root, &relative_path))
-            .unwrap_or_else(|| preprocess_file(path.to_string()).unwrap_or_default())
+        {
+            Some(text) => text,
+            None => match preprocess_file(path.to_string()) {
+                Ok(text) => text,
+                Err(error) => {
+                    result.skipped_files.push(SkippedFile {
+                        path: path.to_string(),
+                        reason: format!("preprocess_failed: {}", error),
+                    });
+                    return Ok(());
+                }
+            },
+        }
     } else {
-        preprocess_file(path.to_string())?
+        match preprocess_file(path.to_string()) {
+            Ok(text) => text,
+            Err(error) => {
+                result.skipped_files.push(SkippedFile {
+                    path: path.to_string(),
+                    reason: format!("preprocess_failed: {}", error),
+                });
+                return Ok(());
+            }
+        }
     };
 
     for (index, line) in text.lines().enumerate() {
@@ -414,4 +476,26 @@ fn is_probably_text_file(path: &Path) -> bool {
     };
 
     !bytes.iter().take(1024).any(|byte| *byte == 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_patterns_keep_valid_regex_queries() {
+        let patterns = build_search_patterns("付款|转账", false).expect("valid regex should compile");
+
+        assert!(patterns.regex.is_match("银行转账记录"));
+        assert!(patterns.regex.is_match("付款凭证"));
+        assert!(!patterns.regex.is_match("聊天记录"));
+    }
+
+    #[test]
+    fn search_patterns_fall_back_to_literal_for_invalid_regex_queries() {
+        let patterns = build_search_patterns("合同（2024[", false).expect("literal fallback should compile");
+
+        assert!(patterns.regex.is_match("合同（2024[扫描件"));
+        assert!(!patterns.regex.is_match("合同（2024扫描件"));
+    }
 }

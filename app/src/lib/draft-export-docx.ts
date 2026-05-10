@@ -95,7 +95,7 @@ function htmlToDocxChildren(html: string): (Paragraph | Table)[] {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export async function exportToDocx(html: string, sourcePath: string, stem: string): Promise<void> {
+export async function exportToDocx(html: string, sourcePath: string, stem: string): Promise<string> {
   const doc = new Document({ sections: [{ children: htmlToDocxChildren(html) }] })
   const blob = await Packer.toBlob(doc)
   const bytes = new Uint8Array(await blob.arrayBuffer())
@@ -108,5 +108,7 @@ export async function exportToDocx(html: string, sourcePath: string, stem: strin
   const exportsDir = currentCase
     ? `${currentCase.path}/exports`
     : sourcePath.replace(/\/[^/]+$/, "")
-  await writeFileBytes(joinPath(exportsDir, `${stem}.docx`), base64)
+  const outputPath = joinPath(exportsDir, `${stem}.docx`)
+  await writeFileBytes(outputPath, base64)
+  return outputPath
 }
