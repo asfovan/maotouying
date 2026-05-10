@@ -22,7 +22,6 @@ import { WelcomeScreen } from "@/components/case/welcome-screen"
 import { ToastRegion } from "@/components/ui/toast-region"
 import { showToast } from "@/stores/toast-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
-import { useIndexCase } from "@/hooks/use-index-case"
 import type { Case } from "@/types/case"
 
 const INIT_TIMEOUT_MS = 3000
@@ -67,7 +66,6 @@ function App() {
   const skillReloadToken = useAppStore((s) => s.skillReloadToken)
   const notifySkillsChanged = useAppStore((s) => s.notifySkillsChanged)
   const { runSkill } = useRunSkill()
-  const { startIndexing } = useIndexCase()
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [loading, setLoading] = useState(true)
 
@@ -223,7 +221,6 @@ function App() {
       await ensureCaseSubdirs(nextCase.path)
       const tree = await listDirectory(nextCase.path)
       setFileTree(tree)
-      void startIndexing(nextCase.path)
     } catch (err) {
       console.error("Failed to load file tree:", err)
     }

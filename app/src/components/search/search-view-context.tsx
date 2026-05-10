@@ -125,6 +125,11 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
 
     setSearching(true)
     try {
+      if (!indexStatus || indexStatus.total_files === 0) {
+        await startIndexing(currentCase.path)
+        await loadIndexStatus(currentCase.path)
+      }
+
       const nextResults = await ftsSearch(
         currentCase.path,
         trimmedQuery,
