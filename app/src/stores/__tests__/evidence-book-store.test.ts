@@ -68,10 +68,20 @@ const toastMocks = vi.hoisted(() => ({
 const appStoreState = vi.hoisted(() => ({
   bumpDataVersion: vi.fn(),
   llmConfig: {
-    provider: "openai-compatible",
-    model: "test-model",
-    apiKey: "test-key",
-    apiUrl: "https://example.com/v1",
+    apiKeys: {
+      openai: "test-key",
+      anthropic: "",
+      glm: "",
+      minimax: "",
+      deepseek: "",
+    },
+    maxContextSize: 204800,
+    selectedProvider: "openai",
+    selectedModel: "gpt-5.5",
+    thinkingLevel: "off",
+    ocrApiUrl: "",
+    ocrApiKey: "",
+    ocrModel: "",
   },
 }))
 

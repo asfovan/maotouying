@@ -392,6 +392,39 @@ describe("ai-tools", () => {
     })
   })
 
+  it("returns case-root hint when list_directory hits a non-existent path", async () => {
+    mocks.canonicalizePath.mockImplementation(async (path: string) => {
+      if (path === "/cases/demo") return "/cases/demo"
+      throw new Error(`canonicalize failed: ${path}`)
+    })
+    mocks.listDirectoryEntries.mockResolvedValueOnce({
+      entries: [
+        { name: "materials", path: "/cases/demo/materials", is_dir: true },
+        { name: "drafts", path: "/cases/demo/drafts", is_dir: true },
+      ],
+      truncated: false,
+      total: 2,
+    })
+
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "list_directory",
+          arguments: JSON.stringify({ path: "phantom-dir-that-does-not-exist" }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    const parsed = JSON.parse(result) as Record<string, unknown>
+    expect(parsed.error).toContain("路径不存在")
+    expect(parsed.hint).toContain("case_root_entries")
+    expect(parsed.case_root_entries).toEqual([
+      { name: "materials", path: "materials", type: "dir", size: undefined, ext: undefined },
+      { name: "drafts", path: "drafts", type: "dir", size: undefined, ext: undefined },
+    ])
+  })
+
   it("passes casePath to directory search so Rust can read global OCR cache", async () => {
     mocks.searchInDirectory.mockResolvedValue({
       matches: [],

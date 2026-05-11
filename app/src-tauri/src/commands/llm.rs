@@ -72,7 +72,14 @@ fn insert_active_stream(request_id: String, handle: tauri::async_runtime::JoinHa
 }
 
 fn ensure_allowed_url(url: &str) -> Result<(), String> {
-    if url.starts_with("https://api.zhenguo.ai/") {
+    const ALLOWED_PREFIXES: &[&str] = &[
+        "https://api.zhenguo.ai/",
+        "https://api.deepseek.com/",
+        "https://api.minimax.chat/",
+        "https://open.bigmodel.cn/",
+    ];
+
+    if ALLOWED_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) {
         Ok(())
     } else {
         Err(format!("Unsupported LLM proxy URL: {}", url))

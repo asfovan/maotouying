@@ -34,8 +34,13 @@ import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import type { TimelineEvent } from "@/types/timeline"
 
 const LLM_CONFIG = {
-  endpoint: "https://api.zhenguo.ai/v1/chat/completions",
-  apiKey: "test-key",
+  apiKeys: {
+    openai: "test-key",
+    anthropic: "",
+    glm: "",
+    minimax: "",
+    deepseek: "",
+  },
   maxContextSize: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.5",

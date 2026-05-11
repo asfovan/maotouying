@@ -2,15 +2,20 @@ import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
 import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
-import { OCR_API_URL, OCR_MODEL, UNIFIED_ENDPOINT, type ProviderId } from "@/lib/zhenguo-models"
+import {
+  createEmptyProviderApiKeys,
+  OCR_API_URL,
+  OCR_MODEL,
+  type ProviderApiKeys,
+  type ProviderId,
+} from "@/lib/zhenguo-models"
 
 type ThinkingLevel = "off" | "high" | "xhigh"
 
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high", "xhigh"]
 
 interface LlmConfig {
-  endpoint: string
-  apiKey: string
+  apiKeys: ProviderApiKeys
   maxContextSize: number // max context window in characters
   selectedProvider: ProviderId
   selectedModel: string
@@ -82,8 +87,7 @@ interface AppState {
 }
 
 const DEFAULT_LLM_CONFIG: LlmConfig = {
-  endpoint: UNIFIED_ENDPOINT,
-  apiKey: "",
+  apiKeys: createEmptyProviderApiKeys(),
   maxContextSize: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.5",

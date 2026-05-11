@@ -162,7 +162,7 @@ export function normalizeToolPathInput(inputPath: string, casePath: string): str
   normalized = normalized
     .replace(/[`"'“”‘’]/g, "")
     .replace(/^@+/, "")
-    .replace(/[，。！？；：）)]*$/g, "")
+    .replace(/[，。！？；]+$/g, "")
     .trim()
 
   const fileMatch = normalized.match(FILE_PATH_WITH_EXTENSION)

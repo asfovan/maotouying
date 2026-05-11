@@ -3,7 +3,13 @@ import { CircleHelp } from "lucide-react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { saveLlmConfig } from "@/lib/project-store"
-import { OCR_API_URL, OCR_MODEL, UNIFIED_ENDPOINT } from "@/lib/zhenguo-models"
+import {
+  normalizeProviderApiKeys,
+  OCR_API_URL,
+  OCR_MODEL,
+  type ProviderApiKeys,
+  type ProviderId,
+} from "@/lib/zhenguo-models"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -18,21 +24,65 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
+import { cn } from "@/lib/utils"
+
+interface ApiKeyRow {
+  id: string
+  label: string
+  endpointHint: string
+  providerIds: readonly ProviderId[]
+  help: string
+}
+
+const API_KEY_ROWS: readonly ApiKeyRow[] = [
+  {
+    id: "zhenguo",
+    label: "OpenAI / Anthropic",
+    endpointHint: "api.zhenguo.ai 网关",
+    providerIds: ["openai", "anthropic"],
+    help: "OpenAI 与 Anthropic 模型统一经 zhenguo 网关中转，需要从管理员处获取一把 zhenguo Key。具体获取流程待补充。",
+  },
+  {
+    id: "glm",
+    label: "GLM",
+    endpointHint: "open.bigmodel.cn",
+    providerIds: ["glm"],
+    help: "GLM 模型走智谱官方接口。前往 open.bigmodel.cn 控制台申请 API Key。详细步骤待补充。",
+  },
+  {
+    id: "minimax",
+    label: "MiniMax",
+    endpointHint: "api.minimax.chat",
+    providerIds: ["minimax"],
+    help: "MiniMax 模型走官方接口。前往 platform.minimaxi.com 申请 API Key。详细步骤待补充。",
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    endpointHint: "api.deepseek.com",
+    providerIds: ["deepseek"],
+    help: "DeepSeek 模型走官方接口。前往 platform.deepseek.com 申请 API Key。详细步骤待补充。",
+  },
+]
 
 export function SettingsView() {
   const llmConfig = useAppStore((state) => state.llmConfig)
   const setLlmConfig = useAppStore((state) => state.setLlmConfig)
 
-  const [endpoint, setEndpoint] = useState(llmConfig.endpoint)
-  const [apiKey, setApiKey] = useState(llmConfig.apiKey)
+  const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
   const [ocrApiKey, setOcrApiKey] = useState(llmConfig.ocrApiKey)
   const [ocrApiKeyHelpOpen, setOcrApiKeyHelpOpen] = useState(false)
   const [saved, setSaved] = useState(false)
+  const [activeKeyTab, setActiveKeyTab] = useState<string>(API_KEY_ROWS[0].id)
+
+  const activeRow = useMemo(
+    () => API_KEY_ROWS.find((row) => row.id === activeKeyTab) ?? API_KEY_ROWS[0],
+    [activeKeyTab],
+  )
 
   useEffect(() => {
-    setEndpoint(llmConfig.endpoint)
-    setApiKey(llmConfig.apiKey)
+    setApiKeys(normalizeProviderApiKeys(llmConfig.apiKeys))
     setMaxContextSize(llmConfig.maxContextSize ?? 204800)
     setOcrApiKey(llmConfig.ocrApiKey)
   }, [llmConfig])
@@ -40,21 +90,20 @@ export function SettingsView() {
   const draftLlmConfig = useMemo<LlmConfig>(
     () => ({
       ...llmConfig,
-      endpoint: endpoint.trim() || UNIFIED_ENDPOINT,
-      apiKey,
+      apiKeys: normalizeProviderApiKeys(apiKeys),
       maxContextSize,
       ocrApiUrl: OCR_API_URL,
       ocrApiKey,
       ocrModel: OCR_MODEL,
     }),
-    [apiKey, endpoint, llmConfig, maxContextSize, ocrApiKey],
+    [apiKeys, llmConfig, maxContextSize, ocrApiKey],
   )
 
   const persistLlmConfig = useCallback(
     (nextConfig: LlmConfig) => {
       const normalizedConfig: LlmConfig = {
         ...nextConfig,
-        endpoint: nextConfig.endpoint.trim() || UNIFIED_ENDPOINT,
+        apiKeys: normalizeProviderApiKeys(nextConfig.apiKeys),
         ocrApiUrl: OCR_API_URL,
         ocrModel: OCR_MODEL,
       }
@@ -67,9 +116,23 @@ export function SettingsView() {
     [setLlmConfig],
   )
 
+  function handleApiKeyChange(providerIds: readonly ProviderId[], value: string) {
+    setApiKeys((current) => {
+      const next = { ...current }
+      for (const id of providerIds) {
+        next[id] = value
+      }
+      return next
+    })
+  }
+
   async function handleSave() {
-    await saveLlmConfig(draftLlmConfig)
-    setLlmConfig(draftLlmConfig)
+    const normalizedConfig: LlmConfig = {
+      ...draftLlmConfig,
+      apiKeys: normalizeProviderApiKeys(draftLlmConfig.apiKeys),
+    }
+    await saveLlmConfig(normalizedConfig)
+    setLlmConfig(normalizedConfig)
     setSaved(true)
     setTimeout(() => setSaved(false), 2000)
   }
@@ -77,7 +140,7 @@ export function SettingsView() {
   return (
     <TooltipProvider delay={200}>
       <div className="h-full overflow-auto p-8">
-        <div className="mx-auto max-w-xl">
+        <div className="mx-auto max-w-3xl">
           <h2 className="mb-2 text-2xl font-bold">LLM 设置</h2>
           <p className="mb-6 text-sm text-muted-foreground">
             配置当前工作台使用的模型接入、上下文预算和 OCR 接入。
@@ -104,28 +167,73 @@ export function SettingsView() {
                 </p>
               </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="endpoint">接入地址</Label>
-                <Input
-                  id="endpoint"
-                  value={endpoint}
-                  placeholder={UNIFIED_ENDPOINT}
-                  disabled
-                />
-              </div>
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <Label>API Keys</Label>
+                  <p className="text-xs text-muted-foreground">
+                    OpenAI 和 Anthropic 共用一把 zhenguo 网关 Key；GLM / MiniMax / DeepSeek 走各自官方接口，使用独立 Key。
+                  </p>
+                </div>
+                <div className="flex flex-col gap-3 rounded-lg border bg-card p-3 sm:flex-row sm:gap-0">
+                  <div
+                    role="tablist"
+                    aria-orientation="vertical"
+                    className="flex flex-row gap-1 overflow-x-auto sm:min-w-[160px] sm:flex-col sm:space-y-0.5 sm:gap-0 sm:overflow-visible sm:border-r sm:pr-2"
+                  >
+                    {API_KEY_ROWS.map((row) => {
+                      const hasKey = (apiKeys[row.providerIds[0]] ?? "").trim().length > 0
+                      const active = row.id === activeRow.id
+                      return (
+                        <button
+                          key={row.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={active}
+                          onClick={() => setActiveKeyTab(row.id)}
+                          className={cn(
+                            "flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm transition-colors sm:w-full",
+                            active
+                              ? "bg-primary/10 text-primary"
+                              : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "h-1.5 w-1.5 shrink-0 rounded-full",
+                              hasKey ? "bg-emerald-500" : "bg-muted-foreground/40",
+                            )}
+                            aria-hidden
+                          />
+                          <span className="truncate">{row.label}</span>
+                        </button>
+                      )
+                    })}
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="apiKey">API Key</Label>
-                <Input
-                  id="apiKey"
-                  type="password"
-                  value={apiKey}
-                  onChange={(event) => setApiKey(event.target.value)}
-                  placeholder="sk-..."
-                />
-                <p className="text-xs text-muted-foreground">
-                  聊天模型通过统一 Key 接入；OCR 使用下方独立 API Key。
-                </p>
+                  <div role="tabpanel" className="flex-1 space-y-3 sm:pl-4">
+                    <div className="space-y-0.5">
+                      <div className="text-sm font-medium">{activeRow.label}</div>
+                      <div className="text-xs text-muted-foreground">{activeRow.endpointHint}</div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor={`apiKey-${activeRow.id}`}>API Key</Label>
+                      <Input
+                        id={`apiKey-${activeRow.id}`}
+                        type="password"
+                        value={apiKeys[activeRow.providerIds[0]] ?? ""}
+                        onBlur={() => persistLlmConfig(draftLlmConfig)}
+                        onChange={(event) => handleApiKeyChange(activeRow.providerIds, event.target.value)}
+                        placeholder={`填写 ${activeRow.label} API Key`}
+                      />
+                    </div>
+
+                    <div className="space-y-1 rounded-md border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
+                      <div className="font-medium text-foreground">如何获取 API Key</div>
+                      <p>{activeRow.help}</p>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <div className="space-y-2">
@@ -254,3 +362,4 @@ export function SettingsView() {
     </TooltipProvider>
   )
 }
+

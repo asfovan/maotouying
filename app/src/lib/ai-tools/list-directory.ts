@@ -1,4 +1,4 @@
-import { listDirectoryEntries } from "@/commands/fs"
+import { canonicalizePath, listDirectoryEntries } from "@/commands/fs"
 import type { FileNode } from "@/types/case"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import type { ToolExecutionOptions } from "@/lib/ai-tools/context"
@@ -61,14 +61,50 @@ function flattenDirectoryTree(
   return entries
 }
 
+async function listCaseRootHint(
+  casePath: string,
+): Promise<DirectoryListingEntry[] | null> {
+  try {
+    const root = await canonicalizePath(casePath)
+    const result = await listDirectoryEntries(root, {
+      recursive: false,
+      maxEntries: LIST_DEFAULT_MAX_ENTRIES,
+      maxDepth: 1,
+    })
+    return flattenDirectoryTree(result.entries, casePath, false)
+  } catch {
+    return null
+  }
+}
+
 async function executeListDirectory(
   args: ListDirectoryArgs,
   casePath: string,
   options: ToolExecutionOptions = {},
 ): Promise<string> {
-  const path = await assertWithinCase(args.path, casePath)
   const recursive = args.recursive === true
   const maxEntries = clampInteger(args.max_entries, LIST_DEFAULT_MAX_ENTRIES, 1, LIST_MAX_ENTRIES)
+
+  let path: string
+  try {
+    path = await assertWithinCase(args.path, casePath)
+  } catch (error) {
+    throwIfAborted(options.signal)
+    const message = error instanceof Error ? error.message : String(error)
+    const caseRootEntries = await listCaseRootHint(casePath)
+    return JSON.stringify(
+      {
+        error: message,
+        hint: caseRootEntries
+          ? "下方 case_root_entries 是当前案件根目录的真实顶层条目；请改用其中一项的相对路径（例如 materials/xxx），不要凭空猜测目录名。"
+          : undefined,
+        case_root_entries: caseRootEntries ?? undefined,
+      },
+      null,
+      2,
+    )
+  }
+
   options.onProgress?.(
     recursive ? `正在扫描目录：${getFileName(path)}` : `正在读取目录：${getFileName(path)}`,
   )

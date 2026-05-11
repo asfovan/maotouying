@@ -18,7 +18,10 @@ describe("OCR config helpers", () => {
     useAppStore.setState({
       llmConfig: {
         ...originalState,
-        apiKey: "sk-chat",
+        apiKeys: {
+          ...originalState.apiKeys,
+          openai: "sk-chat",
+        },
         ocrApiKey: " ",
       },
     })
@@ -34,7 +37,10 @@ describe("OCR config helpers", () => {
     useAppStore.setState({
       llmConfig: {
         ...originalState,
-        apiKey: "sk-chat",
+        apiKeys: {
+          ...originalState.apiKeys,
+          openai: "sk-chat",
+        },
         ocrApiUrl: OCR_API_URL,
         ocrApiKey: "sk-ocr",
         ocrModel: OCR_MODEL,

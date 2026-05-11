@@ -1,15 +1,21 @@
 export const UNIFIED_ENDPOINT = "https://api.zhenguo.ai"
 
-export const OCR_API_URL = "https://api.z.ai/api/paas/v4/layout_parsing"
+export const OCR_API_URL = "https://open.bigmodel.cn/api/paas/v4/layout_parsing"
 export const OCR_MODEL = "glm-ocr"
 
-export type ProviderId = "glm" | "minimax" | "openai" | "deepseek"
+export type ProviderId = "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
+export type TransportKind = "openai-responses" | "anthropic-messages" | "openai-chat"
+export type ProviderApiKeys = Record<ProviderId, string>
 
 export interface ProviderDef {
   id: ProviderId
   label: string
+  transport: TransportKind
+  baseUrl: string
+  chatPath?: string
   models: readonly ModelDef[]
   defaultModel: string
+  supportsThinking: boolean
 }
 
 export interface ModelDef {
@@ -19,40 +25,67 @@ export interface ModelDef {
 
 export const PROVIDERS: readonly ProviderDef[] = [
   {
-    id: "glm",
-    label: "GLM",
-    models: [
-      { id: "glm-5.1", label: "glm-5.1" },
-      { id: "glm-5-turbo", label: "glm-5-turbo" },
-    ],
-    defaultModel: "glm-5.1",
-  },
-  {
-    id: "minimax",
-    label: "MiniMax",
-    models: [
-      { id: "MiniMax-M2.7", label: "M2.7" },
-      { id: "MiniMax-M2.7-highspeed", label: "M2.7-highspeed" },
-    ],
-    defaultModel: "MiniMax-M2.7",
-  },
-  {
     id: "openai",
     label: "OpenAI",
+    transport: "openai-responses",
+    baseUrl: UNIFIED_ENDPOINT,
     models: [
       { id: "gpt-5.5", label: "gpt-5.5" },
       { id: "gpt-5.4", label: "gpt-5.4" },
     ],
     defaultModel: "gpt-5.5",
+    supportsThinking: true,
+  },
+  {
+    id: "anthropic",
+    label: "Anthropic",
+    transport: "anthropic-messages",
+    baseUrl: UNIFIED_ENDPOINT,
+    models: [
+      { id: "claude-sonnet-4-6", label: "Sonnet 4.6" },
+      { id: "claude-opus-4-7", label: "Opus 4.7" },
+    ],
+    defaultModel: "claude-sonnet-4-6",
+    supportsThinking: true,
+  },
+  {
+    id: "glm",
+    label: "GLM",
+    transport: "openai-chat",
+    baseUrl: "https://open.bigmodel.cn/api/paas/v4",
+    chatPath: "/chat/completions",
+    models: [
+      { id: "glm-5.1", label: "glm-5.1" },
+      { id: "glm-5-turbo", label: "glm-5-turbo" },
+    ],
+    defaultModel: "glm-5.1",
+    supportsThinking: true,
+  },
+  {
+    id: "minimax",
+    label: "MiniMax",
+    transport: "openai-chat",
+    baseUrl: "https://api.minimax.chat/v1",
+    chatPath: "/text/chatcompletion_v2",
+    models: [
+      { id: "MiniMax-M2.7", label: "M2.7" },
+      { id: "MiniMax-M2.7-highspeed", label: "M2.7-highspeed" },
+    ],
+    defaultModel: "MiniMax-M2.7",
+    supportsThinking: true,
   },
   {
     id: "deepseek",
     label: "DeepSeek",
+    transport: "openai-chat",
+    baseUrl: "https://api.deepseek.com/v1",
+    chatPath: "/chat/completions",
     models: [
       { id: "deepseek-v4-pro", label: "V4-pro" },
       { id: "deepseek-v4-flash", label: "V4-flash" },
     ],
     defaultModel: "deepseek-v4-pro",
+    supportsThinking: true,
   },
 ]
 
@@ -72,4 +105,26 @@ export function normalizeModel(providerId: ProviderId, model: string): string {
 export function getModelLabel(providerId: ProviderId, model: string): string {
   const provider = getProvider(providerId)
   return provider.models.find((option) => option.id === model)?.label ?? normalizeModel(providerId, model)
+}
+
+export function createEmptyProviderApiKeys(): ProviderApiKeys {
+  return Object.fromEntries(PROVIDERS.map((provider) => [provider.id, ""])) as ProviderApiKeys
+}
+
+export function normalizeProviderApiKeys(raw: unknown): ProviderApiKeys {
+  const result = createEmptyProviderApiKeys()
+
+  if (!raw || typeof raw !== "object") {
+    return result
+  }
+
+  const candidate = raw as Partial<Record<ProviderId, unknown>>
+  for (const provider of PROVIDERS) {
+    const value = candidate[provider.id]
+    if (typeof value === "string") {
+      result[provider.id] = value
+    }
+  }
+
+  return result
 }

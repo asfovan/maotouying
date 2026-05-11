@@ -4,7 +4,10 @@ import { DEFAULT_LLM_CONFIG } from "@/stores/app-store"
 
 const makeConfig = () => ({
   ...DEFAULT_LLM_CONFIG,
-  apiKey: "test-key",
+  apiKeys: {
+    ...DEFAULT_LLM_CONFIG.apiKeys,
+    minimax: "test-key",
+  },
   selectedProvider: "minimax" as const,
   selectedModel: "MiniMax-M2.7",
 })
@@ -24,18 +27,41 @@ const testTool: ToolDefinition = {
   },
 }
 
-describe("unified Anthropic-compatible provider", () => {
-  it("uses the unified messages URL and headers", () => {
+describe("OpenAI-compatible chat provider", () => {
+  it("uses the provider chat URL and bearer auth headers", () => {
     const cfg = getProviderConfig(makeConfig())
-    expect(cfg.url).toBe("https://api.zhenguo.ai/v1/messages")
+    expect(cfg.url).toBe("https://api.minimax.chat/v1/text/chatcompletion_v2")
     expect(cfg.headers).toEqual({
       "Content-Type": "application/json",
-      "x-api-key": "test-key",
-      "anthropic-version": "2023-06-01",
+      Authorization: "Bearer test-key",
     })
   })
 
-  it("includes Anthropic-format tools and tool_choice in the request body", () => {
+  it("uses registered official URLs for GLM and DeepSeek", () => {
+    const glm = getProviderConfig({
+      ...DEFAULT_LLM_CONFIG,
+      apiKeys: {
+        ...DEFAULT_LLM_CONFIG.apiKeys,
+        glm: "glm-key",
+      },
+      selectedProvider: "glm",
+      selectedModel: "glm-5.1",
+    })
+    const deepseek = getProviderConfig({
+      ...DEFAULT_LLM_CONFIG,
+      apiKeys: {
+        ...DEFAULT_LLM_CONFIG.apiKeys,
+        deepseek: "deepseek-key",
+      },
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-pro",
+    })
+
+    expect(glm.url).toBe("https://open.bigmodel.cn/api/paas/v4/chat/completions")
+    expect(deepseek.url).toBe("https://api.deepseek.com/v1/chat/completions")
+  })
+
+  it("includes OpenAI-format tools and tool_choice in the request body", () => {
     const cfg = getProviderConfig(makeConfig())
     const body = cfg.buildBody(
       [{ role: "user", content: "read @contract.pdf" }],
@@ -45,27 +71,43 @@ describe("unified Anthropic-compatible provider", () => {
     expect(body.model).toBe("MiniMax-M2.7")
     expect(body.tools).toEqual([
       {
-        name: "read_file",
-        description: "read a file",
-        input_schema: testTool.function.parameters,
+        type: "function",
+        function: {
+          name: "read_file",
+          description: "read a file",
+          parameters: testTool.function.parameters,
+        },
       },
     ])
-    expect(body.tool_choice).toEqual({ type: "any" })
+    expect(body.tool_choice).toBe("required")
   })
 
   it("parses content deltas", () => {
     const cfg = getProviderConfig(makeConfig())
     const event = cfg.parseStream(
-      `data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}}`,
+      `data: {"choices":[{"delta":{"content":"hello"}}]}`,
     )
 
     expect(event).toEqual({ type: "content", delta: "hello" })
   })
 
+  it("parses reasoning content deltas as thinking events", () => {
+    const cfg = getProviderConfig(makeConfig())
+    const event = cfg.parseStream(
+      `data: {"choices":[{"delta":{"reasoning_content":"先分析材料。"}}]}`,
+    )
+
+    expect(event).toEqual({
+      type: "thinking",
+      index: 0,
+      thinkingDelta: "先分析材料。",
+    })
+  })
+
   it("parses tool call deltas", () => {
     const cfg = getProviderConfig(makeConfig())
     const event = cfg.parseStream(
-      `data: {"type":"content_block_start","index":0,"content_block":{"type":"tool_use","id":"call_abc","name":"read_file"}}`,
+      `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_abc","function":{"name":"read_file","arguments":"{\"}}]}}]}`,
     )
 
     expect(event).toEqual({
@@ -73,7 +115,7 @@ describe("unified Anthropic-compatible provider", () => {
       index: 0,
       id: "call_abc",
       name: "read_file",
-      argumentsDelta: "",
+      argumentsDelta: "{",
     })
   })
 
@@ -107,5 +149,31 @@ describe("unified Anthropic-compatible provider", () => {
         },
       },
     ])
+  })
+
+  it("parses reasoning content from a non-stream response", () => {
+    const cfg = getProviderConfig(makeConfig())
+
+    expect(
+      cfg.parseResponse({
+        choices: [
+          {
+            message: {
+              content: "结论",
+              reasoning_content: "先分析事实。",
+            },
+          },
+        ],
+      }),
+    ).toEqual({
+      content: "结论",
+      toolCalls: [],
+      thinkingBlocks: [
+        {
+          type: "thinking",
+          thinking: "先分析事实。",
+        },
+      ],
+    })
   })
 })

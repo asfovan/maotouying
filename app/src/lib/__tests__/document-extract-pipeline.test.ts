@@ -35,8 +35,13 @@ const currentCase: Case = {
 }
 
 const llmConfig = {
-  endpoint: "https://api.example.com",
-  apiKey: "test-key",
+  apiKeys: {
+    openai: "test-key",
+    anthropic: "",
+    glm: "",
+    minimax: "",
+    deepseek: "",
+  },
   maxContextSize: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.5",

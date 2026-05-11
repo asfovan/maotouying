@@ -5,15 +5,23 @@ import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
 function makeConfig(overrides: Partial<LlmConfig> = {}): LlmConfig {
   return {
     ...DEFAULT_LLM_CONFIG,
-    apiKey: "sk-test",
+    apiKeys: {
+      ...DEFAULT_LLM_CONFIG.apiKeys,
+      openai: "sk-test",
+    },
     ...overrides,
   }
 }
 
 describe("llm config helpers", () => {
-  it("requires the unified API key before chat can start", () => {
-    expect(validateChatLlmConfig(makeConfig({ apiKey: "" }))).toBe(
-      "请先在 LLM 设置中填写 API Key。",
+  it("requires the selected provider API key before chat can start", () => {
+    expect(validateChatLlmConfig(makeConfig({
+      apiKeys: {
+        ...DEFAULT_LLM_CONFIG.apiKeys,
+        openai: "",
+      },
+    }))).toBe(
+      "请先在 LLM 设置中填写 OpenAI 的 API Key。",
     )
   })
 
@@ -23,13 +31,17 @@ describe("llm config helpers", () => {
     )
   })
 
-  it("rejects non-unified LLM endpoints", () => {
-    expect(validateChatLlmConfig(makeConfig({ endpoint: "https://api.example.com" }))).toBe(
-      "所有 LLM 请求需经 api.zhenguo.ai 中转。",
+  it("uses the selected provider label in the missing-key message", () => {
+    expect(validateChatLlmConfig(makeConfig({
+      apiKeys: DEFAULT_LLM_CONFIG.apiKeys,
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-pro",
+    }))).toBe(
+      "请先在 LLM 设置中填写 DeepSeek 的 API Key。",
     )
   })
 
-  it("accepts a configured unified LLM config", () => {
+  it("accepts a configured provider LLM config", () => {
     expect(validateChatLlmConfig(makeConfig())).toBeNull()
   })
 })

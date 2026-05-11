@@ -16,8 +16,13 @@ vi.mock("@/lib/llm-client", async () => {
 })
 
 const config = {
-  endpoint: "https://api.example.com",
-  apiKey: "test",
+  apiKeys: {
+    openai: "test",
+    anthropic: "",
+    glm: "",
+    minimax: "",
+    deepseek: "",
+  },
   maxContextSize: 100000,
   selectedProvider: "openai",
   selectedModel: "gpt-5.5",

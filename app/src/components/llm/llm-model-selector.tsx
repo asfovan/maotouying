@@ -1,4 +1,4 @@
-import type { ReactNode } from "react"
+import { useEffect, useMemo, type ReactNode } from "react"
 import { Brain } from "lucide-react"
 import {
   Select,
@@ -18,6 +18,8 @@ import {
   type ProviderId,
 } from "@/lib/zhenguo-models"
 
+const NO_PROVIDER_VALUE = "__no_provider__"
+
 interface LlmModelSelectorProps {
   className?: string
   config: LlmConfig
@@ -33,8 +35,43 @@ export function LlmModelSelector({
   showThinkingToggle = true,
   trailingContent,
 }: LlmModelSelectorProps) {
-  const provider = getProvider(config.selectedProvider)
-  const selectedModel = normalizeModel(config.selectedProvider, config.selectedModel)
+  const availableProviders = useMemo(
+    () => PROVIDERS.filter((item) => config.apiKeys[item.id]?.trim().length > 0),
+    [config.apiKeys],
+  )
+  const hasAvailableProviders = availableProviders.length > 0
+  const selectedProviderAvailable = availableProviders.some((item) => item.id === config.selectedProvider)
+  const provider = selectedProviderAvailable
+    ? getProvider(config.selectedProvider)
+    : availableProviders[0] ?? getProvider(config.selectedProvider)
+  const selectedModel = normalizeModel(
+    provider.id,
+    provider.id === config.selectedProvider ? config.selectedModel : provider.defaultModel,
+  )
+
+  useEffect(() => {
+    if (!hasAvailableProviders) {
+      return
+    }
+
+    if (!selectedProviderAvailable) {
+      const nextProvider = availableProviders[0]
+      onChange({
+        ...config,
+        selectedProvider: nextProvider.id,
+        selectedModel: nextProvider.defaultModel,
+        thinkingLevel: nextProvider.supportsThinking ? config.thinkingLevel : "off",
+      })
+      return
+    }
+
+    if (!provider.supportsThinking && config.thinkingLevel !== "off") {
+      onChange({
+        ...config,
+        thinkingLevel: "off",
+      })
+    }
+  }, [availableProviders, config, hasAvailableProviders, onChange, provider.supportsThinking, selectedProviderAvailable])
 
   function handleProviderChange(value: string | null) {
     if (!value) return
@@ -44,6 +81,7 @@ export function LlmModelSelector({
       ...config,
       selectedProvider: nextProvider.id,
       selectedModel: nextProvider.defaultModel,
+      thinkingLevel: nextProvider.supportsThinking ? config.thinkingLevel : "off",
     })
   }
 
@@ -52,6 +90,7 @@ export function LlmModelSelector({
 
     onChange({
       ...config,
+      selectedProvider: provider.id,
       selectedModel: value,
     })
   }
@@ -60,25 +99,33 @@ export function LlmModelSelector({
     <div className={cn("flex flex-wrap items-center gap-2 text-xs", className)}>
       <TechSelect
         ariaLabel="选择模型提供商"
-        value={config.selectedProvider}
-        valueLabel={provider.label}
+        disabled={!hasAvailableProviders}
+        value={hasAvailableProviders ? provider.id : NO_PROVIDER_VALUE}
+        valueLabel={hasAvailableProviders ? provider.label : "请先配置 API Key"}
         onValueChange={handleProviderChange}
       >
-        {PROVIDERS.map((item) => (
-          <TechSelectItem
-            key={item.id}
-            value={item.id}
-            selected={item.id === config.selectedProvider}
-          >
-            {item.label}
-          </TechSelectItem>
-        ))}
+        {hasAvailableProviders
+          ? availableProviders.map((item) => (
+              <TechSelectItem
+                key={item.id}
+                value={item.id}
+                selected={item.id === provider.id}
+              >
+                {item.label}
+              </TechSelectItem>
+            ))
+          : (
+              <TechSelectItem disabled selected value={NO_PROVIDER_VALUE}>
+                请在设置中配置至少一个 Provider 的 API Key
+              </TechSelectItem>
+            )}
       </TechSelect>
 
       <TechSelect
         ariaLabel="选择模型"
+        disabled={!hasAvailableProviders}
         value={selectedModel}
-        valueLabel={getModelLabel(config.selectedProvider, selectedModel)}
+        valueLabel={hasAvailableProviders ? getModelLabel(provider.id, selectedModel) : "无可用模型"}
         onValueChange={handleModelChange}
       >
         {provider.models.map((model) => (
@@ -92,7 +139,7 @@ export function LlmModelSelector({
         ))}
       </TechSelect>
 
-      {showThinkingToggle && (
+      {showThinkingToggle && hasAvailableProviders && provider.supportsThinking && (
         <ThinkingToggle config={config} onChange={onChange} />
       )}
 
@@ -104,16 +151,18 @@ export function LlmModelSelector({
 interface TechSelectProps {
   ariaLabel: string
   children: ReactNode
+  disabled?: boolean
   onValueChange: (value: string | null) => void
   value: string
   valueLabel: string
 }
 
-function TechSelect({ ariaLabel, children, onValueChange, value, valueLabel }: TechSelectProps) {
+function TechSelect({ ariaLabel, children, disabled, onValueChange, value, valueLabel }: TechSelectProps) {
   return (
-    <Select value={value} onValueChange={onValueChange}>
+    <Select value={value} onValueChange={onValueChange} disabled={disabled}>
       <SelectTrigger
         aria-label={ariaLabel}
+        disabled={disabled}
         className="h-8 w-fit min-w-0 justify-start gap-1 border-0 bg-transparent px-1.5 font-mono text-[12px] shadow-none hover:bg-accent focus-visible:ring-ring"
       >
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
@@ -128,14 +177,16 @@ function TechSelect({ ariaLabel, children, onValueChange, value, valueLabel }: T
 
 interface TechSelectItemProps {
   children: ReactNode
+  disabled?: boolean
   selected: boolean
   value: string
 }
 
-function TechSelectItem({ children, selected, value }: TechSelectItemProps) {
+function TechSelectItem({ children, disabled, selected, value }: TechSelectItemProps) {
   return (
     <SelectItem
       value={value}
+      disabled={disabled}
       className="font-mono text-xs data-[highlighted]:bg-muted data-[highlighted]:text-foreground"
     >
       <span className="inline-flex items-center gap-2">

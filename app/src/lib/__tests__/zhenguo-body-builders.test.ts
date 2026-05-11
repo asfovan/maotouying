@@ -48,34 +48,41 @@ const mixedMessages: ChatMessage[] = [
   { role: "user", content: "继续分析" },
 ]
 
-function makeConfig(provider: "deepseek" | "glm" | "openai"): LlmConfig {
+function makeConfig(provider: "anthropic" | "deepseek" | "glm" | "minimax" | "openai"): LlmConfig {
   return {
     ...DEFAULT_LLM_CONFIG,
-    apiKey: "sk-test",
+    apiKeys: {
+      ...DEFAULT_LLM_CONFIG.apiKeys,
+      [provider]: "sk-test",
+    },
     selectedProvider: provider,
     selectedModel:
       provider === "openai"
         ? "gpt-5.4"
-        : provider === "deepseek"
-          ? "deepseek-v4-pro"
-          : "glm-5.1",
+        : provider === "anthropic"
+          ? "claude-sonnet-4-6"
+          : provider === "deepseek"
+            ? "deepseek-v4-pro"
+            : provider === "minimax"
+              ? "MiniMax-M2.7"
+              : "glm-5.1",
     thinkingLevel: "high",
   }
 }
 
 describe("zhenguo body builders", () => {
   it("builds anthropic messages with system extraction and merged tool results", () => {
-    const provider = getProviderConfig(makeConfig("glm"))
+    const provider = getProviderConfig(makeConfig("anthropic"))
     const body = provider.buildBody(mixedMessages, {
       tools: [testTool],
       toolChoice: "required",
     }) as Record<string, unknown>
 
-    expect(body.model).toBe("glm-5.1")
+    expect(body.model).toBe("claude-sonnet-4-6")
     expect(body.system).toBe("System prompt A\n\nSystem prompt B")
     expect(body.max_tokens).toBe(25600)
     expect(body.tool_choice).toEqual({ type: "any" })
-    expect(body.thinking).toEqual({ type: "enabled" })
+    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 4096 })
     expect(body.tools).toEqual([
       {
         name: "read_file",
@@ -121,48 +128,65 @@ describe("zhenguo body builders", () => {
     ])
   })
 
-  it("keeps DeepSeek thinking mode enabled and passes prior thinking blocks back", () => {
+  it("builds OpenAI-compatible chat completions bodies for third-party providers", () => {
     const provider = getProviderConfig(makeConfig("deepseek"))
-    const body = provider.buildBody([
-      {
-        role: "assistant",
-        content: "我会先检查材料。",
-        thinkingBlocks: [
-          {
-            type: "thinking",
-            thinking: "Need inspect the contract before answering.",
-            signature: "sig_abc",
-          },
-        ],
-      },
-      { role: "user", content: "继续分析" },
-    ]) as Record<string, unknown>
+    const body = provider.buildBody(mixedMessages, {
+      tools: [testTool],
+      toolChoice: "required",
+    }) as Record<string, unknown>
 
     expect(body.model).toBe("deepseek-v4-pro")
+    expect(body.stream).toBe(true)
+    expect(body.max_tokens).toBe(25600)
     expect(body.thinking).toEqual({ type: "enabled" })
+    expect(body.reasoning_effort).toBe("high")
+    expect(body.tool_choice).toBe("required")
+    expect(body.tools).toEqual([
+      {
+        type: "function",
+        function: {
+          name: "read_file",
+          description: "read a file",
+          parameters: testTool.function.parameters,
+        },
+      },
+    ])
     expect(body.messages).toEqual([
+      { role: "system", content: "System prompt A" },
+      { role: "system", content: "System prompt B" },
+      { role: "user", content: "请检查合同" },
       {
         role: "assistant",
-        content: [
+        content: "我先读取文件。",
+        tool_calls: [
           {
-            type: "thinking",
-            thinking: "Need inspect the contract before answering.",
-            signature: "sig_abc",
+            id: "call_1",
+            type: "function",
+            function: {
+              name: "read_file",
+              arguments: "{\"path\":\"/cases/contract-a.md\"}",
+            },
           },
-          { type: "text", text: "我会先检查材料。" },
+          {
+            id: "call_2",
+            type: "function",
+            function: {
+              name: "read_file",
+              arguments: "not-json",
+            },
+          },
         ],
       },
-      {
-        role: "user",
-        content: [{ type: "text", text: "继续分析" }],
-      },
+      { role: "tool", tool_call_id: "call_1", content: "合同 A 内容" },
+      { role: "tool", tool_call_id: "call_2", content: "合同 B 内容" },
+      { role: "user", content: "继续分析" },
     ])
   })
 
-  it("keeps prior thinking blocks when thinking mode is disabled without enabling new thinking", () => {
+  it("passes prior thinking blocks to OpenAI-compatible providers that accept reasoning_content", () => {
     const provider = getProviderConfig({
       ...makeConfig("deepseek"),
-      thinkingLevel: "off",
+      thinkingLevel: "high",
     })
     const body = provider.buildBody([
       {
@@ -179,36 +203,41 @@ describe("zhenguo body builders", () => {
       { role: "user", content: "继续分析" },
     ]) as Record<string, unknown>
 
-    expect(body.thinking).toBeUndefined()
+    expect(body.thinking).toEqual({ type: "enabled" })
     expect(body.messages).toEqual([
       {
         role: "assistant",
-        content: [
-          {
-            type: "thinking",
-            thinking: "Need inspect the contract before answering.",
-            signature: "sig_abc",
-          },
-          { type: "text", text: "我会先检查材料。" },
-        ],
+        content: "我会先检查材料。",
+        reasoning_content: "Need inspect the contract before answering.",
       },
-      {
-        role: "user",
-        content: [{ type: "text", text: "继续分析" }],
-      },
+      { role: "user", content: "继续分析" },
     ])
   })
 
-  it("anthropic-style providers send thinking only as {type:enabled} per gateway spec", () => {
-    const offProvider = getProviderConfig({ ...makeConfig("glm"), thinkingLevel: "off" })
+  it("sends disabled thinking for GLM when the thinking toggle is off", () => {
+    const provider = getProviderConfig({ ...makeConfig("glm"), thinkingLevel: "off" })
+    const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+    expect(body.thinking).toEqual({ type: "disabled" })
+  })
+
+  it("enables MiniMax reasoning split when thinking is on", () => {
+    const provider = getProviderConfig({ ...makeConfig("minimax"), thinkingLevel: "high" })
+    const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+    expect(body.reasoning_split).toBe(true)
+  })
+
+  it("anthropic-style providers send thinking with a required budget_tokens value", () => {
+    const offProvider = getProviderConfig({ ...makeConfig("anthropic"), thinkingLevel: "off" })
     const offBody = offProvider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
     expect(offBody.thinking).toBeUndefined()
 
     for (const level of ["high", "xhigh"] as const) {
-      const provider = getProviderConfig({ ...makeConfig("glm"), thinkingLevel: level })
+      const provider = getProviderConfig({ ...makeConfig("anthropic"), thinkingLevel: level })
       const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-      expect(body.thinking).toEqual({ type: "enabled" })
-      expect(body.thinking).not.toHaveProperty("budget_tokens")
+      expect(body.thinking).toEqual({
+        type: "enabled",
+        budget_tokens: level === "xhigh" ? 10000 : 4096,
+      })
     }
   })
 

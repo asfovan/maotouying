@@ -1,18 +1,12 @@
 import type { LlmConfig } from "@/stores/app-store"
-import { UNIFIED_ENDPOINT } from "@/lib/zhenguo-models"
-
-export function isUnifiedLlmEndpoint(endpoint: string): boolean {
-  const normalized = endpoint.trim().replace(/\/+$/, "")
-  return normalized === UNIFIED_ENDPOINT
-}
+import { getProvider } from "@/lib/zhenguo-models"
 
 export function validateChatLlmConfig(config: LlmConfig): string | null {
-  if (!isUnifiedLlmEndpoint(config.endpoint)) {
-    return "所有 LLM 请求需经 api.zhenguo.ai 中转。"
-  }
+  const provider = getProvider(config.selectedProvider)
+  const key = config.apiKeys[config.selectedProvider]?.trim()
 
-  if (!config.apiKey.trim()) {
-    return "请先在 LLM 设置中填写 API Key。"
+  if (!key) {
+    return `请先在 LLM 设置中填写 ${provider.label} 的 API Key。`
   }
 
   if (!config.selectedModel.trim()) {

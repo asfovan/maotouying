@@ -5,7 +5,10 @@ import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
 function makeOpenAiConfig(): LlmConfig {
   return {
     ...DEFAULT_LLM_CONFIG,
-    apiKey: "sk-test",
+    apiKeys: {
+      ...DEFAULT_LLM_CONFIG.apiKeys,
+      openai: "sk-test",
+    },
     selectedProvider: "openai",
     selectedModel: "gpt-5.4",
   }

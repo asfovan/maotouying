@@ -1,7 +1,6 @@
 import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
-import { UNIFIED_ENDPOINT, normalizeModel } from "@/lib/zhenguo-models"
+import { getProvider, normalizeModel, type ProviderDef, type ProviderId } from "@/lib/zhenguo-models"
 
-// AGENTS.md 明确要求所有 LLM provider 统一经 api.zhenguo.ai 中转；不要在这里开放任意 baseURL。
 function thinkingActive(level: ThinkingLevel): boolean {
   return level !== "off"
 }
@@ -69,6 +68,8 @@ export interface BuildBodyOptions {
 interface ResponseChoice {
   message?: {
     content?: string | null
+    reasoning_content?: string | null
+    reasoning_details?: unknown
     tool_calls?: Array<{
       id?: string
       type?: "function"
@@ -101,6 +102,27 @@ function safeParseJsonObject(input: string): Record<string, unknown> {
   } catch {
     return {}
   }
+}
+
+function getMaxOutputTokens(config: LlmConfig): number {
+  return Math.min(Math.max(Math.floor(config.maxContextSize / 8), 4096), 32000)
+}
+
+function getAnthropicThinkingBudget(config: LlmConfig): number {
+  const desired = config.thinkingLevel === "xhigh" ? 10000 : 4096
+  return Math.max(1024, Math.min(desired, getMaxOutputTokens(config) - 1))
+}
+
+function getSelectedApiKey(config: LlmConfig): string {
+  return config.apiKeys[config.selectedProvider] ?? ""
+}
+
+function normalizeBaseUrl(baseUrl: string): string {
+  return baseUrl.replace(/\/+$/, "")
+}
+
+function buildProviderUrl(provider: ProviderDef, path: string): string {
+  return `${normalizeBaseUrl(provider.baseUrl)}${path.startsWith("/") ? path : `/${path}`}`
 }
 
 function buildAnthropicMessagesBody(
@@ -205,7 +227,7 @@ function buildAnthropicMessagesBody(
   const thinkingOn = thinkingActive(config.thinkingLevel)
   const body: Record<string, unknown> = {
     model,
-    max_tokens: Math.min(Math.max(Math.floor(config.maxContextSize / 8), 4096), 32000),
+    max_tokens: getMaxOutputTokens(config),
     stream: true,
     messages: anthropicMessages,
   }
@@ -229,7 +251,10 @@ function buildAnthropicMessagesBody(
   }
 
   if (thinkingOn) {
-    body.thinking = { type: "enabled" }
+    body.thinking = {
+      type: "enabled",
+      budget_tokens: getAnthropicThinkingBudget(config),
+    }
   }
 
   return body
@@ -247,7 +272,7 @@ function mapAnthropicStopReason(reason: unknown): "stop" | "tool_calls" | "lengt
   }
 }
 
-function parseAnthropicLine(line: string): StreamEvent {
+function parseAnthropicLine(line: string, thinkingEnabled: boolean = false): StreamEvent {
   if (line.startsWith("event:")) return null
   if (!line.startsWith("data:")) return null
 
@@ -279,6 +304,16 @@ function parseAnthropicLine(line: string): StreamEvent {
     }
 
     switch (parsed.type) {
+      case "message_start": {
+        if (thinkingEnabled) {
+          return {
+            type: "thinking",
+            index: 0,
+            block: { type: "thinking", thinking: "" },
+          }
+        }
+        return null
+      }
       case "content_block_start": {
         if (parsed.content_block?.type === "thinking") {
           return {
@@ -449,6 +484,270 @@ function parseAnthropicResponse(payload: unknown): {
   return {
     content,
     toolCalls,
+    ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+  }
+}
+
+function serializeThinkingBlocks(blocks: ThinkingBlock[] | undefined): string {
+  return (blocks ?? [])
+    .map((block) => block.type === "thinking" ? block.thinking : "")
+    .filter(Boolean)
+    .join("")
+}
+
+function buildChatReasoningDetails(blocks: ThinkingBlock[] | undefined): Array<Record<string, unknown>> {
+  return (blocks ?? [])
+    .filter((block) => block.type === "thinking" && block.thinking)
+    .map((block) => ({
+      type: "reasoning.text",
+      text: block.type === "thinking" ? block.thinking : "",
+    }))
+}
+
+function mapOpenAIChatReasoningEffort(level: ThinkingLevel): "high" | "max" {
+  return level === "xhigh" ? "max" : "high"
+}
+
+function applyOpenAIChatThinkingParams(
+  body: Record<string, unknown>,
+  providerId: ProviderId,
+  thinkingLevel: ThinkingLevel,
+): void {
+  const thinkingOn = thinkingActive(thinkingLevel)
+
+  if (providerId === "deepseek" || providerId === "glm") {
+    body.thinking = { type: thinkingOn ? "enabled" : "disabled" }
+    if (thinkingOn && providerId === "deepseek") {
+      body.reasoning_effort = mapOpenAIChatReasoningEffort(thinkingLevel)
+    }
+    return
+  }
+
+  if (thinkingOn && providerId === "minimax") {
+    body.reasoning_split = true
+  }
+}
+
+function buildChatCompletionsBody(
+  config: LlmConfig,
+  messages: ChatMessage[],
+  options: BuildBodyOptions = {},
+): Record<string, unknown> {
+  const provider = getProvider(config.selectedProvider)
+  const model = normalizeModel(config.selectedProvider, config.selectedModel)
+  const chatMessages: Array<Record<string, unknown>> = []
+
+  for (const message of messages) {
+    if (message.role === "system" || message.role === "user") {
+      if (message.content) {
+        chatMessages.push({
+          role: message.role,
+          content: message.content,
+        })
+      }
+      continue
+    }
+
+    if (message.role === "assistant") {
+      const reasoningContent = serializeThinkingBlocks(message.thinkingBlocks)
+      const reasoningDetails = buildChatReasoningDetails(message.thinkingBlocks)
+      const toolCalls = (message.tool_calls ?? []).map((toolCall) => ({
+        id: toolCall.id,
+        type: "function",
+        function: {
+          name: toolCall.function.name,
+          arguments: toolCall.function.arguments || "{}",
+        },
+      }))
+
+      if (message.content || reasoningContent || reasoningDetails.length > 0 || toolCalls.length > 0) {
+        chatMessages.push({
+          role: "assistant",
+          content: message.content || null,
+          ...(
+            reasoningContent && (provider.id === "deepseek" || provider.id === "glm")
+              ? { reasoning_content: reasoningContent }
+              : {}
+          ),
+          ...(
+            reasoningDetails.length > 0 && provider.id === "minimax"
+              ? { reasoning_details: reasoningDetails }
+              : {}
+          ),
+          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+        })
+      }
+      continue
+    }
+
+    if (message.role === "tool" && message.tool_call_id) {
+      chatMessages.push({
+        role: "tool",
+        tool_call_id: message.tool_call_id,
+        content: message.content,
+      })
+    }
+  }
+
+  const body: Record<string, unknown> = {
+    model,
+    messages: chatMessages,
+    stream: true,
+    max_tokens: getMaxOutputTokens(config),
+  }
+
+  applyOpenAIChatThinkingParams(body, provider.id, config.thinkingLevel)
+
+  if (options.tools?.length) {
+    body.tools = options.tools.map((tool) => ({
+      type: "function",
+      function: {
+        name: tool.function.name,
+        description: tool.function.description,
+        parameters: tool.function.parameters,
+      },
+    }))
+  }
+
+  if (options.toolChoice && options.tools?.length) {
+    body.tool_choice = options.toolChoice
+  }
+
+  return body
+}
+
+function mapChatCompletionsFinishReason(reason: unknown): "stop" | "tool_calls" | "length" {
+  switch (reason) {
+    case "tool_calls":
+      return "tool_calls"
+    case "length":
+      return "length"
+    case "stop":
+    default:
+      return "stop"
+  }
+}
+
+function parseChatCompletionsLine(line: string): StreamEvent {
+  if (line.startsWith("event:")) return null
+  if (!line.startsWith("data:")) return null
+
+  const data = line.slice(5).trim()
+  if (!data || data === "[DONE]") return null
+
+  try {
+    const parsed = JSON.parse(data) as {
+      choices?: Array<{
+        finish_reason?: unknown
+        delta?: {
+          content?: string | null
+          reasoning_content?: string | null
+          reasoning_details?: unknown
+          tool_calls?: Array<{
+            index?: number
+            id?: string
+            function?: {
+              name?: string
+              arguments?: string
+            }
+          }>
+        }
+      }>
+    }
+    const choice = parsed.choices?.[0]
+    if (!choice) return null
+
+    const reasoningDelta = parseOpenAIChatThinkingDelta(choice.delta)
+    if (reasoningDelta) {
+      return {
+        type: "thinking",
+        index: 0,
+        thinkingDelta: reasoningDelta,
+      }
+    }
+
+    const toolCall = choice.delta?.tool_calls?.[0]
+    if (toolCall) {
+      return {
+        type: "tool_call",
+        index: typeof toolCall.index === "number" ? toolCall.index : 0,
+        id: toolCall.id,
+        name: toolCall.function?.name,
+        argumentsDelta: toolCall.function?.arguments ?? "",
+      }
+    }
+
+    if (choice.delta?.content) {
+      return { type: "content", delta: choice.delta.content }
+    }
+
+    if (choice.finish_reason) {
+      return {
+        type: "finish",
+        reason: mapChatCompletionsFinishReason(choice.finish_reason),
+      }
+    }
+
+    return null
+  } catch {
+    return null
+  }
+}
+
+function parseOpenAIChatThinkingDelta(delta: { reasoning_content?: string | null; reasoning_details?: unknown } | undefined): string {
+  if (!delta) return ""
+  if (typeof delta.reasoning_content === "string" && delta.reasoning_content) {
+    return delta.reasoning_content
+  }
+  return parseReasoningDetailsText(delta.reasoning_details)
+}
+
+function parseOpenAIChatThinkingBlocks(message: {
+  reasoning_content?: string | null
+  reasoning_details?: unknown
+} | undefined): ThinkingBlock[] {
+  const thinking = [
+    typeof message?.reasoning_content === "string" ? message.reasoning_content : "",
+    parseReasoningDetailsText(message?.reasoning_details),
+  ].filter(Boolean).join("")
+
+  return thinking ? [{ type: "thinking", thinking }] : []
+}
+
+function parseReasoningDetailsText(details: unknown): string {
+  if (!Array.isArray(details)) {
+    return ""
+  }
+
+  return details
+    .map((detail) => {
+      if (!detail || typeof detail !== "object") {
+        return ""
+      }
+      const record = detail as Record<string, unknown>
+      if (typeof record.text === "string") {
+        return record.text
+      }
+      if (typeof record.reasoning_content === "string") {
+        return record.reasoning_content
+      }
+      return ""
+    })
+    .join("")
+}
+
+function parseChatCompletionsResponse(payload: unknown): {
+  content: string
+  toolCalls: ToolCallRequest[]
+  thinkingBlocks?: ThinkingBlock[]
+} {
+  const parsed = payload as { choices?: ResponseChoice[] }
+  const message = parsed.choices?.[0]?.message
+  const thinkingBlocks = parseOpenAIChatThinkingBlocks(message)
+
+  return {
+    content: typeof message?.content === "string" ? message.content : "",
+    toolCalls: parseToolCallsFromResponse(payload),
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
   }
 }
@@ -764,34 +1063,44 @@ function parseResponsesResponse(payload: unknown): {
   }
 }
 
-function normalizeEndpoint(endpoint: string): string {
-  return (endpoint.trim() || UNIFIED_ENDPOINT).replace(/\/+$/, "")
-}
-
-function buildAnthropicProvider(config: LlmConfig): ProviderConfig {
+function buildAnthropicProvider(config: LlmConfig, provider: ProviderDef): ProviderConfig {
+  const thinkingEnabled = thinkingActive(config.thinkingLevel)
   return {
-    url: `${normalizeEndpoint(config.endpoint)}/v1/messages`,
+    url: buildProviderUrl(provider, "/v1/messages"),
     headers: {
       "Content-Type": JSON_CONTENT_TYPE,
-      "x-api-key": config.apiKey,
+      "x-api-key": getSelectedApiKey(config),
       "anthropic-version": "2023-06-01",
     },
     buildBody: (messages, options) => buildAnthropicMessagesBody(config, messages, options),
-    parseStream: parseAnthropicLine,
+    parseStream: (line) => parseAnthropicLine(line, thinkingEnabled),
     parseResponse: parseAnthropicResponse,
   }
 }
 
-function buildResponsesProvider(config: LlmConfig): ProviderConfig {
+function buildResponsesProvider(config: LlmConfig, provider: ProviderDef): ProviderConfig {
   return {
-    url: `${normalizeEndpoint(config.endpoint)}/v1/responses`,
+    url: buildProviderUrl(provider, "/v1/responses"),
     headers: {
       "Content-Type": JSON_CONTENT_TYPE,
-      Authorization: `Bearer ${config.apiKey}`,
+      Authorization: `Bearer ${getSelectedApiKey(config)}`,
     },
     buildBody: (messages, options) => buildResponsesBody(config, messages, options),
     parseStream: parseResponsesLine,
     parseResponse: parseResponsesResponse,
+  }
+}
+
+function buildChatCompletionsProvider(config: LlmConfig, provider: ProviderDef): ProviderConfig {
+  return {
+    url: buildProviderUrl(provider, provider.chatPath ?? "/chat/completions"),
+    headers: {
+      "Content-Type": JSON_CONTENT_TYPE,
+      Authorization: `Bearer ${getSelectedApiKey(config)}`,
+    },
+    buildBody: (messages, options) => buildChatCompletionsBody(config, messages, options),
+    parseStream: parseChatCompletionsLine,
+    parseResponse: parseChatCompletionsResponse,
   }
 }
 
@@ -812,7 +1121,14 @@ export function parseToolCallsFromResponse(payload: unknown): ToolCallRequest[] 
 }
 
 export function getProviderConfig(config: LlmConfig): ProviderConfig {
-  return config.selectedProvider === "openai"
-    ? buildResponsesProvider(config)
-    : buildAnthropicProvider(config)
+  const provider = getProvider(config.selectedProvider)
+
+  switch (provider.transport) {
+    case "openai-responses":
+      return buildResponsesProvider(config, provider)
+    case "anthropic-messages":
+      return buildAnthropicProvider(config, provider)
+    case "openai-chat":
+      return buildChatCompletionsProvider(config, provider)
+  }
 }

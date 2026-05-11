@@ -5,16 +5,22 @@ import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
 function makeClaudeConfig(): LlmConfig {
   return {
     ...DEFAULT_LLM_CONFIG,
-    apiKey: "sk-test",
-    selectedProvider: "glm",
-    selectedModel: "glm-5.1",
+    apiKeys: {
+      ...DEFAULT_LLM_CONFIG.apiKeys,
+      anthropic: "sk-test",
+    },
+    selectedProvider: "anthropic",
+    selectedModel: "claude-sonnet-4-6",
   }
 }
 
 function makeOpenAIConfig(): LlmConfig {
   return {
     ...DEFAULT_LLM_CONFIG,
-    apiKey: "sk-test",
+    apiKeys: {
+      ...DEFAULT_LLM_CONFIG.apiKeys,
+      openai: "sk-test",
+    },
     selectedProvider: "openai",
     selectedModel: "gpt-5.5",
   }
@@ -92,6 +98,31 @@ describe("zhenguo claude parser", () => {
         reason: "tool_calls",
       },
     ])
+  })
+
+  it("emits a thinking placeholder on anthropic message_start when thinking is enabled", () => {
+    const config: LlmConfig = { ...makeClaudeConfig(), thinkingLevel: "high" }
+    const provider = getProviderConfig(config)
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}",
+      ),
+    ).toEqual({
+      type: "thinking",
+      index: 0,
+      block: { type: "thinking", thinking: "" },
+    })
+  })
+
+  it("does not emit a thinking placeholder when thinking is off", () => {
+    const provider = getProviderConfig(makeClaudeConfig())
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}",
+      ),
+    ).toBeNull()
   })
 
   it("parses openai responses streaming reasoning events", () => {
