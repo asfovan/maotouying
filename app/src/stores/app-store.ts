@@ -36,6 +36,7 @@ type ActiveView =
   | "knowledge"
   | "contract-review"
   | "document-desensitization"
+  | "account"
   | "settings"
 type SettingsSection = "llm" | "permissions"
 
@@ -176,3 +177,7 @@ export const useAppStore = create<AppState>((set) => ({
 
 export { DEFAULT_LLM_CONFIG, THINKING_LEVELS }
 export type { AppState, ActiveView, LlmConfig, SettingsSection, ThinkingLevel }
+
+if (import.meta.env.DEV && typeof window !== "undefined") {
+  void import("@/stores/auth-store")
+}

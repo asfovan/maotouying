@@ -1,0 +1,347 @@
+import { API_BASE_URL } from "@/lib/zhenguo-models"
+import { useAuthStore } from "@/stores/auth-store"
+import type { AuthTokens } from "@/lib/account-store"
+
+type QueryValue = string | number | boolean
+
+export type ApiOptions = {
+  skipAuth?: boolean
+  signal?: AbortSignal
+  retryOn401?: boolean
+  timezone?: string
+}
+
+type ApiErrorInit = {
+  status: number
+  code: string | number
+  message: string
+  reason?: string
+  metadata?: Record<string, unknown>
+}
+
+type StandardApiResponse = {
+  code?: unknown
+  message?: unknown
+  data?: unknown
+  reason?: unknown
+  metadata?: unknown
+}
+
+type TokenPayload = {
+  access_token: string
+  refresh_token: string
+  expires_in: number
+}
+
+export class ApiError extends Error {
+  status: number
+  code: string | number
+  reason?: string
+  metadata?: Record<string, unknown>
+
+  constructor(init: ApiErrorInit) {
+    super(init.message)
+    this.name = "ApiError"
+    this.status = init.status
+    this.code = init.code
+    this.reason = init.reason
+    this.metadata = init.metadata
+  }
+}
+
+export const API_ERROR_MESSAGES: Record<string, string> = {
+  INVALID_CREDENTIALS: "邮箱或密码错误",
+  EMAIL_EXISTS: "该邮箱已注册,请直接登录",
+  EMAIL_VERIFY_REQUIRED: "请先获取邮箱验证码",
+  INVITATION_CODE_REQUIRED: "邀请码无效",
+  INVITATION_CODE_INVALID: "邀请码无效",
+  REGISTRATION_DISABLED: "当前未开放注册",
+  TOKEN_EXPIRED: "登录已过期,请重新登录",
+  INVALID_TOKEN: "登录已过期,请重新登录",
+  SESSION_EXPIRED: "登录已过期,请重新登录",
+  REFRESH_TOKEN_INVALID: "登录已过期,请重新登录",
+  REFRESH_TOKEN_REUSED: "登录已过期,请重新登录",
+  NETWORK_ERROR: "网络不可用,请检查连接",
+}
+
+let refreshing: Promise<AuthTokens> | null = null
+
+export function getErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    const mapped = API_ERROR_MESSAGES[String(error.code)]
+    return mapped ?? error.message
+  }
+  if (error instanceof Error) {
+    return error.message
+  }
+  return "请求失败,请稍后重试"
+}
+
+export function apiGet<T>(
+  path: string,
+  query?: Record<string, QueryValue>,
+  options?: ApiOptions,
+): Promise<T> {
+  return request<T>("GET", path, options, undefined, query)
+}
+
+export function apiPost<T>(
+  path: string,
+  body?: unknown,
+  options?: ApiOptions,
+): Promise<T> {
+  return request<T>("POST", path, options, body)
+}
+
+export function apiPut<T>(
+  path: string,
+  body?: unknown,
+  options?: ApiOptions,
+): Promise<T> {
+  return request<T>("PUT", path, options, body)
+}
+
+export function apiDelete<T>(
+  path: string,
+  options?: ApiOptions,
+): Promise<T> {
+  return request<T>("DELETE", path, options)
+}
+
+async function request<T>(
+  method: string,
+  path: string,
+  options: ApiOptions = {},
+  body?: unknown,
+  query?: Record<string, QueryValue>,
+): Promise<T> {
+  try {
+    const response = await doFetch(method, path, options, body, query)
+
+    if (
+      response.status === 401 &&
+      options.skipAuth !== true &&
+      options.retryOn401 !== false &&
+      Boolean(useAuthStore.getState().refreshToken)
+    ) {
+      try {
+        await ensureRefreshed()
+        return request<T>(method, path, { ...options, retryOn401: false }, body, query)
+      } catch {
+        dispatchLoggedOut()
+        throw new ApiError({
+          status: 401,
+          code: "SESSION_EXPIRED",
+          message: "登录已过期,请重新登录",
+        })
+      }
+    }
+
+    return readResponse<T>(response)
+  } catch (error) {
+    if (error instanceof ApiError) {
+      throw error
+    }
+
+    throw new ApiError({
+      status: 0,
+      code: "NETWORK_ERROR",
+      message: "网络不可用,请检查连接",
+    })
+  }
+}
+
+async function doFetch(
+  method: string,
+  path: string,
+  options: ApiOptions,
+  body?: unknown,
+  query?: Record<string, QueryValue>,
+): Promise<Response> {
+  const headers = new Headers()
+  headers.set("Content-Type", "application/json")
+  headers.set("X-Timezone", options.timezone ?? getLocalTimezone())
+
+  if (options.skipAuth !== true) {
+    const token = useAuthStore.getState().accessToken
+    if (token) {
+      headers.set("Authorization", `Bearer ${token}`)
+    }
+  }
+
+  return fetch(buildUrl(path, query), {
+    method,
+    headers,
+    signal: options.signal,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+async function readResponse<T>(response: Response): Promise<T> {
+  if (response.status === 204) {
+    return undefined as T
+  }
+
+  const payload = await readJson(response)
+  if (!isRecord(payload)) {
+    if (response.ok) {
+      return payload as T
+    }
+    throw new ApiError({
+      status: response.status,
+      code: response.status,
+      message: response.statusText,
+    })
+  }
+
+  const standard = payload as StandardApiResponse
+  if ("code" in standard) {
+    if (standard.code === 0) {
+      return standard.data as T
+    }
+
+    throw apiErrorFromPayload(response, standard)
+  }
+
+  if (response.ok) {
+    return payload as T
+  }
+
+  throw new ApiError({
+    status: response.status,
+    code: response.status,
+    message: typeof standard.message === "string" ? standard.message : response.statusText,
+    reason: typeof standard.reason === "string" ? standard.reason : undefined,
+    metadata: isRecord(standard.metadata) ? standard.metadata : undefined,
+  })
+}
+
+async function readJson(response: Response): Promise<unknown> {
+  const text = await response.text()
+  if (!text) {
+    return undefined
+  }
+
+  try {
+    return JSON.parse(text) as unknown
+  } catch {
+    if (response.ok) {
+      return text
+    }
+    throw new ApiError({
+      status: response.status,
+      code: response.status,
+      message: response.statusText,
+    })
+  }
+}
+
+function apiErrorFromPayload(response: Response, payload: StandardApiResponse): ApiError {
+  return new ApiError({
+    status: response.status,
+    code: toErrorCode(payload.code, response.status),
+    message: typeof payload.message === "string" ? payload.message : response.statusText,
+    reason: typeof payload.reason === "string" ? payload.reason : undefined,
+    metadata: isRecord(payload.metadata) ? payload.metadata : undefined,
+  })
+}
+
+async function ensureRefreshed(): Promise<AuthTokens> {
+  if (refreshing) {
+    return refreshing
+  }
+
+  refreshing = doRefresh().finally(() => {
+    refreshing = null
+  })
+  return refreshing
+}
+
+async function doRefresh(): Promise<AuthTokens> {
+  const state = useAuthStore.getState()
+  if (!state.refreshToken) {
+    throw new ApiError({
+      status: 401,
+      code: "SESSION_EXPIRED",
+      message: "登录已过期,请重新登录",
+    })
+  }
+
+  const response = await fetch(buildUrl("/auth/refresh"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Timezone": getLocalTimezone(),
+    },
+    body: JSON.stringify({ refresh_token: state.refreshToken }),
+  })
+
+  const payload = await readResponse<unknown>(response)
+  const tokens = tokensFromPayload(payload)
+  await useAuthStore.getState().setSession(tokens, state.user)
+  return tokens
+}
+
+function tokensFromPayload(payload: unknown): AuthTokens {
+  if (!isRecord(payload)) {
+    throw new ApiError({
+      status: 500,
+      code: "INVALID_REFRESH_RESPONSE",
+      message: "登录续期响应格式异常",
+    })
+  }
+
+  const candidate = payload as Partial<TokenPayload>
+  if (
+    typeof candidate.access_token !== "string" ||
+    typeof candidate.refresh_token !== "string" ||
+    typeof candidate.expires_in !== "number" ||
+    !Number.isFinite(candidate.expires_in)
+  ) {
+    throw new ApiError({
+      status: 500,
+      code: "INVALID_REFRESH_RESPONSE",
+      message: "登录续期响应格式异常",
+    })
+  }
+
+  return {
+    accessToken: candidate.access_token,
+    refreshToken: candidate.refresh_token,
+    expiresAt: Date.now() + candidate.expires_in * 1000,
+  }
+}
+
+function buildUrl(path: string, query?: Record<string, QueryValue>): string {
+  const normalizedPath = path.startsWith("/") ? path.slice(1) : path
+  const url = new URL(normalizedPath, `${API_BASE_URL}/`)
+
+  for (const [key, value] of Object.entries(query ?? {})) {
+    url.searchParams.set(key, String(value))
+  }
+
+  return url.toString()
+}
+
+function getLocalTimezone(): string {
+  return Intl.DateTimeFormat().resolvedOptions().timeZone
+}
+
+function toErrorCode(code: unknown, fallback: number): string | number {
+  if (typeof code === "string" || typeof code === "number") {
+    return code
+  }
+  return fallback
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function dispatchLoggedOut(): void {
+  if (typeof window === "undefined") {
+    return
+  }
+  window.dispatchEvent(new CustomEvent("auth:logged-out"))
+}
+
