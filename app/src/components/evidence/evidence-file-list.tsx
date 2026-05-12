@@ -1,13 +1,42 @@
-import { useEffect, useState } from "react"
-import { Info, Link2, Loader2, RefreshCw, Unlink2 } from "lucide-react"
+import { Suspense, lazy, useEffect, useState } from "react"
+import { Link2, Loader2, RefreshCw, Unlink2, Upload } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { joinPath, getFileName, normalizePath } from "@/lib/path-utils"
+import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { cn } from "@/lib/utils"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showToast } from "@/stores/toast-store"
 import type { FileNode } from "@/types/case"
+
+interface EvidenceFileEntry {
+  path: string
+  name: string
+  displayName: string
+  reference: string
+}
+
+function flattenEvidenceTree(nodes: FileNode[]): FileNode[] {
+  const output: FileNode[] = []
+  for (const node of nodes) {
+    if (node.name.startsWith(".")) {
+      continue
+    }
+    if (node.is_dir) {
+      if (node.children?.length) {
+        output.push(...flattenEvidenceTree(node.children))
+      }
+    } else {
+      output.push(node)
+    }
+  }
+  return output
+}
+
+const ImportMaterialsDialog = lazy(() =>
+  import("@/components/case/import-materials-dialog").then((module) => ({
+    default: module.ImportMaterialsDialog,
+  })),
+)
 
 interface ContextMenuState {
   x: number
@@ -27,14 +56,16 @@ export function EvidenceFileList({
   onFileSelect,
   className,
 }: EvidenceFileListProps) {
-  const [files, setFiles] = useState<FileNode[]>([])
+  const [files, setFiles] = useState<EvidenceFileEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
+  const [importDialogOpen, setImportDialogOpen] = useState(false)
   const book = useEvidenceBookStore((state) => state.book)
   const bindingTargetEntry = useEvidenceBookStore((state) => state.bindingTargetEntry)
   const setBindingTargetEntry = useEvidenceBookStore((state) => state.setBindingTargetEntry)
   const bindEvidenceFileToTarget = useEvidenceBookStore((state) => state.bindEvidenceFileToTarget)
+  const checkFileSync = useEvidenceBookStore((state) => state.checkFileSync)
   const refreshOcrStatus = useEvidenceBookStore((state) => state.refreshOcrStatus)
   const unbindEvidenceFileFromTarget = useEvidenceBookStore((state) => state.unbindEvidenceFileFromTarget)
 
@@ -44,7 +75,7 @@ export function EvidenceFileList({
         ?.tableEntries.find((entry) => entry.id === bindingTargetEntry.entryId) ?? null)
     : null
   const boundFileSet = new Set(
-    bindingTargetLive?.filePaths.map((filePath) => normalizePath(`evidence/${getFileName(filePath)}`)) ?? [],
+    bindingTargetLive?.filePaths.map((filePath) => normalizePath(filePath).replace(/^\/+/, "")) ?? [],
   )
 
   async function loadFiles() {
@@ -54,12 +85,26 @@ export function EvidenceFileList({
       const [entries] = await Promise.all([
         listDirectory(joinPath(casePath, "evidence")),
         refreshOcrStatus(casePath),
+        checkFileSync(casePath),
       ])
-      setFiles(
-        entries
-          .filter((entry) => !entry.is_dir && !entry.name.startsWith("."))
-          .sort((a, b) => a.name.localeCompare(b.name, "zh-CN")),
-      )
+      const flat = flattenEvidenceTree(entries)
+      const mapped: EvidenceFileEntry[] = []
+      for (const node of flat) {
+        const rel = relativePath(casePath, node.path)
+        if (!rel) {
+          continue
+        }
+        const reference = normalizePath(rel).replace(/^\/+/, "")
+        const displayName = reference.startsWith("evidence/") ? reference.slice("evidence/".length) : node.name
+        mapped.push({
+          path: node.path,
+          name: node.name,
+          displayName,
+          reference,
+        })
+      }
+      mapped.sort((a, b) => a.displayName.localeCompare(b.displayName, "zh-CN"))
+      setFiles(mapped)
     } catch {
       setFiles([])
       setLoadError("无法读取目录")
@@ -124,37 +169,34 @@ export function EvidenceFileList({
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
         <div className="min-w-0">
-          <div className="flex items-center gap-1 text-xs font-medium text-muted-foreground">
-            <span>证据文件</span>
-            <Tooltip>
-              <TooltipTrigger
-                render={<button type="button" className="rounded p-0.5 hover:bg-accent" aria-label="文件命名提示" />}
-              >
-                <Info className="h-3.5 w-3.5" />
-              </TooltipTrigger>
-              <TooltipContent side="bottom" align="start" className="max-w-64">
-                导入前建议先整理文件名。相关联的材料请保持一致命名，例如“备案证明1”“备案证明2”。
-              </TooltipContent>
-            </Tooltip>
-          </div>
-          <div className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
-            导入前先统一文件名，关联材料保持一致命名。
-          </div>
+          <div className="text-xs font-medium text-muted-foreground">证据文件</div>
           {bindingTargetLive ? (
-            <div className="truncate text-[11px] text-muted-foreground">
+            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
               {bindingTargetLive.number || "未编号"} {bindingTargetLive.name || "未命名条目"}
             </div>
           ) : null}
         </div>
-        <button
-          type="button"
-          onClick={() => void loadFiles()}
-          disabled={loading}
-          className="rounded p-0.5 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-          title="刷新"
-        >
-          <RefreshCw className={cn("h-3 w-3", loading && "animate-spin")} />
-        </button>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => void loadFiles()}
+            disabled={loading}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+            title="刷新文件列表"
+            aria-label="刷新文件列表"
+          >
+            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+          </button>
+          <button
+            type="button"
+            onClick={() => setImportDialogOpen(true)}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            title="导入文件到 evidence/"
+            aria-label="导入文件到 evidence/"
+          >
+            <Upload className="h-3.5 w-3.5" />
+          </button>
+        </div>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto py-1">
@@ -168,8 +210,7 @@ export function EvidenceFileList({
           <p className="px-3 py-4 text-center text-xs text-muted-foreground">暂无文件</p>
         ) : (
           files.map((file) => {
-            const fileReference = normalizePath(`evidence/${file.name}`)
-            const isBoundToTarget = bindingTargetLive ? boundFileSet.has(fileReference) : false
+            const isBoundToTarget = bindingTargetLive ? boundFileSet.has(file.reference) : false
 
             return (
               <div
@@ -215,11 +256,11 @@ export function EvidenceFileList({
                 <button
                   type="button"
                   onClick={() => onFileSelect(file.path)}
-                  title={file.name}
+                  title={file.displayName}
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
                   <FileTypeIcon filePath={file.path} />
-                  <span className="truncate">{file.name}</span>
+                  <span className="truncate">{file.displayName}</span>
                 </button>
               </div>
             )
@@ -245,6 +286,23 @@ export function EvidenceFileList({
           </button>
         </div>
       )}
+
+      {importDialogOpen ? (
+        <Suspense fallback={null}>
+          <ImportMaterialsDialog
+            open={importDialogOpen}
+            onOpenChange={(open) => {
+              setImportDialogOpen(open)
+              if (!open) {
+                void loadFiles()
+              }
+            }}
+            casePath={casePath}
+            initialTarget="evidence"
+            lockTarget
+          />
+        </Suspense>
+      ) : null}
     </div>
   )
 }

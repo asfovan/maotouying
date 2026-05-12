@@ -5,7 +5,8 @@ import {
   resolveManualPageNumbersInput,
 } from "@/lib/evidence-page-numbers"
 import { nextId, readJsonFile, writeJsonFile } from "@/lib/json-file-store"
-import { joinPath, normalizePath } from "@/lib/path-utils"
+import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
+import type { FileNode } from "@/types/case"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, PageMap, ProofItem } from "@/types/evidence"
 
 interface LegacyEvidenceBookMeta {
@@ -698,6 +699,17 @@ export interface EvidenceFileSyncStatus {
   totalFiles: number
 }
 
+function flattenEvidenceFileTree(nodes: FileNode[]): FileNode[] {
+  const output: FileNode[] = []
+  for (const node of nodes) {
+    output.push(node)
+    if (node.children?.length) {
+      output.push(...flattenEvidenceFileTree(node.children))
+    }
+  }
+  return output
+}
+
 export async function getEvidenceFileSyncStatus(
   casePath: string,
 ): Promise<EvidenceFileSyncStatus> {
@@ -713,11 +725,20 @@ export async function getEvidenceFileSyncStatus(
       group.tableEntries.flatMap((entry) => entry.filePaths.map(normalizeEvidenceFilePath)),
     ),
   )
-  const existingFiles = new Set(
-    dirEntries
-      .filter((entry) => !entry.is_dir && SYNC_CHECK_EXTENSIONS.has(getSyncExtension(entry.name)))
-      .map((entry) => normalizeEvidenceFilePath(`evidence/${entry.name}`)),
-  )
+  const existingFiles = new Set<string>()
+  for (const node of flattenEvidenceFileTree(dirEntries)) {
+    if (node.is_dir) {
+      continue
+    }
+    if (!SYNC_CHECK_EXTENSIONS.has(getSyncExtension(node.name))) {
+      continue
+    }
+    const relPath = relativePath(casePath, node.path)
+    if (!relPath) {
+      continue
+    }
+    existingFiles.add(normalizeEvidenceFilePath(relPath))
+  }
 
   return {
     stalePaths: [...trackedPaths]

@@ -33,6 +33,8 @@ interface ImportMaterialsDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   casePath: string
+  initialTarget?: CaseImportTarget
+  lockTarget?: boolean
 }
 
 type ImportSelection =
@@ -43,21 +45,25 @@ export function ImportMaterialsDialog({
   open: isOpen,
   onOpenChange,
   casePath,
+  initialTarget,
+  lockTarget = false,
 }: ImportMaterialsDialogProps) {
   const setFileTree = useAppStore((s) => s.setFileTree)
-  const [target, setTarget] = useState<CaseImportTarget>("materials")
+  const defaultTarget: CaseImportTarget = initialTarget ?? "materials"
+  const [target, setTarget] = useState<CaseImportTarget>(defaultTarget)
   const [selection, setSelection] = useState<ImportSelection | null>(null)
   const [errors, setErrors] = useState<string[]>([])
   const [importing, setImporting] = useState(false)
 
   useEffect(() => {
-    if (!isOpen) {
-      setTarget("materials")
+    if (isOpen) {
+      setTarget(defaultTarget)
+    } else {
       setSelection(null)
       setErrors([])
       setImporting(false)
     }
-  }, [isOpen])
+  }, [isOpen, defaultTarget])
 
   async function handleSelectFiles() {
     const selected = await open({
@@ -187,15 +193,24 @@ export function ImportMaterialsDialog({
           <div className="space-y-3">
             <div className="space-y-2">
               <Label htmlFor="import-target">目标目录</Label>
-              <Select value={target} onValueChange={(value) => setTarget(value as CaseImportTarget)}>
-                <SelectTrigger id="import-target">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="materials">materials/ 原始材料</SelectItem>
-                  <SelectItem value="evidence">evidence/ 证据材料</SelectItem>
-                </SelectContent>
-              </Select>
+              {lockTarget ? (
+                <div
+                  id="import-target"
+                  className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm text-foreground"
+                >
+                  {target === "evidence" ? "evidence/ 证据材料" : "materials/ 原始材料"}
+                </div>
+              ) : (
+                <Select value={target} onValueChange={(value) => setTarget(value as CaseImportTarget)}>
+                  <SelectTrigger id="import-target">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="materials">materials/ 原始材料</SelectItem>
+                    <SelectItem value="evidence">evidence/ 证据材料</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
             </div>
 
             <div className="flex items-center justify-between gap-2">
