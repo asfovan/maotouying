@@ -1,5 +1,4 @@
-import { apiGet, apiPost, ApiError } from "@/lib/api-client"
-import { API_BASE_URL } from "@/lib/zhenguo-models"
+import { apiGet, apiPost } from "@/lib/api-client"
 import type { AuthTokens, AuthUser } from "@/lib/account-store"
 
 export type PublicSettings = {
@@ -60,14 +59,6 @@ type VerifyCodeRequest = {
   turnstile_token?: string
 }
 
-type StandardApiResponse = {
-  code?: unknown
-  message?: unknown
-  data?: unknown
-  reason?: unknown
-  metadata?: unknown
-}
-
 export function getPublicSettings(): Promise<PublicSettings> {
   return apiGet<PublicSettings>("/settings/public", undefined, { skipAuth: true })
 }
@@ -96,13 +87,13 @@ export function forgotPassword(req: ForgotPasswordRequest): Promise<ForgotPasswo
 }
 
 export async function refresh(refreshToken: string): Promise<AuthTokens> {
-  const response = await fetch(`${API_BASE_URL}/auth/refresh`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh_token: refreshToken }),
-  })
-
-  return tokensFromLoginResponse(await readRawResponse<TokenResponse>(response))
+  return tokensFromLoginResponse(
+    await apiPost<TokenResponse>(
+      "/auth/refresh",
+      { refresh_token: refreshToken },
+      { skipAuth: true, retryOn401: false },
+    ),
+  )
 }
 
 export function logout(refreshToken?: string): Promise<void> {
@@ -129,58 +120,6 @@ export function isTwoFactorChallenge(
   response: LoginResponse | TwoFactorChallenge,
 ): response is TwoFactorChallenge {
   return "requires_2fa" in response && response.requires_2fa === true
-}
-
-async function readRawResponse<T>(response: Response): Promise<T> {
-  const payload = await readJson(response)
-  if (!isRecord(payload)) {
-    throw new ApiError({
-      status: response.status,
-      code: response.status,
-      message: response.statusText,
-    })
-  }
-
-  const standard = payload as StandardApiResponse
-  if (standard.code === 0) {
-    return standard.data as T
-  }
-
-  throw new ApiError({
-    status: response.status,
-    code: toErrorCode(standard.code, response.status),
-    message: typeof standard.message === "string" ? standard.message : response.statusText,
-    reason: typeof standard.reason === "string" ? standard.reason : undefined,
-    metadata: isRecord(standard.metadata) ? standard.metadata : undefined,
-  })
-}
-
-async function readJson(response: Response): Promise<unknown> {
-  const text = await response.text()
-  if (!text) {
-    return undefined
-  }
-
-  try {
-    return JSON.parse(text) as unknown
-  } catch {
-    throw new ApiError({
-      status: response.status,
-      code: response.status,
-      message: response.statusText,
-    })
-  }
-}
-
-function toErrorCode(code: unknown, fallback: number): string | number {
-  if (typeof code === "string" || typeof code === "number") {
-    return code
-  }
-  return fallback
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
 export const authApi = {

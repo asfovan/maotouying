@@ -1,8 +1,13 @@
 import { create } from "zustand"
 import * as accountStore from "@/lib/account-store"
 import * as authApi from "@/lib/api/auth"
+import * as keysApi from "@/lib/api/keys"
 import { ApiError, getErrorMessage } from "@/lib/api-client"
-import type { AuthTokens, AuthUser } from "@/lib/account-store"
+import { saveLlmConfig } from "@/lib/project-store"
+import { useAppStore } from "@/stores/app-store"
+import { showToast } from "@/stores/toast-store"
+import type { AuthTokens, AuthUser, KeyCacheEntry } from "@/lib/account-store"
+import type { ApiKey } from "@/lib/api/keys"
 import type {
   ForgotPasswordRequest,
   ForgotPasswordResponse,
@@ -42,6 +47,7 @@ const INITIAL_AUTH_STATE = {
 }
 
 let authEventsBound = false
+const KEY_SYNC_SETTLE_MS = 100
 
 export class TwoFactorRequiredError extends Error {
   challenge: TwoFactorChallenge
@@ -68,7 +74,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     set({
-      status: "authenticated",
+      status: "authenticating",
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
       expiresAt: tokens.expiresAt,
@@ -85,9 +91,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               accessToken: current.accessToken,
               refreshToken: current.refreshToken,
               expiresAt: current.expiresAt,
-            }
+          }
           : tokens
-      await get().setSession(activeTokens, user)
+      await persistSession(activeTokens, user)
+      set({
+        status: "authenticating",
+        accessToken: activeTokens.accessToken,
+        refreshToken: activeTokens.refreshToken,
+        expiresAt: activeTokens.expiresAt,
+        user,
+        error: null,
+      })
+      await syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -117,7 +132,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         throw new TwoFactorRequiredError(response)
       }
 
-      await get().setSession(authApi.tokensFromLoginResponse(response), response.user)
+      const tokens = authApi.tokensFromLoginResponse(response)
+      await persistSession(tokens, response.user)
+      set({
+        status: "authenticating",
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresAt: tokens.expiresAt,
+        user: response.user,
+        error: null,
+      })
+      await syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
       set({
@@ -133,7 +158,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const response = await authApi.register(req)
-      await get().setSession(authApi.tokensFromLoginResponse(response), response.user)
+      const tokens = authApi.tokensFromLoginResponse(response)
+      await persistSession(tokens, response.user)
+      set({
+        status: "authenticating",
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresAt: tokens.expiresAt,
+        user: response.user,
+        error: null,
+      })
+      await syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
       set({
@@ -157,13 +192,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   setSession: async (tokens, user) => {
-    await accountStore.setAuthTokens(tokens)
-    if (user) {
-      await accountStore.setAuthUser(user)
-    }
+    await persistSession(tokens, user)
 
     set({
-      status: "authenticated",
+      status: get().status === "authenticating" ? "authenticating" : "authenticated",
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
       expiresAt: tokens.expiresAt,
@@ -174,9 +206,89 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   clearSession: async () => {
     await accountStore.clearAccount()
+    await clearManagedGatewayKeys()
     set({ ...INITIAL_AUTH_STATE, status: "unauthenticated" })
   },
 }))
+
+async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promise<void> {
+  await accountStore.setAuthTokens(tokens)
+  if (user) {
+    await accountStore.setAuthUser(user)
+  }
+}
+
+async function syncActiveKey(): Promise<void> {
+  try {
+    const page = await keysApi.list({
+      status: "active",
+      sort_by: "created_at",
+      sort_order: "desc",
+      page_size: 50,
+    })
+
+    const active = page.items[0]
+    if (!active) {
+      showToast("当前账号没有可用的 API Key,请联系管理员", "warning")
+      return
+    }
+
+    const current = useAppStore.getState().llmConfig
+    const next = {
+      ...current,
+      apiKeys: {
+        ...current.apiKeys,
+        openai: active.key,
+        anthropic: active.key,
+      },
+    }
+
+    useAppStore.getState().setLlmConfig(next)
+    await saveLlmConfig(next)
+    await accountStore.setActiveKeyId(active.id)
+    await accountStore.setKeyCache(page.items.map(toKeyCacheEntry))
+    await new Promise((resolve) => setTimeout(resolve, KEY_SYNC_SETTLE_MS))
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 401) {
+      throw error
+    }
+    showToast(`同步 API Key 失败：${getErrorMessage(error)}`, "error")
+  }
+}
+
+function toKeyCacheEntry(apiKey: ApiKey): KeyCacheEntry {
+  return {
+    id: apiKey.id,
+    name: apiKey.name,
+    keyMasked: maskKey(apiKey.key),
+    createdAt: apiKey.created_at,
+  }
+}
+
+function maskKey(plain: string): string {
+  if (plain.length <= 8) {
+    return "***"
+  }
+  return `${plain.slice(0, 3)}***${plain.slice(-4)}`
+}
+
+async function clearManagedGatewayKeys(): Promise<void> {
+  try {
+    const current = useAppStore.getState().llmConfig
+    const next = {
+      ...current,
+      apiKeys: {
+        ...current.apiKeys,
+        openai: "",
+        anthropic: "",
+      },
+    }
+    useAppStore.getState().setLlmConfig(next)
+    await saveLlmConfig(next)
+  } catch (error) {
+    console.error("Failed to clear managed gateway keys:", error)
+  }
+}
 
 function bindAuthEvents(): void {
   if (authEventsBound || typeof window === "undefined") {

@@ -1,3 +1,4 @@
+pub mod account_api;
 pub mod documents;
 pub mod evidence_catalog;
 pub mod fs;

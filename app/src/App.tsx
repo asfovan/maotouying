@@ -20,7 +20,9 @@ import {
 } from "@/lib/skills-registry"
 import { WelcomeScreen } from "@/components/case/welcome-screen"
 import { ToastRegion } from "@/components/ui/toast-region"
+import { AuthGate } from "@/components/auth/auth-gate"
 import { showToast } from "@/stores/toast-store"
+import { useAuthStore } from "@/stores/auth-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import type { Case } from "@/types/case"
 
@@ -53,7 +55,8 @@ async function withTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = INIT
   }
 }
 
-function App() {
+function AuthenticatedApp() {
+  const authStatus = useAuthStore((s) => s.status)
   const currentCase = useAppStore((s) => s.currentCase)
   const setCurrentCase = useAppStore((s) => s.setCurrentCase)
   const setFileTree = useAppStore((s) => s.setFileTree)
@@ -154,9 +157,14 @@ function App() {
   }, [currentCase?.path, notifySkillsChanged, skillReloadToken])
 
   useEffect(() => {
+    if (authStatus !== "authenticated") {
+      return
+    }
+
     let cancelled = false
 
     async function init() {
+      setLoading(true)
       try {
         const [savedConfig, savedLeftPanelCollapsed, savedRightPanelCollapsed, lastCase] = await Promise.all([
           withTimeout(loadLlmConfig(), null),
@@ -205,7 +213,7 @@ function App() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [authStatus])
 
   async function handleCaseOpened(nextCase: Case) {
     setCurrentCase(nextCase)
@@ -288,7 +296,6 @@ function App() {
   if (!currentCase) {
     return (
       <>
-        <ToastRegion />
         <WelcomeScreen
           onCreateCase={() => setShowCreateDialog(true)}
           onOpenCase={handleOpenCase}
@@ -309,7 +316,6 @@ function App() {
 
   return (
     <>
-      <ToastRegion />
       <Suspense
         fallback={
           <div className="flex h-screen items-center justify-center bg-background text-muted-foreground">
@@ -328,6 +334,17 @@ function App() {
           />
         </Suspense>
       ) : null}
+    </>
+  )
+}
+
+function App() {
+  return (
+    <>
+      <ToastRegion />
+      <AuthGate>
+        <AuthenticatedApp />
+      </AuthGate>
     </>
   )
 }

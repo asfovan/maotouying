@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core"
 import { API_BASE_URL } from "@/lib/zhenguo-models"
 import { useAuthStore } from "@/stores/auth-store"
 import type { AuthTokens } from "@/lib/account-store"
@@ -27,6 +28,20 @@ type StandardApiResponse = {
   metadata?: unknown
 }
 
+type AccountApiInvokeResponse = {
+  status: number
+  statusText: string
+  body: string
+}
+
+type AccountApiInvokeRequest = {
+  method: string
+  path: string
+  query: Record<string, string>
+  headers: Record<string, string>
+  body?: unknown
+}
+
 type TokenPayload = {
   access_token: string
   refresh_token: string
@@ -53,9 +68,16 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   INVALID_CREDENTIALS: "邮箱或密码错误",
   EMAIL_EXISTS: "该邮箱已注册,请直接登录",
   EMAIL_VERIFY_REQUIRED: "请先获取邮箱验证码",
+  VERIFY_CODE_INVALID: "验证码无效",
+  VERIFY_CODE_EXPIRED: "验证码已过期,请重新发送",
+  VERIFY_CODE_REQUIRED: "请先获取邮箱验证码",
+  PASSWORD_REQUIRED: "请输入登录密码",
+  PASSWORD_TOO_SHORT: "密码长度至少 6 位",
+  EMAIL_DOMAIN_NOT_ALLOWED: "该邮箱后缀暂未开放注册",
   INVITATION_CODE_REQUIRED: "邀请码无效",
   INVITATION_CODE_INVALID: "邀请码无效",
   REGISTRATION_DISABLED: "当前未开放注册",
+  RATE_LIMIT_EXCEEDED: "操作过于频繁,请稍后再试",
   TOKEN_EXPIRED: "登录已过期,请重新登录",
   INVALID_TOKEN: "登录已过期,请重新登录",
   SESSION_EXPIRED: "登录已过期,请重新登录",
@@ -158,8 +180,25 @@ async function doFetch(
   body?: unknown,
   query?: Record<string, QueryValue>,
 ): Promise<Response> {
+  const headers = buildRequestHeaders(options, body)
+
+  if (isTauriRuntime()) {
+    return invokeAccountApi(method, path, headers, body, query)
+  }
+
+  return fetch(buildUrl(path, query), {
+    method,
+    headers,
+    signal: options.signal,
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+}
+
+function buildRequestHeaders(options: ApiOptions, body?: unknown): Headers {
   const headers = new Headers()
-  headers.set("Content-Type", "application/json")
+  if (body !== undefined) {
+    headers.set("Content-Type", "application/json")
+  }
   headers.set("X-Timezone", options.timezone ?? getLocalTimezone())
 
   if (options.skipAuth !== true) {
@@ -169,12 +208,41 @@ async function doFetch(
     }
   }
 
-  return fetch(buildUrl(path, query), {
+  return headers
+}
+
+async function invokeAccountApi(
+  method: string,
+  path: string,
+  headers: Headers,
+  body?: unknown,
+  query?: Record<string, QueryValue>,
+): Promise<Response> {
+  const request: AccountApiInvokeRequest = {
     method,
-    headers,
-    signal: options.signal,
-    body: body === undefined ? undefined : JSON.stringify(body),
+    path,
+    query: stringifyQuery(query),
+    headers: Object.fromEntries(headers.entries()),
+    ...(body === undefined ? {} : { body }),
+  }
+  const response = await invoke<AccountApiInvokeResponse>("account_api_request", { request })
+
+  return new Response(response.body, {
+    status: response.status,
+    statusText: response.statusText,
   })
+}
+
+function stringifyQuery(query?: Record<string, QueryValue>): Record<string, string> {
+  const result: Record<string, string> = {}
+  for (const [key, value] of Object.entries(query ?? {})) {
+    result[key] = String(value)
+  }
+  return result
+}
+
+function isTauriRuntime(): boolean {
+  return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window
 }
 
 async function readResponse<T>(response: Response): Promise<T> {
@@ -267,14 +335,15 @@ async function doRefresh(): Promise<AuthTokens> {
     })
   }
 
-  const response = await fetch(buildUrl("/auth/refresh"), {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "X-Timezone": getLocalTimezone(),
+  const response = await doFetch(
+    "POST",
+    "/auth/refresh",
+    {
+      skipAuth: true,
+      retryOn401: false,
     },
-    body: JSON.stringify({ refresh_token: state.refreshToken }),
-  })
+    { refresh_token: state.refreshToken },
+  )
 
   const payload = await readResponse<unknown>(response)
   const tokens = tokensFromPayload(payload)
@@ -344,4 +413,3 @@ function dispatchLoggedOut(): void {
   }
   window.dispatchEvent(new CustomEvent("auth:logged-out"))
 }
-

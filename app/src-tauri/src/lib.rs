@@ -10,6 +10,7 @@ pub fn run() {
         .manage(commands::documents::DocumentCancelState::default())
         .manage(commands::search::SearchCancelState::default())
         .invoke_handler(tauri::generate_handler![
+            commands::account_api::account_api_request,
             commands::documents::read_document_as_markdown,
             commands::documents::cancel_document_read,
             commands::documents::get_pdf_page_count,
