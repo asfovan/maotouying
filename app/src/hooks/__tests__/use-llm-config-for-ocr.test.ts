@@ -14,35 +14,35 @@ afterEach(() => {
 })
 
 describe("OCR config helpers", () => {
-  it("requires the independent OCR API key", () => {
+  it("requires the GLM API key", () => {
     useAppStore.setState({
       llmConfig: {
         ...originalState,
         apiKeys: {
           ...originalState.apiKeys,
           openai: "sk-chat",
+          glm: " ",
         },
-        ocrApiKey: " ",
       },
     })
 
     expect(getLlmConfigForOcr()).toBeUndefined()
     expect(getOcrAvailability()).toEqual({
       engine: "glm",
-      message: "请先在 LLM 设置中填写 OCR API Key。",
+      message: "请先在 LLM 设置中填写 GLM API Key。",
     })
   })
 
-  it("returns GLM OCR config from the independent OCR settings", () => {
+  it("returns GLM OCR config using the shared GLM key", () => {
     useAppStore.setState({
       llmConfig: {
         ...originalState,
         apiKeys: {
           ...originalState.apiKeys,
           openai: "sk-chat",
+          glm: "sk-glm",
         },
         ocrApiUrl: OCR_API_URL,
-        ocrApiKey: "sk-ocr",
         ocrModel: OCR_MODEL,
       },
     })
@@ -50,7 +50,7 @@ describe("OCR config helpers", () => {
     expect(getLlmConfigForOcr()).toEqual({
       engine: "glm",
       apiUrl: OCR_API_URL,
-      apiKey: "sk-ocr",
+      apiKey: "sk-glm",
       model: OCR_MODEL,
     })
     expect(getOcrAvailability()).toEqual({
@@ -58,7 +58,7 @@ describe("OCR config helpers", () => {
       config: {
         engine: "glm",
         apiUrl: OCR_API_URL,
-        apiKey: "sk-ocr",
+        apiKey: "sk-glm",
         model: OCR_MODEL,
       },
     })

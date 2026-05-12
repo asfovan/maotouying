@@ -16,11 +16,11 @@ export interface OcrAvailability {
 }
 
 export function getOcrAvailabilityFromConfig(llmConfig: LlmConfig): OcrAvailability {
-  const apiKey = llmConfig.ocrApiKey.trim()
+  const apiKey = (llmConfig.apiKeys.glm ?? "").trim()
   if (!apiKey) {
     return {
       engine: "glm",
-      message: "请先在 LLM 设置中填写 OCR API Key。",
+      message: "请先在 LLM 设置中填写 GLM API Key。",
     }
   }
 

@@ -46,7 +46,6 @@ const LLM_CONFIG = {
   selectedModel: "gpt-5.5",
   thinkingLevel: "off",
   ocrApiUrl: "",
-  ocrApiKey: "",
   ocrModel: "",
 } as LlmConfig
 

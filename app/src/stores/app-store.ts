@@ -21,7 +21,6 @@ interface LlmConfig {
   selectedModel: string
   thinkingLevel: ThinkingLevel
   ocrApiUrl: string
-  ocrApiKey: string
   ocrModel: string
 }
 
@@ -93,7 +92,6 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   selectedModel: "gpt-5.5",
   thinkingLevel: "off",
   ocrApiUrl: OCR_API_URL,
-  ocrApiKey: "",
   ocrModel: OCR_MODEL,
 }
 

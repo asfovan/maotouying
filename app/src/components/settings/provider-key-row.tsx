@@ -1,0 +1,80 @@
+import type { ReactNode } from "react"
+import { CircleHelp } from "lucide-react"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import { Input } from "@/components/ui/input"
+import { Label } from "@/components/ui/label"
+import { cn } from "@/lib/utils"
+import type { ProviderId } from "@/lib/zhenguo-models"
+
+export interface ProviderKeyRowData {
+  id: string
+  label: string
+  endpointHint: string
+  providerIds: readonly ProviderId[]
+  help: ReactNode
+}
+
+interface ProviderKeyRowProps {
+  row: ProviderKeyRowData
+  value: string
+  onChange: (providerIds: readonly ProviderId[], value: string) => void
+  onCommit: () => void
+}
+
+export function ProviderKeyRow({ row, value, onChange, onCommit }: ProviderKeyRowProps) {
+  const hasKey = value.trim().length > 0
+  const inputId = `apiKey-${row.id}`
+
+  return (
+    <Collapsible className="rounded-lg border bg-card p-4 transition-colors hover:border-foreground/20">
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            "h-2 w-2 shrink-0 rounded-full",
+            hasKey ? "bg-emerald-500" : "bg-muted-foreground/30",
+          )}
+          aria-hidden
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-sm font-medium">{row.label}</span>
+            <span className="text-xs text-muted-foreground">{row.endpointHint}</span>
+          </div>
+        </div>
+        <CollapsibleTrigger
+          aria-label="如何获取 API Key"
+          className={cn(
+            "group inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
+            "hover:bg-accent hover:text-foreground",
+            "data-[panel-open]:bg-accent data-[panel-open]:text-foreground",
+          )}
+        >
+          <CircleHelp className="h-4 w-4" />
+        </CollapsibleTrigger>
+      </div>
+
+      <div className="mt-3 space-y-1.5">
+        <Label htmlFor={inputId} className="sr-only">
+          {row.label} API Key
+        </Label>
+        <Input
+          id={inputId}
+          type="password"
+          value={value}
+          onBlur={onCommit}
+          onChange={(event) => onChange(row.providerIds, event.target.value)}
+          placeholder={hasKey ? "" : `填写 ${row.label} API Key`}
+        />
+      </div>
+
+      <CollapsibleContent className="mt-3 rounded-md border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
+        <div className="mb-1 font-medium text-foreground">如何获取 API Key</div>
+        <div>{row.help}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
+}

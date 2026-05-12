@@ -82,7 +82,6 @@ export async function saveLlmConfig(config: LlmConfig): Promise<void> {
     selectedModel: config.selectedModel,
     thinkingLevel: config.thinkingLevel,
     ocrApiUrl: config.ocrApiUrl,
-    ocrApiKey: config.ocrApiKey,
     ocrModel: config.ocrModel,
   })
 }
@@ -103,7 +102,6 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
     selectedModel: normalizeModel(selectedProvider, getSavedModel(candidate)),
     thinkingLevel: normalizeThinkingLevel(candidate),
     ocrApiUrl: DEFAULT_LLM_CONFIG.ocrApiUrl,
-    ocrApiKey: typeof candidate.ocrApiKey === "string" ? candidate.ocrApiKey : "",
     ocrModel: DEFAULT_LLM_CONFIG.ocrModel,
   }
 }

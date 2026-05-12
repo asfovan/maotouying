@@ -1,68 +1,219 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { CircleHelp } from "lucide-react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { saveLlmConfig } from "@/lib/project-store"
+import { showToast } from "@/stores/toast-store"
 import {
   normalizeProviderApiKeys,
   OCR_API_URL,
   OCR_MODEL,
+  PROVIDERS,
   type ProviderApiKeys,
   type ProviderId,
 } from "@/lib/zhenguo-models"
-import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogClose,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
+import { ProviderKeyRow, type ProviderKeyRowData } from "@/components/settings/provider-key-row"
 import { cn } from "@/lib/utils"
 
-interface ApiKeyRow {
-  id: string
-  label: string
-  endpointHint: string
-  providerIds: readonly ProviderId[]
-  help: string
-}
+const ZHENGUO_HELP = (
+  <>
+    <p className="mb-2">
+      OpenAI / Anthropic 模型统一走榛果官方网关中转，同一把 Key 通用所有模型。请前往{" "}
+      <a
+        href="https://api.zhenguo.ai/register"
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary hover:underline"
+      >
+        api.zhenguo.ai/register
+      </a>{" "}
+      申请：
+    </p>
+    <ol className="space-y-1.5 pl-1">
+      <li>
+        <span className="font-medium text-foreground">1. 注册账号。</span>
+        输入邮箱地址，收取验证码完成认证。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">2. 获取 API Key。</span>
+        验证成功后，API Key 将自动发送至注册邮箱。
+        <ul className="mt-1 list-disc space-y-0.5 pl-5">
+          <li>
+            可在{" "}
+            <a
+              href="https://api.zhenguo.ai/"
+              target="_blank"
+              rel="noreferrer"
+              className="text-primary hover:underline"
+            >
+              api.zhenguo.ai
+            </a>{" "}
+            的「API 密钥」页面随时查看和管理。
+          </li>
+          <li>每个账户仅有一把 Key，通用所有模型。</li>
+        </ul>
+      </li>
+      <li>
+        <span className="font-medium text-foreground">3. 充值。</span>
+        按需充值即可使用，余额永不过期。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">4. 回填并保存。</span>
+        复制 API Key 粘贴到上方输入框，失焦即自动保存。
+      </li>
+    </ol>
+  </>
+)
 
-const API_KEY_ROWS: readonly ApiKeyRow[] = [
+const DEEPSEEK_HELP = (
+  <>
+    <p className="mb-2">
+      请前往{" "}
+      <a
+        href="https://platform.deepseek.com/sign_in"
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary hover:underline"
+      >
+        platform.deepseek.com/sign_in
+      </a>{" "}
+      控制台申请：
+    </p>
+    <ol className="space-y-1.5 pl-1">
+      <li>
+        <span className="font-medium text-foreground">1. 登录或注册账号。</span>
+        创建新账号或登录已有账号。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">2. 完成必要的账户准备。</span>
+        新账号通常需要先完成实名认证；轻度使用可先充值约 10 元。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">3. 新建 API Key。</span>
+        进入「API Keys」&gt;「创建 API Key」。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">4. 回填并保存。</span>
+        复制生成的 API Key，粘贴到上方输入框，失焦即自动保存。
+      </li>
+    </ol>
+  </>
+)
+
+const MINIMAX_HELP = (
+  <>
+    <p className="mb-2">
+      请前往{" "}
+      <a
+        href="https://platform.minimaxi.com/login"
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary hover:underline"
+      >
+        platform.minimaxi.com/login
+      </a>{" "}
+      控制台申请：
+    </p>
+    <ol className="space-y-1.5 pl-1">
+      <li>
+        <span className="font-medium text-foreground">1. 登录或注册账号。</span>
+        创建新账号或登录已有账号。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">2. 新建 API Key。</span>
+        进入「账户管理」&gt;「接口密钥」&gt;「创建新的 API Key」。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">3. 完成必要的账户准备。</span>
+        新账号通常需要先完成实名认证；轻度使用可先充值约 10 元。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">4. 回填并保存。</span>
+        复制生成的 API Key，粘贴到上方输入框，失焦即自动保存。
+      </li>
+    </ol>
+  </>
+)
+
+const GLM_HELP = (
+  <>
+    <p className="mb-2">
+      GLM 模型走智谱官方接口，同一把 Key 同时用于聊天和文档 OCR。请前往{" "}
+      <a
+        href="https://bigmodel.cn/"
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary hover:underline"
+      >
+        bigmodel.cn
+      </a>{" "}
+      控制台申请：
+    </p>
+    <ol className="space-y-1.5 pl-1">
+      <li>
+        <span className="font-medium text-foreground">1. 登录或注册账号。</span>
+        在页面右上角点击"登录 / 注册"，创建新账号或登录已有账号。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">2. 完成必要的账户准备。</span>
+        新账号通常需要先完成实名认证；轻度使用可先充值约 10 元。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">3. 新建 API Key。</span>
+        点击右上角"控制台"，依次进入"API Key" &gt; "新建 API Key"。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">4. 回填并保存。</span>
+        复制生成的 API Key，粘贴到上方输入框，失焦即自动保存。
+      </li>
+    </ol>
+  </>
+)
+
+const API_KEY_ROWS: readonly ProviderKeyRowData[] = [
   {
     id: "zhenguo",
     label: "OpenAI / Anthropic",
-    endpointHint: "api.zhenguo.ai 网关",
+    endpointHint: "api.zhenguo.ai",
     providerIds: ["openai", "anthropic"],
-    help: "OpenAI 与 Anthropic 模型统一经 zhenguo 网关中转，需要从管理员处获取一把 zhenguo Key。具体获取流程待补充。",
+    help: ZHENGUO_HELP,
   },
   {
     id: "glm",
     label: "GLM",
-    endpointHint: "open.bigmodel.cn",
+    endpointHint: "open.bigmodel.cn · 同时用于文档 OCR",
     providerIds: ["glm"],
-    help: "GLM 模型走智谱官方接口。前往 open.bigmodel.cn 控制台申请 API Key。详细步骤待补充。",
+    help: GLM_HELP,
   },
   {
     id: "minimax",
     label: "MiniMax",
     endpointHint: "api.minimax.chat",
     providerIds: ["minimax"],
-    help: "MiniMax 模型走官方接口。前往 platform.minimaxi.com 申请 API Key。详细步骤待补充。",
+    help: MINIMAX_HELP,
   },
   {
     id: "deepseek",
     label: "DeepSeek",
     endpointHint: "api.deepseek.com",
     providerIds: ["deepseek"],
-    help: "DeepSeek 模型走官方接口。前往 platform.deepseek.com 申请 API Key。详细步骤待补充。",
+    help: DEEPSEEK_HELP,
   },
+]
+
+type SectionId = "chat-model" | "api-keys" | "advanced"
+
+interface SectionDef {
+  id: SectionId
+  label: string
+}
+
+const SECTIONS: readonly SectionDef[] = [
+  { id: "chat-model", label: "默认模型" },
+  { id: "api-keys", label: "API Keys" },
+  { id: "advanced", label: "高级" },
 ]
 
 export function SettingsView() {
@@ -71,20 +222,13 @@ export function SettingsView() {
 
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
-  const [ocrApiKey, setOcrApiKey] = useState(llmConfig.ocrApiKey)
-  const [ocrApiKeyHelpOpen, setOcrApiKeyHelpOpen] = useState(false)
-  const [saved, setSaved] = useState(false)
-  const [activeKeyTab, setActiveKeyTab] = useState<string>(API_KEY_ROWS[0].id)
+  const [activeSection, setActiveSection] = useState<SectionId>("chat-model")
 
-  const activeRow = useMemo(
-    () => API_KEY_ROWS.find((row) => row.id === activeKeyTab) ?? API_KEY_ROWS[0],
-    [activeKeyTab],
-  )
+  const lastSavedSnapshot = useRef<string>("")
 
   useEffect(() => {
     setApiKeys(normalizeProviderApiKeys(llmConfig.apiKeys))
     setMaxContextSize(llmConfig.maxContextSize ?? 204800)
-    setOcrApiKey(llmConfig.ocrApiKey)
   }, [llmConfig])
 
   const draftLlmConfig = useMemo<LlmConfig>(
@@ -93,14 +237,13 @@ export function SettingsView() {
       apiKeys: normalizeProviderApiKeys(apiKeys),
       maxContextSize,
       ocrApiUrl: OCR_API_URL,
-      ocrApiKey,
       ocrModel: OCR_MODEL,
     }),
-    [apiKeys, llmConfig, maxContextSize, ocrApiKey],
+    [apiKeys, llmConfig, maxContextSize],
   )
 
   const persistLlmConfig = useCallback(
-    (nextConfig: LlmConfig) => {
+    (nextConfig: LlmConfig, options?: { silent?: boolean }) => {
       const normalizedConfig: LlmConfig = {
         ...nextConfig,
         apiKeys: normalizeProviderApiKeys(nextConfig.apiKeys),
@@ -108,13 +251,32 @@ export function SettingsView() {
         ocrModel: OCR_MODEL,
       }
 
+      const snapshot = JSON.stringify(normalizedConfig)
+      const changed = snapshot !== lastSavedSnapshot.current
+      lastSavedSnapshot.current = snapshot
+
       setLlmConfig(normalizedConfig)
       void saveLlmConfig(normalizedConfig).catch((error) => {
         console.error("Failed to persist LLM config:", error)
+        showToast("保存失败，请检查日志", "error")
       })
+
+      if (changed && !options?.silent) {
+        showToast("已保存", "success")
+      }
     },
     [setLlmConfig],
   )
+
+  // Initialize snapshot from incoming config so the first non-change blur doesn't toast.
+  useEffect(() => {
+    lastSavedSnapshot.current = JSON.stringify({
+      ...llmConfig,
+      apiKeys: normalizeProviderApiKeys(llmConfig.apiKeys),
+      ocrApiUrl: OCR_API_URL,
+      ocrModel: OCR_MODEL,
+    })
+  }, [llmConfig])
 
   function handleApiKeyChange(providerIds: readonly ProviderId[], value: string) {
     setApiKeys((current) => {
@@ -126,240 +288,195 @@ export function SettingsView() {
     })
   }
 
-  async function handleSave() {
-    const normalizedConfig: LlmConfig = {
-      ...draftLlmConfig,
-      apiKeys: normalizeProviderApiKeys(draftLlmConfig.apiKeys),
-    }
-    await saveLlmConfig(normalizedConfig)
-    setLlmConfig(normalizedConfig)
-    setSaved(true)
-    setTimeout(() => setSaved(false), 2000)
+  const configuredCount = useMemo(
+    () => API_KEY_ROWS.filter((row) => (apiKeys[row.providerIds[0]] ?? "").trim().length > 0).length,
+    [apiKeys],
+  )
+
+  function commitDraft() {
+    persistLlmConfig(draftLlmConfig)
   }
 
   return (
-    <TooltipProvider delay={200}>
-      <div className="h-full overflow-auto p-8">
-        <div className="mx-auto max-w-3xl">
-          <h2 className="mb-2 text-2xl font-bold">LLM 设置</h2>
-          <p className="mb-6 text-sm text-muted-foreground">
-            配置当前工作台使用的模型接入、上下文预算和 OCR 接入。
-          </p>
-
-          <div className="space-y-6">
-            <div className="space-y-4 rounded-lg border p-4">
-              <div className="space-y-1">
-                <h3 className="font-semibold">聊天模型</h3>
-                <p className="text-xs text-muted-foreground">
-                  用于配置助手对话、文书起草和法律分析使用的统一模型服务。
-                </p>
-              </div>
-
-              <div className="space-y-2">
-                <Label>模型选择</Label>
-                <LlmModelSelector
-                  className="rounded-md border bg-muted/20 px-2 py-2"
-                  config={draftLlmConfig}
-                  onChange={persistLlmConfig}
-                />
-                <p className="text-xs text-muted-foreground">
-                  这里和右侧 chat panel 的模型选择保持同步，默认提供商为 OpenAI。
-                </p>
-              </div>
-
-              <div className="space-y-3">
-                <div className="space-y-1">
-                  <Label>API Keys</Label>
-                  <p className="text-xs text-muted-foreground">
-                    OpenAI 和 Anthropic 共用一把 zhenguo 网关 Key；GLM / MiniMax / DeepSeek 走各自官方接口，使用独立 Key。
-                  </p>
-                </div>
-                <div className="flex flex-col gap-3 rounded-lg border bg-card p-3 sm:flex-row sm:gap-0">
-                  <div
-                    role="tablist"
-                    aria-orientation="vertical"
-                    className="flex flex-row gap-1 overflow-x-auto sm:min-w-[160px] sm:flex-col sm:space-y-0.5 sm:gap-0 sm:overflow-visible sm:border-r sm:pr-2"
+    <div className="flex h-full overflow-hidden">
+      <aside className="flex w-48 shrink-0 flex-col border-r bg-muted/20 px-3 py-6">
+        <div className="px-2 pb-4">
+          <h2 className="text-base font-semibold">LLM 设置</h2>
+          <p className="mt-1 text-xs text-muted-foreground">配置模型接入</p>
+        </div>
+        <nav className="space-y-0.5">
+          {SECTIONS.map((section) => {
+            const active = section.id === activeSection
+            const trailing = section.id === "api-keys"
+              ? `${configuredCount}/${API_KEY_ROWS.length}`
+              : null
+            return (
+              <button
+                key={section.id}
+                type="button"
+                onClick={() => setActiveSection(section.id)}
+                className={cn(
+                  "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
+                  active
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                )}
+              >
+                <span className="truncate">{section.label}</span>
+                {trailing && (
+                  <span
+                    className={cn(
+                      "shrink-0 text-xs tabular-nums",
+                      active ? "text-primary/80" : "text-muted-foreground/70",
+                    )}
                   >
-                    {API_KEY_ROWS.map((row) => {
-                      const hasKey = (apiKeys[row.providerIds[0]] ?? "").trim().length > 0
-                      const active = row.id === activeRow.id
-                      return (
-                        <button
-                          key={row.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={active}
-                          onClick={() => setActiveKeyTab(row.id)}
-                          className={cn(
-                            "flex shrink-0 items-center gap-2 rounded-md px-2.5 py-1.5 text-sm transition-colors sm:w-full",
-                            active
-                              ? "bg-primary/10 text-primary"
-                              : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                          )}
-                        >
-                          <span
-                            className={cn(
-                              "h-1.5 w-1.5 shrink-0 rounded-full",
-                              hasKey ? "bg-emerald-500" : "bg-muted-foreground/40",
-                            )}
-                            aria-hidden
-                          />
-                          <span className="truncate">{row.label}</span>
-                        </button>
-                      )
-                    })}
-                  </div>
+                    {trailing}
+                  </span>
+                )}
+              </button>
+            )
+          })}
+        </nav>
+      </aside>
 
-                  <div role="tabpanel" className="flex-1 space-y-3 sm:pl-4">
-                    <div className="space-y-0.5">
-                      <div className="text-sm font-medium">{activeRow.label}</div>
-                      <div className="text-xs text-muted-foreground">{activeRow.endpointHint}</div>
-                    </div>
+      <div className="flex-1 overflow-auto">
+        <div className="mx-auto max-w-2xl px-8 py-8">
+          {activeSection === "chat-model" && (
+            <ChatModelSection
+              draftLlmConfig={draftLlmConfig}
+              persistLlmConfig={persistLlmConfig}
+            />
+          )}
 
-                    <div className="space-y-1.5">
-                      <Label htmlFor={`apiKey-${activeRow.id}`}>API Key</Label>
-                      <Input
-                        id={`apiKey-${activeRow.id}`}
-                        type="password"
-                        value={apiKeys[activeRow.providerIds[0]] ?? ""}
-                        onBlur={() => persistLlmConfig(draftLlmConfig)}
-                        onChange={(event) => handleApiKeyChange(activeRow.providerIds, event.target.value)}
-                        placeholder={`填写 ${activeRow.label} API Key`}
-                      />
-                    </div>
+          {activeSection === "api-keys" && (
+            <ApiKeysSection
+              apiKeys={apiKeys}
+              onChange={handleApiKeyChange}
+              onCommit={commitDraft}
+            />
+          )}
 
-                    <div className="space-y-1 rounded-md border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
-                      <div className="font-medium text-foreground">如何获取 API Key</div>
-                      <p>{activeRow.help}</p>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="maxContextSize">上下文字符预算</Label>
-                <Input
-                  id="maxContextSize"
-                  type="number"
-                  min={1024}
-                  step={1024}
-                  value={String(maxContextSize)}
-                  onChange={(event) => setMaxContextSize(Number(event.target.value) || 204800)}
-                />
-                <p className="text-xs text-muted-foreground">
-                  控制单次发送给模型的最大上下文字符数。
-                </p>
-              </div>
-            </div>
-
-            <div className="space-y-4 rounded-lg border p-4">
-              <h3 className="font-semibold">文档 OCR</h3>
-              <p className="text-xs text-muted-foreground">
-                OCR 默认使用独立的 GLM-OCR 接口和独立 API Key，不与聊天模型共享 Key。
-              </p>
-
-              <div className="space-y-2">
-                <Label htmlFor="ocrApiUrl">OCR API 地址</Label>
-                <Input
-                  id="ocrApiUrl"
-                  value={OCR_API_URL}
-                  placeholder={OCR_API_URL}
-                  disabled
-                />
-              </div>
-
-              <div className="space-y-2">
-                <div className="flex items-center gap-1.5">
-                  <Label htmlFor="ocrApiKey">OCR API Key</Label>
-                  <Tooltip>
-                    <TooltipTrigger
-                      render={
-                        <button
-                          type="button"
-                          aria-label="如何获取 OCR API Key？"
-                          onClick={() => setOcrApiKeyHelpOpen(true)}
-                          className="inline-flex h-5 w-5 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                        />
-                      }
-                    >
-                      <CircleHelp className="h-3.5 w-3.5" />
-                    </TooltipTrigger>
-                    <TooltipContent>如何获取 API Key？</TooltipContent>
-                  </Tooltip>
-                </div>
-                <Input
-                  id="ocrApiKey"
-                  type="password"
-                  value={ocrApiKey}
-                  onChange={(event) => setOcrApiKey(event.target.value)}
-                  placeholder="填写 GLM-OCR API Key"
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="ocrModel">OCR 模型</Label>
-                <Input
-                  id="ocrModel"
-                  value={OCR_MODEL}
-                  placeholder={OCR_MODEL}
-                  disabled
-                />
-              </div>
-            </div>
-
-            <Button onClick={handleSave} className="w-full">
-              {saved ? "已保存！" : "保存设置"}
-            </Button>
-          </div>
+          {activeSection === "advanced" && (
+            <AdvancedSection
+              maxContextSize={maxContextSize}
+              onMaxContextSizeChange={setMaxContextSize}
+              onCommit={commitDraft}
+            />
+          )}
         </div>
       </div>
-
-      <Dialog open={ocrApiKeyHelpOpen} onOpenChange={setOcrApiKeyHelpOpen}>
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
-            <DialogTitle>如何获取 OCR API Key？</DialogTitle>
-            <DialogDescription>
-              请访问{" "}
-              <a href="https://bigmodel.cn/" target="_blank" rel="noreferrer">
-                bigmodel.cn
-              </a>{" "}
-              进入控制台申请 API Key
-            </DialogDescription>
-          </DialogHeader>
-          <ol className="space-y-4 text-sm leading-6 text-foreground">
-            <li>
-              <span className="font-medium">1. 登录或注册账号。</span>
-              <div className="mt-1 text-muted-foreground">
-                在页面右上角点击“登录 / 注册”，创建新账号或登录已有账号。
-              </div>
-            </li>
-            <li>
-              <span className="font-medium">2. 完成必要的账户准备。</span>
-              <div className="mt-1 text-muted-foreground">
-                新账号通常需要先完成实名认证；轻度使用可先充值约 10 元。
-              </div>
-            </li>
-            <li>
-              <span className="font-medium">3. 新建 API Key。</span>
-              <div className="mt-1 text-muted-foreground">
-                点击右上角“控制台”，依次进入“API Key” &gt; “新建 API Key”。
-              </div>
-            </li>
-            <li>
-              <span className="font-medium">4. 回填并保存。</span>
-              <div className="mt-1 text-muted-foreground">
-                复制生成的 API Key，粘贴到当前 OCR API Key 输入框，然后保存设置。
-              </div>
-            </li>
-          </ol>
-          <DialogFooter>
-            <DialogClose render={<Button type="button" variant="outline" />}>
-              知道了
-            </DialogClose>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
-    </TooltipProvider>
+    </div>
   )
 }
 
+interface SectionHeaderProps {
+  title: string
+  description: string
+}
+
+function SectionHeader({ title, description }: SectionHeaderProps) {
+  return (
+    <div className="mb-6">
+      <h3 className="text-lg font-semibold">{title}</h3>
+      <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+    </div>
+  )
+}
+
+interface ChatModelSectionProps {
+  draftLlmConfig: LlmConfig
+  persistLlmConfig: (next: LlmConfig) => void
+}
+
+function ChatModelSection({ draftLlmConfig, persistLlmConfig }: ChatModelSectionProps) {
+  const hasAnyKey = useMemo(
+    () => PROVIDERS.some((p) => (draftLlmConfig.apiKeys[p.id] ?? "").trim().length > 0),
+    [draftLlmConfig.apiKeys],
+  )
+
+  return (
+    <section>
+      <SectionHeader
+        title="默认模型"
+        description="设置助手对话、文书起草和法律分析使用的模型；与右侧 chat 面板保持同步。"
+      />
+      <div className="rounded-lg border bg-card p-4">
+        <Label className="text-xs text-muted-foreground">当前模型</Label>
+        <div className="mt-2">
+          <LlmModelSelector
+            className="rounded-md border bg-muted/20 px-2 py-2"
+            config={draftLlmConfig}
+            onChange={persistLlmConfig}
+          />
+        </div>
+        {!hasAnyKey && (
+          <p className="mt-3 text-xs text-muted-foreground">
+            尚未配置任何 API Key。请先到「API Keys」分区添加至少一个 provider 的 Key。
+          </p>
+        )}
+      </div>
+    </section>
+  )
+}
+
+interface ApiKeysSectionProps {
+  apiKeys: ProviderApiKeys
+  onChange: (providerIds: readonly ProviderId[], value: string) => void
+  onCommit: () => void
+}
+
+function ApiKeysSection({ apiKeys, onChange, onCommit }: ApiKeysSectionProps) {
+  return (
+    <section>
+      <SectionHeader
+        title="API Keys"
+        description="用于授权榛果调用各家大模型服务，未配置的 provider 不会出现在模型选择列表中。"
+      />
+      <div className="space-y-3">
+        {API_KEY_ROWS.map((row) => (
+          <ProviderKeyRow
+            key={row.id}
+            row={row}
+            value={apiKeys[row.providerIds[0]] ?? ""}
+            onChange={onChange}
+            onCommit={onCommit}
+          />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+interface AdvancedSectionProps {
+  maxContextSize: number
+  onMaxContextSizeChange: (value: number) => void
+  onCommit: () => void
+}
+
+function AdvancedSection({ maxContextSize, onMaxContextSizeChange, onCommit }: AdvancedSectionProps) {
+  return (
+    <section>
+      <SectionHeader
+        title="高级"
+        description="进阶配置项；通常无需修改默认值。"
+      />
+      <div className="space-y-4 rounded-lg border bg-card p-4">
+        <div className="space-y-2">
+          <Label htmlFor="maxContextSize">上下文字符预算</Label>
+          <Input
+            id="maxContextSize"
+            type="number"
+            min={1024}
+            step={1024}
+            value={String(maxContextSize)}
+            onBlur={onCommit}
+            onChange={(event) => onMaxContextSizeChange(Number(event.target.value) || 204800)}
+          />
+          <p className="text-xs text-muted-foreground">
+            控制单次发送给模型的最大上下文字符数。
+          </p>
+        </div>
+      </div>
+    </section>
+  )
+}

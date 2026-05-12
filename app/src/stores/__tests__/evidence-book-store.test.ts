@@ -80,7 +80,6 @@ const appStoreState = vi.hoisted(() => ({
     selectedModel: "gpt-5.5",
     thinkingLevel: "off",
     ocrApiUrl: "",
-    ocrApiKey: "",
     ocrModel: "",
   },
 }))
