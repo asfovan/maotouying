@@ -1,5 +1,6 @@
 import type { ReactNode } from "react"
 import { CircleHelp } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import {
   Collapsible,
   CollapsibleContent,
@@ -8,6 +9,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { cn } from "@/lib/utils"
+import { useAppStore } from "@/stores/app-store"
 import type { ProviderId } from "@/lib/zhenguo-models"
 
 export interface ProviderKeyRowData {
@@ -23,11 +25,25 @@ interface ProviderKeyRowProps {
   value: string
   onChange: (providerIds: readonly ProviderId[], value: string) => void
   onCommit: () => void
+  readOnly?: boolean
 }
 
-export function ProviderKeyRow({ row, value, onChange, onCommit }: ProviderKeyRowProps) {
+export function ProviderKeyRow({
+  row,
+  value,
+  onChange,
+  onCommit,
+  readOnly = false,
+}: ProviderKeyRowProps) {
   const hasKey = value.trim().length > 0
   const inputId = `apiKey-${row.id}`
+  const setActiveView = useAppStore((s) => s.setActiveView)
+  const setAccountTab = useAppStore((s) => s.setAccountTab)
+
+  function handleGoAccountKeys() {
+    setAccountTab("keys")
+    setActiveView("account")
+  }
 
   return (
     <Collapsible className="rounded-lg border bg-card p-4 transition-colors hover:border-foreground/20">
@@ -43,8 +59,16 @@ export function ProviderKeyRow({ row, value, onChange, onCommit }: ProviderKeyRo
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-sm font-medium">{row.label}</span>
             <span className="text-xs text-muted-foreground">{row.endpointHint}</span>
+            {readOnly ? (
+              <span className="text-xs text-muted-foreground">由账户管理</span>
+            ) : null}
           </div>
         </div>
+        {readOnly ? (
+          <Button type="button" variant="ghost" size="sm" onClick={handleGoAccountKeys}>
+            去账户页查看
+          </Button>
+        ) : null}
         <CollapsibleTrigger
           aria-label="如何获取 API Key"
           className={cn(
@@ -65,9 +89,15 @@ export function ProviderKeyRow({ row, value, onChange, onCommit }: ProviderKeyRo
           id={inputId}
           type="password"
           value={value}
-          onBlur={onCommit}
-          onChange={(event) => onChange(row.providerIds, event.target.value)}
-          placeholder={hasKey ? "" : `填写 ${row.label} API Key`}
+          readOnly={readOnly}
+          disabled={readOnly}
+          onBlur={readOnly ? undefined : onCommit}
+          onChange={
+            readOnly
+              ? undefined
+              : (event) => onChange(row.providerIds, event.target.value)
+          }
+          placeholder={readOnly ? "已由账户自动管理" : hasKey ? "" : `填写 ${row.label} API Key`}
         />
       </div>
 

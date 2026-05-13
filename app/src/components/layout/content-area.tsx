@@ -55,6 +55,11 @@ const SettingsView = lazy(() =>
     default: module.SettingsView,
   })),
 )
+const AccountView = lazy(() =>
+  import("@/components/account/account-view").then((module) => ({
+    default: module.AccountView,
+  })),
+)
 const PermissionsPanel = lazy(() =>
   import("@/components/settings/permissions-panel").then((module) => ({
     default: module.PermissionsPanel,
@@ -217,6 +222,8 @@ export function ContentArea() {
       return renderLazyView(<ContractReviewPanel />)
     case "document-desensitization":
       return renderLazyView(<DocumentDesensitizationPanel />)
+    case "account":
+      return renderLazyView(<AccountView />)
     case "settings":
       switch (settingsSection) {
         case "llm":

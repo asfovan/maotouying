@@ -2,6 +2,7 @@ import { create } from "zustand"
 import * as accountStore from "@/lib/account-store"
 import * as authApi from "@/lib/api/auth"
 import * as keysApi from "@/lib/api/keys"
+import * as userApi from "@/lib/api/user"
 import { ApiError, getErrorMessage } from "@/lib/api-client"
 import { saveLlmConfig } from "@/lib/project-store"
 import { useAppStore } from "@/stores/app-store"
@@ -32,6 +33,8 @@ interface AuthState {
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>
   register: (req: RegisterRequest) => Promise<void>
   forgotPassword: (req: ForgotPasswordRequest) => Promise<ForgotPasswordResponse>
+  syncActiveKey: () => Promise<void>
+  changePassword: (oldPassword: string, newPassword: string) => Promise<void>
   logout: () => Promise<void>
   setSession: (tokens: AuthTokens, user: AuthUser | null) => Promise<void>
   clearSession: () => Promise<void>
@@ -102,7 +105,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         user,
         error: null,
       })
-      await syncActiveKey()
+      await get().syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
       if (error instanceof ApiError && error.status === 401) {
@@ -142,7 +145,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         user: response.user,
         error: null,
       })
-      await syncActiveKey()
+      await get().syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
       set({
@@ -168,7 +171,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         user: response.user,
         error: null,
       })
-      await syncActiveKey()
+      await get().syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
       set({
@@ -180,6 +183,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   forgotPassword: async (req) => authApi.forgotPassword(req),
+
+  syncActiveKey: async () => {
+    await syncActiveKeyFromAccount()
+  },
+
+  changePassword: async (oldPassword, newPassword) => {
+    await userApi.changePassword({
+      old_password: oldPassword,
+      new_password: newPassword,
+    })
+    showToast("密码已修改,请重新登录", "success")
+    await get().logout()
+  },
 
   logout: async () => {
     const refreshToken = get().refreshToken
@@ -218,7 +234,7 @@ async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promis
   }
 }
 
-async function syncActiveKey(): Promise<void> {
+async function syncActiveKeyFromAccount(): Promise<void> {
   try {
     const page = await keysApi.list({
       status: "active",

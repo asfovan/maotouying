@@ -1,4 +1,4 @@
-import { apiGet } from "@/lib/api-client"
+import { apiGet, apiPost } from "@/lib/api-client"
 
 export type ApiKey = {
   id: number
@@ -11,6 +11,7 @@ export type ApiKey = {
   expires_at: string | null
   created_at: string
   updated_at: string
+  last_used_at?: string | null
 }
 
 export type ListKeysParams = {
@@ -43,6 +44,11 @@ export function list(params: ListKeysParams = {}): Promise<PaginatedResponse<Api
   return apiGet<PaginatedResponse<ApiKey>>("/keys", query)
 }
 
+export function regenerate(): Promise<ApiKey> {
+  return apiPost<ApiKey>("/keys/regenerate", {})
+}
+
 export const keysApi = {
   list,
+  regenerate,
 }

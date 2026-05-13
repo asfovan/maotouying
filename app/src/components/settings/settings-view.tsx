@@ -20,48 +20,21 @@ import { cn } from "@/lib/utils"
 const ZHENGUO_HELP = (
   <>
     <p className="mb-2">
-      OpenAI / Anthropic 模型统一走榛果官方网关中转，同一把 Key 通用所有模型。请前往{" "}
-      <a
-        href="https://api.zhenguo.ai/register"
-        target="_blank"
-        rel="noreferrer"
-        className="text-primary hover:underline"
-      >
-        api.zhenguo.ai/register
-      </a>{" "}
-      申请：
+      OpenAI / Anthropic 模型统一走榛果官方网关中转，同一把 Key 通用所有模型。
+      Key 由当前登录账户自动注入与更新。
     </p>
     <ol className="space-y-1.5 pl-1">
       <li>
-        <span className="font-medium text-foreground">1. 注册账号。</span>
-        输入邮箱地址，收取验证码完成认证。
+        <span className="font-medium text-foreground">1. 登录榛果账户。</span>
+        登录或注册成功后，本端会自动同步账户下的网关 Key。
       </li>
       <li>
-        <span className="font-medium text-foreground">2. 获取 API Key。</span>
-        验证成功后，API Key 将自动发送至注册邮箱。
-        <ul className="mt-1 list-disc space-y-0.5 pl-5">
-          <li>
-            可在{" "}
-            <a
-              href="https://api.zhenguo.ai/"
-              target="_blank"
-              rel="noreferrer"
-              className="text-primary hover:underline"
-            >
-              api.zhenguo.ai
-            </a>{" "}
-            的「API 密钥」页面随时查看和管理。
-          </li>
-          <li>每个账户仅有一把 Key，通用所有模型。</li>
-        </ul>
+        <span className="font-medium text-foreground">2. 前往账户页管理。</span>
+        在「账户 → API Key」中查看 masked Key 或重新生成。
       </li>
       <li>
-        <span className="font-medium text-foreground">3. 充值。</span>
-        按需充值即可使用，余额永不过期。
-      </li>
-      <li>
-        <span className="font-medium text-foreground">4. 回填并保存。</span>
-        复制 API Key 粘贴到上方输入框，失焦即自动保存。
+        <span className="font-medium text-foreground">3. 余额不足时充值。</span>
+        充值与用量入口将在账户页后续版本开放。
       </li>
     </ol>
   </>
@@ -440,6 +413,7 @@ function ApiKeysSection({ apiKeys, onChange, onCommit }: ApiKeysSectionProps) {
             value={apiKeys[row.providerIds[0]] ?? ""}
             onChange={onChange}
             onCommit={onCommit}
+            readOnly={row.id === "zhenguo"}
           />
         ))}
       </div>

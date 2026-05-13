@@ -39,6 +39,7 @@ type ActiveView =
   | "account"
   | "settings"
 type SettingsSection = "llm" | "permissions"
+type AccountTab = "profile" | "keys"
 
 interface AppState {
   currentCase: Case | null
@@ -52,6 +53,7 @@ interface AppState {
   activeView: ActiveView
   activeSkillGroup: SkillGroupLabel
   settingsSection: SettingsSection
+  accountTab: AccountTab
   searchQuery: string
   contractReviewFile: string | null
   documentDesensitizationFile: string | null
@@ -75,6 +77,7 @@ interface AppState {
   setActiveView: (view: ActiveView) => void
   setActiveSkillGroup: (group: SkillGroupLabel) => void
   setSettingsSection: (section: SettingsSection) => void
+  setAccountTab: (tab: AccountTab) => void
   setSearchQuery: (query: string) => void
   setContractReviewFile: (path: string | null) => void
   setDocumentDesensitizationFile: (path: string | null) => void
@@ -108,6 +111,7 @@ export const useAppStore = create<AppState>((set) => ({
   activeView: "overview",
   activeSkillGroup: getDefaultSkillGroup(),
   settingsSection: "llm",
+  accountTab: "profile",
   searchQuery: "",
   contractReviewFile: null,
   documentDesensitizationFile: null,
@@ -148,6 +152,7 @@ export const useAppStore = create<AppState>((set) => ({
   setActiveView: (activeView) => set({ activeView }),
   setActiveSkillGroup: (activeSkillGroup) => set({ activeSkillGroup }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
+  setAccountTab: (accountTab) => set({ accountTab }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setContractReviewFile: (contractReviewFile) => set({ contractReviewFile }),
   setDocumentDesensitizationFile: (documentDesensitizationFile) =>
@@ -176,7 +181,7 @@ export const useAppStore = create<AppState>((set) => ({
 }))
 
 export { DEFAULT_LLM_CONFIG, THINKING_LEVELS }
-export type { AppState, ActiveView, LlmConfig, SettingsSection, ThinkingLevel }
+export type { AccountTab, AppState, ActiveView, LlmConfig, SettingsSection, ThinkingLevel }
 
 if (import.meta.env.DEV && typeof window !== "undefined") {
   void import("@/stores/auth-store")

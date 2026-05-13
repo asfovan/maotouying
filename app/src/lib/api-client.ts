@@ -84,6 +84,12 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   REFRESH_TOKEN_INVALID: "登录已过期,请重新登录",
   REFRESH_TOKEN_REUSED: "登录已过期,请重新登录",
   NETWORK_ERROR: "网络不可用,请检查连接",
+  INCORRECT_OLD_PASSWORD: "旧密码不正确",
+  PASSWORD_SAME_AS_OLD: "新密码不能与旧密码相同",
+  USERNAME_TAKEN: "昵称已被占用",
+  USERNAME_INVALID: "昵称格式不合法",
+  KEY_REGENERATE_FAILED: "重新生成 API Key 失败,请稍后再试",
+  KEY_NOT_FOUND: "API Key 不存在",
 }
 
 let refreshing: Promise<AuthTokens> | null = null
