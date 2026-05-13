@@ -1,6 +1,8 @@
 import type { LlmConfig } from "@/stores/app-store"
 import { listen } from "@tauri-apps/api/event"
 import { cancelLlmStream, startLlmStream } from "@/commands/llm"
+import { syncManagedGatewayKeyFromAccount } from "@/lib/account-key-sync"
+import { UNIFIED_ENDPOINT } from "@/lib/zhenguo-models"
 import {
   getProviderConfig,
   type BuildBodyOptions,
@@ -23,6 +25,47 @@ export interface StreamCallbacks {
 }
 
 const DEFAULT_STREAM_TIMEOUT_MS = 15 * 60 * 1000
+const ZHENGUO_GATEWAY_URL_PREFIX = `${UNIFIED_ENDPOINT}/`
+const KEY_ROTATED_REMOTE_MESSAGE = "API Key 已在其他设备更新,已自动同步,请重新发送"
+let remoteKeyRotation: Promise<boolean> | null = null
+
+export class KeyRotatedError extends Error {
+  code = "KEY_ROTATED_REMOTE"
+
+  constructor(message = KEY_ROTATED_REMOTE_MESSAGE) {
+    super(message)
+    this.name = "KeyRotatedError"
+  }
+}
+
+function getHttpStatusFromLlmError(message: string): number | null {
+  const match = message.match(/^HTTP\s+(\d{3})\b/i)
+  if (!match) {
+    return null
+  }
+  return Number.parseInt(match[1], 10)
+}
+
+function shouldTryRemoteKeyRotation(url: string, message: string): boolean {
+  return url.startsWith(ZHENGUO_GATEWAY_URL_PREFIX) && getHttpStatusFromLlmError(message) === 401
+}
+
+async function tryRotateKeyFromRemote(): Promise<boolean> {
+  if (remoteKeyRotation) {
+    return remoteKeyRotation
+  }
+
+  remoteKeyRotation = syncManagedGatewayKeyFromAccount({
+    rotatedSource: "remote",
+    requireChanged: true,
+  })
+    .catch(() => false)
+    .finally(() => {
+      remoteKeyRotation = null
+    })
+
+  return remoteKeyRotation
+}
 
 function parseTextChunk(chunk: string, buffer: string): [string[], string] {
   const text = buffer + chunk
@@ -317,6 +360,12 @@ async function streamChatViaTauri(
     }
     settled = true
     await cleanup()
+    if (shouldTryRemoteKeyRotation(providerConfig.url, message) && await tryRotateKeyFromRemote()) {
+      onError(new KeyRotatedError())
+      resolveDone()
+      return
+    }
+
     onError(new Error(message))
     resolveDone()
   }

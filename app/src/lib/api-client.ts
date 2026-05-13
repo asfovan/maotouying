@@ -102,6 +102,10 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   INSUFFICIENT_BALANCE: "余额不足",
   USAGE_DATE_RANGE_INVALID: "日期范围不合法",
   USAGE_RANGE_TOO_LARGE: "查询时间范围过大,请缩小后重试",
+  KEY_ROTATED_REMOTE: "API Key 已在其他设备更新,已自动同步",
+  LLM_UPSTREAM_ERROR: "LLM 服务暂时不可用,请稍后重试",
+  ACCOUNT_DISABLED: "账户已被禁用,请联系客服",
+  MAINTENANCE: "系统维护中,请稍后访问",
 }
 
 let refreshing: Promise<AuthTokens> | null = null
@@ -109,10 +113,18 @@ let refreshing: Promise<AuthTokens> | null = null
 export function getErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
     const mapped = API_ERROR_MESSAGES[String(error.code)]
-    return mapped ?? error.message
+    return mapped ?? toUserFacingErrorMessage(error.message)
   }
   if (error instanceof Error) {
-    return error.message
+    return toUserFacingErrorMessage(error.message)
+  }
+  return "请求失败,请稍后重试"
+}
+
+function toUserFacingErrorMessage(message: string): string {
+  const trimmed = message.trim()
+  if (trimmed && /[\u4e00-\u9fff]/.test(trimmed)) {
+    return trimmed
   }
   return "请求失败,请稍后重试"
 }

@@ -5,6 +5,7 @@ const AUTH_TOKENS_KEY = "authTokens"
 const AUTH_USER_KEY = "authUser"
 const API_KEYS_ACTIVE_KEY = "apiKeys.activeKeyId"
 const API_KEYS_CACHE_KEY = "apiKeys.cache"
+let storePromise: Promise<Store> | null = null
 
 export type AuthTokens = {
   accessToken: string
@@ -27,7 +28,13 @@ export type KeyCacheEntry = {
 }
 
 async function getStore(): Promise<Store> {
-  return load(STORE_NAME, { defaults: {}, autoSave: true })
+  if (!storePromise) {
+    storePromise = load(STORE_NAME, { defaults: {}, autoSave: true }).catch((error) => {
+      storePromise = null
+      throw error
+    })
+  }
+  return storePromise
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -187,4 +194,3 @@ export async function clearAccount(): Promise<void> {
   const store = await getStore()
   await store.clear()
 }
-

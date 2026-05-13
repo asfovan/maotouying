@@ -339,6 +339,18 @@ function AuthenticatedApp() {
 }
 
 function App() {
+  useEffect(() => {
+    function onKeyRotated(event: Event) {
+      const detail = (event as CustomEvent<{ source?: "local" | "remote" }>).detail
+      if (detail?.source === "remote") {
+        showToast("检测到 API Key 已在其他设备更新,已自动同步,请重新发送", "info")
+      }
+    }
+
+    window.addEventListener("auth:key-rotated", onKeyRotated)
+    return () => window.removeEventListener("auth:key-rotated", onKeyRotated)
+  }, [])
+
   return (
     <>
       <ToastRegion />

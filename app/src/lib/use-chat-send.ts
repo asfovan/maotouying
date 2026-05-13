@@ -3,7 +3,7 @@ import { listDirectory } from "@/commands/fs"
 import { buildMentionContext, createToolCallRecords, executeToolCall, TOOL_DEFINITIONS } from "@/lib/ai-tools"
 import { runConversation } from "@/lib/ai-tool-runner"
 import { validateChatLlmConfig } from "@/lib/llm-config"
-import { friendlyChatErrorMessage } from "@/lib/llm-errors"
+import { friendlyChatErrorMessage, isRemoteKeyRotatedMessage } from "@/lib/llm-errors"
 import { getMemoryForPrompt } from "@/lib/memory-store"
 import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
@@ -948,10 +948,28 @@ export function useChatSend() {
         console.error("Chat request failed:", error)
         flushStreamBuffer()
         clearStreamingStatusText()
-        clearStreamingContent()
-        setStreaming(false)
         const rawErrorMessage = error instanceof Error ? error.message : String(error)
-        addMessage("system", `请求失败：${friendlyChatErrorMessage(rawErrorMessage)}`)
+        const friendlyMessage = friendlyChatErrorMessage(rawErrorMessage)
+        useChatStore.getState().failPendingToolCallsInConversation(conversationId, friendlyMessage)
+
+        if (finalContent.trim()) {
+          await finalizeAssistantResponse(
+            finalContent,
+            {
+              ...options,
+              thinkingBlocks: finalThinkingBlocks,
+            },
+            conversationId,
+          )
+        } else {
+          clearStreamingContent()
+          setStreaming(false)
+        }
+
+        if (!isRemoteKeyRotatedMessage(friendlyMessage)) {
+          showToast(friendlyMessage, "error")
+        }
+        addMessage("system", `请求失败：${friendlyMessage}`)
       } finally {
         discardStreamBuffer()
         if (activeStreamBuffer?.requestId === requestId) {

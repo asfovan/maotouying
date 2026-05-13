@@ -1,9 +1,7 @@
 import { Loader2, RotateCcw, TriangleAlert } from "lucide-react"
-import * as accountStore from "@/lib/account-store"
 import * as keysApi from "@/lib/api/keys"
+import { applyManagedGatewayKey } from "@/lib/account-key-sync"
 import { getErrorMessage } from "@/lib/api-client"
-import { saveLlmConfig } from "@/lib/project-store"
-import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 import {
   AlertDialog,
@@ -15,10 +13,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import type { ApiKey } from "@/lib/api/keys"
 import { useState } from "react"
-
-const KEY_SYNC_SETTLE_MS = 100
 
 interface RegenerateKeyDialogProps {
   open: boolean
@@ -37,29 +32,7 @@ export function RegenerateKeyDialog({
     setLoading(true)
     try {
       const rotatedKey = await keysApi.regenerate()
-
-      const current = useAppStore.getState().llmConfig
-      const next = {
-        ...current,
-        apiKeys: {
-          ...current.apiKeys,
-          openai: rotatedKey.key,
-          anthropic: rotatedKey.key,
-        },
-      }
-
-      useAppStore.getState().setLlmConfig(next)
-      await saveLlmConfig(next)
-      await accountStore.setActiveKeyId(rotatedKey.id)
-      await accountStore.setKeyCache([toKeyCacheEntry(rotatedKey)])
-
-      window.dispatchEvent(
-        new CustomEvent("auth:key-rotated", {
-          detail: { source: "local" },
-        }),
-      )
-
-      await new Promise((resolve) => setTimeout(resolve, KEY_SYNC_SETTLE_MS))
+      await applyManagedGatewayKey(rotatedKey, { rotatedSource: "local" })
 
       showToast("已重新生成,本端 LLM 调用已切到新 KEY", "success")
       await onSuccess()
@@ -98,20 +71,4 @@ export function RegenerateKeyDialog({
       </AlertDialogContent>
     </AlertDialog>
   )
-}
-
-function toKeyCacheEntry(apiKey: ApiKey): accountStore.KeyCacheEntry {
-  return {
-    id: apiKey.id,
-    name: apiKey.name,
-    keyMasked: maskKey(apiKey.key),
-    createdAt: apiKey.created_at,
-  }
-}
-
-function maskKey(plain: string): string {
-  if (!plain || plain.length <= 8) {
-    return "***"
-  }
-  return `${plain.slice(0, 3)}***${plain.slice(-4)}`
 }

@@ -1,14 +1,13 @@
 import { create } from "zustand"
 import * as accountStore from "@/lib/account-store"
 import * as authApi from "@/lib/api/auth"
-import * as keysApi from "@/lib/api/keys"
 import * as userApi from "@/lib/api/user"
+import { syncManagedGatewayKeyFromAccount, type AuthKeyRotatedSource } from "@/lib/account-key-sync"
 import { ApiError, getErrorMessage } from "@/lib/api-client"
 import { saveLlmConfig } from "@/lib/project-store"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
-import type { AuthTokens, AuthUser, KeyCacheEntry } from "@/lib/account-store"
-import type { ApiKey } from "@/lib/api/keys"
+import type { AuthTokens, AuthUser } from "@/lib/account-store"
 import type {
   ForgotPasswordRequest,
   ForgotPasswordResponse,
@@ -19,7 +18,7 @@ import type {
 export type AuthStatus = "idle" | "authenticating" | "authenticated" | "unauthenticated"
 
 export type AuthKeyRotatedEventDetail = {
-  source: "remote" | "local"
+  source: AuthKeyRotatedSource
 }
 
 interface AuthState {
@@ -48,9 +47,6 @@ const INITIAL_AUTH_STATE = {
   user: null,
   error: null,
 }
-
-let authEventsBound = false
-const KEY_SYNC_SETTLE_MS = 100
 
 export class TwoFactorRequiredError extends Error {
   challenge: TwoFactorChallenge
@@ -236,56 +232,16 @@ async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promis
 
 async function syncActiveKeyFromAccount(): Promise<void> {
   try {
-    const page = await keysApi.list({
-      status: "active",
-      sort_by: "created_at",
-      sort_order: "desc",
-      page_size: 50,
-    })
-
-    const active = page.items[0]
-    if (!active) {
+    const synced = await syncManagedGatewayKeyFromAccount()
+    if (!synced) {
       showToast("当前账号没有可用的 API Key,请联系管理员", "warning")
-      return
     }
-
-    const current = useAppStore.getState().llmConfig
-    const next = {
-      ...current,
-      apiKeys: {
-        ...current.apiKeys,
-        openai: active.key,
-        anthropic: active.key,
-      },
-    }
-
-    useAppStore.getState().setLlmConfig(next)
-    await saveLlmConfig(next)
-    await accountStore.setActiveKeyId(active.id)
-    await accountStore.setKeyCache(page.items.map(toKeyCacheEntry))
-    await new Promise((resolve) => setTimeout(resolve, KEY_SYNC_SETTLE_MS))
   } catch (error) {
     if (error instanceof ApiError && error.status === 401) {
       throw error
     }
     showToast(`同步 API Key 失败：${getErrorMessage(error)}`, "error")
   }
-}
-
-function toKeyCacheEntry(apiKey: ApiKey): KeyCacheEntry {
-  return {
-    id: apiKey.id,
-    name: apiKey.name,
-    keyMasked: maskKey(apiKey.key),
-    createdAt: apiKey.created_at,
-  }
-}
-
-function maskKey(plain: string): string {
-  if (plain.length <= 8) {
-    return "***"
-  }
-  return `${plain.slice(0, 3)}***${plain.slice(-4)}`
 }
 
 async function clearManagedGatewayKeys(): Promise<void> {
@@ -302,19 +258,25 @@ async function clearManagedGatewayKeys(): Promise<void> {
     useAppStore.getState().setLlmConfig(next)
     await saveLlmConfig(next)
   } catch (error) {
-    console.error("Failed to clear managed gateway keys:", error)
+    if (import.meta.env.DEV) {
+      console.error("Failed to clear managed gateway keys:", error)
+    }
   }
 }
 
 function bindAuthEvents(): void {
-  if (authEventsBound || typeof window === "undefined") {
+  if (typeof window === "undefined") {
     return
   }
 
-  window.addEventListener("auth:logged-out", () => {
+  if (window.__authLoggedOutListener) {
+    window.removeEventListener("auth:logged-out", window.__authLoggedOutListener)
+  }
+
+  window.__authLoggedOutListener = () => {
     void useAuthStore.getState().clearSession()
-  })
-  authEventsBound = true
+  }
+  window.addEventListener("auth:logged-out", window.__authLoggedOutListener)
 }
 
 bindAuthEvents()
@@ -324,6 +286,7 @@ declare global {
     __authStore?: typeof useAuthStore
     __authApi?: typeof authApi
     __accountStore?: typeof accountStore
+    __authLoggedOutListener?: () => void
   }
 
   interface WindowEventMap {
