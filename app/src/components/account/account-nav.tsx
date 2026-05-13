@@ -1,4 +1,4 @@
-import { KeyRound, Ticket, UserRound, Wallet } from "lucide-react"
+import { BarChart3, KeyRound, Ticket, UserRound, Wallet } from "lucide-react"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
 
 const ITEMS: readonly { id: AccountTab; label: string; icon: typeof UserRound }[] = [
@@ -6,6 +6,7 @@ const ITEMS: readonly { id: AccountTab; label: string; icon: typeof UserRound }[
   { id: "keys", label: "API Key", icon: KeyRound },
   { id: "wallet", label: "钱包", icon: Wallet },
   { id: "redeem", label: "兑换码", icon: Ticket },
+  { id: "usage", label: "用量", icon: BarChart3 },
 ]
 
 export function AccountNav() {

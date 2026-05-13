@@ -100,6 +100,8 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   REDEEM_CODE_USED: "兑换码已被使用",
   REDEEM_CODE_EXPIRED: "兑换码已过期",
   INSUFFICIENT_BALANCE: "余额不足",
+  USAGE_DATE_RANGE_INVALID: "日期范围不合法",
+  USAGE_RANGE_TOO_LARGE: "查询时间范围过大,请缩小后重试",
 }
 
 let refreshing: Promise<AuthTokens> | null = null
