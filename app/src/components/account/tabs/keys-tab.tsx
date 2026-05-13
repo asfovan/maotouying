@@ -3,6 +3,7 @@ import { AlertTriangle, KeyRound, Loader2, RefreshCw, RotateCcw } from "lucide-r
 import { RegenerateKeyDialog } from "@/components/account/dialogs/regenerate-key-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { LoadingState } from "@/components/ui/loading-state"
 import * as keysApi from "@/lib/api/keys"
 import { getErrorMessage } from "@/lib/api-client"
 import type { ApiKey } from "@/lib/api/keys"
@@ -79,10 +80,7 @@ export function KeysTab() {
             </div>
           </div>
         ) : loading ? (
-          <div className="flex min-h-48 items-center justify-center text-sm text-muted-foreground">
-            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-            加载中...
-          </div>
+          <LoadingState text="加载 API Key..." />
         ) : keys.length === 0 ? (
           <div className="p-5">
             <div className="rounded-lg border bg-muted/20 p-6 text-center">

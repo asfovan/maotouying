@@ -34,6 +34,7 @@
     "docx-preview": "^0.3.7",
     "lucide-react": "^1.7.0",
     "marked": "^18.0.2",
+    "qrcode.react": "^4.2.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^10.1.0",

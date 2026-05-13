@@ -1,58 +1,32 @@
-import { KeyRound, UserRound } from "lucide-react"
 import { KeysTab } from "@/components/account/tabs/keys-tab"
 import { ProfileTab } from "@/components/account/tabs/profile-tab"
-import { cn } from "@/lib/utils"
+import { RedeemTab } from "@/components/account/tabs/redeem-tab"
+import { WalletTab } from "@/components/account/tabs/wallet-tab"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
 
-const TABS: readonly {
-  id: AccountTab
-  label: string
-  icon: typeof UserRound
-}[] = [
-  { id: "profile", label: "个人资料", icon: UserRound },
-  { id: "keys", label: "API Key", icon: KeyRound },
-]
+const TAB_HEADERS: Record<AccountTab, { title: string; subtitle: string }> = {
+  profile: { title: "个人资料", subtitle: "邮箱、昵称与登录密码" },
+  keys: { title: "API Key", subtitle: "榛果网关 Key 管理" },
+  wallet: { title: "钱包", subtitle: "余额、充值与订单" },
+  redeem: { title: "兑换码", subtitle: "兑换码及历史记录" },
+}
 
 export function AccountView() {
   const tab = useAppStore((s) => s.accountTab)
-  const setTab = useAppStore((s) => s.setAccountTab)
+  const header = TAB_HEADERS[tab]
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <header className="shrink-0 border-b bg-muted/20 px-6 py-4">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-lg font-semibold">账户</h2>
-            <p className="mt-1 text-xs text-muted-foreground">个人资料与 API Key</p>
-          </div>
-          <nav className="flex items-center gap-1 rounded-lg border bg-background p-1" role="tablist">
-            {TABS.map(({ id, label, icon: Icon }) => {
-              const active = tab === id
-              return (
-                <button
-                  key={id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => setTab(id)}
-                  className={cn(
-                    "inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-sm transition-colors",
-                    active
-                      ? "bg-primary text-primary-foreground"
-                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
-                  )}
-                >
-                  <Icon className="h-4 w-4" />
-                  <span>{label}</span>
-                </button>
-              )
-            })}
-          </nav>
-        </div>
+        <h2 className="text-lg font-semibold">{header.title}</h2>
+        <p className="mt-1 text-xs text-muted-foreground">{header.subtitle}</p>
       </header>
 
       <main className="min-h-0 flex-1 overflow-auto">
-        {tab === "profile" ? <ProfileTab /> : <KeysTab />}
+        {tab === "profile" ? <ProfileTab /> : null}
+        {tab === "keys" ? <KeysTab /> : null}
+        {tab === "wallet" ? <WalletTab /> : null}
+        {tab === "redeem" ? <RedeemTab /> : null}
       </main>
     </div>
   )

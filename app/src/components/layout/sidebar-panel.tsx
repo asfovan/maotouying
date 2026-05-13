@@ -53,6 +53,11 @@ const SettingsNav = lazy(() =>
     default: module.SettingsNav,
   })),
 )
+const AccountNav = lazy(() =>
+  import("@/components/account/account-nav").then((module) => ({
+    default: module.AccountNav,
+  })),
+)
 const TimelineStatusSidebar = lazy(() =>
   import("@/components/timeline/timeline-status-sidebar").then((module) => ({
     default: module.TimelineStatusSidebar,
@@ -221,6 +226,10 @@ export function SidebarPanel() {
 
   if (activeView === "settings") {
     return renderLazySidebar(<SettingsNav />)
+  }
+
+  if (activeView === "account") {
+    return renderLazySidebar(<AccountNav />)
   }
 
   if (activeView === "ocr-cache") {

@@ -40,6 +40,10 @@ pub fn run() {
             commands::llm::cancel_llm_stream,
         ])
         .on_window_event(|window, event| {
+            if window.label() != "main" {
+                return;
+            }
+
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 #[cfg(target_os = "macos")]
                 {

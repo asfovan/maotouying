@@ -90,6 +90,16 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   USERNAME_INVALID: "昵称格式不合法",
   KEY_REGENERATE_FAILED: "重新生成 API Key 失败,请稍后再试",
   KEY_NOT_FOUND: "API Key 不存在",
+  PAYMENT_AMOUNT_OUT_OF_RANGE: "充值金额超出允许范围",
+  PAYMENT_TYPE_DISABLED: "该支付方式暂未开放",
+  PAYMENT_PROVIDER_ERROR: "支付通道异常,请稍后再试",
+  ORDER_NOT_FOUND: "订单不存在",
+  ORDER_NOT_PAYABLE: "订单状态不支持此操作",
+  ORDER_EXPIRED: "订单已过期",
+  REDEEM_CODE_INVALID: "兑换码无效",
+  REDEEM_CODE_USED: "兑换码已被使用",
+  REDEEM_CODE_EXPIRED: "兑换码已过期",
+  INSUFFICIENT_BALANCE: "余额不足",
 }
 
 let refreshing: Promise<AuthTokens> | null = null

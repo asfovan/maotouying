@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { LoadingState } from "@/components/ui/loading-state"
 import * as userApi from "@/lib/api/user"
 import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
@@ -139,7 +140,7 @@ export function ProfileTab() {
   }
 
   if (loading) {
-    return <CenteredState text="加载个人资料..." />
+    return <LoadingState text="加载个人资料..." />
   }
 
   if (error) {
@@ -160,7 +161,7 @@ export function ProfileTab() {
   }
 
   if (!profile) {
-    return <CenteredState text="暂无个人资料" />
+    return <LoadingState text="暂无个人资料" />
   }
 
   const displayName = profile.username || profile.email
@@ -281,14 +282,6 @@ export function ProfileTab() {
           </CollapsibleContent>
         </Collapsible>
       </section>
-    </div>
-  )
-}
-
-function CenteredState({ text }: { text: string }) {
-  return (
-    <div className="flex h-full items-center justify-center p-8 text-sm text-muted-foreground">
-      <span>{text}</span>
     </div>
   )
 }
