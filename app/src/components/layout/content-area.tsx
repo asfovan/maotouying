@@ -86,6 +86,11 @@ const WorkflowsView = lazy(() =>
     default: module.WorkflowsView,
   })),
 )
+const AnnouncementsView = lazy(() =>
+  import("@/components/announcements/announcements-view").then((module) => ({
+    default: module.AnnouncementsView,
+  })),
+)
 
 function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
   for (const node of nodes) {
@@ -234,6 +239,8 @@ export function ContentArea() {
       )
     case "ocr-cache":
       return renderLazyView(<OcrCachePanel />)
+    case "notifications":
+      return renderLazyView(<AnnouncementsView />)
     case "contract-review":
       return (
         <WorkflowVipGuard workflowKey="contract_review">

@@ -18,6 +18,7 @@ const RECENT_CASES_KEY = "recentCases"
 const LAST_CASE_KEY = "lastCase"
 const LEFT_PANEL_COLLAPSED_KEY = "leftPanelCollapsed"
 const RIGHT_PANEL_COLLAPSED_KEY = "rightPanelCollapsed"
+const DISMISSED_ANNOUNCEMENT_POPUP_IDS_KEY = "dismissedAnnouncementPopupIds"
 
 async function getStore() {
   return load(STORE_NAME, { defaults: {}, autoSave: true })
@@ -59,6 +60,24 @@ export async function saveRightPanelCollapsed(collapsed: boolean): Promise<void>
 export async function saveLeftPanelCollapsed(collapsed: boolean): Promise<void> {
   const store = await getStore()
   await store.set(LEFT_PANEL_COLLAPSED_KEY, collapsed)
+}
+
+export async function loadDismissedAnnouncementPopupIds(): Promise<number[]> {
+  const store = await getStore()
+  const raw = await store.get<unknown>(DISMISSED_ANNOUNCEMENT_POPUP_IDS_KEY)
+  if (!Array.isArray(raw)) return []
+  const ids: number[] = []
+  for (const value of raw) {
+    if (typeof value === "number" && Number.isFinite(value)) {
+      ids.push(value)
+    }
+  }
+  return ids
+}
+
+export async function saveDismissedAnnouncementPopupIds(ids: number[]): Promise<void> {
+  const store = await getStore()
+  await store.set(DISMISSED_ANNOUNCEMENT_POPUP_IDS_KEY, ids)
 }
 
 export async function addToRecentCases(
