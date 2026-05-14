@@ -173,20 +173,33 @@ async function request<T>(
     if (
       response.status === 401 &&
       options.skipAuth !== true &&
-      options.retryOn401 !== false &&
-      Boolean(useAuthStore.getState().refreshToken)
+      options.retryOn401 !== false
     ) {
-      try {
-        await ensureRefreshed()
-        return request<T>(method, path, { ...options, retryOn401: false }, body, query)
-      } catch {
-        dispatchLoggedOut()
-        throw new ApiError({
-          status: 401,
-          code: "SESSION_EXPIRED",
-          message: "登录已过期,请重新登录",
-        })
+      const authState = useAuthStore.getState()
+      if (authState.refreshToken) {
+        try {
+          await ensureRefreshed()
+          return request<T>(method, path, { ...options, retryOn401: false }, body, query)
+        } catch {
+          await authState.clearSession()
+        }
+      } else if (authState.status === "authenticated" || authState.accessToken) {
+        await authState.clearSession()
       }
+
+      const authenticated = await useAuthStore
+        .getState()
+        .ensureAuthenticated("会话已过期,请重新登录")
+      if (authenticated) {
+        return request<T>(method, path, { ...options, retryOn401: false }, body, query)
+      }
+
+      dispatchLoggedOut()
+      throw new ApiError({
+        status: 401,
+        code: "SESSION_EXPIRED",
+        message: "登录已过期,请重新登录",
+      })
     }
 
     return readResponse<T>(response)

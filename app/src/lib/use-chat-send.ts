@@ -2,6 +2,7 @@ import { useCallback } from "react"
 import { listDirectory } from "@/commands/fs"
 import { buildMentionContext, createToolCallRecords, executeToolCall, TOOL_DEFINITIONS } from "@/lib/ai-tools"
 import { runConversation } from "@/lib/ai-tool-runner"
+import { ApiError } from "@/lib/api-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { friendlyChatErrorMessage, isRemoteKeyRotatedMessage } from "@/lib/llm-errors"
 import { getMemoryForPrompt } from "@/lib/memory-store"
@@ -43,6 +44,29 @@ let activeStreamBuffer:
   | null = null
 export const MANUAL_STOP_TOOL_ERROR = "aborted"
 export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
+export const CHAT_SESSION_CANCELLED_MESSAGE = "已取消登录,请重新发送消息"
+
+export function formatChatRequestFailure(error: unknown): {
+  friendlyMessage: string
+  systemMessage: string | null
+  showToast: boolean
+} {
+  if (error instanceof ApiError && error.code === "SESSION_EXPIRED") {
+    return {
+      friendlyMessage: CHAT_SESSION_CANCELLED_MESSAGE,
+      systemMessage: null,
+      showToast: true,
+    }
+  }
+
+  const rawErrorMessage = error instanceof Error ? error.message : String(error)
+  const friendlyMessage = friendlyChatErrorMessage(rawErrorMessage)
+  return {
+    friendlyMessage,
+    systemMessage: `请求失败：${friendlyMessage}`,
+    showToast: !isRemoteKeyRotatedMessage(friendlyMessage),
+  }
+}
 
 export function isCurrentChatRequest(requestId: number, currentRequestId: number): boolean {
   return requestId === currentRequestId
@@ -949,8 +973,8 @@ export function useChatSend() {
         console.error("Chat request failed:", error)
         flushStreamBuffer()
         clearStreamingStatusText()
-        const rawErrorMessage = error instanceof Error ? error.message : String(error)
-        const friendlyMessage = friendlyChatErrorMessage(rawErrorMessage)
+        const failure = formatChatRequestFailure(error)
+        const { friendlyMessage } = failure
         useChatStore.getState().failPendingToolCallsInConversation(conversationId, friendlyMessage)
 
         if (finalContent.trim()) {
@@ -967,10 +991,12 @@ export function useChatSend() {
           setStreaming(false)
         }
 
-        if (!isRemoteKeyRotatedMessage(friendlyMessage)) {
+        if (failure.showToast) {
           showToast(friendlyMessage, "error")
         }
-        addMessage("system", `请求失败：${friendlyMessage}`)
+        if (failure.systemMessage) {
+          addMessage("system", failure.systemMessage)
+        }
       } finally {
         discardStreamBuffer()
         if (activeStreamBuffer?.requestId === requestId) {

@@ -1,8 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { AuthTokens, AuthUser } from "@/lib/account-store"
 
+type MockAuthStatus = "idle" | "authenticating" | "authenticated" | "unauthenticated"
+
+type MockAuthState = {
+  status: MockAuthStatus
+  accessToken: string | null
+  refreshToken: string | null
+  expiresAt: number | null
+  user: AuthUser | null
+  setSession: ReturnType<typeof vi.fn>
+  clearSession: ReturnType<typeof vi.fn>
+  ensureAuthenticated: ReturnType<typeof vi.fn>
+}
+
 const mocks = vi.hoisted(() => {
-  const authState = {
+  const authState: MockAuthState = {
+    status: "authenticated",
     accessToken: "expired-access",
     refreshToken: "refresh-token",
     expiresAt: Date.now() - 1000,
@@ -12,6 +26,8 @@ const mocks = vi.hoisted(() => {
       username: "tester",
     } as AuthUser,
     setSession: vi.fn(),
+    clearSession: vi.fn(),
+    ensureAuthenticated: vi.fn(),
   }
 
   return { authState }
@@ -48,6 +64,7 @@ function getAuthorization(init: RequestInit | undefined): string {
 describe("api-client refresh handling", () => {
   beforeEach(() => {
     vi.resetModules()
+    mocks.authState.status = "authenticated"
     mocks.authState.accessToken = "expired-access"
     mocks.authState.refreshToken = "refresh-token"
     mocks.authState.expiresAt = Date.now() - 1000
@@ -57,6 +74,14 @@ describe("api-client refresh handling", () => {
       mocks.authState.expiresAt = tokens.expiresAt
       mocks.authState.user = user ?? mocks.authState.user
     })
+    mocks.authState.clearSession = vi.fn(async () => {
+      mocks.authState.status = "unauthenticated"
+      mocks.authState.accessToken = null
+      mocks.authState.refreshToken = null
+      mocks.authState.expiresAt = null
+      mocks.authState.user = null
+    })
+    mocks.authState.ensureAuthenticated = vi.fn(async () => false)
   })
 
   afterEach(() => {
@@ -124,6 +149,154 @@ describe("api-client refresh handling", () => {
     expect(
       fetchMock.mock.calls.filter(([, init]) => getAuthorization(init) === "Bearer fresh-access"),
     ).toHaveLength(3)
+    expect(mocks.authState.clearSession).not.toHaveBeenCalled()
+    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
+  })
+
+  it("prompts for login and replays the request when refresh fails", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+
+      if (url.pathname.endsWith("/auth/refresh")) {
+        return jsonResponse(
+          {
+            code: "REFRESH_TOKEN_INVALID",
+            message: "refresh expired",
+          },
+          401,
+          "Unauthorized",
+        )
+      }
+
+      if (getAuthorization(init) === "Bearer logged-in-access") {
+        return jsonResponse({
+          code: 0,
+          data: {
+            path: url.pathname,
+          },
+        })
+      }
+
+      return jsonResponse(
+        {
+          code: "TOKEN_EXPIRED",
+          message: "expired",
+        },
+        401,
+        "Unauthorized",
+      )
+    })
+
+    mocks.authState.ensureAuthenticated = vi.fn(async () => {
+      mocks.authState.status = "authenticated"
+      mocks.authState.accessToken = "logged-in-access"
+      mocks.authState.refreshToken = "logged-in-refresh"
+      mocks.authState.expiresAt = Date.now() + 3600_000
+      return true
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { apiGet } = await import("@/lib/api-client")
+    const result = await apiGet<{ path: string }>("/user/profile")
+
+    expect(result.path).toBe("/api/v1/user/profile")
+    expect(mocks.authState.clearSession).toHaveBeenCalledTimes(1)
+    expect(mocks.authState.ensureAuthenticated).toHaveBeenCalledWith("会话已过期,请重新登录")
+    expect(
+      fetchMock.mock.calls.filter(([input]) => !String(input).endsWith("/auth/refresh")),
+    ).toHaveLength(2)
+    expect(
+      fetchMock.mock.calls.some(([, init]) => getAuthorization(init) === "Bearer logged-in-access"),
+    ).toBe(true)
+  })
+
+  it("prompts anonymous users on 401 and replays after login", async () => {
+    mocks.authState.status = "unauthenticated"
+    mocks.authState.accessToken = null
+    mocks.authState.refreshToken = null
+    mocks.authState.expiresAt = null
+    mocks.authState.user = null
+
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (getAuthorization(init) === "Bearer logged-in-access") {
+        return jsonResponse({
+          code: 0,
+          data: {
+            ok: true,
+          },
+        })
+      }
+
+      return jsonResponse(
+        {
+          code: "TOKEN_EXPIRED",
+          message: "expired",
+        },
+        401,
+        "Unauthorized",
+      )
+    })
+
+    mocks.authState.ensureAuthenticated = vi.fn(async () => {
+      mocks.authState.status = "authenticated"
+      mocks.authState.accessToken = "logged-in-access"
+      mocks.authState.refreshToken = "logged-in-refresh"
+      mocks.authState.expiresAt = Date.now() + 3600_000
+      return true
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { apiPost } = await import("@/lib/api-client")
+    await expect(apiPost<{ ok: boolean }>("/chat/test", { content: "hello" })).resolves.toEqual({
+      ok: true,
+    })
+    expect(mocks.authState.clearSession).not.toHaveBeenCalled()
+    expect(mocks.authState.ensureAuthenticated).toHaveBeenCalledWith("会话已过期,请重新登录")
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it("throws SESSION_EXPIRED when the login prompt is cancelled", async () => {
+    mocks.authState.status = "unauthenticated"
+    mocks.authState.accessToken = null
+    mocks.authState.refreshToken = null
+    mocks.authState.expiresAt = null
+    mocks.authState.user = null
+
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(
+      {
+        code: "TOKEN_EXPIRED",
+        message: "expired",
+      },
+      401,
+      "Unauthorized",
+    )))
+
+    const { apiGet } = await import("@/lib/api-client")
+    await expect(apiGet("/user/profile")).rejects.toMatchObject({
+      status: 401,
+      code: "SESSION_EXPIRED",
+      message: "登录已过期,请重新登录",
+    })
+    expect(mocks.authState.ensureAuthenticated).toHaveBeenCalledWith("会话已过期,请重新登录")
+  })
+
+  it("does not prompt or replay when retryOn401 is disabled", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(
+      {
+        code: "TOKEN_EXPIRED",
+        message: "expired",
+      },
+      401,
+      "Unauthorized",
+    )))
+
+    const { apiGet } = await import("@/lib/api-client")
+    await expect(apiGet("/user/profile", undefined, { retryOn401: false })).rejects.toMatchObject({
+      status: 401,
+      code: "TOKEN_EXPIRED",
+    })
+    expect(mocks.authState.clearSession).not.toHaveBeenCalled()
+    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
   })
 
   it("maps Phase 6 account and LLM error codes before falling back", async () => {

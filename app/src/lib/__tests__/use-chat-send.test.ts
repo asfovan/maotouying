@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
 
+import { ApiError } from "@/lib/api-client"
 import {
   buildSystemMessages,
+  CHAT_SESSION_CANCELLED_MESSAGE,
+  formatChatRequestFailure,
   formatToolPreparingStatusLabel,
   formatToolStatusLabel,
   isCurrentChatRequest,
@@ -94,6 +97,40 @@ describe("use-chat-send helpers", () => {
   it("uses explicit stop texts for manual cancellation", () => {
     expect(MANUAL_STOP_TOOL_ERROR).toBe("aborted")
     expect(MANUAL_STOP_NOTICE).toBe("已停止生成。当前请求未继续执行。")
+  })
+
+  it("formats cancelled login as toast-only feedback", () => {
+    const feedback = formatChatRequestFailure(new ApiError({
+      status: 401,
+      code: "SESSION_EXPIRED",
+      message: "登录已过期,请重新登录",
+    }))
+
+    expect(feedback).toEqual({
+      friendlyMessage: CHAT_SESSION_CANCELLED_MESSAGE,
+      systemMessage: null,
+      showToast: true,
+    })
+  })
+
+  it("keeps normal chat failures as toast plus system feedback", () => {
+    const feedback = formatChatRequestFailure(new Error("HTTP 503 upstream failed"))
+
+    expect(feedback).toEqual({
+      friendlyMessage: "LLM 服务暂时不可用,请稍后重试",
+      systemMessage: "请求失败：LLM 服务暂时不可用,请稍后重试",
+      showToast: true,
+    })
+  })
+
+  it("keeps remote key rotation failures out of toast", () => {
+    const feedback = formatChatRequestFailure(new Error("API Key 已在其他设备更新,已自动同步,请重新发送"))
+
+    expect(feedback).toEqual({
+      friendlyMessage: "API Key 已在其他设备更新,已自动同步,请重新发送",
+      systemMessage: "请求失败：API Key 已在其他设备更新,已自动同步,请重新发送",
+      showToast: false,
+    })
   })
 
   it("does not allow stale or aborted requests to update streaming UI", () => {
