@@ -8,6 +8,7 @@ import {
   type ContractReviewTaskResult,
   type ContractRisk,
 } from "@/lib/contract-review-task"
+import { buildVipWorkflowBlockResult } from "@/lib/workflow-vip-access"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 
 type ReviewProfile = NonNullable<ContractReviewTaskInput["reviewProfile"]>
@@ -150,6 +151,15 @@ async function executeRunContractReview(
   ctx: { signal?: AbortSignal; onProgress?: (message: string) => void; conversationId?: string; messageId?: string },
 ): Promise<string> {
   try {
+    const accessBlock = await buildVipWorkflowBlockResult({
+      workflowKey: "contract_review",
+      workflowTitle: "合同审查",
+      fallbackInstruction: "不要再次调用 run_contract_review。请改用 read_file 读取合同内容,然后以普通聊天回答形式给出合同风险提示和审查建议,并说明未运行 VIP 结构化合同审查工作流。",
+    })
+    if (accessBlock) {
+      return accessBlock
+    }
+
     const path = await assertWithinCase(input.path, casePath)
     const taskInput: ContractReviewTaskInput = { ...input, path }
     const result = await runContractReviewTask(taskInput, {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   canonicalizePath: vi.fn(),
@@ -16,12 +16,35 @@ vi.mock("@/lib/contract-review-task", () => ({
 }))
 
 import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
+import * as authApi from "@/lib/api/auth"
+import * as workflowsApi from "@/lib/api/workflows"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
+import { useAuthStore } from "@/stores/auth-store"
+
+const publicSettings = {
+  registration_enabled: true,
+  email_verify_enabled: false,
+  registration_email_suffix_whitelist: [],
+  invitation_code_enabled: false,
+  promo_code_enabled: false,
+  turnstile_enabled: false,
+  vip_enabled: true,
+  membership_enabled: true,
+}
 
 describe("run_contract_review tool", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useAnalysisResultStore.getState().reset()
+    useAuthStore.setState({
+      status: "authenticated",
+      user: {
+        id: 1,
+        email: "vip@example.com",
+        username: "vip",
+        subscription: { is_vip: true, vip_expires_at: null },
+      },
+    })
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
     mocks.runContractReviewTask.mockResolvedValue({
       taskId: "contract-review-1",
@@ -41,6 +64,11 @@ describe("run_contract_review tool", () => {
       sourceFilePath: "/cases/demo/materials/合同.md",
       fileLabel: "materials/合同.md",
     })
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useAuthStore.setState({ status: "unauthenticated", user: null })
   })
 
   it("returns a compact summary and stores the full result", async () => {
@@ -90,6 +118,47 @@ describe("run_contract_review tool", () => {
         retryable: false,
       },
     })
+    expect(mocks.runContractReviewTask).not.toHaveBeenCalled()
+  })
+
+  it("blocks non-VIP chat execution before running the workflow task", async () => {
+    useAuthStore.setState({
+      status: "authenticated",
+      user: {
+        id: 2,
+        email: "nonvip@example.com",
+        username: "nonvip",
+        subscription: { is_vip: false, vip_expires_at: null },
+      },
+    })
+    vi.spyOn(authApi, "getPublicSettings").mockResolvedValue(publicSettings)
+    vi.spyOn(workflowsApi, "getWorkflowConfigs").mockResolvedValue([
+      {
+        key: "contract_review",
+        vip_only: true,
+        is_free: false,
+        triggerable_in_chat: true,
+        official: true,
+        sort_order: 10,
+      },
+    ])
+
+    const result = await runContractReviewTool.execute(
+      { path: "materials/合同.md" },
+      { casePath: "/cases/demo" },
+    )
+
+    expect(JSON.parse(result)).toMatchObject({
+      ok: false,
+      error: {
+        code: "VIP_REQUIRED",
+        retryable: false,
+      },
+      fallback: {
+        recommendedTool: "read_file",
+      },
+    })
+    expect(mocks.canonicalizePath).not.toHaveBeenCalled()
     expect(mocks.runContractReviewTask).not.toHaveBeenCalled()
   })
 })

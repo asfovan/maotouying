@@ -27,6 +27,7 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("不要误用 run_contract_review")
     expect(systemMessage?.content).toContain("run_timeline_extraction")
     expect(systemMessage?.content).toContain("不要误用 run_timeline_extraction")
+    expect(systemMessage?.content).toContain("VIP_REQUIRED")
     expect(systemMessage?.content).toContain("PERMISSION_DENIED")
   })
 

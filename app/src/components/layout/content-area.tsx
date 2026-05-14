@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from "react"
 import { CircleAlert } from "lucide-react"
+import { WorkflowVipGuard } from "@/components/workflows/workflow-vip-guard"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
@@ -78,6 +79,11 @@ const DocumentDesensitizationPanel = lazy(() =>
 const SearchTopBar = lazy(() =>
   import("@/components/search/search-top-bar").then((module) => ({
     default: module.SearchTopBar,
+  })),
+)
+const WorkflowsView = lazy(() =>
+  import("@/components/workflows/workflows-view").then((module) => ({
+    default: module.WorkflowsView,
   })),
 )
 
@@ -212,16 +218,34 @@ export function ContentArea() {
       return renderLazyView(<ChatPanel />)
     case "commands":
       return renderLazyView(<SkillsPanel />)
+    case "workflows":
+      return renderLazyView(<WorkflowsView />)
     case "evidence":
-      return renderLazyView(<EvidenceBookPanel />)
+      return (
+        <WorkflowVipGuard workflowKey="evidence_book">
+          {renderLazyView(<EvidenceBookPanel />)}
+        </WorkflowVipGuard>
+      )
     case "timeline":
-      return renderLazyView(<TimelinePanel />)
+      return (
+        <WorkflowVipGuard workflowKey="timeline">
+          {renderLazyView(<TimelinePanel />)}
+        </WorkflowVipGuard>
+      )
     case "ocr-cache":
       return renderLazyView(<OcrCachePanel />)
     case "contract-review":
-      return renderLazyView(<ContractReviewPanel />)
+      return (
+        <WorkflowVipGuard workflowKey="contract_review">
+          {renderLazyView(<ContractReviewPanel />)}
+        </WorkflowVipGuard>
+      )
     case "document-desensitization":
-      return renderLazyView(<DocumentDesensitizationPanel />)
+      return (
+        <WorkflowVipGuard workflowKey="document_desensitization">
+          {renderLazyView(<DocumentDesensitizationPanel />)}
+        </WorkflowVipGuard>
+      )
     case "account":
       return renderLazyView(<AccountView />)
     case "settings":

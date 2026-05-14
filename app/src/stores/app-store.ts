@@ -30,6 +30,7 @@ type ActiveView =
   | "search"
   | "assistant"
   | "commands"
+  | "workflows"
   | "evidence"
   | "timeline"
   | "ocr-cache"

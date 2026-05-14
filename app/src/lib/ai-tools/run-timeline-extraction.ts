@@ -7,6 +7,7 @@ import {
   type TimelineExtractionTaskInput,
   type TimelineExtractionTaskResult,
 } from "@/lib/timeline-task"
+import { buildVipWorkflowBlockResult } from "@/lib/workflow-vip-access"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import type { TimelineEvent } from "@/types/timeline"
@@ -169,6 +170,15 @@ async function executeRunTimelineExtraction(
   },
 ): Promise<string> {
   try {
+    const accessBlock = await buildVipWorkflowBlockResult({
+      workflowKey: "timeline",
+      workflowTitle: "时间线",
+      fallbackInstruction: "不要再次调用 run_timeline_extraction。请改用 read_file、list_directory 或 search_in_directory 读取相关材料,然后以普通聊天回答形式梳理时间信息;不要写入或合并案件时间线。",
+    })
+    if (accessBlock) {
+      return accessBlock
+    }
+
     const input = parseArgs(args)
     const result = await runTimelineExtractionTask(input, {
       casePath: ctx.casePath,

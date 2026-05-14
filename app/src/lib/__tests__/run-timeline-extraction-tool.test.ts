@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   runTimelineExtractionTask: vi.fn(),
@@ -9,10 +9,24 @@ vi.mock("@/lib/timeline-task", () => ({
 }))
 
 import { runTimelineExtractionTool } from "@/lib/ai-tools/run-timeline-extraction"
+import * as authApi from "@/lib/api/auth"
+import * as workflowsApi from "@/lib/api/workflows"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
+import { useAuthStore } from "@/stores/auth-store"
 import type { TimelineExtractionTaskResult } from "@/lib/timeline-task"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import type { TimelineEvent } from "@/types/timeline"
+
+const publicSettings = {
+  registration_enabled: true,
+  email_verify_enabled: false,
+  registration_email_suffix_whitelist: [],
+  invitation_code_enabled: false,
+  promo_code_enabled: false,
+  turnstile_enabled: false,
+  vip_enabled: true,
+  membership_enabled: true,
+}
 
 function createEvent(index: number): TimelineEvent {
   return {
@@ -44,7 +58,21 @@ describe("run_timeline_extraction tool", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     useAnalysisResultStore.getState().reset()
+    useAuthStore.setState({
+      status: "authenticated",
+      user: {
+        id: 1,
+        email: "vip@example.com",
+        username: "vip",
+        subscription: { is_vip: true, vip_expires_at: null },
+      },
+    })
     mocks.runTimelineExtractionTask.mockResolvedValue(createResult())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    useAuthStore.setState({ status: "unauthenticated", user: null })
   })
 
   it("returns a compact summary and stores the full result", async () => {
@@ -132,5 +160,45 @@ describe("run_timeline_extraction tool", () => {
         retryable: false,
       },
     })
+  })
+
+  it("blocks non-VIP chat execution before running the workflow task", async () => {
+    useAuthStore.setState({
+      status: "authenticated",
+      user: {
+        id: 2,
+        email: "nonvip@example.com",
+        username: "nonvip",
+        subscription: { is_vip: false, vip_expires_at: null },
+      },
+    })
+    vi.spyOn(authApi, "getPublicSettings").mockResolvedValue(publicSettings)
+    vi.spyOn(workflowsApi, "getWorkflowConfigs").mockResolvedValue([
+      {
+        key: "timeline",
+        vip_only: true,
+        is_free: false,
+        triggerable_in_chat: true,
+        official: true,
+        sort_order: 30,
+      },
+    ])
+
+    const result = await runTimelineExtractionTool.execute(
+      { scope: "file", path: "materials/笔录.md" },
+      { casePath: "/cases/demo" },
+    )
+
+    expect(JSON.parse(result)).toMatchObject({
+      ok: false,
+      error: {
+        code: "VIP_REQUIRED",
+        retryable: false,
+      },
+      fallback: {
+        recommendedTool: "read_file",
+      },
+    })
+    expect(mocks.runTimelineExtractionTask).not.toHaveBeenCalled()
   })
 })

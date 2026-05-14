@@ -509,6 +509,7 @@ export async function buildSystemMessages(params: {
     "- run_timeline_extraction 的 scope 选择：用户没指定具体文件或说“整个案件”时用 case；用户指定某个文件或 @某文件时用 file 并填写 path；用户指定 materials、evidence 等子目录时用 directory 并填写 path。",
     "- 不要误用 run_timeline_extraction：用户问“这件事是什么时候发生的？”“X 是哪天签的合同？”属于单点查询，先 read_file 后直接回答；用户问“案件的时间线是什么样？”属于查询已有时间线，不要生成新事件。",
     "- 仅当用户明确表达“提取 / 生成 / 整理 / 梳理”等新增时间线事件的意图时调用 run_timeline_extraction。",
+    "- 如果 run_contract_review 或 run_timeline_extraction 返回 VIP_REQUIRED，不要再次调用同一工作流；改用 read_file / list_directory / search_in_directory 做普通问答降级，并明确说明未运行 VIP 结构化工作流。",
     "- 如果工具返回 PERMISSION_DENIED，不要在同一会话里自动重试，应向用户确认意图。",
     "- 当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
   ]
