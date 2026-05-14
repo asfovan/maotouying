@@ -10,6 +10,8 @@ import { ContentArea } from "./content-area"
 import { RightPanel } from "./right-panel"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { DocumentDesensitizationRunner } from "@/components/document-desensitization/document-desensitization-runner"
+import { AnnouncementPoller } from "@/components/layout/announcement-poller"
+import { AnnouncementPopup } from "@/components/announcements/announcement-popup"
 
 interface AppLayoutProps {
   onSwitchCase: () => void
@@ -95,13 +97,14 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     []
   )
 
-  const showLeftPanel = activeView !== "assistant"
+  const showLeftPanel = activeView !== "assistant" && activeView !== "notifications"
   const showCollapsibleLeftPanel = showLeftPanel && !leftPanelCollapsed
   const showRightPanel =
     activeView !== "assistant" &&
     activeView !== "settings" &&
     activeView !== "contract-review" &&
-    activeView !== "document-desensitization"
+    activeView !== "document-desensitization" &&
+    activeView !== "notifications"
 
   const handleToggleLeftPanel = useCallback(() => {
     const nextCollapsed = !leftPanelCollapsed
@@ -112,6 +115,8 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   return (
     <div className="flex h-screen bg-background text-foreground">
       <DocumentDesensitizationRunner />
+      <AnnouncementPoller />
+      <AnnouncementPopup />
       <IconSidebar
         onSwitchCase={onSwitchCase}
         onToggleLeftPanel={handleToggleLeftPanel}

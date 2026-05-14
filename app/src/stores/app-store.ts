@@ -37,6 +37,7 @@ type ActiveView =
   | "knowledge"
   | "contract-review"
   | "document-desensitization"
+  | "notifications"
   | "account"
   | "settings"
 type SettingsSection = "llm" | "permissions"
