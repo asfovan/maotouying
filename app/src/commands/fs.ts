@@ -210,14 +210,27 @@ export async function createDirectory(path: string): Promise<void> {
   return invoke<void>("create_directory", { path })
 }
 
+const CASE_SYSTEM_DIRS = ["materials", "evidence", "drafts", "notes", "exports"] as const
+const CASE_WORKSPACE_MARKER_DIRS = ["drafts", "evidence"] as const
+
+function normalizeCasePath(path: string): string {
+  return normalizePath(path).replace(/\/+$/, "")
+}
+
+function hasCaseWorkspaceMarkers(entries: FileNode[]): boolean {
+  const directoryNames = new Set(
+    entries
+      .filter((entry) => entry.is_dir)
+      .map((entry) => entry.name),
+  )
+
+  return CASE_WORKSPACE_MARKER_DIRS.every((dirName) => directoryNames.has(dirName))
+}
+
 export async function ensureCaseSubdirs(casePath: string): Promise<void> {
-  const p = normalizePath(casePath).replace(/\/+$/, "")
+  const p = normalizeCasePath(casePath)
   await Promise.all([
-    createDirectory(`${p}/materials`),
-    createDirectory(`${p}/evidence`),
-    createDirectory(`${p}/drafts`),
-    createDirectory(`${p}/notes`),
-    createDirectory(`${p}/exports`),
+    ...CASE_SYSTEM_DIRS.map((dirName) => createDirectory(`${p}/${dirName}`)),
     createDirectory(`${p}/.zhenguo`),
   ])
 }
@@ -228,7 +241,7 @@ export async function createCase(
   caseNumber?: string,
   caseType?: string,
 ): Promise<Case> {
-  const casePath = normalizePath(`${parentDir}/${name}`).replace(/\/+$/, "")
+  const casePath = normalizeCasePath(`${parentDir}/${name}`)
 
   await createDirectory(casePath)
   await ensureCaseSubdirs(casePath)
@@ -258,8 +271,8 @@ export async function createCase(
 }
 
 export async function openCase(path: string): Promise<Case> {
-  const normalizedPath = normalizePath(path).replace(/\/+$/, "")
-  await listDirectory(normalizedPath)
+  const normalizedPath = normalizeCasePath(path)
+  const entries = await listDirectory(normalizedPath)
 
   try {
     const raw = await readFile(`${normalizedPath}/.zhenguo/case.json`)
@@ -272,6 +285,12 @@ export async function openCase(path: string): Promise<Case> {
       createdAt: metadata.created_at,
     }
   } catch {
+    if (!hasCaseWorkspaceMarkers(entries)) {
+      throw new Error(
+        `所选目录不是榛果案件目录：${normalizedPath}。请打开包含 drafts/ 和 evidence/ 的案件根目录。`,
+      )
+    }
+
     return {
       name: basename(normalizedPath),
       path: normalizedPath,
@@ -284,7 +303,7 @@ export async function updateCaseMetadata(
   casePath: string,
   patch: Partial<Pick<Case, "caseNumber" | "caseType">>,
 ): Promise<Case> {
-  const normalizedPath = normalizePath(casePath).replace(/\/+$/, "")
+  const normalizedPath = normalizeCasePath(casePath)
   const metadataPath = `${normalizedPath}/.zhenguo/case.json`
   const now = new Date().toISOString()
 
