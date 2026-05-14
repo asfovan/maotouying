@@ -65,9 +65,6 @@ export function ProviderKeyRow({
           <div className="flex flex-wrap items-baseline gap-x-2">
             <span className="text-sm font-medium">{row.label}</span>
             <span className="text-xs text-muted-foreground">{row.endpointHint}</span>
-            {readOnly ? (
-              <span className="text-xs text-muted-foreground">由账户管理</span>
-            ) : null}
           </div>
         </div>
         {readOnly ? (

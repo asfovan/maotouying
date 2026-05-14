@@ -25,16 +25,15 @@ import {
 } from "@/components/account/format"
 import * as paymentApi from "@/lib/api/payment"
 import { isPaidStatus, isPendingStatus } from "@/lib/api/payment"
-import * as userApi from "@/lib/api/user"
 import { getErrorMessage } from "@/lib/api-client"
+import { useAuthStore, useProfile } from "@/stores/auth-store"
 import { showToast } from "@/stores/toast-store"
 import type { CheckoutInfo, PaymentOrder } from "@/lib/api/payment"
-import type { UserProfile } from "@/lib/api/user"
 
 const ORDERS_PAGE_SIZE = 20
 
 export function WalletTab() {
-  const [profile, setProfile] = useState<UserProfile | null>(null)
+  const profile = useProfile()
   const [checkoutInfo, setCheckoutInfo] = useState<CheckoutInfo | null>(null)
   const [orders, setOrders] = useState<PaymentOrder[]>([])
   const [ordersTotal, setOrdersTotal] = useState(0)
@@ -53,7 +52,7 @@ export function WalletTab() {
   )
 
   const alipayInfo = checkoutInfo?.methods?.alipay
-  const rechargeDisabled = checkoutInfo?.balance_disabled === true || !alipayInfo
+  const rechargeDisabled = true
 
   const reloadOrders = useCallback(async (page: number) => {
     const result = await paymentApi.listOrders({
@@ -75,15 +74,14 @@ export function WalletTab() {
         setError(null)
       }
       try {
-        const [profileData, ordersPageData, checkoutData] = await Promise.all([
-          userApi.getProfile(),
+        const [, ordersPageData, checkoutData] = await Promise.all([
+          useAuthStore.getState().refreshProfile(),
           paymentApi.listOrders({
             page: targetPage,
             page_size: ORDERS_PAGE_SIZE,
           }),
           paymentApi.getCheckoutInfo(),
         ])
-        setProfile(profileData)
         setOrders(ordersPageData.items)
         setOrdersTotal(ordersPageData.total)
         setOrdersPage(ordersPageData.page)
@@ -210,8 +208,8 @@ export function WalletTab() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               type="button"
-              onClick={() => setRechargeOpen(true)}
               disabled={rechargeDisabled}
+              title="充值功能暂不可用"
             >
               <CreditCard className="h-4 w-4" />
               充值
@@ -349,11 +347,8 @@ export function WalletTab() {
         ) : null}
       </section>
 
-      <RechargeDialog
-        open={rechargeOpen}
-        onOpenChange={setRechargeOpen}
-        onSuccess={handleRechargeSuccess}
-      />
+      {/* 充值入口暂禁,保留 Dialog 挂载以便后续恢复。 */}
+      <RechargeDialog open={rechargeOpen} onOpenChange={setRechargeOpen} onSuccess={handleRechargeSuccess} />
 
       <AlertDialog
         open={Boolean(cancelTarget)}

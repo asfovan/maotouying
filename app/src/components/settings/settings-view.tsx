@@ -37,6 +37,9 @@ const ZHENGUO_HELP = (
         充值与用量入口将在账户页后续版本开放。
       </li>
     </ol>
+    <p className="mt-3 rounded border border-amber-200/60 bg-amber-50/50 p-2 text-xs text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-200">
+      <span className="font-medium">注意:</span>OpenAI / Anthropic 模型暂仅向有余额账户开放,请使用兑换码充值或选择 GLM / DeepSeek / MiniMax 等模型。
+    </p>
   </>
 )
 

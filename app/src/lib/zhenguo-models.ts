@@ -90,6 +90,8 @@ export const PROVIDERS: readonly ProviderDef[] = [
   },
 ]
 
+export const GATED_PROVIDER_IDS: readonly ProviderId[] = ["openai", "anthropic"]
+
 export function isProviderId(value: unknown): value is ProviderId {
   return typeof value === "string" && PROVIDERS.some((provider) => provider.id === value)
 }
@@ -110,6 +112,26 @@ export function getModelLabel(providerId: ProviderId, model: string): string {
 
 export function createEmptyProviderApiKeys(): ProviderApiKeys {
   return Object.fromEntries(PROVIDERS.map((provider) => [provider.id, ""])) as ProviderApiKeys
+}
+
+export function getAvailableProviders(
+  apiKeys: ProviderApiKeys,
+  balance: number | null,
+): ProviderDef[] {
+  const balanceOk = (balance ?? 0) > 0
+
+  return PROVIDERS.filter((provider) => {
+    const hasKey = (apiKeys[provider.id] ?? "").trim().length > 0
+    if (!hasKey) {
+      return false
+    }
+
+    if (GATED_PROVIDER_IDS.includes(provider.id) && !balanceOk) {
+      return false
+    }
+
+    return true
+  })
 }
 
 export function normalizeProviderApiKeys(raw: unknown): ProviderApiKeys {

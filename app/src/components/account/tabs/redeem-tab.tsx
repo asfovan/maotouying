@@ -12,8 +12,8 @@ import {
   formatRedeemType,
 } from "@/components/account/format"
 import * as redeemApi from "@/lib/api/redeem"
-import * as userApi from "@/lib/api/user"
 import { getErrorMessage } from "@/lib/api-client"
+import { useAuthStore } from "@/stores/auth-store"
 import { showToast } from "@/stores/toast-store"
 import type { RedeemCode } from "@/lib/api/redeem"
 
@@ -62,8 +62,7 @@ export function RedeemTab() {
 
       if (result.type === "balance" || result.type === "admin_balance") {
         showToast(`已到账 ${formatCurrency(result.value)}`, "success")
-        // Refresh profile so balance on the wallet tab is fresh next time.
-        await userApi.getProfile().catch(() => undefined)
+        await useAuthStore.getState().refreshProfile()
       } else if (result.type === "subscription") {
         showToast(formatSubscriptionToast(result), "success")
       } else {

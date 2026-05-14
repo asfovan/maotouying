@@ -14,6 +14,7 @@ import type {
   RegisterRequest,
   TwoFactorChallenge,
 } from "@/lib/api/auth"
+import type { UserProfile } from "@/lib/api/user"
 
 export type AuthStatus = "idle" | "authenticating" | "authenticated" | "unauthenticated"
 
@@ -27,12 +28,14 @@ interface AuthState {
   refreshToken: string | null
   expiresAt: number | null
   user: AuthUser | null
+  profile: UserProfile | null
   error: string | null
   loginDialogOpen: boolean
   setLoginDialogOpen: (open: boolean) => void
   ensureAuthenticated: (reason?: string) => Promise<boolean>
   hydrate: () => Promise<void>
   refreshUser: () => Promise<AuthUser | null>
+  refreshProfile: () => Promise<UserProfile | null>
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>
   register: (req: RegisterRequest) => Promise<void>
   forgotPassword: (req: ForgotPasswordRequest) => Promise<ForgotPasswordResponse>
@@ -49,6 +52,7 @@ const INITIAL_AUTH_STATE = {
   refreshToken: null,
   expiresAt: null,
   user: null,
+  profile: null,
   error: null,
 }
 
@@ -135,6 +139,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       refreshToken: tokens.refreshToken,
       expiresAt: tokens.expiresAt,
       user: cachedUser,
+      profile: null,
       error: null,
     })
 
@@ -156,6 +161,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         refreshToken: activeTokens.refreshToken,
         expiresAt: activeTokens.expiresAt,
         user,
+        profile: null,
         error: null,
       })
       await get().syncActiveKey()
@@ -169,6 +175,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       set({
         status: "authenticated",
         user: cachedUser,
+        profile: null,
         error: getErrorMessage(error),
       })
     }
@@ -190,8 +197,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  refreshProfile: async () => {
+    if (get().status !== "authenticated") {
+      return null
+    }
+
+    try {
+      const profile = await userApi.getProfile()
+      set({ profile, error: null })
+      return profile
+    } catch (error) {
+      showToast(getErrorMessage(error), "warning")
+      return null
+    }
+  },
+
   login: async (email, password, turnstileToken) => {
-    set({ status: "authenticating", error: null })
+    set({ status: "authenticating", profile: null, error: null })
 
     try {
       const response = await authApi.login({
@@ -212,6 +234,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
         user: response.user,
+        profile: null,
         error: null,
       })
       await get().syncActiveKey()
@@ -229,7 +252,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   register: async (req) => {
-    set({ status: "authenticating", error: null })
+    set({ status: "authenticating", profile: null, error: null })
 
     try {
       const response = await authApi.register(req)
@@ -241,6 +264,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
         user: response.user,
+        profile: null,
         error: null,
       })
       await get().syncActiveKey()
@@ -307,6 +331,8 @@ export const useIsVip = () =>
   useAuthStore((state) => state.user?.subscription?.is_vip === true)
 export const useVipExpiresAt = () =>
   useAuthStore((state) => state.user?.subscription?.vip_expires_at ?? null)
+export const useProfile = () => useAuthStore((state) => state.profile)
+export const useBalance = () => useAuthStore((state) => state.profile?.balance ?? null)
 
 async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promise<void> {
   await accountStore.setAuthTokens(tokens)
