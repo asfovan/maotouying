@@ -3,7 +3,12 @@ import { ArrowLeft, Loader2, Mail, RefreshCw, Send } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { AuthBrand, AuthSurface, TurnstileWidget } from "@/components/auth/login-view"
+import {
+  AuthBrand,
+  AuthSurface,
+  TurnstileWidget,
+  type AuthSurfaceMode,
+} from "@/components/auth/login-view"
 import { usePublicSettings } from "@/hooks/use-public-settings"
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
@@ -15,9 +20,13 @@ type Stage = "input" | "sent"
 
 interface ForgotPasswordViewProps {
   onBackToLogin: () => void
+  surface?: AuthSurfaceMode
 }
 
-export function ForgotPasswordView({ onBackToLogin }: ForgotPasswordViewProps) {
+export function ForgotPasswordView({
+  onBackToLogin,
+  surface = "fullscreen",
+}: ForgotPasswordViewProps) {
   const { data: publicSettings, isLoading, error } = usePublicSettings()
   const [stage, setStage] = useState<Stage>("input")
   const [email, setEmail] = useState("")
@@ -87,7 +96,7 @@ export function ForgotPasswordView({ onBackToLogin }: ForgotPasswordViewProps) {
 
   if (stage === "sent") {
     return (
-      <AuthSurface>
+      <AuthSurface surface={surface}>
         <div className="w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm">
           <AuthBrand />
           <h1 className="text-center text-base font-semibold">重置链接已发送</h1>
@@ -120,7 +129,7 @@ export function ForgotPasswordView({ onBackToLogin }: ForgotPasswordViewProps) {
   }
 
   return (
-    <AuthSurface>
+    <AuthSurface surface={surface}>
       <div className="w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm">
         <AuthBrand />
 

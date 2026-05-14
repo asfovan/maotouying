@@ -11,6 +11,8 @@ export type PublicSettings = {
   turnstile_site_key?: string
   password_reset_enabled?: boolean
   site_name?: string
+  vip_enabled?: boolean
+  membership_enabled?: boolean
   [key: string]: unknown
 }
 
@@ -34,6 +36,7 @@ export type RegisterRequest = {
   email: string
   verify_code: string
   password: string
+  is_lawyer?: boolean
   turnstile_token?: string
   promo_code?: string
   invitation_code?: string

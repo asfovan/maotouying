@@ -3,7 +3,12 @@ import { ArrowLeft, Loader2, Mail, Send, UserPlus } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { AuthBrand, AuthSurface, TurnstileWidget } from "@/components/auth/login-view"
+import {
+  AuthBrand,
+  AuthSurface,
+  TurnstileWidget,
+  type AuthSurfaceMode,
+} from "@/components/auth/login-view"
 import { usePublicSettings } from "@/hooks/use-public-settings"
 import * as authApi from "@/lib/api/auth"
 import { getErrorMessage } from "@/lib/api-client"
@@ -14,9 +19,15 @@ const DEFAULT_COOLDOWN_SECONDS = 60
 
 interface RegisterViewProps {
   onBackToLogin: () => void
+  onClose?: () => void
+  surface?: AuthSurfaceMode
 }
 
-export function RegisterView({ onBackToLogin }: RegisterViewProps) {
+export function RegisterView({
+  onBackToLogin,
+  onClose,
+  surface = "fullscreen",
+}: RegisterViewProps) {
   const { data: publicSettings, isLoading, error } = usePublicSettings()
   const [email, setEmail] = useState("")
   const [verifyCode, setVerifyCode] = useState("")
@@ -111,10 +122,12 @@ export function RegisterView({ onBackToLogin }: RegisterViewProps) {
         email: email.trim(),
         verify_code: verifyCode.trim(),
         password,
+        is_lawyer: true,
         ...(turnstileToken ? { turnstile_token: turnstileToken } : {}),
         ...(invitationCode.trim() ? { invitation_code: invitationCode.trim() } : {}),
         ...(promoCode.trim() ? { promo_code: promoCode.trim() } : {}),
       })
+      onClose?.()
     } catch (submitError) {
       showToast(getErrorMessage(submitError), "error")
     } finally {
@@ -124,7 +137,7 @@ export function RegisterView({ onBackToLogin }: RegisterViewProps) {
 
   if (registrationDisabled) {
     return (
-      <AuthSurface>
+      <AuthSurface surface={surface}>
         <div className="w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm">
           <AuthBrand />
           <h1 className="text-center text-base font-semibold">当前未开放注册</h1>
@@ -141,7 +154,7 @@ export function RegisterView({ onBackToLogin }: RegisterViewProps) {
   }
 
   return (
-    <AuthSurface>
+    <AuthSurface surface={surface}>
       <div className="w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm">
         <AuthBrand />
 

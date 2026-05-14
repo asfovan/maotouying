@@ -1,5 +1,7 @@
 import { BarChart3, KeyRound, Ticket, UserRound, Wallet } from "lucide-react"
+import { AccountAuthEmpty } from "@/components/account/account-auth-empty"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
+import { useAuthStore } from "@/stores/auth-store"
 
 const ITEMS: readonly { id: AccountTab; label: string; icon: typeof UserRound }[] = [
   { id: "profile", label: "个人资料", icon: UserRound },
@@ -12,32 +14,38 @@ const ITEMS: readonly { id: AccountTab; label: string; icon: typeof UserRound }[
 export function AccountNav() {
   const accountTab = useAppStore((s) => s.accountTab)
   const setAccountTab = useAppStore((s) => s.setAccountTab)
+  const status = useAuthStore((s) => s.status)
+  const authenticated = status === "authenticated"
 
   return (
     <div className="flex h-full flex-col">
       <div className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
         账户
       </div>
-      <div className="space-y-1 p-3">
-        {ITEMS.map(({ id, label, icon: Icon }) => {
-          const active = accountTab === id
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => setAccountTab(id)}
-              className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors ${
-                active
-                  ? "bg-primary/10 text-primary"
-                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              <span>{label}</span>
-            </button>
-          )
-        })}
-      </div>
+      {authenticated ? (
+        <div className="space-y-1 p-3">
+          {ITEMS.map(({ id, label, icon: Icon }) => {
+            const active = accountTab === id
+            return (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setAccountTab(id)}
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors ${
+                  active
+                    ? "bg-primary/10 text-primary"
+                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                }`}
+              >
+                <Icon className="h-4 w-4 shrink-0" />
+                <span>{label}</span>
+              </button>
+            )
+          })}
+        </div>
+      ) : (
+        <AccountAuthEmpty compact />
+      )}
     </div>
   )
 }

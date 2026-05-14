@@ -1,10 +1,12 @@
 import { lazy, Suspense } from "react"
+import { AccountAuthEmpty } from "@/components/account/account-auth-empty"
 import { KeysTab } from "@/components/account/tabs/keys-tab"
 import { ProfileTab } from "@/components/account/tabs/profile-tab"
 import { RedeemTab } from "@/components/account/tabs/redeem-tab"
 import { WalletTab } from "@/components/account/tabs/wallet-tab"
 import { LoadingState } from "@/components/ui/loading-state"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
+import { useAuthStore } from "@/stores/auth-store"
 
 const UsageTab = lazy(() => import("@/components/account/tabs/usage-tab"))
 
@@ -18,7 +20,9 @@ const TAB_HEADERS: Record<AccountTab, { title: string; subtitle: string }> = {
 
 export function AccountView() {
   const tab = useAppStore((s) => s.accountTab)
+  const status = useAuthStore((s) => s.status)
   const header = TAB_HEADERS[tab]
+  const authenticated = status === "authenticated"
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
@@ -28,15 +32,21 @@ export function AccountView() {
       </header>
 
       <main className="min-h-0 flex-1 overflow-auto">
-        {tab === "profile" ? <ProfileTab /> : null}
-        {tab === "keys" ? <KeysTab /> : null}
-        {tab === "wallet" ? <WalletTab /> : null}
-        {tab === "redeem" ? <RedeemTab /> : null}
-        {tab === "usage" ? (
-          <Suspense fallback={<LoadingState text="加载用量..." />}>
-            <UsageTab />
-          </Suspense>
-        ) : null}
+        {authenticated ? (
+          <>
+            {tab === "profile" ? <ProfileTab /> : null}
+            {tab === "keys" ? <KeysTab /> : null}
+            {tab === "wallet" ? <WalletTab /> : null}
+            {tab === "redeem" ? <RedeemTab /> : null}
+            {tab === "usage" ? (
+              <Suspense fallback={<LoadingState text="加载用量..." />}>
+                <UsageTab />
+              </Suspense>
+            ) : null}
+          </>
+        ) : (
+          <AccountAuthEmpty />
+        )}
       </main>
     </div>
   )

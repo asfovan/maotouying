@@ -215,6 +215,11 @@ export function ProfileTab() {
               </div>
             )}
             <p className="mt-1 truncate text-sm text-muted-foreground">{profile.email}</p>
+            {profile.is_lawyer === true ? (
+              <div className="mt-2 inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 text-xs text-primary">
+                榛果法律助手
+              </div>
+            ) : null}
           </div>
         </div>
 

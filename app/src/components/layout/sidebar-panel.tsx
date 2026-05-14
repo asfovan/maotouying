@@ -16,6 +16,7 @@ import { Label } from "@/components/ui/label"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { formatCaseCreatedAtBeijing } from "@/lib/case-display"
+import { AccountFooter } from "./account-footer"
 import { FileTree } from "./file-tree"
 
 const ImportMaterialsDialog = lazy(() =>
@@ -145,9 +146,9 @@ export function SidebarPanel() {
     return <Suspense fallback={renderLoadingState()}>{content}</Suspense>
   }
 
-  if (activeView === "materials") {
-    return (
-      <>
+  function renderContent(): ReactNode {
+    if (activeView === "materials") {
+      return (
         <div className="flex h-full flex-col">
           <div className="flex items-center justify-between border-b px-3 py-2">
             <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -183,76 +184,105 @@ export function SidebarPanel() {
             <FileTree onRefresh={handleRefresh} />
           </div>
         </div>
-        {currentCase && importDialogOpen ? (
-          <Suspense fallback={null}>
-            <ImportMaterialsDialog
-              open={importDialogOpen}
-              onOpenChange={setImportDialogOpen}
-              casePath={currentCase.path}
-            />
-          </Suspense>
-        ) : null}
-      </>
-    )
-  }
-
-  if (activeView === "commands") {
-    return renderLazySidebar(<SkillsTreeNav />)
-  }
-
-  if (activeView === "evidence") {
-    if (!currentCase) {
-      return (
-        <div className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
-          未打开案件
-        </div>
       )
     }
 
-    return (
-      renderLazySidebar(
+    if (activeView === "commands") {
+      return renderLazySidebar(<SkillsTreeNav />)
+    }
+
+    if (activeView === "evidence") {
+      if (!currentCase) {
+        return (
+          <div className="flex h-full items-center justify-center px-4 text-center text-sm text-muted-foreground">
+            未打开案件
+          </div>
+        )
+      }
+
+      return renderLazySidebar(
         <EvidenceFileList
           casePath={currentCase.path}
           selectedFile={previewFile}
           onFileSelect={setPreviewFile}
         />,
       )
-    )
-  }
+    }
 
-  if (activeView === "search") {
-    return renderLazySidebar(<SearchPanel />)
-  }
+    if (activeView === "search") {
+      return renderLazySidebar(<SearchPanel />)
+    }
 
-  if (activeView === "settings") {
-    return renderLazySidebar(<SettingsNav />)
-  }
+    if (activeView === "settings") {
+      return renderLazySidebar(<SettingsNav />)
+    }
 
-  if (activeView === "account") {
-    return renderLazySidebar(<AccountNav />)
-  }
+    if (activeView === "account") {
+      return renderLazySidebar(<AccountNav />)
+    }
 
-  if (activeView === "ocr-cache") {
-    return renderLazySidebar(<OcrCacheSidebar />)
-  }
+    if (activeView === "ocr-cache") {
+      return renderLazySidebar(<OcrCacheSidebar />)
+    }
 
-  if (activeView === "timeline") {
-    return (
-      renderLazySidebar(
+    if (activeView === "timeline") {
+      return renderLazySidebar(
         <TimelineStatusSidebar
           selectedFile={timelinePreviewFile}
           onFileSelect={setTimelinePreviewFile}
         />,
       )
+    }
+
+    if (activeView === "contract-review") {
+      return renderLazySidebar(<ContractReviewHistorySidebar />)
+    }
+
+    if (activeView === "document-desensitization") {
+      return renderLazySidebar(<DocumentDesensitizationHistorySidebar />)
+    }
+
+    return (
+      <div className="flex h-full flex-col">
+        <div className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          案件信息
+        </div>
+        <div className="space-y-3 p-4 text-sm">
+          <div>
+            <div className="text-xs text-muted-foreground">案件名称</div>
+            <div className="mt-1 font-medium text-foreground">
+              {currentCase?.name ?? "未打开案件"}
+            </div>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">案号</div>
+            <button
+              type="button"
+              onClick={() => setEditDialogOpen(true)}
+              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            >
+              {currentCase?.caseNumber ?? "未填写，点击修改"}
+            </button>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">案由</div>
+            <button
+              type="button"
+              onClick={() => setEditDialogOpen(true)}
+              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+            >
+              {currentCase?.caseType ?? "未填写，点击修改"}
+            </button>
+          </div>
+          <div>
+            <div className="text-xs text-muted-foreground">创建时间</div>
+            <div className="mt-1 text-foreground">
+              {currentCase ? formatCaseCreatedAtBeijing(currentCase.createdAt) : "未知"}
+            </div>
+          </div>
+        </div>
+      </div>
     )
-  }
-
-  if (activeView === "contract-review") {
-    return renderLazySidebar(<ContractReviewHistorySidebar />)
-  }
-
-  if (activeView === "document-desensitization") {
-    return renderLazySidebar(<DocumentDesensitizationHistorySidebar />)
   }
 
   return (
@@ -304,44 +334,19 @@ export function SidebarPanel() {
         </DialogContent>
       </Dialog>
 
+      {currentCase && importDialogOpen ? (
+        <Suspense fallback={null}>
+          <ImportMaterialsDialog
+            open={importDialogOpen}
+            onOpenChange={setImportDialogOpen}
+            casePath={currentCase.path}
+          />
+        </Suspense>
+      ) : null}
+
       <div className="flex h-full flex-col">
-        <div className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-          案件信息
-        </div>
-        <div className="space-y-3 p-4 text-sm">
-          <div>
-            <div className="text-xs text-muted-foreground">案件名称</div>
-            <div className="mt-1 font-medium text-foreground">
-              {currentCase?.name ?? "未打开案件"}
-            </div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">案号</div>
-            <button
-              type="button"
-              onClick={() => setEditDialogOpen(true)}
-              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
-            >
-              {currentCase?.caseNumber ?? "未填写，点击修改"}
-            </button>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">案由</div>
-            <button
-              type="button"
-              onClick={() => setEditDialogOpen(true)}
-              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
-            >
-              {currentCase?.caseType ?? "未填写，点击修改"}
-            </button>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">创建时间</div>
-            <div className="mt-1 text-foreground">
-              {currentCase ? formatCaseCreatedAtBeijing(currentCase.createdAt) : "未知"}
-            </div>
-          </div>
-        </div>
+        <div className="min-h-0 flex-1 overflow-hidden">{renderContent()}</div>
+        <AccountFooter />
       </div>
     </>
   )

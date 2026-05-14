@@ -26,6 +26,8 @@ type TurnstileApi = {
   remove: (widgetId: string) => void
 }
 
+export type AuthSurfaceMode = "fullscreen" | "embedded"
+
 declare global {
   interface Window {
     turnstile?: TurnstileApi
@@ -154,9 +156,16 @@ export function TurnstileWidget({
 interface LoginViewProps {
   onGoRegister: () => void
   onGoForgotPassword: () => void
+  onClose?: () => void
+  surface?: AuthSurfaceMode
 }
 
-export function LoginView({ onGoRegister, onGoForgotPassword }: LoginViewProps) {
+export function LoginView({
+  onGoRegister,
+  onGoForgotPassword,
+  onClose,
+  surface = "fullscreen",
+}: LoginViewProps) {
   const { data: publicSettings, isLoading: settingsLoading, error: settingsError } = usePublicSettings()
   const [email, setEmail] = useState("")
   const [password, setPassword] = useState("")
@@ -188,6 +197,7 @@ export function LoginView({ onGoRegister, onGoForgotPassword }: LoginViewProps) 
         password,
         turnstileToken ?? undefined,
       )
+      onClose?.()
     } catch (error) {
       if (error instanceof TwoFactorRequiredError) {
         setTwoFactorBlocked(true)
@@ -200,7 +210,7 @@ export function LoginView({ onGoRegister, onGoForgotPassword }: LoginViewProps) 
   }
 
   return (
-    <AuthSurface>
+    <AuthSurface surface={surface}>
       <div className="w-full max-w-sm rounded-lg border bg-card p-6 shadow-sm">
         <AuthBrand />
 
@@ -320,9 +330,14 @@ export function LoginView({ onGoRegister, onGoForgotPassword }: LoginViewProps) 
 
 interface AuthSurfaceProps {
   children: React.ReactNode
+  surface?: AuthSurfaceMode
 }
 
-export function AuthSurface({ children }: AuthSurfaceProps) {
+export function AuthSurface({ children, surface = "fullscreen" }: AuthSurfaceProps) {
+  if (surface === "embedded") {
+    return <div className="w-full">{children}</div>
+  }
+
   return (
     <div className="flex min-h-screen items-center justify-center bg-background px-4 py-8">
       <div className="flex w-full justify-center">{children}</div>

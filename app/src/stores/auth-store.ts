@@ -28,6 +28,9 @@ interface AuthState {
   expiresAt: number | null
   user: AuthUser | null
   error: string | null
+  loginDialogOpen: boolean
+  setLoginDialogOpen: (open: boolean) => void
+  ensureAuthenticated: (reason?: string) => Promise<boolean>
   hydrate: () => Promise<void>
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>
   register: (req: RegisterRequest) => Promise<void>
@@ -60,8 +63,61 @@ export class TwoFactorRequiredError extends Error {
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   ...INITIAL_AUTH_STATE,
+  loginDialogOpen: false,
+
+  setLoginDialogOpen: (open) => set({ loginDialogOpen: open }),
+
+  ensureAuthenticated: async (reason) => {
+    const current = get()
+
+    if (current.status === "authenticated") {
+      return true
+    }
+
+    if (current.status === "authenticating") {
+      await waitUntilAuthSettled()
+      return get().ensureAuthenticated(reason)
+    }
+
+    if (reason && import.meta.env.DEV) {
+      console.debug("Authentication required:", reason)
+    }
+
+    if (!current.loginDialogOpen) {
+      set({ loginDialogOpen: true })
+    }
+
+    return new Promise<boolean>((resolve) => {
+      let settled = false
+      const unsubscribe = useAuthStore.subscribe((state) => {
+        if (state.status === "authenticated") {
+          settle(true)
+        } else if (!state.loginDialogOpen) {
+          settle(false)
+        }
+      })
+
+      function settle(value: boolean) {
+        if (settled) {
+          return
+        }
+        settled = true
+        unsubscribe()
+        resolve(value)
+      }
+
+      const next = get()
+      if (next.status === "authenticated") {
+        settle(true)
+      } else if (!next.loginDialogOpen) {
+        settle(false)
+      }
+    })
+  },
 
   hydrate: async () => {
+    set({ status: "authenticating", error: null })
+
     const [tokens, cachedUser] = await Promise.all([
       accountStore.getAuthTokens(),
       accountStore.getAuthUser(),
@@ -144,6 +200,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await get().syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
+      if (import.meta.env.DEV) {
+        console.error("Login failed:", error)
+      }
       set({
         status: "unauthenticated",
         error: getErrorMessage(error),
@@ -170,6 +229,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await get().syncActiveKey()
       set({ status: "authenticated", error: null })
     } catch (error) {
+      if (import.meta.env.DEV) {
+        console.error("Register failed:", error)
+      }
       set({
         status: "unauthenticated",
         error: getErrorMessage(error),
@@ -219,15 +281,36 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   clearSession: async () => {
     await accountStore.clearAccount()
     await clearManagedGatewayKeys()
-    set({ ...INITIAL_AUTH_STATE, status: "unauthenticated" })
+    set({ ...INITIAL_AUTH_STATE, status: "unauthenticated", loginDialogOpen: false })
   },
 }))
+
+export const useIsLawyer = () => useAuthStore((state) => state.user?.is_lawyer === true)
+export const useIsVip = () =>
+  useAuthStore((state) => state.user?.subscription?.is_vip === true)
+export const useVipExpiresAt = () =>
+  useAuthStore((state) => state.user?.subscription?.vip_expires_at ?? null)
 
 async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promise<void> {
   await accountStore.setAuthTokens(tokens)
   if (user) {
     await accountStore.setAuthUser(user)
   }
+}
+
+function waitUntilAuthSettled(): Promise<void> {
+  if (useAuthStore.getState().status !== "authenticating") {
+    return Promise.resolve()
+  }
+
+  return new Promise((resolve) => {
+    const unsubscribe = useAuthStore.subscribe((state) => {
+      if (state.status !== "authenticating") {
+        unsubscribe()
+        resolve()
+      }
+    })
+  })
 }
 
 async function syncActiveKeyFromAccount(): Promise<void> {

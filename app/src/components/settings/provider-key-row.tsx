@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/collapsible"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { useRequireAuth } from "@/hooks/use-require-auth"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import type { ProviderId } from "@/lib/zhenguo-models"
@@ -39,8 +40,13 @@ export function ProviderKeyRow({
   const inputId = `apiKey-${row.id}`
   const setActiveView = useAppStore((s) => s.setActiveView)
   const setAccountTab = useAppStore((s) => s.setAccountTab)
+  const requireAuth = useRequireAuth()
 
-  function handleGoAccountKeys() {
+  async function handleGoAccountKeys() {
+    const ok = await requireAuth("访问账户页需先登录")
+    if (!ok) {
+      return
+    }
     setAccountTab("keys")
     setActiveView("account")
   }
@@ -65,7 +71,7 @@ export function ProviderKeyRow({
           </div>
         </div>
         {readOnly ? (
-          <Button type="button" variant="ghost" size="sm" onClick={handleGoAccountKeys}>
+          <Button type="button" variant="ghost" size="sm" onClick={() => void handleGoAccountKeys()}>
             去账户页查看
           </Button>
         ) : null}

@@ -18,6 +18,11 @@ export type AuthUser = {
   email: string
   username: string
   displayName?: string
+  is_lawyer?: boolean
+  subscription?: {
+    is_vip: boolean
+    vip_expires_at: string | null
+  }
 }
 
 export type KeyCacheEntry = {
@@ -66,8 +71,7 @@ function isAuthUser(value: unknown): value is AuthUser {
     Number.isFinite(value.id) &&
     typeof value.email === "string" &&
     value.email.length > 0 &&
-    typeof value.username === "string" &&
-    (value.displayName === undefined || typeof value.displayName === "string")
+    typeof value.username === "string"
   )
 }
 

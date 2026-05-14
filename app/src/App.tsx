@@ -21,8 +21,8 @@ import {
 import { WelcomeScreen } from "@/components/case/welcome-screen"
 import { ToastRegion } from "@/components/ui/toast-region"
 import { AuthGate } from "@/components/auth/auth-gate"
+import { LoginDialog } from "@/components/auth/login-dialog"
 import { showToast } from "@/stores/toast-store"
-import { useAuthStore } from "@/stores/auth-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import type { Case } from "@/types/case"
 
@@ -56,7 +56,6 @@ async function withTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = INIT
 }
 
 function AuthenticatedApp() {
-  const authStatus = useAuthStore((s) => s.status)
   const currentCase = useAppStore((s) => s.currentCase)
   const setCurrentCase = useAppStore((s) => s.setCurrentCase)
   const setFileTree = useAppStore((s) => s.setFileTree)
@@ -157,10 +156,6 @@ function AuthenticatedApp() {
   }, [currentCase?.path, notifySkillsChanged, skillReloadToken])
 
   useEffect(() => {
-    if (authStatus !== "authenticated") {
-      return
-    }
-
     let cancelled = false
 
     async function init() {
@@ -208,12 +203,12 @@ function AuthenticatedApp() {
         }
       }
     }
-    init()
+    void init()
 
     return () => {
       cancelled = true
     }
-  }, [authStatus])
+  }, [])
 
   async function handleCaseOpened(nextCase: Case) {
     setCurrentCase(nextCase)
@@ -357,6 +352,7 @@ function App() {
       <AuthGate>
         <AuthenticatedApp />
       </AuthGate>
+      <LoginDialog />
     </>
   )
 }
