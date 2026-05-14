@@ -32,6 +32,7 @@ interface AuthState {
   setLoginDialogOpen: (open: boolean) => void
   ensureAuthenticated: (reason?: string) => Promise<boolean>
   hydrate: () => Promise<void>
+  refreshUser: () => Promise<AuthUser | null>
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>
   register: (req: RegisterRequest) => Promise<void>
   forgotPassword: (req: ForgotPasswordRequest) => Promise<ForgotPasswordResponse>
@@ -173,6 +174,22 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
+  refreshUser: async () => {
+    if (get().status !== "authenticated") {
+      return null
+    }
+
+    try {
+      const user = await authApi.me()
+      await persistUser(user)
+      set({ user, error: null })
+      return user
+    } catch (error) {
+      showToast(getErrorMessage(error), "warning")
+      return null
+    }
+  },
+
   login: async (email, password, turnstileToken) => {
     set({ status: "authenticating", error: null })
 
@@ -294,8 +311,12 @@ export const useVipExpiresAt = () =>
 async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promise<void> {
   await accountStore.setAuthTokens(tokens)
   if (user) {
-    await accountStore.setAuthUser(user)
+    await persistUser(user)
   }
+}
+
+async function persistUser(user: AuthUser): Promise<void> {
+  await accountStore.setAuthUser(user)
 }
 
 function waitUntilAuthSettled(): Promise<void> {

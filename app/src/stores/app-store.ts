@@ -40,7 +40,7 @@ type ActiveView =
   | "account"
   | "settings"
 type SettingsSection = "llm" | "permissions"
-type AccountTab = "profile" | "keys" | "wallet" | "redeem" | "usage"
+type AccountTab = "profile" | "keys" | "wallet" | "membership" | "redeem" | "usage"
 
 interface AppState {
   currentCase: Case | null

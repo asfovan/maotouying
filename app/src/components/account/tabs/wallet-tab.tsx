@@ -17,6 +17,7 @@ import { LoadingState } from "@/components/ui/loading-state"
 import {
   formatCurrency,
   formatDateTime,
+  formatOrderType,
   formatOrderStatus,
   formatPaymentType,
   formatPercent,
@@ -58,7 +59,6 @@ export function WalletTab() {
     const result = await paymentApi.listOrders({
       page,
       page_size: ORDERS_PAGE_SIZE,
-      order_type: "balance",
     })
     setOrders(result.items)
     setOrdersTotal(result.total)
@@ -80,7 +80,6 @@ export function WalletTab() {
           paymentApi.listOrders({
             page: targetPage,
             page_size: ORDERS_PAGE_SIZE,
-            order_type: "balance",
           }),
           paymentApi.getCheckoutInfo(),
         ])
@@ -243,7 +242,7 @@ export function WalletTab() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
           <div>
             <h3 className="text-base font-semibold">我的订单</h3>
-            <p className="mt-1 text-xs text-muted-foreground">仅展示余额充值订单</p>
+            <p className="mt-1 text-xs text-muted-foreground">展示余额充值与会员订阅订单</p>
           </div>
           {refreshing ? (
             <div className="flex items-center text-xs text-muted-foreground">
@@ -257,11 +256,12 @@ export function WalletTab() {
           <div className="p-8 text-center text-sm text-muted-foreground">暂无订单</div>
         ) : (
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[820px] text-left text-sm">
+            <table className="w-full min-w-[900px] text-left text-sm">
               <thead className="border-b bg-muted/30 text-xs text-muted-foreground">
                 <tr>
                   <th className="px-4 py-3 font-medium">创建时间</th>
                   <th className="px-4 py-3 font-medium">金额</th>
+                  <th className="px-4 py-3 font-medium">类型</th>
                   <th className="px-4 py-3 font-medium">支付方式</th>
                   <th className="px-4 py-3 font-medium">订单号</th>
                   <th className="px-4 py-3 font-medium">状态</th>
@@ -273,6 +273,7 @@ export function WalletTab() {
                   <tr key={order.id} className="hover:bg-muted/20">
                     <td className="px-4 py-3 text-muted-foreground">{formatDateTime(order.created_at)}</td>
                     <td className="px-4 py-3 font-medium">{formatCurrency(order.amount)}</td>
+                    <td className="px-4 py-3">{formatOrderType(order.order_type)}</td>
                     <td className="px-4 py-3">{formatPaymentType(order.payment_type)}</td>
                     <td className="px-4 py-3 font-mono text-xs">{order.out_trade_no}</td>
                     <td className="px-4 py-3">

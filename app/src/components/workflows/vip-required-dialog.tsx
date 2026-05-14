@@ -24,10 +24,11 @@ export function VipRequiredDialog({
   membershipEnabled,
 }: VipRequiredDialogProps) {
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const setAccountTab = useAppStore((s) => s.setAccountTab)
 
   function handleGoMembership() {
-    // TODO(F-P3): switch to setAccountTab("membership") once membership tab is implemented.
     setActiveView("account")
+    setAccountTab("membership")
     onOpenChange(false)
   }
 

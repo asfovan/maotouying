@@ -1,4 +1,4 @@
-import { BarChart3, KeyRound, Ticket, UserRound, Wallet } from "lucide-react"
+import { BarChart3, Crown, KeyRound, Ticket, UserRound, Wallet } from "lucide-react"
 import { AccountAuthEmpty } from "@/components/account/account-auth-empty"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
 import { useAuthStore } from "@/stores/auth-store"
@@ -7,6 +7,7 @@ const ITEMS: readonly { id: AccountTab; label: string; icon: typeof UserRound }[
   { id: "profile", label: "个人资料", icon: UserRound },
   { id: "keys", label: "API Key", icon: KeyRound },
   { id: "wallet", label: "钱包", icon: Wallet },
+  { id: "membership", label: "会员", icon: Crown },
   { id: "redeem", label: "兑换码", icon: Ticket },
   { id: "usage", label: "用量", icon: BarChart3 },
 ]

@@ -35,10 +35,11 @@ export function WorkflowVipGuard({ workflowKey, children }: WorkflowVipGuardProp
 
 function VipRequiredEmpty({ membershipEnabled }: { membershipEnabled: boolean }) {
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const setAccountTab = useAppStore((s) => s.setAccountTab)
 
   function handleGoMembership() {
-    // TODO(F-P3): switch to setAccountTab("membership") once membership tab is implemented.
     setActiveView("account")
+    setAccountTab("membership")
   }
 
   return (
