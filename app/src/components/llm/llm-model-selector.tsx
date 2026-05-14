@@ -9,12 +9,13 @@ import {
 } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
+import { useBalance } from "@/stores/auth-store"
 import type { LlmConfig } from "@/stores/app-store"
 import {
+  getAvailableProviders,
   getModelLabel,
   getProvider,
   normalizeModel,
-  PROVIDERS,
   type ProviderId,
 } from "@/lib/zhenguo-models"
 
@@ -35,9 +36,10 @@ export function LlmModelSelector({
   showThinkingToggle = true,
   trailingContent,
 }: LlmModelSelectorProps) {
+  const balance = useBalance()
   const availableProviders = useMemo(
-    () => PROVIDERS.filter((item) => config.apiKeys[item.id]?.trim().length > 0),
-    [config.apiKeys],
+    () => getAvailableProviders(config.apiKeys, balance),
+    [config.apiKeys, balance],
   )
   const hasAvailableProviders = availableProviders.length > 0
   const selectedProviderAvailable = availableProviders.some((item) => item.id === config.selectedProvider)

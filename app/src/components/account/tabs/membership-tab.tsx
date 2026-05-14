@@ -86,6 +86,7 @@ export function MembershipTab() {
     }
 
     void useAuthStore.getState().refreshUser()
+    void useAuthStore.getState().refreshProfile()
     void loadPlans()
     void loadOrders()
   }, [loadOrders, loadPlans, membershipEnabled, settingsBlocking])
@@ -97,6 +98,7 @@ export function MembershipTab() {
 
   async function handlePurchaseSuccess() {
     const user = await useAuthStore.getState().refreshUser()
+    void useAuthStore.getState().refreshProfile()
     await loadOrders()
     return user?.subscription?.vip_expires_at
       ?? useAuthStore.getState().user?.subscription?.vip_expires_at
@@ -105,6 +107,7 @@ export function MembershipTab() {
 
   async function handleRetry() {
     void useAuthStore.getState().refreshUser()
+    void useAuthStore.getState().refreshProfile()
     await loadPlans()
     await loadOrders()
   }
