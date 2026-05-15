@@ -13,6 +13,7 @@ export type PublicSettings = {
   site_name?: string
   vip_enabled?: boolean
   membership_enabled?: boolean
+  contact_info?: string
   [key: string]: unknown
 }
 

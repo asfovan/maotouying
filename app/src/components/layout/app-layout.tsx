@@ -97,14 +97,13 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     []
   )
 
-  const showLeftPanel = activeView !== "assistant" && activeView !== "notifications"
+  const showLeftPanel = activeView !== "assistant"
   const showCollapsibleLeftPanel = showLeftPanel && !leftPanelCollapsed
   const showRightPanel =
     activeView !== "assistant" &&
     activeView !== "settings" &&
     activeView !== "contract-review" &&
-    activeView !== "document-desensitization" &&
-    activeView !== "notifications"
+    activeView !== "document-desensitization"
 
   const handleToggleLeftPanel = useCallback(() => {
     const nextCollapsed = !leftPanelCollapsed

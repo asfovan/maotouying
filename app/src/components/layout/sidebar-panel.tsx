@@ -74,6 +74,11 @@ const WorkflowsNav = lazy(() =>
     default: module.WorkflowsNav,
   })),
 )
+const CustomerServiceContactNav = lazy(() =>
+  import("@/components/announcements/customer-service-contact-nav").then((module) => ({
+    default: module.CustomerServiceContactNav,
+  })),
+)
 
 export function SidebarPanel() {
   const activeView = useAppStore((s) => s.activeView)
@@ -249,6 +254,10 @@ export function SidebarPanel() {
 
     if (activeView === "workflows") {
       return renderLazySidebar(<WorkflowsNav />)
+    }
+
+    if (activeView === "notifications") {
+      return renderLazySidebar(<CustomerServiceContactNav />)
     }
 
     return (
