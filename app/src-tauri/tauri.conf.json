@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "榛果",
+        "title": "榛果 - ZhenGuo.ai",
         "width": 1200,
         "height": 800,
         "resizable": true,

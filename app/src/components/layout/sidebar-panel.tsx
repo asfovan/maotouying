@@ -69,6 +69,11 @@ const SearchPanel = lazy(() =>
     default: module.SearchPanel,
   })),
 )
+const WorkflowsNav = lazy(() =>
+  import("@/components/workflows/workflows-nav").then((module) => ({
+    default: module.WorkflowsNav,
+  })),
+)
 
 export function SidebarPanel() {
   const activeView = useAppStore((s) => s.activeView)
@@ -240,6 +245,10 @@ export function SidebarPanel() {
 
     if (activeView === "document-desensitization") {
       return renderLazySidebar(<DocumentDesensitizationHistorySidebar />)
+    }
+
+    if (activeView === "workflows") {
+      return renderLazySidebar(<WorkflowsNav />)
     }
 
     return (
