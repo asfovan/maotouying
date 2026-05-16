@@ -1,6 +1,6 @@
 [package]
 name = "zhenguo"
-version = "0.1.0"
+version = "0.1.1"
 description = "榛果 - A local-first AI workbench for legal professionals"
 authors = []
 edition = "2021"
