@@ -62,10 +62,9 @@ export function SettingsAboutView() {
 
         setState({ kind: "downloading", available, downloaded, total })
       })
-      setState({ kind: "installing", available })
     } catch (error) {
       const message = formatError(error)
-      setState({ kind: "error", message, checkedAt: Date.now() })
+      setState({ kind: "error", message, checkedAt: Date.now(), available })
       showToast(`下载失败：${message}`, "error")
     }
   }, [setState, state])

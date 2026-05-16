@@ -22,11 +22,15 @@ import { WelcomeScreen } from "@/components/case/welcome-screen"
 import { ToastRegion } from "@/components/ui/toast-region"
 import { AuthGate } from "@/components/auth/auth-gate"
 import { LoginDialog } from "@/components/auth/login-dialog"
+import { MandatoryUpdateDialog } from "@/components/update/mandatory-update-dialog"
+import { checkForUpdate } from "@/lib/updater"
+import { useUpdateStore } from "@/stores/update-store"
 import { showToast } from "@/stores/toast-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import type { Case } from "@/types/case"
 
 const INIT_TIMEOUT_MS = 3000
+const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
 
 const AppLayout = lazy(() =>
   import("@/components/layout/app-layout").then((module) => ({
@@ -346,6 +350,58 @@ function App() {
     return () => window.removeEventListener("auth:key-rotated", onKeyRotated)
   }, [])
 
+  useEffect(() => {
+    if (!import.meta.env.PROD) {
+      return
+    }
+
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void (async () => {
+        if (cancelled) {
+          return
+        }
+
+        const store = useUpdateStore.getState()
+        if (store.state.kind !== "idle") {
+          return
+        }
+
+        store.setState({ kind: "checking" })
+
+        try {
+          const result = await checkForUpdate()
+          if (cancelled) {
+            return
+          }
+
+          if (!result) {
+            store.setState({ kind: "up_to_date", checkedAt: Date.now() })
+            return
+          }
+
+          store.setState({ kind: "available", available: result })
+          if (!result.meta.mandatoryActive) {
+            showToast(`发现新版本 ${result.update.version}，可在「设置 → 关于与更新」中安装`, "info")
+          }
+        } catch (error) {
+          if (cancelled) {
+            return
+          }
+
+          const message = error instanceof Error ? error.message : String(error)
+          console.warn("[updater] startup check failed:", message)
+          store.setState({ kind: "idle" })
+        }
+      })()
+    }, STARTUP_UPDATE_CHECK_DELAY_MS)
+
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [])
+
   return (
     <>
       <ToastRegion />
@@ -353,6 +409,7 @@ function App() {
         <AuthenticatedApp />
       </AuthGate>
       <LoginDialog />
+      <MandatoryUpdateDialog />
     </>
   )
 }

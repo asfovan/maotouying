@@ -1,10 +1,12 @@
 import { getVersion } from "@tauri-apps/api/app"
 import { relaunch } from "@tauri-apps/plugin-process"
 import { check, type Update } from "@tauri-apps/plugin-updater"
+import { isBelowMinVersion } from "@/lib/version-compare"
 
 export interface UpdateMeta {
   mandatory: boolean
   minVersion: string | null
+  mandatoryActive: boolean
 }
 
 export interface AvailableUpdate {
@@ -20,7 +22,7 @@ export async function checkForUpdate(): Promise<AvailableUpdate | null> {
 
   return {
     update,
-    meta: extractMeta(update),
+    meta: await extractMeta(update),
   }
 }
 
@@ -55,13 +57,22 @@ export async function currentAppVersion(): Promise<string> {
   return getVersion()
 }
 
-function extractMeta(update: Update): UpdateMeta {
+async function extractMeta(update: Update): Promise<UpdateMeta> {
   const raw = readRawJson(update)
+  const mandatory = raw?.mandatory === true
+  const minVersion = typeof raw?.min_version === "string" ? raw.min_version : null
+  let mandatoryActive = mandatory
 
-  return {
-    mandatory: raw?.mandatory === true,
-    minVersion: typeof raw?.min_version === "string" ? raw.min_version : null,
+  if (mandatory && minVersion) {
+    try {
+      const currentVersion = await getVersion()
+      mandatoryActive = isBelowMinVersion(currentVersion, minVersion)
+    } catch {
+      mandatoryActive = mandatory
+    }
   }
+
+  return { mandatory, minVersion, mandatoryActive }
 }
 
 function readRawJson(update: Update): Record<string, unknown> | null {

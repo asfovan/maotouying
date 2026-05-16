@@ -13,7 +13,8 @@
     "bridge:windows:install": "node ./scripts/windows-build.mjs install",
     "bridge:windows:cargo:check": "node ./scripts/windows-build.mjs cargo-check",
     "bridge:windows:tauri:dev": "node ./scripts/windows-build.mjs tauri-dev",
-    "bridge:windows:tauri:build": "node ./scripts/windows-build.mjs tauri-build"
+    "bridge:windows:tauri:build": "node ./scripts/windows-build.mjs tauri-build",
+    "release:preflight": "node ./scripts/release-preflight.mjs"
   },
   "dependencies": {
     "@base-ui/react": "^1.3.0",

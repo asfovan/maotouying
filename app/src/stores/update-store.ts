@@ -8,7 +8,7 @@ export type UpdateState =
   | { kind: "available"; available: AvailableUpdate }
   | { kind: "downloading"; available: AvailableUpdate; downloaded: number; total: number }
   | { kind: "installing"; available: AvailableUpdate }
-  | { kind: "error"; message: string; checkedAt: number }
+  | { kind: "error"; message: string; checkedAt: number; available?: AvailableUpdate }
 
 interface UpdateStore {
   state: UpdateState
