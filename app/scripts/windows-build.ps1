@@ -56,6 +56,22 @@ function Ensure-WindowsNodeModules {
   }
 }
 
+# Hydrate Tauri signing env vars from Windows User-scope registry.
+# When the bridge spawns powershell.exe from WSL, the child inherits the WSL
+# env block and does NOT auto-read Windows User scope, so we copy them in here.
+function Hydrate-TauriSigningEnv {
+  $names = @("TAURI_SIGNING_PRIVATE_KEY", "TAURI_SIGNING_PRIVATE_KEY_PASSWORD")
+  foreach ($name in $names) {
+    $current = [Environment]::GetEnvironmentVariable($name, "Process")
+    if ([string]::IsNullOrEmpty($current)) {
+      $userValue = [Environment]::GetEnvironmentVariable($name, "User")
+      if (-not [string]::IsNullOrEmpty($userValue)) {
+        [Environment]::SetEnvironmentVariable($name, $userValue, "Process")
+      }
+    }
+  }
+}
+
 function Invoke-BridgeAction {
   param(
     [Parameter(Mandatory = $true)]
@@ -77,6 +93,7 @@ function Invoke-BridgeAction {
     }
     "tauri-build" {
       Ensure-WindowsNodeModules
+      Hydrate-TauriSigningEnv
       $TauriBuildArgs = @("exec", "tauri", "--", "build") + $ExtraArgs
       Invoke-Step -FilePath "npm.cmd" -Arguments $TauriBuildArgs
     }

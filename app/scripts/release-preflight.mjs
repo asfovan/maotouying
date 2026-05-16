@@ -255,8 +255,7 @@ function checkArtifacts(productName, version, selectedTargets) {
     ],
     "windows-x64": [
       join(appRoot, "src-tauri", "target", "release", "bundle", "nsis", `${productName}_${version}_x64-setup.exe`),
-      join(appRoot, "src-tauri", "target", "release", "bundle", "nsis", `${productName}_${version}_x64-setup.nsis.zip`),
-      join(appRoot, "src-tauri", "target", "release", "bundle", "nsis", `${productName}_${version}_x64-setup.nsis.zip.sig`),
+      join(appRoot, "src-tauri", "target", "release", "bundle", "nsis", `${productName}_${version}_x64-setup.exe.sig`),
     ],
   }
 
