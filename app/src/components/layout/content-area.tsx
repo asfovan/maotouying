@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from "react"
 import { CircleAlert } from "lucide-react"
+import { WorkflowFrame } from "@/components/workflows/workflow-frame"
 import { WorkflowVipGuard } from "@/components/workflows/workflow-vip-guard"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
@@ -232,15 +233,19 @@ export function ContentArea() {
       return renderLazyView(<WorkflowsView />)
     case "evidence":
       return (
-        <WorkflowVipGuard workflowKey="evidence_book">
-          {renderLazyView(<EvidenceBookPanel />)}
-        </WorkflowVipGuard>
+        <WorkflowFrame>
+          <WorkflowVipGuard workflowKey="evidence_book">
+            {renderLazyView(<EvidenceBookPanel />)}
+          </WorkflowVipGuard>
+        </WorkflowFrame>
       )
     case "timeline":
       return (
-        <WorkflowVipGuard workflowKey="timeline">
-          {renderLazyView(<TimelinePanel />)}
-        </WorkflowVipGuard>
+        <WorkflowFrame>
+          <WorkflowVipGuard workflowKey="timeline">
+            {renderLazyView(<TimelinePanel />)}
+          </WorkflowVipGuard>
+        </WorkflowFrame>
       )
     case "ocr-cache":
       return renderLazyView(<OcrCachePanel />)
@@ -248,15 +253,19 @@ export function ContentArea() {
       return renderLazyView(<AnnouncementsView />)
     case "contract-review":
       return (
-        <WorkflowVipGuard workflowKey="contract_review">
-          {renderLazyView(<ContractReviewPanel />)}
-        </WorkflowVipGuard>
+        <WorkflowFrame>
+          <WorkflowVipGuard workflowKey="contract_review">
+            {renderLazyView(<ContractReviewPanel />)}
+          </WorkflowVipGuard>
+        </WorkflowFrame>
       )
     case "document-desensitization":
       return (
-        <WorkflowVipGuard workflowKey="document_desensitization">
-          {renderLazyView(<DocumentDesensitizationPanel />)}
-        </WorkflowVipGuard>
+        <WorkflowFrame>
+          <WorkflowVipGuard workflowKey="document_desensitization">
+            {renderLazyView(<DocumentDesensitizationPanel />)}
+          </WorkflowVipGuard>
+        </WorkflowFrame>
       )
     case "account":
       return renderLazyView(<AccountView />)
