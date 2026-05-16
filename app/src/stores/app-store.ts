@@ -40,7 +40,7 @@ type ActiveView =
   | "notifications"
   | "account"
   | "settings"
-type SettingsSection = "llm" | "permissions"
+type SettingsSection = "llm" | "permissions" | "about"
 type AccountTab = "profile" | "keys" | "wallet" | "membership" | "redeem" | "usage"
 
 interface AppState {

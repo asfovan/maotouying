@@ -66,6 +66,11 @@ const PermissionsPanel = lazy(() =>
     default: module.PermissionsPanel,
   })),
 )
+const SettingsAboutView = lazy(() =>
+  import("@/components/settings/settings-about").then((module) => ({
+    default: module.SettingsAboutView,
+  })),
+)
 const ContractReviewPanel = lazy(() =>
   import("@/components/contract-review/contract-review-panel").then((module) => ({
     default: module.ContractReviewPanel,
@@ -261,6 +266,8 @@ export function ContentArea() {
           return renderLazyView(<SettingsView />)
         case "permissions":
           return renderLazyView(<PermissionsPanel />)
+        case "about":
+          return renderLazyView(<SettingsAboutView />)
         default:
           return null
       }
