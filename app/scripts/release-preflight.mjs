@@ -41,7 +41,10 @@ function main() {
   }
 
   if (args.artifacts) {
-    checkArtifacts(tauriConfig.productName, packageJson.version, targets)
+    // Artifact filenames are renamed to ASCII by scripts/rename-bundles.mjs
+    // after the Tauri build so they can be uploaded / referenced over HTTPS
+    // safely. productName (`榛果`) stays for OS-visible app naming.
+    checkArtifacts("zhenguo", packageJson.version, targets)
   }
 
   printResults()

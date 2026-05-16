@@ -96,6 +96,12 @@ function Invoke-BridgeAction {
       Hydrate-TauriSigningEnv
       $TauriBuildArgs = @("exec", "tauri", "--", "build") + $ExtraArgs
       Invoke-Step -FilePath "npm.cmd" -Arguments $TauriBuildArgs
+
+      # Tauri uses productName ("榛果") for bundle filenames; rename to ASCII
+      # so the artifact can be uploaded / referenced over HTTPS without
+      # percent-encoding ambiguity. See app/scripts/rename-bundles.mjs.
+      $RenameScript = Join-Path $ProjectRoot "scripts\rename-bundles.mjs"
+      Invoke-Step -FilePath "node.exe" -Arguments @($RenameScript)
     }
     "help" {
       Show-Usage
