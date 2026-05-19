@@ -1,14 +1,14 @@
 # 榛果桌面端发布 runbook
 
-> 状态：操作手册（v0.4 — 2026-05-20 Windows 0.1.1 → 0.1.2 实测后补充了 WSL 环境下的踩坑细节）
+> 状态：操作手册（v0.5 — 2026-05-20 同日补 macOS 0.1.2,Mac 打包机首跑后补全 macOS 侧环境差异）
 > 落地工具：发版人（人工执行；不通过 Codex）
 > 前置：客户端 updater 链路已就绪（`app/src-tauri/tauri.conf.json` 含 `plugins.updater` 段、`app/src/lib/updater.ts` 等已在 main 上），`api.zhenguo.ai` 的 `/api/v1/desktop/update-manifest` 端点已部署
 > 本文件是**可执行手册**，按步骤复制命令即可完成一次发版；非规则文档
 > 配套护栏：`app/scripts/release-preflight.mjs`（`npm run release:preflight`）；规则层依据 `AGENTS.md`（特别是 L99-111 本地 DMG 打包规则）
 >
-> **当前实际生产状态（2026-05-20）**：阿里云 OSS 尚未配置；Windows 升级包临时托管在 `api.zhenguo.ai` 服务器自身的 nginx 静态目录 `/var/www/zhenguo-updater/`；后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入只能直接 `INSERT` 到 DB。下文 §3 各步骤已根据当前现实改写；OSS 配齐后再按 §10 切换。
+> **当前实际生产状态（2026-05-20）**：阿里云 OSS 尚未配置；Windows + macOS 升级包临时托管在 `api.zhenguo.ai` 服务器自身的 nginx 静态目录 `/var/www/zhenguo-updater/`；后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入只能直接 `INSERT` 到 DB。下文 §3 各步骤已根据当前现实改写；OSS 配齐后再按 §10 切换。
 >
-> **平台节奏**：Windows 与 macOS **完全解耦**——可以只发其中一台（DB 里 `desktop_releases` 表按 `(channel, version, target)` 三元组组织，每平台一行；缺失的平台客户端 manifest 返回 204）。当前最近一次发版（0.1.2）就是 Windows-only，macOS 待 Mac 打包机就位后再补同版本 INSERT。
+> **平台节奏**：Windows 与 macOS **完全解耦**——可以只发其中一台,也可以**先发一台事后补另一台**(DB 里 `desktop_releases` 表按 `(channel, version, target)` 三元组组织,每平台一行;缺失的平台客户端 manifest 返回 204)。0.1.2 即是这么走的:Windows 先发(版本号 bump 已合 main),后续 Mac 打包机就位后直接从 main 打包补 `darwin-aarch64` 行——**不需要新开 release 分支**,因为 bump commit 已在 main 上。
 
 ---
 
@@ -146,6 +146,11 @@ curl -sS -o /dev/null -w "should be 200: %{http_code}\n" \
 
 - 推荐 Apple Silicon（M 系列）—— 默认产出 aarch64；x86_64 需要额外 target（`rustup target add x86_64-apple-darwin`，可选）
 - 已 `npm install`、Xcode CLT 已装
+- **首次配置(macOS 实测踩坑)**:
+  - `~/.tauri/zhenguo_updater.key` 私钥需要从可信渠道(密码管理器 / 团队 1Password / U 盘)同步过来,**不要放在 git 工作区**;同步后 `chmod 600` 并设到 §2.1 环境变量
+  - SSH 到 `zhenguoapi-155` 需要本机 `ssh-keygen -t ed25519 -f ~/.ssh/zhenguoapi_ed25519` 生成新 keypair → `ssh-copy-id -i ~/.ssh/zhenguoapi_ed25519.pub ubuntu@155.229.50.50` 上服务器 → `~/.ssh/config` 加 `Host zhenguoapi-155` 段(WSL 上的 `server-ssh-passwordless-login.md` 不适用于 macOS)
+  - `jq` / `ossutil` macOS 默认没装,本地打 DMG 用不到,跑 preflight 时加 `--skip-tools` 跳过(OSS 上线后再 `brew install ossutil`)
+  - 首次 `tauri build` 会下载 + 编译全部 Rust 依赖(~3-5 分钟),之后增量编译只要分钟级
 
 ### 2.6 发布前置检查脚本
 
@@ -504,6 +509,17 @@ WHERE channel='$CHANNEL' AND version='$VERSION'
 RETURNING id, target, published\""
 ```
 
+> **补发场景(同 channel+version 已有其它 target 在线)**:UPDATE 的 WHERE 必须**收窄到本次新插的 target**,避免误改已 published 行的 `updated_at`(实际不会改 published,但会污染审计字段):
+>
+> ```bash
+> ssh zhenguoapi-155 "sudo -u postgres psql -d sub2api -tAc \"
+> UPDATE desktop_releases SET published=true, updated_at=now()
+> WHERE channel='$CHANNEL' AND version='$VERSION' AND target='darwin-aarch64'
+> RETURNING id, target, published\""
+> ```
+>
+> macOS 0.1.2 补发就是这么走的(Windows 0.1.2 已 published,只 publish 新插的 darwin-aarch64)。
+
 校验 manifest 已生效（**模拟 Tauri 客户端实际发的 URL**）：
 
 ```bash
@@ -573,6 +589,14 @@ curl -s "https://api.zhenguo.ai/api/v1/desktop/update-manifest?target=darwin&arc
 1. 在 v0.2.0 客户端再启动 → 后端返回 204
 2. 启动 Toast **不出现**
 3. 进设置 → 关于与更新 → 点检查更新 → 显示「已是最新版本」+ Toast 成功提示
+
+> **校验时务必用 GET 不要用 HEAD**:后端用 `net/http` 返回 204 No Content,但 `curl -sI`(HEAD)会看到 **404** —— Go HTTP 框架默认 HEAD 行为与 GET 不一致,但客户端 Tauri reqwest 永远走 GET,所以是良性的。手动验证时用 `curl -s -o /dev/null -w "%{http_code}\n" "<url>"`:
+>
+> ```bash
+> curl -s -o /dev/null -w "HTTP %{http_code}\n" \
+>   "https://api.zhenguo.ai/api/v1/desktop/update-manifest?target=darwin&arch=aarch64&current=0.1.2"
+> # 期望:HTTP 204
+> ```
 
 **用例 5：断网容错**
 
@@ -750,6 +774,11 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/zhenguo_0.1.0_*'
 
 ## 9. 修订历史
 
+- **v0.5(2026-05-20)**:同日补发 macOS 0.1.2 (Mac 打包机首跑 + Windows 0.1.2 在 stable channel 的同行补 `darwin-aarch64`)。流程也是零返工,但发现 macOS 侧环境与 WSL 侧差异比 v0.4 写的多:
+  - §2.5 macOS 打包机加首次配置清单:私钥同步路径 / 用 ssh-copy-id 把本机 ed25519 公钥推到服务器 / `jq`+`ossutil` 默认没装(preflight 加 `--skip-tools`)
+  - 首页"平台节奏"明确"先发一台 → 事后补另一台"的补发模式:版本号 bump commit 在 main 上后,补发方**不需要再开 release 分支**,直接从 main 打包就行
+  - §3.7 加补发场景的 UPDATE 收窄 WHERE 提示(避免污染已 published 行的 `updated_at`)
+  - §3.9 用例 4 标注校验**必须用 GET**(`curl -s -o /dev/null -w ...`),HEAD(`curl -sI`)会看到 404 —— 是 Go net/http 默认 HEAD 行为,与客户端实际请求路径无关
 - **v0.4(2026-05-20)**:第二次实测,Windows 0.1.1 → 0.1.2(macOS 未跟进,留待 Mac 打包机到位)。整体流程零返工,但补了几个 WSL 环境的踩坑细节:
   - §3.2 加 WSL 下 `cargo update` 必须走 Windows cargo(`/mnt/c/Users/Administrator/.cargo/bin/cargo.exe`)的说明
   - §3.7 改推荐 SQL 文件 + `ssh ... psql < file` 的 stdin pipe 写法,避免 ssh + 内联 `psql -tAc "...$NOTES..."` 在多行 notes 下踩 shell 转义雷;并标注 `could not change directory to /home/ubuntu` 是良性警告
