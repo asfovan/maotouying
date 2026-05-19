@@ -1,12 +1,14 @@
 # 榛果桌面端发布 runbook
 
-> 状态：操作手册（v0.3 — 2026-05-16 经过首次端到端实测，修正了 v0.2 多处与实际不符的写法）
+> 状态：操作手册（v0.4 — 2026-05-20 Windows 0.1.1 → 0.1.2 实测后补充了 WSL 环境下的踩坑细节）
 > 落地工具：发版人（人工执行；不通过 Codex）
 > 前置：客户端 updater 链路已就绪（`app/src-tauri/tauri.conf.json` 含 `plugins.updater` 段、`app/src/lib/updater.ts` 等已在 main 上），`api.zhenguo.ai` 的 `/api/v1/desktop/update-manifest` 端点已部署
 > 本文件是**可执行手册**，按步骤复制命令即可完成一次发版；非规则文档
 > 配套护栏：`app/scripts/release-preflight.mjs`（`npm run release:preflight`）；规则层依据 `AGENTS.md`（特别是 L99-111 本地 DMG 打包规则）
 >
-> **当前实际生产状态（2026-05-16）**：阿里云 OSS 尚未配置；Windows 升级包临时托管在 `api.zhenguo.ai` 服务器自身的 nginx 静态目录 `/var/www/zhenguo-updater/`；后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入只能直接 `INSERT` 到 DB。下文 §3 各步骤已根据当前现实改写；OSS 配齐后再按 §10 切换。
+> **当前实际生产状态（2026-05-20）**：阿里云 OSS 尚未配置；Windows 升级包临时托管在 `api.zhenguo.ai` 服务器自身的 nginx 静态目录 `/var/www/zhenguo-updater/`；后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入只能直接 `INSERT` 到 DB。下文 §3 各步骤已根据当前现实改写；OSS 配齐后再按 §10 切换。
+>
+> **平台节奏**：Windows 与 macOS **完全解耦**——可以只发其中一台（DB 里 `desktop_releases` 表按 `(channel, version, target)` 三元组组织，每平台一行；缺失的平台客户端 manifest 返回 204）。当前最近一次发版（0.1.2）就是 Windows-only，macOS 待 Mac 打包机就位后再补同版本 INSERT。
 
 ---
 
@@ -229,6 +231,14 @@ git add src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock pack
 git commit -m "chore(release): bump version to 0.2.0"
 ```
 
+> **WSL 环境注意**：WSL 里没有 cargo,需要显式调用 Windows 侧 cargo:
+>
+> ```bash
+> /mnt/c/Users/Administrator/.cargo/bin/cargo.exe update -p zhenguo --offline
+> ```
+>
+> 路径取自 AGENTS.md 「Rust 工具链显式绑定」段。AGENTS.md 已明确"Rust / Tauri 构建统一切到 Windows 侧执行",WSL 侧不需要再装 Linux cargo。
+
 校验：
 
 ```bash
@@ -440,7 +450,29 @@ SIG_WIN_X64=$(cat "src-tauri/target/release/bundle/nsis/zhenguo_${VERSION}_x64-s
 # SIG_MAC_X64=$(cat src-tauri/target/x86_64-apple-darwin/release/bundle/macos/zhenguo.app.tar.gz.sig)
 ```
 
-INSERT 三条记录（**首次只插，不 publish；全部插完一次性 UPDATE published=true**，避免客户端拿到半挂 manifest）：
+INSERT 一到三条记录（每个发布的 target 一行;**首次只插,不 publish;全部插完一次性 UPDATE published=true**,避免客户端拿到半挂 manifest）:
+
+> **关于多行 release notes 的 SQL 写法**:runbook 下面的内联 `psql -tAc "...$NOTES..."` 在 NOTES 含多行/单引号时容易踩 shell 转义雷。0.1.2 实测改用 SQL 文件 + ssh stdin pipe,更稳:
+>
+> ```bash
+> NOTES=$(cat /tmp/zhenguo-release-notes-${VERSION}.md)
+> SIG_WIN_X64=$(cat src-tauri/target/release/bundle/nsis/zhenguo_${VERSION}_x64-setup.exe.sig)
+> PUB_DATE_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+> cat > /tmp/zhenguo-insert-${VERSION}.sql <<EOF
+> INSERT INTO desktop_releases(channel, version, target, url, signature, notes, pub_date, min_version, mandatory, published, created_at, updated_at)
+> VALUES('$CHANNEL', '$VERSION', 'windows-x86_64',
+>        '$URL_PREFIX/zhenguo_${VERSION}_x64-setup.exe',
+>        '${SIG_WIN_X64}',
+>        \$zg_notes\$${NOTES}\$zg_notes\$,
+>        '${PUB_DATE_UTC}'::timestamptz, '$MIN_VERSION', $MANDATORY, false, now(), now())
+> RETURNING id, channel, version, target, published;
+> EOF
+> ssh zhenguoapi-155 'sudo -u postgres psql -d sub2api -tA' < /tmp/zhenguo-insert-${VERSION}.sql
+> ```
+>
+> 期望输出 `<id>|<channel>|<version>|<target>|f`(published 还是 false,等最后一次 UPDATE 切 true)。
+>
+> 备注:`could not change directory to "/home/ubuntu"` 是 `sudo -u postgres` 切用户后的良性警告,忽略即可(后端用 unix socket peer auth,不依赖 cwd)。
 
 ```bash
 # Windows x86_64
@@ -561,6 +593,26 @@ gh pr create --title "release: 0.2.0" --body "..."
 git checkout main && git pull
 git tag -a v0.2.0 -m "Release 0.2.0" && git push origin v0.2.0
 ```
+
+> **WSL 环境注意**:WSL 里 `git push` 默认会因为 HTTPS remote + 没有 Linux 侧凭证报 `could not read Username for 'https://github.com'`。改用 Windows git 复用 Windows Credential Manager 凭证:
+>
+> ```bash
+> git.exe -C "$(wslpath -w /mnt/e/zhenguolawyer)" push origin main
+> git.exe -C "$(wslpath -w /mnt/e/zhenguolawyer)" push origin v0.2.0
+> ```
+>
+> 其他 git 操作(commit/diff/status 等)仍走 WSL 侧 `git`,只有需要远端凭证的 push/fetch-authenticated remote 需要切到 `git.exe`。
+>
+> **简化路径(实操常用)**:若没有外审需求,可以直接 fast-forward main + 直接 push,跳过 PR 一步:
+>
+> ```bash
+> git checkout main && git merge --ff-only release/0.2.0
+> git tag -a v0.2.0 -m "Release 0.2.0"
+> git.exe -C "$(wslpath -w /mnt/e/zhenguolawyer)" push origin main
+> git.exe -C "$(wslpath -w /mnt/e/zhenguolawyer)" push origin v0.2.0
+> ```
+>
+> 0.1.1 / 0.1.2 都是这么走的。
 
 **对外公告**（短消息 + 官网）：
 
@@ -698,6 +750,11 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/zhenguo_0.1.0_*'
 
 ## 9. 修订历史
 
+- **v0.4(2026-05-20)**:第二次实测,Windows 0.1.1 → 0.1.2(macOS 未跟进,留待 Mac 打包机到位)。整体流程零返工,但补了几个 WSL 环境的踩坑细节:
+  - §3.2 加 WSL 下 `cargo update` 必须走 Windows cargo(`/mnt/c/Users/Administrator/.cargo/bin/cargo.exe`)的说明
+  - §3.7 改推荐 SQL 文件 + `ssh ... psql < file` 的 stdin pipe 写法,避免 ssh + 内联 `psql -tAc "...$NOTES..."` 在多行 notes 下踩 shell 转义雷;并标注 `could not change directory to /home/ubuntu` 是良性警告
+  - §3.10 加 WSL 下 `git push` 必须走 Windows git(`git.exe -C "$(wslpath -w ...)" push`)的说明,并记录"fast-forward + 直推 main + 直推 tag"是实测常用路径
+  - 首页"平台节奏"小节明确 Windows / macOS 可以解耦发版(0.1.2 即是 Windows-only)
 - **v0.3（2026-05-16）**：首次端到端实测（Windows 0.1.0 → 0.1.1）跑通后整体回写。
   - 标注当前生产真实状态：OSS 未配 / 用 nginx 静态目录顶；admin POST 不可用 / 用直 INSERT DB
   - 修正 §3.7 中 `target` 字段含义：客户端 URL `{{target}}` 是 OS-only，不是 platforms map 的 key
