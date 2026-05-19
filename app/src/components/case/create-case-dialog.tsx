@@ -105,6 +105,14 @@ export function CreateCaseDialog({
         <DialogHeader>
           <DialogTitle>新建案件</DialogTitle>
         </DialogHeader>
+        <p className="text-xs leading-relaxed text-muted-foreground">
+          将在所选「存放位置」下,以「案件名称」为名创建文件夹,并初始化{" "}
+          <code className="rounded bg-muted px-1 py-0.5">materials/</code>、
+          <code className="rounded bg-muted px-1 py-0.5">evidence/</code>、
+          <code className="rounded bg-muted px-1 py-0.5">drafts/</code>、
+          <code className="rounded bg-muted px-1 py-0.5">notes/</code>、
+          <code className="rounded bg-muted px-1 py-0.5">exports/</code> 子目录。
+        </p>
         <div className="flex flex-col gap-4 py-4">
           <div className="flex flex-col gap-2">
             <Label htmlFor="case-name">案件名称</Label>

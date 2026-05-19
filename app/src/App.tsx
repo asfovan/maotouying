@@ -19,6 +19,15 @@ import {
   setExternalSkills,
 } from "@/lib/skills-registry"
 import { WelcomeScreen } from "@/components/case/welcome-screen"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { ToastRegion } from "@/components/ui/toast-region"
 import { AuthGate } from "@/components/auth/auth-gate"
 import { LoginDialog } from "@/components/auth/login-dialog"
@@ -73,6 +82,7 @@ function AuthenticatedApp() {
   const notifySkillsChanged = useAppStore((s) => s.notifySkillsChanged)
   const { runSkill } = useRunSkill()
   const [showCreateDialog, setShowCreateDialog] = useState(false)
+  const [openCaseError, setOpenCaseError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
@@ -253,7 +263,7 @@ function AuthenticatedApp() {
       const validated = await openCase(targetCase.path)
       await handleCaseOpened(validated)
     } catch (err) {
-      showToast(`打开案件失败：${String(err)}`, "error")
+      setOpenCaseError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -268,7 +278,7 @@ function AuthenticatedApp() {
       const nextCase = await openCase(selected)
       await handleCaseOpened(nextCase)
     } catch (err) {
-      showToast(`打开案件失败：${String(err)}`, "error")
+      setOpenCaseError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -309,6 +319,26 @@ function AuthenticatedApp() {
             />
           </Suspense>
         ) : null}
+        <AlertDialog
+          open={openCaseError !== null}
+          onOpenChange={(next) => {
+            if (!next) setOpenCaseError(null)
+          }}
+        >
+          <AlertDialogContent className="sm:max-w-md">
+            <AlertDialogHeader>
+              <AlertDialogTitle>无法打开案件</AlertDialogTitle>
+              <AlertDialogDescription className="whitespace-pre-line break-words">
+                {openCaseError ?? ""}
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogAction variant="default" onClick={() => setOpenCaseError(null)}>
+                知道了
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </>
     )
   }

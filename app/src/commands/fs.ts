@@ -287,7 +287,9 @@ export async function openCase(path: string): Promise<Case> {
   } catch {
     if (!hasCaseWorkspaceMarkers(entries)) {
       throw new Error(
-        `所选目录不是榛果案件目录：${normalizedPath}。请打开包含 drafts/ 和 evidence/ 的案件根目录。`,
+        `所选目录不是榛果案件目录:${normalizedPath}。\n` +
+          `榛果案件目录需要同时包含 drafts/ 和 evidence/ 子目录。\n` +
+          `若这是一个新文件夹,请回到欢迎页使用「新建案件」初始化。`,
       )
     }
 
