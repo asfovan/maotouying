@@ -459,6 +459,8 @@ test ! -d src-tauri/target/release/bundle/msi/ && echo "OK: no MSI" || echo "ERR
 
 > **本节是当前真实流程**。OSS 上线后改用 §10 的命令；URL 前缀也会换。
 
+> **硬规则：已 published 版本不可原位覆盖**。如果 DB 中已 `published=true` 的 `(channel, version, target)` 行对应的 setup.exe / .sig 被服务器侧 scp 覆盖，但 DB 中 `signature` 字段未同步刷新，updater 会因签名失配全面拒绝升级。当前流水线没有自动一致性校验。需要替换已发布版本的安装包内容时（如刷 logo、补 hotfix）**只能 bump 一个 patch 版本号**（如 0.2.0 → 0.2.1）走完整流程，而不是原位修改服务器文件。0.2.1 即是因为 0.2.0 已 published 后想换 logo，被迫 bump 到 0.2.1 重发。
+
 产物文件名已经是 ASCII(由 `rename-bundles.mjs` 处理,Windows 桥接自动跑,macOS 手动跑;见 §3.4 / §3.5)。但 macOS 的 `.app.tar.gz` 因为没有版本号,scp 时要把版本号补到目标文件名里:
 
 ```bash
@@ -854,6 +856,10 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 
 ## 9. 修订历史
 
+- **v0.6（2026-05-21）**：Windows-only patch 0.2.0 → 0.2.1（刷新 logo + 用 NSIS installerHooks 把 Start Menu / Apps & features 显示名改为「猫头鹰助手」，安装包文件名与安装目录仍保留 ASCII `maotouying`）。新增内容：
+  - §3.6 加硬规则"已 published 版本不可原位覆盖"。本次首次发现这条边界：服务器上 0.2.0 的 setup.exe 想换内容，但 DB 已 published 该行；如果只覆盖文件不改 DB signature，updater 会全面验签失败 → 唯一安全做法是 bump patch 重发。
+  - 资源嵌入时间戳对账：`icons/icon.ico.mtime` 必须早于 `setup.exe.mtime`，否则说明本次构建用的是旧 icons。本次首构建命中 icons (14:30) 晚于 setup.exe (14:27) 3 分钟，差点放过去。
+  - NSIS installerHooks (`bundle.windows.nsis.installerHooks`) 的覆盖能力：能改 Start Menu 快捷方式、Apps & features DisplayName、静默/被动安装的桌面快捷方式；**不能改** GUI 完成页"创建桌面快捷方式"勾选触发的桌面 `.lnk`（执行时机在 hook 之后），要彻底接管需要换成自定义 NSIS template。
 - **v0.5(2026-05-20)**:同日补发 macOS 0.1.2 (Mac 打包机首跑 + Windows 0.1.2 在 stable channel 的同行补 `darwin-aarch64`)。流程也是零返工,但发现 macOS 侧环境与 WSL 侧差异比 v0.4 写的多:
   - §2.5 macOS 打包机加首次配置清单:私钥同步路径 / 用 ssh-copy-id 把本机 ed25519 公钥推到服务器 / `jq`+`ossutil` 默认没装(preflight 加 `--skip-tools`)
   - 首页"平台节奏"明确"先发一台 → 事后补另一台"的补发模式:版本号 bump commit 在 main 上后,补发方**不需要再开 release 分支**,直接从 main 打包就行
