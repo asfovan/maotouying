@@ -69,7 +69,7 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     permissions: ["write_new_draft", "overwrite_draft"],
     function: {
       name: "write_text_file",
-      description: "在当前案件 drafts/ 或 notes/ 下生成文本产出物，或在 baseSha256 校验通过后覆盖 drafts/ 内草稿。适合起草、摘要、整理、翻译、归纳等长文本产出，不用于覆盖原始材料或证据。",
+      description: "在当前案件 drafts/ 或 notes/ 下生成文本产出物，或在 baseSha256 校验通过后覆盖 drafts/ 内草稿。适合起草、摘要、整理、翻译、归纳等长文本产出，不用于覆盖原始材料或证据。只接收纯文本/Markdown；要直接生成 docx 请改用 write_docx_file。",
       parameters: {
         type: "object",
         properties: {
@@ -84,6 +84,32 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
           summary: { type: "string", description: "1-2 句话说明这份产出物的目的" },
         },
         required: ["path", "content", "mode", "summary"],
+      },
+    },
+  },
+  {
+    type: "function",
+    permissions: ["write_new_draft"],
+    function: {
+      name: "write_docx_file",
+      description: "在当前案件 drafts/ 或 notes/ 下直接生成真实的 .docx 文件。LLM 提供 Markdown 内容，工具内部完成 Markdown→HTML→docx 转换并以二进制写盘。适合用户明确要求 docx 产物（起诉状、合同、报告等）。仅支持新建草稿，不支持覆盖。",
+      parameters: {
+        type: "object",
+        properties: {
+          path: {
+            type: "string",
+            description: "案件目录内目标路径，建议形如 drafts/起诉状.docx；若未带 .docx 扩展名工具会自动补上。",
+          },
+          markdown: {
+            type: "string",
+            description: "草稿正文，Markdown 格式（支持 #/##/列表/表格/粗体等），上限 1 MB UTF-8。",
+          },
+          summary: {
+            type: "string",
+            description: "1-2 句话说明这份 docx 的用途。",
+          },
+        },
+        required: ["path", "markdown", "summary"],
       },
     },
   },

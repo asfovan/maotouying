@@ -4,6 +4,7 @@ import { readFileTool } from "@/lib/ai-tools/read-file"
 import { listDirectoryTool } from "@/lib/ai-tools/list-directory"
 import { searchInDirectoryTool } from "@/lib/ai-tools/search-in-directory"
 import { writeTextFileTool } from "@/lib/ai-tools/write-text-file"
+import { writeDocxFileTool } from "@/lib/ai-tools/write-docx-file"
 import { proposeTextPatchTool } from "@/lib/ai-tools/propose-text-patch"
 import { runDocumentDesensitizationTool } from "@/lib/ai-tools/run-document-desensitization"
 import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
@@ -26,6 +27,7 @@ const GENERAL_CHAT_TOOLS = [
   listDirectoryTool,
   searchInDirectoryTool,
   writeTextFileTool,
+  writeDocxFileTool,
   proposeTextPatchTool,
   runDocumentDesensitizationTool,
   runContractReviewTool,

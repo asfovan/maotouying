@@ -95,14 +95,21 @@ function htmlToDocxChildren(html: string): (Paragraph | Table)[] {
 
 // ── Public API ────────────────────────────────────────────────────────────────
 
-export async function exportToDocx(html: string, sourcePath: string, stem: string): Promise<string> {
+export async function htmlToDocxBytes(html: string): Promise<Uint8Array> {
   const doc = new Document({ sections: [{ children: htmlToDocxChildren(html) }] })
   const blob = await Packer.toBlob(doc)
-  const bytes = new Uint8Array(await blob.arrayBuffer())
+  return new Uint8Array(await blob.arrayBuffer())
+}
 
+export function docxBytesToBase64(bytes: Uint8Array): string {
   let binary = ""
   for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i])
-  const base64 = btoa(binary)
+  return btoa(binary)
+}
+
+export async function exportToDocx(html: string, sourcePath: string, stem: string): Promise<string> {
+  const bytes = await htmlToDocxBytes(html)
+  const base64 = docxBytesToBase64(bytes)
 
   const currentCase = useAppStore.getState().currentCase
   const exportsDir = currentCase
