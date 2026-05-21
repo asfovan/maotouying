@@ -192,6 +192,84 @@ npm run release:preflight -- --version 0.2.0 --artifacts --target mac-aarch64 --
 
 发版过程会在 macOS 打包机 + Windows 打包机两侧分别执行；可以并行进行。
 
+> ⚠️ **首个 maotouying 品牌版本（从 0.1.2「榛果」迁移过来的第一次发版）专属前置**：
+> bundle identifier 从 `com.zhenguo.desktop` 换成了 `com.maotouying.desktop`，Tauri auto-updater 跨 identifier 升级会留下半坏的中间态。发版前必须先让所有装有「榛果」的测试机按下方 §3.0 卸载老版 + 装新版；同时对外公告里写明"老版本请手动卸载并安装新版，自动升级不会生效"。
+> 这一步只在 rebrand 这次做，之后的 maotouying → maotouying 升级走正常 §3.9 自动升级链路；做完后**删掉本段提示和整个 §3.0**。
+
+### 3.0 「榛果」→「猫头鹰」品牌迁移清单（一次性，仅本次发版前）
+
+> 适用对象：所有装有「榛果」桌面端（任意 0.1.x 版本）的本地测试机
+> 谁来做：每台测试机的使用者（按本节自助执行）
+> 为什么不能用自动升级：bundle identifier 跨产品换了；Tauri updater 不识别这种切换，强行升级会留下错乱的 `/Applications/榛果.app`（macOS）或新旧并存（Windows）。
+
+#### 升级前后会发生什么
+
+**保留**：
+- 案件文件夹（案件目录里的 `.zhenguo/case.json` 元数据格式未变，新版本直接打开老案件）
+- 后端账号：登录邮箱、密码、API Key、VIP 会员状态、余额、订阅订单——这些都在 `api.zhenguo.ai` 上，与本地 app 无关
+
+**会被重置**（**升级前先把第 1 步做完**）：
+- 登录状态——需要在新 app 重新登录
+- 各家 LLM 提供商的 API Key（GLM / MiniMax / DeepSeek）——新 app 读不到老的，需要重粘。OpenAI / Anthropic 走榛果网关 Key，登录后自动同步，不用手抄。
+- 最近案件列表——重新「打开案件」选一遍
+- 本地偏好（默认模型、上下文预算）
+
+**界面变化**：应用名「榛果」→「猫头鹰」；窗口标题「猫头鹰 - ZhenGuo.ai」；macOS Dock / Windows 任务栏与开始菜单条目变为 maotouying。
+
+#### 步骤 1：先抄 Provider Key（**关键，先做**）
+
+打开老的「榛果」app → 设置 → API Keys，把你**自己申请的** Provider Key 复制到一个临时文件里：GLM、MiniMax、DeepSeek。OpenAI / Anthropic 那条不用抄。
+
+#### 步骤 2：macOS 卸载与清理
+
+```bash
+osascript -e 'quit app "榛果"'    # 或 Cmd+Q；驻留则到「活动监视器」杀进程
+rm -rf "/Applications/榛果.app"
+rm -rf "$HOME/Library/Application Support/com.zhenguo.desktop"
+rm -rf "$HOME/Library/Caches/com.zhenguo.desktop"
+rm -rf "$HOME/Library/Preferences/com.zhenguo.desktop.plist"
+rm -rf "$HOME/Library/WebKit/com.zhenguo.desktop"
+rm -rf "$HOME/Library/HTTPStorages/com.zhenguo.desktop"
+rm -rf "$HOME/Library/Logs/com.zhenguo.desktop"
+rm -rf "$HOME/Library/Saved Application State/com.zhenguo.desktop.savedState"
+```
+
+**不要碰**：你案件目录下的 `.zhenguo/` 子目录（案件元数据，新 app 仍兼容）。例：`~/Documents/猫头鹰案件/张某继承案/.zhenguo/case.json` 保持原样。
+
+#### 步骤 2（备选）：Windows 卸载与清理
+
+```powershell
+# 1. 关 app：系统托盘右键 → 退出；或任务管理器结束 zhenguo.exe
+# 2. 设置 → 应用 → 已安装的应用 → 「榛果」→ 卸载（或控制面板 → 程序和功能）
+# 3. 删残留
+Remove-Item -Recurse -Force "$env:LOCALAPPDATA\com.zhenguo.desktop" -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force "$env:APPDATA\com.zhenguo.desktop"      -ErrorAction SilentlyContinue
+```
+
+#### 步骤 3：装新版
+
+- macOS：双击 `maotouying_<version>_aarch64.dmg` → 把 `maotouying.app` 拖到 `/Applications`；首次启动若 Gatekeeper 拦"未识别开发者"，右键 → 打开 → 确认。
+- Windows：运行 `maotouying_<version>_x64-setup.exe`；SmartScreen 拦"未知发布者"时点「更多信息 → 仍要运行」。默认装到 `%LOCALAPPDATA%\com.maotouying.desktop\`。
+
+#### 步骤 4：装完后
+
+1. 启动「猫头鹰」并用原邮箱密码登录——榛果网关 Key 自动同步
+2. 设置 → API Keys → 把第 1 步抄出来的 GLM / MiniMax / DeepSeek 重新贴入
+3. 设置 → 默认模型 → 重选一次
+4. 欢迎页「打开案件」→ 选老案件文件夹 → 应能正常加载
+
+若第 4 步报「所选目录不是猫头鹰案件目录」，说明该案件 `.zhenguo/case.json` 缺失，回报发版人定位。
+
+#### 反馈回报
+
+把以下信息回到测试群：平台 + OS 版本、老版本号、新版本安装是否一次成功、登录是否成功、老案件是否能打开、任何意外（崩溃 / 白屏 / 数据错位）。
+
+#### 故障应急
+
+- **新 app 白屏 / 显示榛果旧 UI**：老 WebView 缓存没清干净。把步骤 2 的清理命令再跑一遍（重点是 WebKit / EBWebView 目录），然后重启 app。
+- **老案件打不开（明明 `.zhenguo/case.json` 在）**：把案件路径 + 报错截图发到测试群。
+- **想回退到老 app**：卸载 + 删数据是不可逆的。回退需要发版人提供 v0.1.2 的 dmg / exe 装回去，**且本地数据不会自动恢复**——所以步骤 1 的 Provider Key 一定要先抄完。
+
 ### 3.1 决定本次版本号与发布通道
 
 约定：
