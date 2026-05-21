@@ -73,7 +73,7 @@ location /static/updater/ {
 
 - 上传目录：`/var/www/zhenguo-updater/`（owner: ubuntu）
 - 公网 URL 形式：`https://api.zhenguo.ai/static/updater/<filename>`
-- 上传方式：`scp` 走 `zhenguoapi-155` 别名（凭证见 `/mnt/e/zhenguoapi/docs/server-ssh-passwordless-login.md`）
+- 上传方式：`scp` 走 `zhenguoapi-155` 别名（凭证见 `/mnt/e/fengniao/docs/server-ssh-passwordless-login.md`）
 - 改 nginx 后必须 `sudo nginx -t` + `sudo systemctl reload nginx`；任何 `.bak` 文件**必须移出 `sites-enabled/`**，否则 nginx 会把它当作另一个 vhost 加载并报 conflicting server name
 
 > **代价**：服务器扛全量下载流量，磁盘也吃这块；`/var/www/zhenguo-updater/` 不会自动清理旧版本，需要发版人按 §5.4 手动清理。
@@ -133,7 +133,7 @@ curl -sS -o /dev/null -w "should be 200: %{http_code}\n" \
   https://api.zhenguo.ai/api/v1/admin/desktop/releases
 ```
 
-> DB 名是 **`sub2api`**（不是 `zhenguoapi` —— sub2api 时代留下的库名，从未改）。后端通过 unix socket peer auth 直连，不写 DB 凭据。
+> DB 名是 **`sub2api`**（不是 `fengniao` 也不是 `zhenguoapi` —— sub2api 时代留下的库名，从未改）。后端通过 unix socket peer auth 直连，不写 DB 凭据。
 
 ### 2.4 Windows 桥接环境
 
@@ -191,86 +191,6 @@ npm run release:preflight -- --version 0.2.0 --artifacts --target mac-aarch64 --
 > **失败回滚**：任何一步失败，**不要继续往下**；按 §6 处理
 
 发版过程会在 macOS 打包机 + Windows 打包机两侧分别执行；可以并行进行。
-
-### 3.0 「榛果」→「猫头鹰」品牌迁移清单（一次性，跨平台逐个走）
-
-> **进度**：
-> - ✅ Windows 已完成（0.2.0 stable，2026-05-21）
-> - ⏳ macOS 待做：在首个 maotouying macOS 版本发版前，让所有装有「榛果」.app 的 Mac 测试机按本节"步骤 2：macOS 卸载与清理"清理后再装新版。
->
-> **完成所有平台迁移后**：删掉整个 §3.0，恢复 runbook 常态。
->
-> 适用对象：所有装有「榛果」桌面端（任意 0.1.x 版本）的本地测试机
-> 谁来做：每台测试机的使用者（按本节自助执行）
-> 为什么不能用自动升级：bundle identifier 跨产品换了（`com.zhenguo.desktop` → `com.maotouying.desktop`）；Tauri updater 不识别这种切换，强行升级会留下错乱的 `/Applications/榛果.app`（macOS）或新旧并存（Windows）。
-
-#### 升级前后会发生什么
-
-**保留**：
-- 案件文件夹（案件目录里的 `.zhenguo/case.json` 元数据格式未变，新版本直接打开老案件）
-- 后端账号：登录邮箱、密码、API Key、VIP 会员状态、余额、订阅订单——这些都在 `api.zhenguo.ai` 上，与本地 app 无关
-
-**会被重置**（**升级前先把第 1 步做完**）：
-- 登录状态——需要在新 app 重新登录
-- 各家 LLM 提供商的 API Key（GLM / MiniMax / DeepSeek）——新 app 读不到老的，需要重粘。OpenAI / Anthropic 走榛果网关 Key，登录后自动同步，不用手抄。
-- 最近案件列表——重新「打开案件」选一遍
-- 本地偏好（默认模型、上下文预算）
-
-**界面变化**：应用名「榛果」→「猫头鹰」；窗口标题「猫头鹰 - ZhenGuo.ai」；macOS Dock / Windows 任务栏与开始菜单条目变为 maotouying。
-
-#### 步骤 1：先抄 Provider Key（**关键，先做**）
-
-打开老的「榛果」app → 设置 → API Keys，把你**自己申请的** Provider Key 复制到一个临时文件里：GLM、MiniMax、DeepSeek。OpenAI / Anthropic 那条不用抄。
-
-#### 步骤 2：macOS 卸载与清理
-
-```bash
-osascript -e 'quit app "榛果"'    # 或 Cmd+Q；驻留则到「活动监视器」杀进程
-rm -rf "/Applications/榛果.app"
-rm -rf "$HOME/Library/Application Support/com.zhenguo.desktop"
-rm -rf "$HOME/Library/Caches/com.zhenguo.desktop"
-rm -rf "$HOME/Library/Preferences/com.zhenguo.desktop.plist"
-rm -rf "$HOME/Library/WebKit/com.zhenguo.desktop"
-rm -rf "$HOME/Library/HTTPStorages/com.zhenguo.desktop"
-rm -rf "$HOME/Library/Logs/com.zhenguo.desktop"
-rm -rf "$HOME/Library/Saved Application State/com.zhenguo.desktop.savedState"
-```
-
-**不要碰**：你案件目录下的 `.zhenguo/` 子目录（案件元数据，新 app 仍兼容）。例：`~/Documents/猫头鹰案件/张某继承案/.zhenguo/case.json` 保持原样。
-
-#### 步骤 2（备选）：Windows 卸载与清理
-
-```powershell
-# 1. 关 app：系统托盘右键 → 退出；或任务管理器结束 zhenguo.exe
-# 2. 设置 → 应用 → 已安装的应用 → 「榛果」→ 卸载（或控制面板 → 程序和功能）
-# 3. 删残留
-Remove-Item -Recurse -Force "$env:LOCALAPPDATA\com.zhenguo.desktop" -ErrorAction SilentlyContinue
-Remove-Item -Recurse -Force "$env:APPDATA\com.zhenguo.desktop"      -ErrorAction SilentlyContinue
-```
-
-#### 步骤 3：装新版
-
-- macOS：双击 `maotouying_<version>_aarch64.dmg` → 把 `maotouying.app` 拖到 `/Applications`；首次启动若 Gatekeeper 拦"未识别开发者"，右键 → 打开 → 确认。
-- Windows：运行 `maotouying_<version>_x64-setup.exe`；SmartScreen 拦"未知发布者"时点「更多信息 → 仍要运行」。默认装到 `%LOCALAPPDATA%\com.maotouying.desktop\`。
-
-#### 步骤 4：装完后
-
-1. 启动「猫头鹰」并用原邮箱密码登录——榛果网关 Key 自动同步
-2. 设置 → API Keys → 把第 1 步抄出来的 GLM / MiniMax / DeepSeek 重新贴入
-3. 设置 → 默认模型 → 重选一次
-4. 欢迎页「打开案件」→ 选老案件文件夹 → 应能正常加载
-
-若第 4 步报「所选目录不是猫头鹰案件目录」，说明该案件 `.zhenguo/case.json` 缺失，回报发版人定位。
-
-#### 反馈回报
-
-把以下信息回到测试群：平台 + OS 版本、老版本号、新版本安装是否一次成功、登录是否成功、老案件是否能打开、任何意外（崩溃 / 白屏 / 数据错位）。
-
-#### 故障应急
-
-- **新 app 白屏 / 显示榛果旧 UI**：老 WebView 缓存没清干净。把步骤 2 的清理命令再跑一遍（重点是 WebKit / EBWebView 目录），然后重启 app。
-- **老案件打不开（明明 `.zhenguo/case.json` 在）**：把案件路径 + 报错截图发到测试群。
-- **想回退到老 app**：卸载 + 删数据是不可逆的。回退需要发版人提供 v0.1.2 的 dmg / exe 装回去，**且本地数据不会自动恢复**——所以步骤 1 的 Provider Key 一定要先抄完。
 
 ### 3.1 决定本次版本号与发布通道
 
@@ -336,28 +256,19 @@ npm run release:preflight -- --version 0.2.0 --skip-env --skip-tools
 
 ### 3.3 撰写 release notes
 
-新建临时文件 `/tmp/zhenguo-release-notes-0.2.0.md`（不入库）：
+新建临时文件 `/tmp/zhenguo-release-notes-<version>.md`（不入库），格式：
 
 ```markdown
-## 0.2.0 — 2026-05-16
+## <version> — <YYYY-MM-DD>
 
-### 新增
-- xxx
-- yyy
-
-### 修复
-- aaa
-- bbb
+### 新增 / 修复 / 改进
+- ...
 
 ### 升级说明
 - 本次升级会自动重启，正在编辑的文档请提前保存
 ```
 
-要求：
-
-- 单语 zh-CN；面向最终用户
-- 不提内部模块名、不写 commit hash
-- 避免营销话术，列具体能力变化与修复点
+要求：单语 zh-CN，面向最终用户；不写 commit hash / 模块名；列具体能力变化或修复点，不写营销话术。
 
 ### 3.4 macOS 打包
 
@@ -455,11 +366,9 @@ test ! -d src-tauri/target/release/bundle/msi/ && echo "OK: no MSI" || echo "ERR
 - 启动后控制台无 updater 报错
 - 关于与更新页显示版本号 `0.2.0`
 
-### 3.6 上传安装包到服务器（**当前生效：scp 到 nginx 静态目录**）
+### 3.6 上传安装包到服务器
 
-> **本节是当前真实流程**。OSS 上线后改用 §10 的命令；URL 前缀也会换。
-
-> **硬规则：已 published 版本不可原位覆盖**。如果 DB 中已 `published=true` 的 `(channel, version, target)` 行对应的 setup.exe / .sig 被服务器侧 scp 覆盖，但 DB 中 `signature` 字段未同步刷新，updater 会因签名失配全面拒绝升级。当前流水线没有自动一致性校验。需要替换已发布版本的安装包内容时（如刷 logo、补 hotfix）**只能 bump 一个 patch 版本号**（如 0.2.0 → 0.2.1）走完整流程，而不是原位修改服务器文件。0.2.1 即是因为 0.2.0 已 published 后想换 logo，被迫 bump 到 0.2.1 重发。
+> **硬规则：已 published 版本不可原位覆盖**。DB 里 `published=true` 的 `(channel, version, target)` 行对应的 setup.exe / .sig 一旦被 scp 覆盖而 DB `signature` 未同步刷新，updater 会因签名失配全面拒绝升级。要替换已发布内容（刷 logo、补 hotfix）**只能 bump patch 版本号重发**。
 
 产物文件名已经是 ASCII(由 `rename-bundles.mjs` 处理,Windows 桥接自动跑,macOS 手动跑;见 §3.4 / §3.5)。但 macOS 的 `.app.tar.gz` 因为没有版本号,scp 时要把版本号补到目标文件名里:
 
@@ -501,11 +410,9 @@ curl -fsS "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_x64-setup
 
 > **未来当一个版本太老时**，可以 `ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_<old>*'` 清理。当前没有自动清理。
 
-### 3.7 录入后端（**当前生效：直接 INSERT 到 DB**；admin POST 接口因 sig 校验 bug 暂不可用）
+### 3.7 录入后端
 
-> **已知 backend bug**：`internal/service/desktop_release_service.go` 的 `normalizeCreateDesktopReleaseInput` 用 `strings.Contains(input.Signature, "untrusted comment:")` 校验签名，但 Tauri 输出的 `.sig` 是 **base64 编码的**（不含明文 "untrusted comment:"），所以 admin POST 一定 400。修法记在 §10。修好之前 **只能直接写 DB**。
->
-> manifest GET 端点已经修过 target 归一化 bug（v0.3 部署时一并 hotfix），URL 用 `target=windows&arch=x86_64` 这种 OS-only 形式可正常匹配。
+当前直接 INSERT 到 DB（admin POST 因 sig 校验 bug 暂不可用，修法见 §10.1）。manifest GET 已修过 target 归一化 bug，URL 形如 `target=windows&arch=x86_64` 即可正常匹配。
 
 **target 字段约定**（写 DB 时用这个，对应客户端 `platforms` map 的 key）：
 
@@ -754,21 +661,16 @@ git tag -a v0.2.0 -m "Release 0.2.0" && git push origin v0.2.0
 
 发版后发现新版本严重问题（例如启动崩溃）：
 
-### 5.1 立即停止新用户升级（**当前生效：直接 UPDATE DB**）
+### 5.1 立即停止新用户升级
 
 ```bash
 ssh zhenguoapi-155 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
 UPDATE desktop_releases SET published=false, updated_at=now()
-WHERE channel='stable' AND version='0.2.0'
+WHERE channel='stable' AND version='<version>'
 RETURNING id, target, published\""
 ```
 
-效果：
-
-- 未升级的客户端 `check()` 拿到 204（认为已是最新），不再升级
-- **已升级的客户端无法回滚**（猫头鹰不支持降级；§8 已知边界）
-
-> admin POST sig 校验 bug 修好后，可改回 `curl -X PATCH /api/v1/admin/desktop/releases/$ID/publish -d '{"published": false}'`。
+效果：未升级客户端 `check()` 拿到 204 不再升级；**已升级客户端无法回滚**（§8）。
 
 ### 5.2 紧急修复
 
@@ -856,35 +758,13 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 
 ## 9. 修订历史
 
-- **v0.7(2026-05-21)**:Windows-only patch 0.2.1 → 0.2.2(修 chat 工作流"查看完整时间线"在 Mac 端假死、Windows 端延迟)。**首次完全由 AI 代理端到端跑完发版链路**:fix → commit → bump → tag → push → `bridge:windows:tauri:build` → scp → INSERT/UPDATE DB → manifest 校验。结论:
-  - 只要 Windows 用户级 env 已注入 `TAURI_SIGNING_PRIVATE_KEY`(+密码)、本机 SSH 已能免密到 `zhenguoapi-155`,Windows-only patch 的全部 §3.x 步骤都能由代理驱动,无人工介入点。**§3.9 客户端实测仍必须人工**,这是流程缺陷不是代理能力缺陷。
-  - 头部"落地工具"行同步从"人工执行;不通过 Codex"放宽到"人工驱动或 AI 代理"。
-  - **遗留 follow-up**:`release-preflight.mjs` 仍把 `ossutil` 列为 error 级缺失,而当前流程根本不用 OSS(v0.3 起就是 nginx 静态目录)。每次都靠 `--skip-tools` 绕过,既不优雅也容易遮蔽真问题。建议 preflight 把 ossutil 改成 warning 或加 `--no-oss` flag —— 已记到 §10.6。
-  - **复盘 bug 本身的可推广教训**:`FilePreview` 在仓库里有 5 个调用点(preview-panel / evidence-book-panel / draft-editor / markdown-editor / timeline-panel),前 4 个都有 binary 类型守卫,只有 timeline-panel 漏了 → 直接调 `readFile(pdf)` 触发 Rust 端 `pdf-extract` 全文提取 + 大字符串过 IPC → Mac WKWebView 主线程冻结、Windows WebView2 转圈。下次新增 FilePreview 调用方必须核对 binary 短路。
-- **v0.6（2026-05-21）**：Windows-only patch 0.2.0 → 0.2.1（刷新 logo + 用 NSIS installerHooks 把 Start Menu / Apps & features 显示名改为「猫头鹰助手」，安装包文件名与安装目录仍保留 ASCII `maotouying`）。新增内容：
-  - §3.6 加硬规则"已 published 版本不可原位覆盖"。本次首次发现这条边界：服务器上 0.2.0 的 setup.exe 想换内容，但 DB 已 published 该行；如果只覆盖文件不改 DB signature，updater 会全面验签失败 → 唯一安全做法是 bump patch 重发。
-  - 资源嵌入时间戳对账：`icons/icon.ico.mtime` 必须早于 `setup.exe.mtime`，否则说明本次构建用的是旧 icons。本次首构建命中 icons (14:30) 晚于 setup.exe (14:27) 3 分钟，差点放过去。
-  - NSIS installerHooks (`bundle.windows.nsis.installerHooks`) 的覆盖能力：能改 Start Menu 快捷方式、Apps & features DisplayName、静默/被动安装的桌面快捷方式；**不能改** GUI 完成页"创建桌面快捷方式"勾选触发的桌面 `.lnk`（执行时机在 hook 之后），要彻底接管需要换成自定义 NSIS template。
-- **v0.5(2026-05-20)**:同日补发 macOS 0.1.2 (Mac 打包机首跑 + Windows 0.1.2 在 stable channel 的同行补 `darwin-aarch64`)。流程也是零返工,但发现 macOS 侧环境与 WSL 侧差异比 v0.4 写的多:
-  - §2.5 macOS 打包机加首次配置清单:私钥同步路径 / 用 ssh-copy-id 把本机 ed25519 公钥推到服务器 / `jq`+`ossutil` 默认没装(preflight 加 `--skip-tools`)
-  - 首页"平台节奏"明确"先发一台 → 事后补另一台"的补发模式:版本号 bump commit 在 main 上后,补发方**不需要再开 release 分支**,直接从 main 打包就行
-  - §3.7 加补发场景的 UPDATE 收窄 WHERE 提示(避免污染已 published 行的 `updated_at`)
-  - §3.9 用例 4 标注校验**必须用 GET**(`curl -s -o /dev/null -w ...`),HEAD(`curl -sI`)会看到 404 —— 是 Go net/http 默认 HEAD 行为,与客户端实际请求路径无关
-- **v0.4(2026-05-20)**:第二次实测,Windows 0.1.1 → 0.1.2(macOS 未跟进,留待 Mac 打包机到位)。整体流程零返工,但补了几个 WSL 环境的踩坑细节:
-  - §3.2 加 WSL 下 `cargo update` 必须走 Windows cargo(`/mnt/c/Users/Administrator/.cargo/bin/cargo.exe`)的说明
-  - §3.7 改推荐 SQL 文件 + `ssh ... psql < file` 的 stdin pipe 写法,避免 ssh + 内联 `psql -tAc "...$NOTES..."` 在多行 notes 下踩 shell 转义雷;并标注 `could not change directory to /home/ubuntu` 是良性警告
-  - §3.10 加 WSL 下 `git push` 必须走 Windows git(`git.exe -C "$(wslpath -w ...)" push`)的说明,并记录"fast-forward + 直推 main + 直推 tag"是实测常用路径
-  - 首页"平台节奏"小节明确 Windows / macOS 可以解耦发版(0.1.2 即是 Windows-only)
-- **v0.3（2026-05-16）**：首次端到端实测（Windows 0.1.0 → 0.1.1）跑通后整体回写。
-  - 标注当前生产真实状态：OSS 未配 / 用 nginx 静态目录顶；admin POST 不可用 / 用直 INSERT DB
-  - 修正 §3.7 中 `target` 字段含义：客户端 URL `{{target}}` 是 OS-only，不是 platforms map 的 key
-  - 加 admin api key bootstrap 流程（首次必须直 upsert DB 生成）
-  - 把所有 OSS 路径改为 nginx 静态路径；上传文件名要求 ASCII（避免中文 percent-encode 兼容性）
-  - 反代实际是 nginx 不是 Caddy（仓库 `deploy/Caddyfile` 是没用的示例）
-  - DB 名是 `sub2api` 不是 `zhenguoapi`
-  - 加 §10 后续 follow-up（修两个 backend bug + 切 OSS）
-- **v0.2**：根据 outline §4 UPD-P5 的设计写的初稿，部分 §3.7 / §3.6 命令凭设计写但未实测，与实际不符
-- **v0.1**：更早初稿
+- **v0.8 (2026-05-21)**:Windows-only patch 0.2.2 → 0.2.3。多组件改动(`write_docx_file` AI 工具、右键打开所在位置、窗口标题统一)+ Rust 侧 tauri 2.10.3 → 2.11.2 拉齐 JS `@tauri-apps/api` 2.11。runbook 大幅瘦身(删一次性 §3.0 品牌迁移、压缩 §9 历史、删 §10.5 backend hotfix follow-up)。
+- **v0.7 (2026-05-21)**:Windows-only patch 0.2.1 → 0.2.2(修 timeline 在 Mac 端假死)。**首次完全由 AI 代理端到端跑完发版链路**;头部"落地工具"放宽到"人工驱动或 AI 代理"。
+- **v0.6 (2026-05-21)**:Windows-only patch 0.2.0 → 0.2.1(刷 logo + NSIS installerHooks 改 Apps 显示名)。§3.6 加硬规则"已 published 版本不可原位覆盖";发现 NSIS installerHooks 无法接管 GUI 完成页"创建桌面快捷方式"勾选触发的 `.lnk`。
+- **v0.5 (2026-05-20)**:同日补发 macOS 0.1.2(Mac 打包机首跑)。§2.5 加 macOS 首次配置清单;§3.7 加补发场景 UPDATE 收窄 WHERE 提示;§3.9 校验必须用 GET 而非 HEAD。
+- **v0.4 (2026-05-20)**:Windows 0.1.1 → 0.1.2 第二次实测。§3.2 加 WSL 下 cargo 走 Windows cargo;§3.7 改 SQL 文件 + stdin pipe 写法;首页明确 Windows/macOS 解耦发版。
+- **v0.3 (2026-05-16)**:Windows 0.1.0 → 0.1.1 首次端到端实测后整体回写。标注当前生产真实状态(OSS 未配/nginx 顶;admin POST 不可用/直 INSERT DB);加 admin api key bootstrap;加 §10 follow-up。
+- **v0.1 / v0.2**:基于 outline 的设计稿,部分命令未实测与实际不符。
 
 ---
 
@@ -894,7 +774,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 
 ### 10.1 修后端 admin POST 的 sig 校验 bug（**P1**）
 
-`/mnt/e/zhenguoapi/backend/internal/service/desktop_release_service.go` 第 ~302 行：
+`/mnt/e/fengniao/backend/internal/service/desktop_release_service.go` 第 ~302 行：
 
 ```go
 if !strings.Contains(input.Signature, "untrusted comment:") {
@@ -933,22 +813,6 @@ if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(input.Signa
 // target=windows + arch=x86_64 应该 hit windows-x86_64 记录
 ```
 
-### 10.5 把 v0.3 hotfix 推回 zhenguoapi 主分支
+### 10.5 release-preflight 收编 ossutil 检查（**P3**）
 
-WSL 上做的 backend hotfix 已经直接 cross-compile 替换了生产 binary,但**源码改动没 commit**。下次 backend 任何更新都会把它带回去 —— 必须先在 zhenguoapi 仓库提 PR 合并 §10.1 / §10.4 的内容,再走正常发布流程。
-
-文件改了:
-- `/mnt/e/zhenguoapi/backend/internal/handler/desktop_update_handler.go`(target 归一化)
-
-服务器旧 binary 备份在 `/opt/zhenguoapi/zhenguoapi.bak.20260516`,可回滚。
-
-### 10.6 release-preflight 收编 ossutil 检查(**P3**)
-
-`app/scripts/release-preflight.mjs:227-231` 把 `ossutil` 列为 error 级缺失,但当前流程根本不用 OSS(§3.6 用 nginx 静态目录;OSS 切换在 §10.2)。每次发版都得加 `--skip-tools` 绕过,既不优雅也会让其它**真正有用**的工具检查(jq、hdiutil、powershell.exe)被一并跳过。
-
-两种修法二选一:
-
-1. 把 ossutil 从 `errors` 降级到 `warnings`,jq/hdiutil/powershell 继续 error 级;或者
-2. 加 `--no-oss` flag,默认开,§10.2 切 OSS 时再去掉。
-
-修完以后 §3.x 的 `npm run release:preflight -- --version $V` 应该能不带任何 skip flag 通过。
+`app/scripts/release-preflight.mjs:227-231` 把 `ossutil` 列为 error 级缺失，但当前流程不走 OSS（§3.6 走 nginx 静态目录）。每次发版靠 `--skip-tools` 绕过，会把 jq / hdiutil / powershell 等真正有用的检查一并跳过。修法：把 ossutil 改为 warning 级，或加 `--no-oss` flag。
