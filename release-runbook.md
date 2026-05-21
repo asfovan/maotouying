@@ -192,15 +192,17 @@ npm run release:preflight -- --version 0.2.0 --artifacts --target mac-aarch64 --
 
 发版过程会在 macOS 打包机 + Windows 打包机两侧分别执行；可以并行进行。
 
-> ⚠️ **首个 maotouying 品牌版本（从 0.1.2「榛果」迁移过来的第一次发版）专属前置**：
-> bundle identifier 从 `com.zhenguo.desktop` 换成了 `com.maotouying.desktop`，Tauri auto-updater 跨 identifier 升级会留下半坏的中间态。发版前必须先让所有装有「榛果」的测试机按下方 §3.0 卸载老版 + 装新版；同时对外公告里写明"老版本请手动卸载并安装新版，自动升级不会生效"。
-> 这一步只在 rebrand 这次做，之后的 maotouying → maotouying 升级走正常 §3.9 自动升级链路；做完后**删掉本段提示和整个 §3.0**。
+### 3.0 「榛果」→「猫头鹰」品牌迁移清单（一次性，跨平台逐个走）
 
-### 3.0 「榛果」→「猫头鹰」品牌迁移清单（一次性，仅本次发版前）
-
+> **进度**：
+> - ✅ Windows 已完成（0.2.0 stable，2026-05-21）
+> - ⏳ macOS 待做：在首个 maotouying macOS 版本发版前，让所有装有「榛果」.app 的 Mac 测试机按本节"步骤 2：macOS 卸载与清理"清理后再装新版。
+>
+> **完成所有平台迁移后**：删掉整个 §3.0，恢复 runbook 常态。
+>
 > 适用对象：所有装有「榛果」桌面端（任意 0.1.x 版本）的本地测试机
 > 谁来做：每台测试机的使用者（按本节自助执行）
-> 为什么不能用自动升级：bundle identifier 跨产品换了；Tauri updater 不识别这种切换，强行升级会留下错乱的 `/Applications/榛果.app`（macOS）或新旧并存（Windows）。
+> 为什么不能用自动升级：bundle identifier 跨产品换了（`com.zhenguo.desktop` → `com.maotouying.desktop`）；Tauri updater 不识别这种切换，强行升级会留下错乱的 `/Applications/榛果.app`（macOS）或新旧并存（Windows）。
 
 #### 升级前后会发生什么
 
