@@ -508,7 +508,7 @@ export async function buildSystemMessages(params: {
   onProgress?: (message: string) => void
 }): Promise<LLMMessage[]> {
   const systemParts = [
-    "你是榛果 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
+    "你是猫头鹰 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
     "你服务于律师和法律从业者，优先围绕当前案件、案件材料、证据、事实时间线、合同审查、文书起草和办案策略辅助回答。",
     "回答应清晰、谨慎、可执行。",
     "如果上下文不足，要明确指出。",

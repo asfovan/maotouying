@@ -170,7 +170,7 @@ function MembershipIntroCard() {
         <div className="min-w-0">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <Crown className="h-4 w-4 text-amber-600" />
-            榛果 VIP 律师会员
+            猫头鹰 VIP 律师会员
           </div>
           <h3 className="mt-2 text-xl font-semibold tracking-normal">开通后解锁官方工作流</h3>
           <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">

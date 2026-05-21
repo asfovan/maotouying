@@ -41,10 +41,9 @@ function main() {
   }
 
   if (args.artifacts) {
-    // Artifact filenames are renamed to ASCII by scripts/rename-bundles.mjs
-    // after the Tauri build so they can be uploaded / referenced over HTTPS
-    // safely. productName (`榛果`) stays for OS-visible app naming.
-    checkArtifacts("zhenguo", packageJson.version, targets)
+    // productName is now "maotouying" (ASCII), so Tauri emits ASCII-named
+    // artifacts directly and no rename step is needed for HTTPS uploads.
+    checkArtifacts("maotouying", packageJson.version, targets)
   }
 
   printResults()

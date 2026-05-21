@@ -47,7 +47,7 @@ export function KeysTab() {
         <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
           <div>
             <h3 className="text-base font-semibold">API Key</h3>
-            <p className="mt-1 text-xs text-muted-foreground">榛果网关 Key 由账户自动管理</p>
+            <p className="mt-1 text-xs text-muted-foreground">猫头鹰网关 Key 由账户自动管理</p>
           </div>
           <div className="flex items-center gap-2">
             <Button type="button" variant="outline" size="sm" onClick={reload} disabled={loading}>

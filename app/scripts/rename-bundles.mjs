@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-// Rename Tauri build artifacts that start with the Chinese productName ("榛果")
-// to an ASCII prefix ("zhenguo") so they can be uploaded / referenced over
-// HTTPS without percent-encoding ambiguity.
+// Legacy bundle-rename helper.
 //
-// We deliberately do NOT change `productName` in tauri.conf.json — that field
-// drives the install dir, Start menu entry, and OS-visible app name, and we
-// want the user-facing brand to stay "榛果".
+// productName in tauri.conf.json is now "maotouying" (ASCII), so Tauri emits
+// `maotouying_*.dmg` / `maotouying_*-setup.exe` directly and this script is a
+// no-op on current branches. It is retained to keep historical branches whose
+// productName is still the Chinese "榛果" buildable — running it there will
+// rename `榛果_*.dmg` → `maotouying_*.dmg`.
 //
 // Idempotent: re-running on already-renamed artifacts is a no-op.
 
@@ -14,7 +14,7 @@ import { join, dirname } from "node:path"
 import { fileURLToPath } from "node:url"
 
 const ZH_PREFIX = "榛果"
-const ASCII_PREFIX = "zhenguo"
+const ASCII_PREFIX = "maotouying"
 
 const __filename = fileURLToPath(import.meta.url)
 const APP_ROOT = dirname(dirname(__filename))

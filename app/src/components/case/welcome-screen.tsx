@@ -32,7 +32,7 @@ export function WelcomeScreen({
     <div className="flex h-full items-center justify-center bg-background">
       <div className="flex w-full max-w-3xl flex-col items-center gap-8 px-4">
         <div className="text-center">
-          <h1 className="text-3xl font-bold">榛果</h1>
+          <h1 className="text-3xl font-bold">猫头鹰</h1>
           <p className="mt-2 text-muted-foreground">
             面向法律从业者的本地优先 AI 工作台
           </p>
@@ -51,7 +51,7 @@ export function WelcomeScreen({
 
         <div className="w-full max-w-2xl rounded-md border border-dashed bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
           <p>
-            在榛果中,一个<span className="font-medium text-foreground">案件</span>就是本地磁盘上的一个文件夹,内含{" "}
+            在猫头鹰中,一个<span className="font-medium text-foreground">案件</span>就是本地磁盘上的一个文件夹,内含{" "}
             <code className="rounded bg-muted px-1 py-0.5">materials/</code>、
             <code className="rounded bg-muted px-1 py-0.5">evidence/</code>、
             <code className="rounded bg-muted px-1 py-0.5">drafts/</code>、

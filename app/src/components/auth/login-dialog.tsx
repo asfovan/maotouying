@@ -31,7 +31,7 @@ export function LoginDialog() {
         className="max-w-sm gap-0 bg-transparent p-0 ring-0"
         aria-describedby={undefined}
       >
-        <DialogTitle className="sr-only">登录榛果</DialogTitle>
+        <DialogTitle className="sr-only">登录猫头鹰</DialogTitle>
         {view === "login" ? (
           <LoginView
             surface="embedded"

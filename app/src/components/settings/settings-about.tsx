@@ -75,7 +75,7 @@ export function SettingsAboutView() {
         <div>
           <h2 className="mb-2 text-2xl font-bold">关于与更新</h2>
           <p className="text-sm text-muted-foreground">
-            查看当前版本，检查并安装榛果客户端更新。
+            查看当前版本，检查并安装猫头鹰客户端更新。
           </p>
         </div>
 
@@ -86,7 +86,7 @@ export function SettingsAboutView() {
           </div>
           <dl className="grid gap-3 text-sm sm:grid-cols-[7rem_1fr]">
             <dt className="text-muted-foreground">产品</dt>
-            <dd className="font-medium">榛果 · ZhenGuo</dd>
+            <dd className="font-medium">猫头鹰 · ZhenGuo</dd>
             <dt className="text-muted-foreground">当前版本</dt>
             <dd className="font-mono text-sm">{version}</dd>
           </dl>

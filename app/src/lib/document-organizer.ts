@@ -17,7 +17,7 @@ export function ensureOrganizableDocumentText(text: string): string {
 
 export function buildDocumentOrganizationMessages(fileLabel: string, extractedText: string): ChatMessage[] {
   const systemPrompt = [
-    "你是榛果法律文档整理助手。",
+    "你是猫头鹰法律文档整理助手。",
     "你的任务是把已经提取出的原始正文整理为适合律师继续编辑的 Markdown 草稿。",
     "要求：",
     "1. 不补充事实，不虚构内容，不输出法律结论。",

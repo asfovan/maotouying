@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-榛果（ZHEN GUO）是一个面向律师的本地优先 AI 工作台桌面应用。
+猫头鹰（MAOTOUYING）是 ZhenGuo.ai 旗下面向律师的本地优先 AI 工作台桌面应用。
 
 - 基座工程：`source/llm_wiki-main`（Tauri v2 + React 19 + Vite）
 - 目标用户：律师及法律从业者
@@ -29,14 +29,14 @@ zhenguo/
 ├── rules/                 # 跨目录复用的细则
 ├── skills/                # 便携工具包
 ├── docs/                  # 可选工作笔记/临时文档；可按需清理，不作为执行依据
-├── app/                   # 榛果产品源码（Phase 0 起落地，基于 llm_wiki-main 裁剪）
+├── app/                   # 猫头鹰产品源码（Phase 0 起落地，基于 llm_wiki-main 裁剪）
 └── source/
     └── llm_wiki-main/     # 基座参考（保持不动，用于追溯上游）
 ```
 
 ## 相关仓库
 
-本仓库（榛果桌面端）依赖以下外部仓库，调试或扩展功能时按需查阅源码：
+本仓库（猫头鹰桌面端）依赖以下外部仓库，调试或扩展功能时按需查阅源码：
 
 | 仓库路径（Windows） | 角色 | 说明 |
 | --- | --- | --- |
@@ -82,7 +82,7 @@ zhenguo/
 这是贯穿整个开发过程的硬约束：
 
 1. 遇到需要新能力时，**先在 GitHub 上查找成熟的开源仓库**，不从零实现
-2. 对候选仓库做分析对比（技术栈兼容性、维护活跃度、许可证、社区规模、与榛果需求的匹配度），至少覆盖 2-3 个候选方案
+2. 对候选仓库做分析对比（技术栈兼容性、维护活跃度、许可证、社区规模、与猫头鹰需求的匹配度），至少覆盖 2-3 个候选方案
 3. 确定方案后，再基于仓库进行改造
 4. 优先级：**改造 > 薄封装 > 重写**
 5. 基于第三方仓库改造时，记录上游版本与改造点
@@ -99,15 +99,15 @@ zhenguo/
 - macOS 本地打包在 `app/` 目录执行；重新生成 DMG 前，先删除旧的同名产物，避免用户误装旧包：
 
 ```bash
-rm -f src-tauri/target/release/bundle/dmg/榛果_0.1.0_aarch64.dmg
+rm -f src-tauri/target/release/bundle/dmg/maotouying_0.1.2_aarch64.dmg
 npm run tauri -- build --bundles dmg --ci
 ```
 
 - 仅测试 `.app` 时使用 `npm run tauri -- build --bundles app --ci`；用户明确要求生成安装包时才使用 `--bundles dmg`。
 - 运行可能生成或打开 DMG/Finder/安装界面的命令前，必须先告知用户将要执行什么、可能耗时多久、是否可能弹出系统窗口。
-- 除非用户明确要求，Codex 不主动安装、覆盖 `/Applications/榛果.app`、启动新安装的 app，或在弹出的安装界面中进行拖拽/点击操作。
+- 除非用户明确要求，Codex 不主动安装、覆盖 `/Applications/maotouying.app`、启动新安装的 app，或在弹出的安装界面中进行拖拽/点击操作。
 - 打包完成后必须校验 DMG 内的 app，而不是只看路径是否存在。优先用 `hdiutil attach -nobrowse -readonly` 挂载到临时目录，检查 `Info.plist`、二进制内嵌前端资源名和 CSP 关键字，确认后用 `hdiutil detach` 卸载。
-- 排查“安装后空白页”时，应比较 DMG 内 app 与 `/Applications/榛果.app` 是否一致，至少检查 `CFBundleIdentifier`、前端入口文件名、CSP 中是否包含 Tauri IPC 所需的 `ipc:` / `http://ipc.localhost`。不要因为 DMG 路径相同就假定用户安装的是最新内容。
+- 排查“安装后空白页”时，应比较 DMG 内 app 与 `/Applications/maotouying.app` 是否一致，至少检查 `CFBundleIdentifier`、前端入口文件名、CSP 中是否包含 Tauri IPC 所需的 `ipc:` / `http://ipc.localhost`。不要因为 DMG 路径相同就假定用户安装的是最新内容。
 - 向用户交付 DMG 时，明确给出产物路径，并提醒退出旧 app 后从新 DMG 拖入 Applications 且选择替换。
 
 ### 图片读取规则

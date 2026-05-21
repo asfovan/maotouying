@@ -348,9 +348,9 @@ export function AuthSurface({ children, surface = "fullscreen" }: AuthSurfacePro
 export function AuthBrand() {
   return (
     <div className="mb-6 flex items-center justify-center gap-3">
-      <img src={brandLogoUrl} alt="榛果" className="size-12 rounded-lg" />
+      <img src={brandLogoUrl} alt="猫头鹰" className="size-12 rounded-lg" />
       <div className="text-left">
-        <p className="text-base font-semibold leading-tight">榛果</p>
+        <p className="text-base font-semibold leading-tight">猫头鹰</p>
         <p className="text-xs text-muted-foreground">律师 AI 工作台</p>
       </div>
     </div>

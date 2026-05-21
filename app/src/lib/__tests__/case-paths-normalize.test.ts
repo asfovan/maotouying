@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { normalizeToolPathInput } from "@/lib/ai-tools/shared/case-paths"
 
-const CASE_PATH = "/Users/asfos/Documents/榛果案件/张某继承案"
+const CASE_PATH = "/Users/asfos/Documents/猫头鹰案件/张某继承案"
 
 describe("normalizeToolPathInput", () => {
   it("preserves trailing full-width and half-width parentheses (real macOS dir name)", () => {

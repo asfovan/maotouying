@@ -97,9 +97,10 @@ function Invoke-BridgeAction {
       $TauriBuildArgs = @("exec", "tauri", "--", "build") + $ExtraArgs
       Invoke-Step -FilePath "npm.cmd" -Arguments $TauriBuildArgs
 
-      # Tauri uses productName ("榛果") for bundle filenames; rename to ASCII
-      # so the artifact can be uploaded / referenced over HTTPS without
-      # percent-encoding ambiguity. See app/scripts/rename-bundles.mjs.
+      # productName is now "maotouying" (ASCII), so this rename step is a
+      # no-op on current branches. Retained to keep historical branches whose
+      # productName is still the Chinese "榛果" buildable.
+      # See app/scripts/rename-bundles.mjs.
       $RenameScript = Join-Path $ProjectRoot "scripts\rename-bundles.mjs"
       Invoke-Step -FilePath "node.exe" -Arguments @($RenameScript)
     }

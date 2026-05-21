@@ -20,12 +20,12 @@ import { cn } from "@/lib/utils"
 const ZHENGUO_HELP = (
   <>
     <p className="mb-2">
-      OpenAI / Anthropic 模型统一走榛果官方网关中转，同一把 Key 通用所有模型。
+      OpenAI / Anthropic 模型统一走猫头鹰官方网关中转，同一把 Key 通用所有模型。
       Key 由当前登录账户自动注入与更新。
     </p>
     <ol className="space-y-1.5 pl-1">
       <li>
-        <span className="font-medium text-foreground">1. 登录榛果账户。</span>
+        <span className="font-medium text-foreground">1. 登录猫头鹰账户。</span>
         登录或注册成功后，本端会自动同步账户下的网关 Key。
       </li>
       <li>
@@ -406,7 +406,7 @@ function ApiKeysSection({ apiKeys, onChange, onCommit }: ApiKeysSectionProps) {
     <section>
       <SectionHeader
         title="API Keys"
-        description="用于授权榛果调用各家大模型服务，未配置的 provider 不会出现在模型选择列表中。"
+        description="用于授权猫头鹰调用各家大模型服务，未配置的 provider 不会出现在模型选择列表中。"
       />
       <div className="space-y-3">
         {API_KEY_ROWS.map((row) => (

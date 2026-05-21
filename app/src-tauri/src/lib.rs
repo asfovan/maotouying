@@ -68,7 +68,7 @@ pub fn run() {
                         use tauri_plugin_dialog::DialogExt;
                         let confirmed = app
                             .dialog()
-                            .message("确定退出榛果？")
+                            .message("确定退出猫头鹰？")
                             .title("退出确认")
                             .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
                             .blocking_show();

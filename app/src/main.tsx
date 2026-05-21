@@ -7,7 +7,7 @@ import "./index.css"
 function RootErrorFallback({ error }: { error?: Error | null }) {
   return (
     <div className="flex h-screen flex-col items-center justify-center gap-3 bg-background p-6 text-sm text-muted-foreground">
-      <p className="font-medium text-destructive">榛果启动失败</p>
+      <p className="font-medium text-destructive">猫头鹰启动失败</p>
       <p className="max-w-xl text-center text-xs">
         {error?.message || "前端界面初始化时发生未知错误。"}
       </p>

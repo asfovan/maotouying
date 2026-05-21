@@ -86,7 +86,7 @@ export function MandatoryUpdateDialog() {
             必须升级到新版本
           </h2>
           <p className="text-sm text-muted-foreground">
-            为了继续使用榛果，请下载并安装最新版本。
+            为了继续使用猫头鹰，请下载并安装最新版本。
           </p>
         </header>
 
@@ -147,7 +147,7 @@ function DialogBody({ state }: { state: UpdateState }) {
           <p className="font-medium text-destructive">升级失败</p>
           <p className="mt-1 break-words text-muted-foreground">{state.message}</p>
           <p className="mt-2 text-xs text-muted-foreground">
-            请检查网络连接后重试。如仍无法连接，请联系榛果客服。
+            请检查网络连接后重试。如仍无法连接，请联系猫头鹰客服。
           </p>
         </div>
       </div>

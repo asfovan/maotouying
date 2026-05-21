@@ -217,7 +217,7 @@ export function ProfileTab() {
             <p className="mt-1 truncate text-sm text-muted-foreground">{profile.email}</p>
             {profile.is_lawyer === true ? (
               <div className="mt-2 inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 text-xs text-primary">
-                榛果法律助手
+                猫头鹰法律助手
               </div>
             ) : null}
           </div>
@@ -336,7 +336,7 @@ function PasswordField({
 function getInitial(value: string): string {
   const trimmed = value.trim()
   if (!trimmed) {
-    return "榛"
+    return "猫"
   }
   return trimmed.slice(0, 1).toUpperCase()
 }

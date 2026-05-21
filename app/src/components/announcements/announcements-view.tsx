@@ -82,7 +82,7 @@ export function AnnouncementsView() {
         <header className="mb-8">
           <h1 className="text-xl font-semibold text-foreground">通知</h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            来自榛果团队的公告与版本更新
+            来自猫头鹰团队的公告与版本更新
           </p>
         </header>
 

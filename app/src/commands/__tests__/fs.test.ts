@@ -94,6 +94,6 @@ describe("commands/fs openCase", () => {
       throw new Error(`Unexpected command: ${command}`)
     })
 
-    await expect(openCase("E:/cases")).rejects.toThrow("所选目录不是榛果案件目录")
+    await expect(openCase("E:/cases")).rejects.toThrow("所选目录不是猫头鹰案件目录")
   })
 })
