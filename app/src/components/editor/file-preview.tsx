@@ -151,7 +151,10 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
         progress: result.source === "cache-file" ? "已打开整理稿" : "整理稿已导出到 drafts\\",
         progressRatio: 1,
       })
-      await deleteFile(buildLegacyDocumentSidecarPath(filePath)).catch(() => {})
+      const legacySidecarPath = buildLegacyDocumentSidecarPath(filePath)
+      if (legacySidecarPath !== result.organizedFilePath) {
+        await deleteFile(legacySidecarPath).catch(() => {})
+      }
 
       await refreshCaseTree()
       openGeneratedDraft(result.organizedFilePath, result.organizedMarkdown)
