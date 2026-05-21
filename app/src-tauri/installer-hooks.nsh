@@ -8,7 +8,7 @@
 ; reverses the shortcut rename before uninstall so the default cleanup
 ; logic can still find them.
 
-!define DISPLAY_NAME "猫头鹰助手"
+!define DISPLAY_NAME "猫头鹰法律助手"
 
 !macro NSIS_HOOK_POSTINSTALL
   ${If} ${FileExists} "$SMPROGRAMS\$AppStartMenuFolder\${PRODUCTNAME}.lnk"
