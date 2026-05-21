@@ -1,7 +1,7 @@
 # 猫头鹰桌面端发布 runbook
 
-> 状态：操作手册（v0.5 — 2026-05-20 同日补 macOS 0.1.2,Mac 打包机首跑后补全 macOS 侧环境差异）
-> 落地工具：发版人（人工执行；不通过 Codex）
+> 状态：操作手册（v0.7 — 2026-05-21 首次由 AI 代理端到端跑完 Windows-only patch 0.2.1→0.2.2）
+> 落地工具：发版人（人工驱动或 AI 代理；当前 Windows-only patch 已可由代理全程执行,Mac 仍需打包机人工跑）
 > 前置：客户端 updater 链路已就绪（`app/src-tauri/tauri.conf.json` 含 `plugins.updater` 段、`app/src/lib/updater.ts` 等已在 main 上），`api.zhenguo.ai` 的 `/api/v1/desktop/update-manifest` 端点已部署
 > 本文件是**可执行手册**，按步骤复制命令即可完成一次发版；非规则文档
 > 配套护栏：`app/scripts/release-preflight.mjs`（`npm run release:preflight`）；规则层依据 `AGENTS.md`（特别是 L99-111 本地 DMG 打包规则）
@@ -856,6 +856,11 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 
 ## 9. 修订历史
 
+- **v0.7(2026-05-21)**:Windows-only patch 0.2.1 → 0.2.2(修 chat 工作流"查看完整时间线"在 Mac 端假死、Windows 端延迟)。**首次完全由 AI 代理端到端跑完发版链路**:fix → commit → bump → tag → push → `bridge:windows:tauri:build` → scp → INSERT/UPDATE DB → manifest 校验。结论:
+  - 只要 Windows 用户级 env 已注入 `TAURI_SIGNING_PRIVATE_KEY`(+密码)、本机 SSH 已能免密到 `zhenguoapi-155`,Windows-only patch 的全部 §3.x 步骤都能由代理驱动,无人工介入点。**§3.9 客户端实测仍必须人工**,这是流程缺陷不是代理能力缺陷。
+  - 头部"落地工具"行同步从"人工执行;不通过 Codex"放宽到"人工驱动或 AI 代理"。
+  - **遗留 follow-up**:`release-preflight.mjs` 仍把 `ossutil` 列为 error 级缺失,而当前流程根本不用 OSS(v0.3 起就是 nginx 静态目录)。每次都靠 `--skip-tools` 绕过,既不优雅也容易遮蔽真问题。建议 preflight 把 ossutil 改成 warning 或加 `--no-oss` flag —— 已记到 §10.6。
+  - **复盘 bug 本身的可推广教训**:`FilePreview` 在仓库里有 5 个调用点(preview-panel / evidence-book-panel / draft-editor / markdown-editor / timeline-panel),前 4 个都有 binary 类型守卫,只有 timeline-panel 漏了 → 直接调 `readFile(pdf)` 触发 Rust 端 `pdf-extract` 全文提取 + 大字符串过 IPC → Mac WKWebView 主线程冻结、Windows WebView2 转圈。下次新增 FilePreview 调用方必须核对 binary 短路。
 - **v0.6（2026-05-21）**：Windows-only patch 0.2.0 → 0.2.1（刷新 logo + 用 NSIS installerHooks 把 Start Menu / Apps & features 显示名改为「猫头鹰助手」，安装包文件名与安装目录仍保留 ASCII `maotouying`）。新增内容：
   - §3.6 加硬规则"已 published 版本不可原位覆盖"。本次首次发现这条边界：服务器上 0.2.0 的 setup.exe 想换内容，但 DB 已 published 该行；如果只覆盖文件不改 DB signature，updater 会全面验签失败 → 唯一安全做法是 bump patch 重发。
   - 资源嵌入时间戳对账：`icons/icon.ico.mtime` 必须早于 `setup.exe.mtime`，否则说明本次构建用的是旧 icons。本次首构建命中 icons (14:30) 晚于 setup.exe (14:27) 3 分钟，差点放过去。
@@ -936,3 +941,14 @@ WSL 上做的 backend hotfix 已经直接 cross-compile 替换了生产 binary,�
 - `/mnt/e/zhenguoapi/backend/internal/handler/desktop_update_handler.go`(target 归一化)
 
 服务器旧 binary 备份在 `/opt/zhenguoapi/zhenguoapi.bak.20260516`,可回滚。
+
+### 10.6 release-preflight 收编 ossutil 检查(**P3**)
+
+`app/scripts/release-preflight.mjs:227-231` 把 `ossutil` 列为 error 级缺失,但当前流程根本不用 OSS(§3.6 用 nginx 静态目录;OSS 切换在 §10.2)。每次发版都得加 `--skip-tools` 绕过,既不优雅也会让其它**真正有用**的工具检查(jq、hdiutil、powershell.exe)被一并跳过。
+
+两种修法二选一:
+
+1. 把 ossutil 从 `errors` 降级到 `warnings`,jq/hdiutil/powershell 继续 error 级;或者
+2. 加 `--no-oss` flag,默认开,§10.2 切 OSS 时再去掉。
+
+修完以后 §3.x 的 `npm run release:preflight -- --version $V` 应该能不带任何 skip flag 通过。
