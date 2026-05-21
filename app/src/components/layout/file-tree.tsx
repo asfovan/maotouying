@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
+import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -15,8 +16,10 @@ import {
   ChevronRight,
   ChevronDown,
   Copy,
+  ExternalLink,
   FileSearch,
   Folder,
+  FolderOpen,
   MessageSquarePlus,
   Printer,
   RefreshCw,
@@ -63,6 +66,14 @@ type ContextMenuState =
     }
 
 const SUBMENU_OFFSET = 4
+
+async function revealNodeInFileManager(node: FileNode) {
+  if (node.is_dir) {
+    await openPath(node.path)
+  } else {
+    await revealItemInDir(node.path)
+  }
+}
 
 function isPathAffected(targetPath: string, candidatePath: string | null | undefined) {
   if (!candidatePath) {
@@ -304,6 +315,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
   const [menuWidth, setMenuWidth] = useState(0)
+  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null)
   const [deleting, setDeleting] = useState(false)
   const menuRef = useRef<HTMLDivElement | null>(null)
@@ -338,7 +350,25 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   }, [menu])
 
   useLayoutEffect(() => {
-    setMenuWidth(menuRef.current?.getBoundingClientRect().width ?? 0)
+    if (!menu || !menuRef.current) {
+      setMenuWidth(0)
+      setMenuPosition(null)
+      return
+    }
+
+    const rect = menuRef.current.getBoundingClientRect()
+    setMenuWidth(rect.width)
+
+    const margin = 8
+    let top = menu.y
+    let left = menu.x
+    if (top + rect.height + margin > window.innerHeight) {
+      top = Math.max(margin, window.innerHeight - rect.height - margin)
+    }
+    if (left + rect.width + margin > window.innerWidth) {
+      left = Math.max(margin, window.innerWidth - rect.width - margin)
+    }
+    setMenuPosition(top === menu.y && left === menu.x ? null : { top, left })
   }, [menu, skillSubmenuTop])
 
   function isProtectedCaseDirectory(node: FileNode) {
@@ -508,7 +538,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
               <div
                 ref={menuRef}
                 className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
-                style={{ top: menu.y, left: menu.x }}
+                style={{
+                  top: menuPosition?.top ?? menu.y,
+                  left: menuPosition?.left ?? menu.x,
+                }}
               >
               <button
                 type="button"
@@ -617,6 +650,23 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Copy className="h-4 w-4" />
                     复制路径
+                  </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
+                    onClick={async () => {
+                      setMenu(null)
+                      try {
+                        await revealNodeInFileManager(menu.node)
+                      } catch (error) {
+                        showToast(`打开失败：${String(error)}`, "error")
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <ExternalLink className="h-4 w-4" />
+                    打开所在位置
                   </button>
                   <button
                     type="button"
@@ -738,6 +788,23 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
+                    onClick={async () => {
+                      setMenu(null)
+                      try {
+                        await revealNodeInFileManager(menu.node)
+                      } catch (error) {
+                        showToast(`打开失败：${String(error)}`, "error")
+                      }
+                    }}
+                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                  >
+                    <FolderOpen className="h-4 w-4" />
+                    打开所在位置
+                  </button>
+                  <button
+                    type="button"
+                    onMouseEnter={closeSkillMenu}
+                    onFocus={closeSkillMenu}
                     onClick={() => requestDelete(menu.node)}
                     disabled={isProtectedCaseDirectory(menu.node)}
                     className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm ${
@@ -758,7 +825,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   className="fixed z-[91] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
                   style={{
                     top: skillSubmenuTop,
-                    left: menu.x + menuWidth + SUBMENU_OFFSET,
+                    left: (menuPosition?.left ?? menu.x) + menuWidth + SUBMENU_OFFSET,
                   }}
                 >
                   {getSkillsForKind(menu.target === "file" ? "file" : "directory").map((skill) => (
