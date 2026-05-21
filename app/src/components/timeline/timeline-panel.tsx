@@ -14,6 +14,7 @@ import { FilePreview } from "@/components/editor/file-preview"
 import { TimelineEventEditDialog } from "@/components/timeline/timeline-event-edit-dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { getFileCategory, isBinary } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
 import { dirname } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
@@ -299,6 +300,11 @@ export function TimelinePanel() {
 
   useEffect(() => {
     if (!previewFile) {
+      setPreviewContent("")
+      return
+    }
+
+    if (isBinary(getFileCategory(previewFile))) {
       setPreviewContent("")
       return
     }
