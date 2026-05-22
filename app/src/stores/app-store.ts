@@ -22,6 +22,8 @@ interface LlmConfig {
   thinkingLevel: ThinkingLevel
   ocrApiUrl: string
   ocrModel: string
+  // 全局"允许联网"开关。开启后,LLM 将获得 web_search / fetch_url 工具。
+  webSearchEnabled: boolean
 }
 
 type ActiveView =
@@ -99,6 +101,7 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   thinkingLevel: "off",
   ocrApiUrl: OCR_API_URL,
   ocrModel: OCR_MODEL,
+  webSearchEnabled: false,
 }
 
 export const useAppStore = create<AppState>((set) => ({

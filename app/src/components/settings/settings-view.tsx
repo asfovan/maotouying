@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { saveLlmConfig } from "@/lib/project-store"
+import { providerSupportsNativeWebSearch } from "@/lib/llm-providers"
 import { showToast } from "@/stores/toast-store"
 import {
   normalizeProviderApiKeys,
@@ -13,6 +14,7 @@ import {
 } from "@/lib/zhenguo-models"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Switch } from "@/components/ui/switch"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { ProviderKeyRow, type ProviderKeyRowData } from "@/components/settings/provider-key-row"
 import { cn } from "@/lib/utils"
@@ -337,6 +339,8 @@ export function SettingsView() {
               maxContextSize={maxContextSize}
               onMaxContextSizeChange={setMaxContextSize}
               onCommit={commitDraft}
+              draftLlmConfig={draftLlmConfig}
+              persistLlmConfig={persistLlmConfig}
             />
           )}
         </div>
@@ -428,9 +432,25 @@ interface AdvancedSectionProps {
   maxContextSize: number
   onMaxContextSizeChange: (value: number) => void
   onCommit: () => void
+  draftLlmConfig: LlmConfig
+  persistLlmConfig: (next: LlmConfig, options?: { silent?: boolean }) => void
 }
 
-function AdvancedSection({ maxContextSize, onMaxContextSizeChange, onCommit }: AdvancedSectionProps) {
+function AdvancedSection({
+  maxContextSize,
+  onMaxContextSizeChange,
+  onCommit,
+  draftLlmConfig,
+  persistLlmConfig,
+}: AdvancedSectionProps) {
+  function handleWebSearchToggle(checked: boolean) {
+    persistLlmConfig({ ...draftLlmConfig, webSearchEnabled: checked })
+  }
+
+  // DeepSeek 在 API 层没有原生 web_search 工具,开关对其无效——直接禁用避免误导。
+  // 其他 4 家(OpenAI / Anthropic / GLM / MiniMax)都走各家原生 server-side 搜索,零配置可用。
+  const webSearchSupported = providerSupportsNativeWebSearch(draftLlmConfig.selectedProvider)
+
   return (
     <section>
       <SectionHeader
@@ -452,6 +472,36 @@ function AdvancedSection({ maxContextSize, onMaxContextSizeChange, onCommit }: A
           <p className="text-xs text-muted-foreground">
             控制单次发送给模型的最大上下文字符数。
           </p>
+        </div>
+
+        <div className="space-y-2 border-t pt-4">
+          <div className="flex items-start justify-between gap-4">
+            <div className="space-y-1">
+              <Label
+                htmlFor="webSearchEnabled"
+                className={cn("cursor-pointer", !webSearchSupported && "cursor-not-allowed opacity-60")}
+              >
+                允许联网搜索
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                开启后，AI 可调用模型自带的联网搜索能力查最新法规、司法解释、新闻等公开信息（由各家模型自行计费，无需额外配置）。
+                注意：检索关键词会发送至搜索服务，请勿在含敏感案件信息的会话中开启。
+              </p>
+            </div>
+            <Switch
+              id="webSearchEnabled"
+              checked={draftLlmConfig.webSearchEnabled && webSearchSupported}
+              onCheckedChange={handleWebSearchToggle}
+              disabled={!webSearchSupported}
+            />
+          </div>
+          {!webSearchSupported && (
+            <p className="text-xs text-amber-700 dark:text-amber-400">
+              当前模型（{draftLlmConfig.selectedProvider}）暂不支持联网搜索。
+              请在「默认模型」切换到 OpenAI 后再启用。
+              （Anthropic / GLM / MiniMax 的联网接入仍在适配中。）
+            </p>
+          )}
         </div>
       </div>
     </section>

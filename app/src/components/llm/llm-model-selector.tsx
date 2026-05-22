@@ -1,5 +1,5 @@
 import { useEffect, useMemo, type ReactNode } from "react"
-import { Brain } from "lucide-react"
+import { Brain, Globe } from "lucide-react"
 import {
   Select,
   SelectContent,
@@ -11,6 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 import { useBalance } from "@/stores/auth-store"
 import type { LlmConfig } from "@/stores/app-store"
+import { providerSupportsNativeWebSearch } from "@/lib/llm-providers"
 import {
   getAvailableProviders,
   getModelLabel,
@@ -26,6 +27,7 @@ interface LlmModelSelectorProps {
   config: LlmConfig
   onChange: (nextConfig: LlmConfig) => void
   showThinkingToggle?: boolean
+  showWebSearchToggle?: boolean
   trailingContent?: ReactNode
 }
 
@@ -34,6 +36,7 @@ export function LlmModelSelector({
   config,
   onChange,
   showThinkingToggle = true,
+  showWebSearchToggle = true,
   trailingContent,
 }: LlmModelSelectorProps) {
   const balance = useBalance()
@@ -141,8 +144,15 @@ export function LlmModelSelector({
         ))}
       </TechSelect>
 
-      {showThinkingToggle && hasAvailableProviders && provider.supportsThinking && (
-        <ThinkingToggle config={config} onChange={onChange} />
+      {hasAvailableProviders && (showThinkingToggle || showWebSearchToggle) && (
+        <div className="inline-flex items-center gap-1">
+          {showThinkingToggle && provider.supportsThinking && (
+            <ThinkingToggle config={config} onChange={onChange} />
+          )}
+          {showWebSearchToggle && (
+            <WebSearchToggle config={config} provider={provider} onChange={onChange} />
+          )}
+        </div>
       )}
 
       {trailingContent}
@@ -243,6 +253,53 @@ function ThinkingToggle({ config, onChange }: ThinkingToggleProps) {
         }
       >
         <Brain className="h-3.5 w-3.5" />
+      </TooltipTrigger>
+      <TooltipContent>{tooltip}</TooltipContent>
+    </Tooltip>
+  )
+}
+
+interface WebSearchToggleProps {
+  config: LlmConfig
+  provider: { id: ProviderId; label: string }
+  onChange: (nextConfig: LlmConfig) => void
+}
+
+function WebSearchToggle({ config, provider, onChange }: WebSearchToggleProps) {
+  const supported = providerSupportsNativeWebSearch(provider.id)
+  const active = supported && config.webSearchEnabled
+
+  function handleToggle() {
+    if (!supported) return
+    onChange({ ...config, webSearchEnabled: !active })
+  }
+
+  const tooltip = !supported
+    ? `${provider.label} 不支持联网搜索`
+    : active
+      ? "关闭联网搜索"
+      : "开启联网搜索"
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <button
+            type="button"
+            aria-label={tooltip}
+            aria-pressed={active}
+            disabled={!supported}
+            onClick={handleToggle}
+            className={cn(
+              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              !supported && "cursor-not-allowed text-muted-foreground/40",
+              supported && active && "text-sky-500 hover:text-sky-600",
+              supported && !active && "text-muted-foreground hover:text-foreground",
+            )}
+          />
+        }
+      >
+        <Globe className="h-3.5 w-3.5" />
       </TooltipTrigger>
       <TooltipContent>{tooltip}</TooltipContent>
     </Tooltip>

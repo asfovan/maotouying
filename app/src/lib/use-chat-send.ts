@@ -506,6 +506,7 @@ export async function buildSystemMessages(params: {
   mentions?: MessageReference[]
   systemAddon?: string
   onProgress?: (message: string) => void
+  webSearchEnabled?: boolean
 }): Promise<LLMMessage[]> {
   const systemParts = [
     "你是猫头鹰 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
@@ -574,6 +575,20 @@ export async function buildSystemMessages(params: {
     "3. 文件夹问题是“总览/概括类”，先 list_directory 再挑关键文件 read_file",
     "4. 工具调用有 5 轮软上限，必要时可按系统提示申请追加，但必须控制成本并规划好每一轮目标",
   )
+
+  if (params.webSearchEnabled) {
+    systemParts.push(
+      "联网能力：用户已授权联网搜索，你具备访问互联网公开信息的能力（由模型自带的联网搜索功能提供）。",
+      "联网使用原则：",
+      "1. 优先用本地案件材料回答；只有当问题确实需要互联网公开信息（最新法规、最新司法解释、新闻、公开判例等）时才联网",
+      "2. 引用联网信息时必须附来源 URL；如来源不可信或不权威，应明确提示",
+      "3. 不要把案件当事人姓名、案号、敏感地址等案件隐私原样作为搜索关键词，必要时改用通用法律术语或脱敏后再查",
+    )
+  } else {
+    systemParts.push(
+      "联网说明：当前未授权联网搜索，你没有访问互联网的能力。如果用户的问题需要查互联网公开信息（例如最新法规、最新司法解释、新闻），请如实告知用户你目前不能联网，并建议用户在「设置 → 高级 → 允许联网搜索」开启后再问，或自行提供相关材料；不要伪造或臆测网络上的信息。",
+    )
+  }
 
   const messages: LLMMessage[] = [{ role: "system", content: systemParts.join("\n\n") }]
 
@@ -711,6 +726,8 @@ export function useChatSend() {
         flush: flushStreamBuffer,
       }
 
+      const webSearchEnabled = activeLlmConfig.webSearchEnabled === true
+
       try {
         setStreamingStatusText("正在整理案件上下文...")
         const history = useChatStore.getState().getActiveMessages().slice(-maxHistoryMessages)
@@ -718,6 +735,7 @@ export function useChatSend() {
           currentCase,
           mentions,
           systemAddon: options.systemAddon,
+          webSearchEnabled,
           onProgress: (message) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return

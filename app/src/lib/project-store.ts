@@ -102,6 +102,7 @@ export async function saveLlmConfig(config: LlmConfig): Promise<void> {
     thinkingLevel: config.thinkingLevel,
     ocrApiUrl: config.ocrApiUrl,
     ocrModel: config.ocrModel,
+    webSearchEnabled: config.webSearchEnabled,
   })
 }
 
@@ -122,6 +123,7 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
     thinkingLevel: normalizeThinkingLevel(candidate),
     ocrApiUrl: DEFAULT_LLM_CONFIG.ocrApiUrl,
     ocrModel: DEFAULT_LLM_CONFIG.ocrModel,
+    webSearchEnabled: candidate.webSearchEnabled === true,
   }
 }
 

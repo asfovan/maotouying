@@ -117,6 +117,37 @@ function getSelectedApiKey(config: LlmConfig): string {
   return config.apiKeys[config.selectedProvider] ?? ""
 }
 
+// 各家 provider 的"原生 web 搜索"server-side tool schema。
+// 调用方在 config.webSearchEnabled 为 true 时,把返回值追加到请求体的 tools 数组里。
+//
+// 当前支持矩阵(2026-05):
+// - openai   :Responses API 的 `{type: "web_search"}` 已 GA,server-side 自动执行
+// - anthropic:Messages API 的 web_search_20260209 块在 stream 里需要单独的 server_tool_use
+//             / web_search_tool_result 解析路径,以及消息历史里完整保留这些块,本仓库
+//             尚未适配,先返回 null 让 UI 灰化
+// - glm      :chat completions 不接受非 function tool;web search 需走独立 Tool API
+//             `/api/paas/v4/web_search`,本仓库尚未接入,先返回 null 让 UI 灰化
+// - minimax  :plugin_web_search 启用条件不明朗,实测会报"调用失败",先返回 null
+// - deepseek :API 层无内置 web search,只能切到其他模型
+function buildNativeWebSearchTool(providerId: ProviderId): Record<string, unknown> | null {
+  switch (providerId) {
+    case "openai":
+      return { type: "web_search" }
+    case "anthropic":
+      return null
+    case "glm":
+      return null
+    case "minimax":
+      return null
+    case "deepseek":
+      return null
+  }
+}
+
+export function providerSupportsNativeWebSearch(providerId: ProviderId): boolean {
+  return buildNativeWebSearchTool(providerId) !== null
+}
+
 function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
 }
@@ -236,12 +267,24 @@ function buildAnthropicMessagesBody(
     body.system = systemParts.join("\n\n")
   }
 
+  const anthropicTools: Array<Record<string, unknown>> = []
   if (options.tools?.length) {
-    body.tools = options.tools.map((tool) => ({
-      name: tool.function.name,
-      description: tool.function.description,
-      input_schema: tool.function.parameters,
-    }))
+    for (const tool of options.tools) {
+      anthropicTools.push({
+        name: tool.function.name,
+        description: tool.function.description,
+        input_schema: tool.function.parameters,
+      })
+    }
+  }
+  if (config.webSearchEnabled) {
+    const native = buildNativeWebSearchTool(config.selectedProvider)
+    if (native) {
+      anthropicTools.push(native)
+    }
+  }
+  if (anthropicTools.length > 0) {
+    body.tools = anthropicTools
   }
 
   if (options.toolChoice && options.tools?.length) {
@@ -598,15 +641,27 @@ function buildChatCompletionsBody(
 
   applyOpenAIChatThinkingParams(body, provider.id, config.thinkingLevel)
 
+  const chatTools: Array<Record<string, unknown>> = []
   if (options.tools?.length) {
-    body.tools = options.tools.map((tool) => ({
-      type: "function",
-      function: {
-        name: tool.function.name,
-        description: tool.function.description,
-        parameters: tool.function.parameters,
-      },
-    }))
+    for (const tool of options.tools) {
+      chatTools.push({
+        type: "function",
+        function: {
+          name: tool.function.name,
+          description: tool.function.description,
+          parameters: tool.function.parameters,
+        },
+      })
+    }
+  }
+  if (config.webSearchEnabled) {
+    const native = buildNativeWebSearchTool(config.selectedProvider)
+    if (native) {
+      chatTools.push(native)
+    }
+  }
+  if (chatTools.length > 0) {
+    body.tools = chatTools
   }
 
   if (options.toolChoice && options.tools?.length) {
@@ -822,13 +877,25 @@ function buildResponsesBody(
     body.instructions = systemParts.join("\n\n")
   }
 
+  const responsesTools: Array<Record<string, unknown>> = []
   if (options.tools?.length) {
-    body.tools = options.tools.map((tool) => ({
-      type: "function",
-      name: tool.function.name,
-      description: tool.function.description,
-      parameters: tool.function.parameters,
-    }))
+    for (const tool of options.tools) {
+      responsesTools.push({
+        type: "function",
+        name: tool.function.name,
+        description: tool.function.description,
+        parameters: tool.function.parameters,
+      })
+    }
+  }
+  if (config.webSearchEnabled) {
+    const native = buildNativeWebSearchTool(config.selectedProvider)
+    if (native) {
+      responsesTools.push(native)
+    }
+  }
+  if (responsesTools.length > 0) {
+    body.tools = responsesTools
   }
 
   if (options.toolChoice) {
