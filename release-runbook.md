@@ -1,12 +1,12 @@
 # 猫头鹰桌面端发布 runbook
 
-> 状态：操作手册（v0.7 — 2026-05-21 首次由 AI 代理端到端跑完 Windows-only patch 0.2.1→0.2.2）
+> 状态：操作手册（v0.9 — 2026-05-23 补充官网 macOS DMG 下载与 updater 产物分流）
 > 落地工具：发版人（人工驱动或 AI 代理；当前 Windows-only patch 已可由代理全程执行,Mac 仍需打包机人工跑）
 > 前置：客户端 updater 链路已就绪（`app/src-tauri/tauri.conf.json` 含 `plugins.updater` 段、`app/src/lib/updater.ts` 等已在 main 上），`api.zhenguo.ai` 的 `/api/v1/desktop/update-manifest` 端点已部署
 > 本文件是**可执行手册**，按步骤复制命令即可完成一次发版；非规则文档
 > 配套护栏：`app/scripts/release-preflight.mjs`（`npm run release:preflight`）；规则层依据 `AGENTS.md`（特别是 L99-111 本地 DMG 打包规则）
 >
-> **当前实际生产状态（2026-05-20）**：阿里云 OSS 尚未配置；Windows + macOS 升级包临时托管在 `api.zhenguo.ai` 服务器自身的 nginx 静态目录 `/var/www/zhenguo-updater/`；后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入只能直接 `INSERT` 到 DB。下文 §3 各步骤已根据当前现实改写；OSS 配齐后再按 §10 切换。
+> **当前实际生产状态（2026-05-23）**：阿里云 OSS 尚未配置；Windows 安装包、macOS updater 包与 macOS DMG 均临时托管在 `api.zhenguo.ai` 服务器自身的 nginx 静态目录 `/var/www/zhenguo-updater/`；后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入只能直接 `INSERT` 到 DB。下文 §3 各步骤已根据当前现实改写；OSS 配齐后再按 §10 切换。
 >
 > **平台节奏**：Windows 与 macOS **完全解耦**——可以只发其中一台,也可以**先发一台事后补另一台**(DB 里 `desktop_releases` 表按 `(channel, version, target)` 三元组组织,每平台一行;缺失的平台客户端 manifest 返回 204)。0.1.2 即是这么走的:Windows 先发(版本号 bump 已合 main),后续 Mac 打包机就位后直接从 main 打包补 `darwin-aarch64` 行——**不需要新开 release 分支**,因为 bump commit 已在 main 上。
 
@@ -300,7 +300,7 @@ macOS build 后跑 `npm run release:rename-bundles`(Windows 桥接已经自动�
 npm run release:rename-bundles
 ```
 
-**产物校验**(必须 4 个文件都在,**重命名后的 ASCII 名**):
+**发布产物校验**(必须 3 个发布文件都在,**重命名后的 ASCII 名**):
 
 ```bash
 ls -lh src-tauri/target/release/bundle/dmg/maotouying_0.2.0_aarch64.dmg
@@ -370,7 +370,12 @@ test ! -d src-tauri/target/release/bundle/msi/ && echo "OK: no MSI" || echo "ERR
 
 > **硬规则：已 published 版本不可原位覆盖**。DB 里 `published=true` 的 `(channel, version, target)` 行对应的 setup.exe / .sig 一旦被 scp 覆盖而 DB `signature` 未同步刷新，updater 会因签名失配全面拒绝升级。要替换已发布内容（刷 logo、补 hotfix）**只能 bump patch 版本号重发**。
 
-产物文件名已经是 ASCII(由 `rename-bundles.mjs` 处理,Windows 桥接自动跑,macOS 手动跑;见 §3.4 / §3.5)。但 macOS 的 `.app.tar.gz` 因为没有版本号,scp 时要把版本号补到目标文件名里:
+产物文件名已经是 ASCII(由 `rename-bundles.mjs` 处理,Windows 桥接自动跑,macOS 手动跑;见 §3.4 / §3.5)。macOS 有两类产物,必须分开理解:
+
+- `.app.tar.gz` + `.sig`:Tauri updater 使用,写入 `desktop_releases.url/signature`
+- `.dmg`:官网 Mac 下载使用,给首次安装用户下载;**不能替代** updater 的 `.app.tar.gz`
+
+macOS 的 `.app.tar.gz` 因为没有版本号,scp 时要把版本号补到目标文件名里:
 
 ```bash
 cd /mnt/e/zhenguo/maotouying/app
@@ -388,13 +393,17 @@ scp src-tauri/target/release/bundle/macos/maotouying.app.tar.gz \
 scp src-tauri/target/release/bundle/macos/maotouying.app.tar.gz.sig \
     zhenguoapi-155:/var/www/zhenguo-updater/maotouying_${VERSION}_aarch64.app.tar.gz.sig
 
+# macOS aarch64 DMG(官网首次安装下载;不写入 updater signature)
+scp src-tauri/target/release/bundle/dmg/maotouying_${VERSION}_aarch64.dmg \
+    zhenguoapi-155:/var/www/zhenguo-updater/
+
 # macOS x86_64(如有)
 # scp src-tauri/target/x86_64-apple-darwin/release/bundle/macos/maotouying.app.tar.gz \
 #     zhenguoapi-155:/var/www/zhenguo-updater/maotouying_${VERSION}_x64.app.tar.gz
 # scp src-tauri/target/x86_64-apple-darwin/release/bundle/macos/maotouying.app.tar.gz.sig \
 #     zhenguoapi-155:/var/www/zhenguo-updater/maotouying_${VERSION}_x64.app.tar.gz.sig
-
-# macOS DMG 暂不挂在静态目录(updater 不用;用户直装走官网下载链接,OSS 上线后再说)
+# scp src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/maotouying_${VERSION}_x64.dmg \
+#     zhenguoapi-155:/var/www/zhenguo-updater/
 ```
 
 校验公网可下载：
@@ -406,9 +415,58 @@ curl -sI "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_x64-setup.
 # 期望第一行：HTTP/1.1 200 OK
 curl -fsS "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_x64-setup.exe.sig" | head -c 80
 # 期望开头：dW50cnVzdGVkIGNvbW1lbnQ6...（base64-encoded "untrusted comment:..."）
+
+curl -sI "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.app.tar.gz" | head -3
+# 期望第一行：HTTP/1.1 200 OK
+curl -fsS "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.app.tar.gz.sig" | head -c 80
+# 期望开头：dW50cnVzdGVkIGNvbW1lbnQ6...（base64-encoded "untrusted comment:..."）
+
+curl -sI "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.dmg" | head -3
+# 期望第一行：HTTP/1.1 200 OK
 ```
 
 > **未来当一个版本太老时**，可以 `ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_<old>*'` 清理。当前没有自动清理。
+
+### 3.6.1 官网 Mac 下载与 updater 分流
+
+**2026-05-23 问题记录**:官网 `zhenguo.ai` 的「Mac 下载」按钮请求:
+
+```text
+/api/v1/desktop/update-manifest?target=darwin&arch=aarch64&current=0.0.0
+```
+
+官网前端读取 `platforms.darwin-aarch64.download_url || installer_url || url`。当前后端 manifest 只返回 `url/signature`;macOS 的 `url` 按 updater 规则指向 `maotouying_<version>_aarch64.app.tar.gz`,所以浏览器会下载 updater 包。Safari / Finder 自动解压后,用户看到的就是 `maotouying.app`,而不是预期的 DMG。
+
+处理原则:
+
+- **不要**把 `desktop_releases.url` 改成 `.dmg`:Tauri updater 需要带签名的 `.app.tar.gz`,改成 DMG 会破坏客户端在线升级
+- 每次 macOS 发版都上传 `.dmg`,并保持 `.app.tar.gz` + `.sig` 不变
+- 后端 manifest 需要为官网提供安装包字段,建议在 `platforms.<target>` 增加 `download_url` 或 `installer_url`,值指向 `https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.dmg`
+- 官网前端已经按 `download_url || installer_url || url` 优先级读取;后端吐出该字段后,官网 Mac 按钮会优先下载 DMG
+- 如果不想污染 updater manifest,也可以给官网单独做下载接口;但不要让官网继续直接消费 macOS updater 的 `url`
+
+给后端 / 官网代理的快速入口:
+
+```text
+E:\zhenguo\fengniao\backend\internal\service\desktop_release_service.go
+  DesktopUpdatePlatform 当前只有 signature/url;这里是增加 download_url 的主要入口
+
+E:\zhenguo\fengniao\backend\migrations\140_desktop_releases.sql
+  desktop_releases 当前只有 url/signature;如需落库官网安装包 URL,需要新增列或新增安装包映射表
+
+E:\zhenguo\frontend\app\assets\js\app.js
+  官网按钮已优先读取 download_url || installer_url || url
+
+E:\zhenguo\frontend\docs\maotouying-download-links.md
+  官网下载链路说明
+```
+
+已发布版本补救:
+
+- 如果打包机仍有同版本 DMG(例如 `src-tauri/target/release/bundle/dmg/maotouying_0.2.7_aarch64.dmg`),不需要重新发版;只上传 DMG,再补后端/官网下载字段
+- 如果 DMG 已丢失,从该版本对应 tag/commit 重新打 `--bundles dmg,app`;只取 DMG 补上传,**不要覆盖**已 published 的 `.app.tar.gz` 和 `.sig`
+- 如果无法回到同一份源码,或代码/配置已有变化会影响产物,必须 bump patch 版本完整重发
+- 补救完成后验证:`curl -sI https://api.zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg` 与 `curl -sI https://zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg` 均返回 200,并用浏览器点官网 Mac 下载确认文件名是 `.dmg`
 
 ### 3.7 录入后端
 
@@ -633,7 +691,8 @@ git tag -a v0.2.0 -m "Release 0.2.0" && git push origin v0.2.0
 - 提醒"应用启动后会自动检查更新"
 - 首次安装用户的下载链接（当前阶段）：
   - Windows：`https://api.zhenguo.ai/static/updater/maotouying_<version>_x64-setup.exe`
-  - macOS：DMG 暂不挂在公网静态目录，按团队当下约定走（OSS 上线后改用 OSS 链接）
+  - macOS Apple Silicon：`https://api.zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg`
+  - macOS Intel（如有）：`https://api.zhenguo.ai/static/updater/maotouying_<version>_x64.dmg`
 
 ---
 
@@ -713,12 +772,13 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 ### Post-release（§3.9 之前）
 
 - [ ] 三处 version 一致
-- [ ] macOS aarch64 4 个产物齐全（dmg + app.tar.gz + .sig）
+- [ ] macOS aarch64 3 个产物齐全（dmg + app.tar.gz + .sig）
 - [ ] Windows NSIS 2 个产物齐全（`-setup.exe` + `-setup.exe.sig`）
-- [ ] 服务器 `/var/www/zhenguo-updater/` 至少 2 个文件已传（Windows: setup.exe + sig），HTTP 200 可下载
+- [ ] 服务器 `/var/www/zhenguo-updater/` 已上传 Windows setup.exe / sig、macOS app.tar.gz / sig、macOS dmg（按本次发布平台取子集），HTTP 200 可下载
 - [ ] DB 三个 target INSERT 成功（首次先 published=false）
 - [ ] DB 三个 target UPDATE published=true 已切
 - [ ] manifest curl 返回 200 + 完整 platforms（**用 `target=windows&arch=x86_64` 这种 OS-only URL，模拟 Tauri 实际请求**）
+- [ ] 官网 Mac 下载拿到 `.dmg`，不是 `.app.tar.gz` 或自动解压后的 `.app`
 - [ ] §3.9 五条用例全通过（用例 1 / 4 必跑；2 / 3 / 5 推荐）
 - [ ] git tag 已打、PR 已合并
 - [ ] 对外公告已发
@@ -735,6 +795,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 | 静态目录公网 404 | scp 路径写错 / nginx 没 reload | `ssh zhenguoapi-155 'ls /var/www/zhenguo-updater/'` 看文件是否到位；`sudo nginx -t && sudo systemctl reload nginx`；确认 `/etc/nginx/sites-enabled/` 没残留 `.bak` 文件 |
 | admin POST `desktop/releases` 返回 400 `field=signature` | **后端未修的 bug**：`strings.Contains(input.Signature, "untrusted comment:")` 拒 base64 sig | 当前只能直接 INSERT DB（§3.7）；fix 见 §10 |
 | manifest 端点 204（其实有版本） | **多见**：URL 用了 `target=windows-x86_64`（runbook v0.2 的写法），但 Tauri 实际发 `target=windows`；DB 没匹配记录 | 用 `target=windows&arch=x86_64` 测；后端 v0.3 已 hotfix 归一化，若仍 204 检查后端版本是否 < v0.3 |
+| 官网 Mac 下载后看到 `.app` 而不是 DMG | 官网消费了 updater manifest 的 `url`;macOS `url` 指向 `.app.tar.gz`,Safari / Finder 可能自动解压成 `.app` | 按 §3.6.1 分流:保留 updater 的 `.app.tar.gz`,上传 DMG,让后端给官网返回 `download_url` / `installer_url` 指向 `.dmg` |
 | 客户端 admin 401 | 旧 admin token / 没拿对 header | 用 `x-api-key: admin-...`（§2.3）而非 `Authorization: Bearer`；旧的 JWT 会过期 |
 | 客户端升级后启动空白 | DMG 与已安装 app 不一致 / CSP 错 | 按 AGENTS.md L110 比对 `CFBundleIdentifier`、前端入口文件名、CSP 中 `ipc:` 是否在 |
 | 客户端 "Failed to verify signature" | 1) pubkey ≠ 签名所用 privkey；2) `.sig` 文件污染 | `tauri.conf.json` pubkey 与本次打包用的私钥必须配对；旧客户端 baked 的 pubkey 也得对得上；scp / 编辑器是否动过文件 |
@@ -758,6 +819,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 
 ## 9. 修订历史
 
+- **v0.9 (2026-05-23)**:补充官网 macOS 下载拿到 `.app.tar.gz` / `.app` 而非 DMG 的问题记录。§3.6 改为上传 DMG,新增 §3.6.1 说明 updater `.app.tar.gz` 与官网 `.dmg` 分流、已发布版本补救方式,并同步检查清单 / 常见错误。
 - **v0.8 (2026-05-21)**:Windows-only patch 0.2.2 → 0.2.3。多组件改动(`write_docx_file` AI 工具、右键打开所在位置、窗口标题统一)+ Rust 侧 tauri 2.10.3 → 2.11.2 拉齐 JS `@tauri-apps/api` 2.11。runbook 大幅瘦身(删一次性 §3.0 品牌迁移、压缩 §9 历史、删 §10.5 backend hotfix follow-up)。
 - **v0.7 (2026-05-21)**:Windows-only patch 0.2.1 → 0.2.2(修 timeline 在 Mac 端假死)。**首次完全由 AI 代理端到端跑完发版链路**;头部"落地工具"放宽到"人工驱动或 AI 代理"。
 - **v0.6 (2026-05-21)**:Windows-only patch 0.2.0 → 0.2.1(刷 logo + NSIS installerHooks 改 Apps 显示名)。§3.6 加硬规则"已 published 版本不可原位覆盖";发现 NSIS installerHooks 无法接管 GUI 完成页"创建桌面快捷方式"勾选触发的 `.lnk`。
