@@ -231,6 +231,29 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
   },
   {
     type: "function",
+    function: {
+      name: "web_search",
+      description:
+        "联网搜索:用搜索引擎查询公开互联网信息,适合查最新法规、司法解释、新闻、公开判例摘要等本地材料覆盖不到的实时信息。返回若干 {title, url, snippet, published_at?} 命中。仅在用户授权\"允许联网搜索\"且当前模型支持联网时可用。",
+      parameters: {
+        type: "object",
+        properties: {
+          query: {
+            type: "string",
+            description: "搜索关键词。建议精炼,可包含年份/法规名/案号等限定词;不要原样发送案件当事人姓名、案号等敏感信息。",
+          },
+          max_results: {
+            type: "integer",
+            description: "最多返回命中数,默认 5,上限 10",
+            default: 5,
+          },
+        },
+        required: ["query"],
+      },
+    },
+  },
+  {
+    type: "function",
     permissions: ["read_case"],
     function: {
       name: "run_timeline_extraction",

@@ -148,6 +148,19 @@ export function providerSupportsNativeWebSearch(providerId: ProviderId): boolean
   return buildNativeWebSearchTool(providerId) !== null
 }
 
+// GLM 走独立 Tool API,通过应用层 web_search function tool 暴露给模型。
+// 这里集中判断"是否走应用层适配",settings/工具栏 UI 取这个判断决定开关是否可用。
+function providerUsesApplicationWebSearch(providerId: ProviderId): boolean {
+  return providerId === "glm"
+}
+
+// 总判断:当前 provider 是否能用联网搜索(原生 server tool 或应用层适配二者之一)。
+export function providerSupportsWebSearch(providerId: ProviderId): boolean {
+  return (
+    providerSupportsNativeWebSearch(providerId) || providerUsesApplicationWebSearch(providerId)
+  )
+}
+
 function normalizeBaseUrl(baseUrl: string): string {
   return baseUrl.replace(/\/+$/, "")
 }

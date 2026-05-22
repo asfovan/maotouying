@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { saveLlmConfig } from "@/lib/project-store"
-import { providerSupportsNativeWebSearch } from "@/lib/llm-providers"
+import { providerSupportsWebSearch } from "@/lib/llm-providers"
 import { showToast } from "@/stores/toast-store"
 import {
   normalizeProviderApiKeys,
@@ -447,9 +447,9 @@ function AdvancedSection({
     persistLlmConfig({ ...draftLlmConfig, webSearchEnabled: checked })
   }
 
-  // DeepSeek 在 API 层没有原生 web_search 工具,开关对其无效——直接禁用避免误导。
-  // 其他 4 家(OpenAI / Anthropic / GLM / MiniMax)都走各家原生 server-side 搜索,零配置可用。
-  const webSearchSupported = providerSupportsNativeWebSearch(draftLlmConfig.selectedProvider)
+  // 当前 provider 是否能用联网搜索:OpenAI 走 Responses 原生 server tool,
+  // GLM 走独立 Tool API 适配。Anthropic / MiniMax / DeepSeek 暂未适配,开关禁用。
+  const webSearchSupported = providerSupportsWebSearch(draftLlmConfig.selectedProvider)
 
   return (
     <section>
@@ -498,8 +498,8 @@ function AdvancedSection({
           {!webSearchSupported && (
             <p className="text-xs text-amber-700 dark:text-amber-400">
               当前模型（{draftLlmConfig.selectedProvider}）暂不支持联网搜索。
-              请在「默认模型」切换到 OpenAI 后再启用。
-              （Anthropic / GLM / MiniMax 的联网接入仍在适配中。）
+              请在「默认模型」切换到 OpenAI 或 GLM 后再启用。
+              （Anthropic / MiniMax 的联网接入仍在适配中。）
             </p>
           )}
         </div>

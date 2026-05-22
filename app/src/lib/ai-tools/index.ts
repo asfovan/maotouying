@@ -9,7 +9,9 @@ import { proposeTextPatchTool } from "@/lib/ai-tools/propose-text-patch"
 import { runDocumentDesensitizationTool } from "@/lib/ai-tools/run-document-desensitization"
 import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
 import { runTimelineExtractionTool } from "@/lib/ai-tools/run-timeline-extraction"
+import { webSearchTool } from "@/lib/ai-tools/web-search"
 import { buildMentionContext } from "@/lib/ai-tools/mention-context"
+import type { ProviderId } from "@/lib/zhenguo-models"
 import { createToolCallRecords } from "@/lib/ai-tools/tool-call-records"
 import {
   executeRegisteredTool,
@@ -32,16 +34,41 @@ const GENERAL_CHAT_TOOLS = [
   runDocumentDesensitizationTool,
   runContractReviewTool,
   runTimelineExtractionTool,
+  webSearchTool,
 ]
 
 for (const tool of GENERAL_CHAT_TOOLS) {
   registerAiTool(tool)
 }
 
+// 仅当 provider 需要应用层 web_search(目前只有 GLM,因为它没有原生 server tool)
+// 且用户授权联网时,才把这个工具下发给 LLM。
+// 其他 provider(OpenAI 用原生 server tool;Anthropic / MiniMax / DeepSeek 不支持)
+// 应当在 LLM 请求里完全不出现这个工具。
+const WEB_TOOL_NAMES = new Set<string>([webSearchTool.name])
+
+export interface GetAiToolDefinitionsOptions {
+  providerId?: ProviderId
+  webSearchEnabled?: boolean
+}
+
+function providerUsesApplicationWebSearch(providerId: ProviderId | undefined): boolean {
+  return providerId === "glm"
+}
+
 export { assertWithinCase, buildMentionContext, createToolCallRecords }
 
-export function getAiToolDefinitions(toolset: ToolsetTag = "general_chat"): ToolDefinition[] {
-  return getToolDefinitionsForToolset(toolset)
+export function getAiToolDefinitions(
+  toolset: ToolsetTag = "general_chat",
+  options: GetAiToolDefinitionsOptions = {},
+): ToolDefinition[] {
+  const all = getToolDefinitionsForToolset(toolset)
+  const exposeWebSearch =
+    options.webSearchEnabled === true && providerUsesApplicationWebSearch(options.providerId)
+  if (exposeWebSearch) {
+    return all
+  }
+  return all.filter((tool) => !WEB_TOOL_NAMES.has(tool.function.name))
 }
 
 export const TOOL_DEFINITIONS = getAiToolDefinitions("general_chat")

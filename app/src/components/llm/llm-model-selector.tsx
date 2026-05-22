@@ -11,7 +11,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { cn } from "@/lib/utils"
 import { useBalance } from "@/stores/auth-store"
 import type { LlmConfig } from "@/stores/app-store"
-import { providerSupportsNativeWebSearch } from "@/lib/llm-providers"
+import { providerSupportsWebSearch } from "@/lib/llm-providers"
 import {
   getAvailableProviders,
   getModelLabel,
@@ -266,7 +266,7 @@ interface WebSearchToggleProps {
 }
 
 function WebSearchToggle({ config, provider, onChange }: WebSearchToggleProps) {
-  const supported = providerSupportsNativeWebSearch(provider.id)
+  const supported = providerSupportsWebSearch(provider.id)
   const active = supported && config.webSearchEnabled
 
   function handleToggle() {

@@ -6,3 +6,4 @@ pub mod fts;
 pub mod llm;
 pub mod search;
 pub mod system;
+pub mod web_search;

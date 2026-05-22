@@ -45,6 +45,7 @@ pub fn run() {
             commands::system::get_user_home,
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,
+            commands::web_search::glm_web_search,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

@@ -1,6 +1,6 @@
 import { useCallback } from "react"
 import { listDirectory } from "@/commands/fs"
-import { buildMentionContext, createToolCallRecords, executeToolCall, TOOL_DEFINITIONS } from "@/lib/ai-tools"
+import { buildMentionContext, createToolCallRecords, executeToolCall, getAiToolDefinitions } from "@/lib/ai-tools"
 import { runConversation } from "@/lib/ai-tool-runner"
 import { ApiError } from "@/lib/api-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
@@ -507,6 +507,7 @@ export async function buildSystemMessages(params: {
   systemAddon?: string
   onProgress?: (message: string) => void
   webSearchEnabled?: boolean
+  providerId?: "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
 }): Promise<LLMMessage[]> {
   const systemParts = [
     "你是猫头鹰 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
@@ -577,13 +578,26 @@ export async function buildSystemMessages(params: {
   )
 
   if (params.webSearchEnabled) {
-    systemParts.push(
-      "联网能力：用户已授权联网搜索，你具备访问互联网公开信息的能力（由模型自带的联网搜索功能提供）。",
-      "联网使用原则：",
-      "1. 优先用本地案件材料回答；只有当问题确实需要互联网公开信息（最新法规、最新司法解释、新闻、公开判例等）时才联网",
-      "2. 引用联网信息时必须附来源 URL；如来源不可信或不权威，应明确提示",
-      "3. 不要把案件当事人姓名、案号、敏感地址等案件隐私原样作为搜索关键词，必要时改用通用法律术语或脱敏后再查",
-    )
+    // GLM 走应用层 function tool(web_search),需要显式告诉模型工具名;
+    // OpenAI 走原生 server tool,Anthropic 模型自动感知,不该提"工具名"——
+    // 否则模型会去找一个不存在的 function tool。
+    if (params.providerId === "glm") {
+      systemParts.push(
+        "联网能力：用户已授权联网搜索，你可以调用 web_search(query, max_results?) 工具查询公开互联网信息。",
+        "联网使用原则：",
+        "1. 优先用本地案件材料回答；只有当问题确实需要互联网公开信息（最新法规、最新司法解释、新闻、公开判例等）时才调用 web_search",
+        "2. 引用联网结果时必须附返回值里的 URL；如来源不可信或不权威，应明确提示",
+        "3. 不要把案件当事人姓名、案号、敏感地址等案件隐私原样作为查询关键词，必要时改用通用法律术语或脱敏后再查",
+      )
+    } else {
+      systemParts.push(
+        "联网能力：用户已授权联网搜索，你具备访问互联网公开信息的能力（由模型自带的联网搜索功能提供）。",
+        "联网使用原则：",
+        "1. 优先用本地案件材料回答；只有当问题确实需要互联网公开信息（最新法规、最新司法解释、新闻、公开判例等）时才联网",
+        "2. 引用联网信息时必须附来源 URL；如来源不可信或不权威，应明确提示",
+        "3. 不要把案件当事人姓名、案号、敏感地址等案件隐私原样作为搜索关键词，必要时改用通用法律术语或脱敏后再查",
+      )
+    }
   } else {
     systemParts.push(
       "联网说明：当前未授权联网搜索，你没有访问互联网的能力。如果用户的问题需要查互联网公开信息（例如最新法规、最新司法解释、新闻），请如实告知用户你目前不能联网，并建议用户在「设置 → 高级 → 允许联网搜索」开启后再问，或自行提供相关材料；不要伪造或臆测网络上的信息。",
@@ -736,6 +750,7 @@ export function useChatSend() {
           mentions,
           systemAddon: options.systemAddon,
           webSearchEnabled,
+          providerId: activeLlmConfig.selectedProvider,
           onProgress: (message) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
@@ -757,7 +772,10 @@ export function useChatSend() {
         await runConversation({
           config: activeLlmConfig,
           messages: llmMessages,
-          tools: TOOL_DEFINITIONS,
+          tools: getAiToolDefinitions("general_chat", {
+            providerId: activeLlmConfig.selectedProvider,
+            webSearchEnabled,
+          }),
           signal: controller.signal,
           executeToolCall: async (call) => {
             const deniedTag = await requestToolPermissions(call)
