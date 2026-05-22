@@ -30,6 +30,9 @@ export interface AppError {
   hint?: string
   /** 原始错误对象，便于调试和日志 */
   cause?: unknown
+  /** 设为 true 时 showErrorToast 不会弹 toast,只把错误回传给调用方做下游控制流。
+   *  适用于"错误信息由 LLM 用自然语言转述给用户"等场景。 */
+  silent?: boolean
 }
 
 const DEFAULT_TITLES: Record<AppErrorCode, string> = {
@@ -58,7 +61,7 @@ const ABORT_SIGNATURES = ["aborted", "aborterror", "user aborted", "操作已取
 export function createAppError(
   code: AppErrorCode,
   detail: string,
-  options?: { title?: string; hint?: string; cause?: unknown },
+  options?: { title?: string; hint?: string; cause?: unknown; silent?: boolean },
 ): Error & AppError {
   const error = new Error(`${code}: ${detail}`) as Error & AppError
   error.name = "AppError"
@@ -67,6 +70,7 @@ export function createAppError(
   error.detail = detail
   if (options?.hint !== undefined) error.hint = options.hint
   if (options?.cause !== undefined) error.cause = options.cause
+  if (options?.silent !== undefined) error.silent = options.silent
   return error
 }
 

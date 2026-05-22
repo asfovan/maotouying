@@ -90,6 +90,12 @@ export function showErrorToast(
   if (appError.code === "ABORTED") {
     return null
   }
+  // 抛错方可以在 createAppError 时设 silent: true,告诉 UI 层"这个错只用作下游
+  // 控制流,不要弹 toast"。例如 LLM 工具链路里的 OCR 配置缺失——LLM 自己会用
+  // 自然语言告知用户,无需再叠加 toast。
+  if (appError.silent) {
+    return appError
+  }
 
   const title = options?.title
     ?? (options?.operation

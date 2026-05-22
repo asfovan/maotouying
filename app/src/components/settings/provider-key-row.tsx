@@ -19,6 +19,11 @@ export interface ProviderKeyRowData {
   endpointHint: string
   providerIds: readonly ProviderId[]
   help: ReactNode
+  // 必填项:GLM 提供 OCR 与联网搜索两项核心能力,猫头鹰强依赖,
+  // 这里只做 UI 强提示(红色 ★ + 空值时红框 + 红字),不在其他功能里拦截输入。
+  required?: boolean
+  // 必填项的简短说明,显示在 input 下方红字里。
+  requiredHint?: string
 }
 
 interface ProviderKeyRowProps {
@@ -38,6 +43,7 @@ export function ProviderKeyRow({
 }: ProviderKeyRowProps) {
   const hasKey = value.trim().length > 0
   const inputId = `apiKey-${row.id}`
+  const showRequiredWarning = !!row.required && !readOnly && !hasKey
   const setActiveView = useAppStore((s) => s.setActiveView)
   const setAccountTab = useAppStore((s) => s.setAccountTab)
   const requireAuth = useRequireAuth()
@@ -63,7 +69,18 @@ export function ProviderKeyRow({
         />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-sm font-medium">{row.label}</span>
+            <span className="text-sm font-medium">
+              {row.label}
+              {row.required && (
+                <span
+                  className="ml-1 text-red-600 dark:text-red-400"
+                  aria-label="必填"
+                  title="必填"
+                >
+                  *
+                </span>
+              )}
+            </span>
             <span className="text-xs text-muted-foreground">{row.endpointHint}</span>
           </div>
         </div>
@@ -101,7 +118,16 @@ export function ProviderKeyRow({
               : (event) => onChange(row.providerIds, event.target.value)
           }
           placeholder={readOnly ? "已由账户自动管理" : hasKey ? "" : `填写 ${row.label} API Key`}
+          className={cn(
+            showRequiredWarning &&
+              "border-red-500 focus-visible:ring-red-500 dark:border-red-400 dark:focus-visible:ring-red-400",
+          )}
         />
+        {showRequiredWarning && (
+          <p className="text-xs text-red-600 dark:text-red-400">
+            {row.requiredHint ?? "该 Key 为猫头鹰必填项，请先填写后再使用相关功能。"}
+          </p>
+        )}
       </div>
 
       <CollapsibleContent className="mt-3 rounded-md border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">

@@ -375,8 +375,12 @@ export async function ensureSharedOcrText(
     }
 
     if (preferOcr && !ocrConfig) {
+      // silent: true ——这条错误用于让调用方走"未启用 OCR"分支,不需要 toast。
+      // 设置页 GLM Key 行的红色 ★ + 红字提示已经在源头告知用户;LLM 工具链路里
+      // 错误会经 tool_result 让 LLM 用自然语言告诉用户。再叠 toast 是噪声。
       throw createAppError("MISSING_CONFIG", "当前未启用 OCR。", {
         hint: "请到设置中完成 OCR 配置后再试。",
+        silent: true,
       })
     }
 

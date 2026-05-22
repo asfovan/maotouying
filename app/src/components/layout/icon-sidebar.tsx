@@ -10,6 +10,7 @@ import {
   ScanSearch,
   ScanText,
   Settings,
+  User,
   Workflow,
 } from "lucide-react"
 import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
@@ -109,6 +110,20 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
               ) : null}
             </TooltipTrigger>
             <TooltipContent side="right">公告</TooltipContent>
+          </Tooltip>
+          <Tooltip>
+            <TooltipTrigger
+              onClick={() => setActiveView("account")}
+              className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+                activeView === "account"
+                  ? "bg-accent text-accent-foreground"
+                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+              }`}
+              aria-label="账户"
+            >
+              <User className="h-5 w-5" />
+            </TooltipTrigger>
+            <TooltipContent side="right">账户</TooltipContent>
           </Tooltip>
           <Tooltip>
             <TooltipTrigger

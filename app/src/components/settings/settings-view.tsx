@@ -161,9 +161,11 @@ const API_KEY_ROWS: readonly ProviderKeyRowData[] = [
   {
     id: "glm",
     label: "GLM",
-    endpointHint: "open.bigmodel.cn · 同时用于文档 OCR",
+    endpointHint: "open.bigmodel.cn · 同时用于文档 OCR 与联网搜索",
     providerIds: ["glm"],
     help: GLM_HELP,
+    required: true,
+    requiredHint: "GLM Key 为猫头鹰必填项：文档 OCR 与 AI 联网搜索均依赖此 Key，未填写时相关功能不可用。",
   },
   {
     id: "minimax",
