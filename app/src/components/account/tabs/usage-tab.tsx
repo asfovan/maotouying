@@ -35,7 +35,7 @@ import { formatCurrency, formatDateTime, formatPercent } from "@/components/acco
 import * as usageApi from "@/lib/api/usage"
 import { USER_TIMEZONE } from "@/lib/api/usage"
 import { getErrorMessage } from "@/lib/api-client"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast } from "@/stores/toast-store"
 import type {
   DashboardModelsResponse,
   DashboardTrendResponse,
@@ -157,11 +157,10 @@ export function UsageTab() {
         setUsagePage(logsData)
       } catch (err) {
         if (mountedRef.current && loadRequestRef.current === requestId) {
-          const message = getErrorMessage(err)
           if (silent) {
-            showToast(message, "error")
+            showErrorToast(err)
           } else {
-            setError(message)
+            setError(getErrorMessage(err))
           }
         }
       } finally {

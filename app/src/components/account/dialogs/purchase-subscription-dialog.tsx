@@ -38,9 +38,8 @@ import {
 } from "@/components/account/membership-utils"
 import * as paymentApi from "@/lib/api/payment"
 import { isPaidStatus, isTerminalFailureStatus } from "@/lib/api/payment"
-import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { CreateOrderResponse, PaymentPlan } from "@/lib/api/payment"
 
 type Stage = "select" | "creating" | "waiting" | "success" | "timeout"
@@ -136,7 +135,7 @@ export function PurchaseSubscriptionDialog({
       }
     } catch (err) {
       if (manual) {
-        showToast(getErrorMessage(err), "error")
+        showErrorToast(err)
       } else {
         networkFailStreakRef.current += 1
         if (networkFailStreakRef.current >= NETWORK_WARNING_THRESHOLD) {
@@ -225,7 +224,7 @@ export function PurchaseSubscriptionDialog({
           )
         })
         .catch((err) => {
-          showToast(getErrorMessage(err), "error")
+          showErrorToast(err)
         })
         .finally(() => {
           onOpenChange(false)
@@ -268,7 +267,7 @@ export function PurchaseSubscriptionDialog({
       setOrder(created)
       transitionStage("waiting")
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
       transitionStage("select")
     }
   }
@@ -293,7 +292,7 @@ export function PurchaseSubscriptionDialog({
         onOpenChange(false)
       }
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
     } finally {
       setCanceling(false)
     }

@@ -192,7 +192,7 @@ describe("ocr-cache shared coordination", () => {
         owner: "assistant",
         preferOcr: true,
       }),
-    ).rejects.toThrow("当前未启用 OCR，引导先完成 OCR 设置后再试。")
+    ).rejects.toThrow("当前未启用 OCR")
 
     expect(mocks.preprocessFile).not.toHaveBeenCalled()
     expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()

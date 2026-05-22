@@ -15,7 +15,7 @@ import { getFileName, getFileStem, joinPath } from "@/lib/path-utils"
 import { useChatSend } from "@/lib/use-chat-send"
 import type { ContractReviewAnalysisData } from "@/stores/analysis-result-store"
 import { useAppStore } from "@/stores/app-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface ContractReviewResultCardProps {
   data: ContractReviewAnalysisData
@@ -145,7 +145,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
       await navigator.clipboard.writeText(buildContractReviewMarkdown(data))
       showToast("合同审查结果已复制", "success")
     } catch (error) {
-      showToast(`复制失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "复制" })
     } finally {
       setCopying(false)
     }
@@ -169,7 +169,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
       bumpDataVersion()
       showToast(`合同审查结果已导出：${exportPath}`, "success")
     } catch (error) {
-      showToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "导出" })
     } finally {
       setExporting(false)
     }

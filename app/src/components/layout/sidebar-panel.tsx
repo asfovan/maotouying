@@ -3,7 +3,7 @@ import { RefreshCw, Upload } from "lucide-react"
 import { listDirectory, updateCaseMetadata } from "@/commands/fs"
 import { useAppStore } from "@/stores/app-store"
 import { Button } from "@/components/ui/button"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import {
   Dialog,
   DialogContent,
@@ -116,7 +116,7 @@ export function SidebarPanel() {
       const tree = await listDirectory(currentCase.path)
       setFileTree(tree)
     } catch (error) {
-      showToast(`刷新文件树失败：${String(error)}`, "error")
+      showErrorToast(error, { operation: "刷新文件树" })
     } finally {
       setRefreshing(false)
     }
@@ -138,7 +138,7 @@ export function SidebarPanel() {
       setEditDialogOpen(false)
       showToast("案件信息已更新", "success")
     } catch (error) {
-      showToast(`保存案件信息失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "保存案件信息" })
     } finally {
       setSaving(false)
     }

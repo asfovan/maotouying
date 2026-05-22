@@ -12,6 +12,7 @@ import {
 } from "lucide-react"
 import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
+import { createAppError, getLegacyOfficeHint, isLegacyOfficeExtension } from "@/lib/app-error"
 import { DocxPreview } from "@/components/editor/docx-preview"
 import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
@@ -25,7 +26,7 @@ import { buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
 import { extractAndOrganizeDocument } from "@/lib/document-extract-pipeline"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface FilePreviewProps {
   filePath: string
@@ -99,17 +100,21 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
   async function handleExtract() {
     if (getTaskForFile(filePath)?.status === "running") return
     if (!currentCase) {
-      const message = "未打开案件，无法导出到 drafts\\"
-      setExtractionError(message)
-      showToast(message, "error")
+      const appError = createAppError("MISSING_CONFIG", "未打开案件，无法导出到 drafts\\", {
+        hint: "请先在左侧文件树打开一个案件后再试。",
+      })
+      setExtractionError(`${appError.title}：${appError.detail}（${appError.hint}）`)
+      showErrorToast(appError)
       return
     }
 
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
-      const message = `整理正文前需先完成 LLM 设置。${configError}`
-      setExtractionError(message)
-      showToast(message, "error")
+      const appError = createAppError("MISSING_CONFIG", "整理正文前需先完成 LLM 设置。", {
+        hint: configError,
+      })
+      setExtractionError(`${appError.title}：${appError.detail}（${appError.hint}）`)
+      showErrorToast(appError)
       return
     }
 
@@ -171,10 +176,17 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
         return
       }
 
-      const message = error instanceof Error ? error.message : String(error)
-      updateTask(taskId, { status: "error", error: message })
-      setExtractionError(message)
-      showToast(message, "error")
+      const appError = showErrorToast(error)
+      if (!appError) {
+        // ABORTED 类已静默
+        removeTask(taskId)
+        return
+      }
+      const inlineMessage = appError.hint
+        ? `${appError.title}：${appError.detail}（${appError.hint}）`
+        : `${appError.title}：${appError.detail}`
+      updateTask(taskId, { status: "error", error: inlineMessage })
+      setExtractionError(inlineMessage)
     } finally {
       globalThis.setTimeout(() => removeTask(taskId), 5000)
     }
@@ -426,6 +438,10 @@ function BinaryPlaceholder({
     video: Film,
   }
   const Icon = iconMap[category] ?? FileQuestion
+  const extension = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const legacyHint = isLegacyOfficeExtension(extension)
+    ? getLegacyOfficeHint(extension)
+    : undefined
 
   return (
     <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
@@ -434,9 +450,14 @@ function BinaryPlaceholder({
         <p className="text-sm font-medium">{fileName}</p>
         <p className="mt-1 text-xs text-muted-foreground">{filePath}</p>
       </div>
-      <p className="text-sm text-muted-foreground">
-        该文件类型暂不支持预览
-      </p>
+      <div className="max-w-sm space-y-2">
+        <p className="text-sm text-muted-foreground">
+          {legacyHint ? `暂不支持 .${extension} 格式的预览与正文提取` : "该文件类型暂不支持预览"}
+        </p>
+        {legacyHint ? (
+          <p className="text-xs text-muted-foreground/80">{legacyHint}</p>
+        ) : null}
+      </div>
     </div>
   )
 }

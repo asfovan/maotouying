@@ -10,7 +10,7 @@ import { joinPath } from "@/lib/path-utils"
 import { parseSkill, type ParsedSkill } from "@/lib/skill-parser"
 import type { SkillContextType } from "@/lib/skills-registry"
 import { saveUserSkill } from "@/lib/user-skill-writer"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface SkillEditorPanelProps {
   mode: "create" | "edit"
@@ -130,7 +130,7 @@ export function SkillEditorPanel({
       showToast(mode === "edit" ? "技能已更新" : "技能已创建", "success")
       onSaved()
     } catch (error) {
-      showToast(`保存技能失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "保存技能" })
     } finally {
       setSaving(false)
     }

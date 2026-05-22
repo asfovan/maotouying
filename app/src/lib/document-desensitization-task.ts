@@ -1,5 +1,6 @@
 import { fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
+import { createAppError } from "@/lib/app-error"
 import {
   appendDocumentDesensitizationRecord,
   type DocumentDesensitizationHistoryRecord,
@@ -155,7 +156,11 @@ function parseEntityResponse(response: string): DocumentDesensitizationEntities 
   try {
     return normalizeEntityResponse(parseJsonObject(response))
   } catch {
-    throw new Error("模型返回的实体抽取 JSON 不完整，已停止保存以避免遗漏。")
+    throw createAppError(
+      "INPUT_TOO_HEAVY",
+      "模型返回的实体抽取 JSON 不完整，已停止保存以避免遗漏。",
+      { hint: "请缩小一次处理的范围（拆分文件），或换用上下文更长的模型重试。" },
+    )
   }
 }
 
@@ -187,7 +192,7 @@ async function collectModelResponse(
   )
 
   if (signal.aborted) {
-    throw new Error("aborted")
+    throw createAppError("ABORTED", "操作已取消。")
   }
 
   if (streamError) {
@@ -483,12 +488,12 @@ export async function runDocumentDesensitizationTask(
   try {
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
-      throw new Error(configError)
+      throw createAppError("MISSING_CONFIG", configError)
     }
 
     const ruleError = validateDocumentDesensitizationConfig(config)
     if (ruleError) {
-      throw new Error(ruleError)
+      throw createAppError("MISSING_CONFIG", ruleError)
     }
 
     updateProgress({

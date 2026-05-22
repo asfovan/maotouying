@@ -17,6 +17,7 @@ import {
   hasRenderableParts,
   MessagePartsRenderer,
 } from "@/components/chat/parts/message-parts-renderer"
+import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
 
 interface ChatMessageProps {
   message: DisplayMessage
@@ -38,6 +39,10 @@ function parseToolResultError(result?: string): string | undefined {
   } catch {
     return undefined
   }
+}
+
+function formatToolError(error: string): string {
+  return formatAppErrorDetail(toAppError(error))
 }
 
 function shouldRenderToolCallMessage(message: DisplayMessage): boolean {
@@ -217,7 +222,7 @@ function ToolCallCards({
         className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm"
       >
         <p className="font-medium text-destructive">{toolCall.name} 调用失败</p>
-        <p className="mt-1 break-words text-muted-foreground">{error}</p>
+        <p className="mt-1 break-words text-muted-foreground">{formatToolError(error)}</p>
       </div>
     )
   }).filter(Boolean)

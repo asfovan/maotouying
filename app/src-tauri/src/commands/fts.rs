@@ -83,7 +83,7 @@ enum FileIndexOutcome {
 pub async fn fts_index_case(case_path: String) -> Result<FtsIndexStats, String> {
     tauri::async_runtime::spawn_blocking(move || fts_index_case_sync(case_path))
         .await
-        .map_err(|error| format!("案件全文索引线程失败：{}", error))?
+        .map_err(|error| format!("FILE_IO: 案件全文索引线程失败：{}", error))?
 }
 
 fn fts_index_case_sync(case_path: String) -> Result<FtsIndexStats, String> {
@@ -149,7 +149,7 @@ fn fts_index_case_sync(case_path: String) -> Result<FtsIndexStats, String> {
 pub async fn fts_index_file(case_path: String, file_path: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || fts_index_file_sync(case_path, file_path))
         .await
-        .map_err(|error| format!("文件全文索引线程失败：{}", error))?
+        .map_err(|error| format!("FILE_IO: 文件全文索引线程失败：{}", error))?
 }
 
 fn fts_index_file_sync(case_path: String, file_path: String) -> Result<(), String> {
@@ -159,7 +159,7 @@ fn fts_index_file_sync(case_path: String, file_path: String) -> Result<(), Strin
     let relative_path = relative_path(&case_root, &original_file)?;
 
     match index_single_file(&conn, &original_file, &relative_path, &case_root, true)? {
-        FileIndexOutcome::Failed => Err(format!("索引文件失败：{}", normalize_path_string(&original_file))),
+        FileIndexOutcome::Failed => Err(format!("FILE_IO: 索引文件失败：{}", normalize_path_string(&original_file))),
         _ => Ok(()),
     }
 }
@@ -175,7 +175,7 @@ pub fn fts_search(
     let conn = fts_open_or_create_db(&case_root)?;
     let trimmed_query = query.trim();
     if trimmed_query.is_empty() {
-        return Err("搜索词不能为空".to_string());
+        return Err("MISSING_CONFIG: 搜索词不能为空".to_string());
     }
 
     let search_limit = limit.unwrap_or(MAX_RESULTS).clamp(1, MAX_RESULTS);
@@ -209,7 +209,7 @@ pub fn fts_get_index_status(case_path: String) -> Result<FtsIndexStatus, String>
     )?;
     let last_indexed = conn
         .query_row("SELECT MAX(last_indexed) FROM fts_files", params![], |row| row.get(0))
-        .map_err(|error| format!("获取索引状态失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 获取索引状态失败：{}", error))?;
 
     Ok(FtsIndexStatus {
         total_files,
@@ -222,23 +222,23 @@ pub fn fts_get_index_status(case_path: String) -> Result<FtsIndexStatus, String>
 fn ensure_case_root(case_path: &str) -> Result<PathBuf, String> {
     let case_root = PathBuf::from(case_path);
     if !case_root.exists() {
-        return Err(format!("案件路径不存在：{}", case_path));
+        return Err(format!("FILE_IO: 案件路径不存在：{}", case_path));
     }
     if !case_root.is_dir() {
-        return Err(format!("案件路径不是目录：{}", case_path));
+        return Err(format!("FILE_IO: 案件路径不是目录：{}", case_path));
     }
     fs::canonicalize(&case_root)
-        .map_err(|error| format!("案件路径无法访问：{}", error))
+        .map_err(|error| format!("FILE_IO: 案件路径无法访问：{}", error))
 }
 
 fn fts_open_or_create_db(case_root: &Path) -> Result<Connection, String> {
     let metadata_dir = case_root.join(".zhenguo");
     fs::create_dir_all(&metadata_dir)
-        .map_err(|error| format!("创建案件索引目录失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 创建案件索引目录失败：{}", error))?;
 
     let db_path = metadata_dir.join("search.db");
     let conn = Connection::open(&db_path)
-        .map_err(|error| format!("打开案件索引数据库失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 打开案件索引数据库失败：{}", error))?;
 
     conn.execute_batch(
         "
@@ -261,7 +261,7 @@ fn fts_open_or_create_db(case_root: &Path) -> Result<Connection, String> {
         );
         ",
     )
-    .map_err(|error| format!("初始化案件索引数据库失败：{}", error))?;
+    .map_err(|error| format!("FILE_IO: 初始化案件索引数据库失败：{}", error))?;
 
     Ok(conn)
 }
@@ -283,12 +283,12 @@ fn resolve_original_case_file(case_root: &Path, file_path: &str) -> Result<PathB
     };
 
     let absolute_input = fs::canonicalize(&absolute_input)
-        .map_err(|error| format!("文件不存在或无法访问：{} ({})", file_path, error))?;
+        .map_err(|error| format!("FILE_IO: 文件不存在或无法访问：{} ({})", file_path, error))?;
     let canonical_case_root = fs::canonicalize(case_root)
-        .map_err(|error| format!("案件路径无法访问：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 案件路径无法访问：{}", error))?;
 
     if !absolute_input.starts_with(&canonical_case_root) {
-        return Err("文件不在当前案件目录内".to_string());
+        return Err("FILE_IO: 文件不在当前案件目录内".to_string());
     }
 
     let original_file = if is_document_sidecar_path(&absolute_input) {
@@ -298,12 +298,12 @@ fn resolve_original_case_file(case_root: &Path, file_path: &str) -> Result<PathB
     };
 
     if !original_file.starts_with(&canonical_case_root) {
-        return Err("文件不在当前案件目录内".to_string());
+        return Err("FILE_IO: 文件不在当前案件目录内".to_string());
     }
 
     if !original_file.exists() || !original_file.is_file() {
         return Err(format!(
-            "原始文件不存在：{}",
+            "FILE_IO: 原始文件不存在：{}",
             normalize_path_string(&original_file)
         ));
     }
@@ -522,14 +522,14 @@ fn replace_file_chunks(
     let last_indexed = current_unix_timestamp();
 
     conn.execute("DELETE FROM fts_content WHERE file_path = ?1", params![file_path])
-        .map_err(|error| format!("清理旧索引失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 清理旧索引失败：{}", error))?;
 
     for (chunk_index, chunk) in chunks.iter().enumerate() {
         conn.execute(
             "INSERT INTO fts_content (file_path, chunk_index, content) VALUES (?1, ?2, ?3)",
             params![file_path, chunk_index as i64, chunk],
         )
-        .map_err(|error| format!("写入全文索引失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 写入全文索引失败：{}", error))?;
     }
 
     conn.execute(
@@ -544,7 +544,7 @@ fn replace_file_chunks(
         ",
         params![file_path, last_modified, last_indexed, status, chunks.len() as i64],
     )
-    .map_err(|error| format!("更新索引元数据失败：{}", error))?;
+    .map_err(|error| format!("FILE_IO: 更新索引元数据失败：{}", error))?;
 
     Ok(())
 }
@@ -574,16 +574,16 @@ fn mark_file_status(
             chunk_count as i64
         ],
     )
-    .map_err(|error| format!("更新索引状态失败：{}", error))?;
+    .map_err(|error| format!("FILE_IO: 更新索引状态失败：{}", error))?;
 
     Ok(())
 }
 
 fn remove_file_index(conn: &Connection, file_path: &str) -> Result<(), String> {
     conn.execute("DELETE FROM fts_content WHERE file_path = ?1", params![file_path])
-        .map_err(|error| format!("删除全文索引失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 删除全文索引失败：{}", error))?;
     conn.execute("DELETE FROM fts_files WHERE file_path = ?1", params![file_path])
-        .map_err(|error| format!("删除索引元数据失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 删除索引元数据失败：{}", error))?;
     Ok(())
 }
 
@@ -599,19 +599,19 @@ fn get_file_record(conn: &Connection, file_path: &str) -> Result<Option<FtsFileR
         },
     )
     .optional()
-    .map_err(|error| format!("读取索引元数据失败：{}", error))
+    .map_err(|error| format!("FILE_IO: 读取索引元数据失败：{}", error))
 }
 
 fn prune_deleted_files(conn: &Connection, seen_files: &HashSet<String>) -> Result<(), String> {
     let mut stmt = conn
         .prepare("SELECT file_path FROM fts_files")
-        .map_err(|error| format!("读取索引文件列表失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 读取索引文件列表失败：{}", error))?;
     let indexed_paths = stmt
         .query_map(params![], |row| row.get::<_, String>(0))
-        .map_err(|error| format!("读取索引文件列表失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 读取索引文件列表失败：{}", error))?;
 
     for file_path in indexed_paths {
-        let file_path = file_path.map_err(|error| format!("读取索引文件记录失败：{}", error))?;
+        let file_path = file_path.map_err(|error| format!("FILE_IO: 读取索引文件记录失败：{}", error))?;
         if !seen_files.contains(&file_path) {
             remove_file_index(conn, &file_path)?;
         }
@@ -646,31 +646,31 @@ fn execute_search(
             LIMIT ?3
             ",
         )
-        .map_err(|error| format!("准备全文搜索语句失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 准备全文搜索语句失败：{}", error))?;
 
     let mut rows = stmt
         .query(params![query, folder_like, limit as i64])
-        .map_err(|error| format!("执行全文搜索失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 执行全文搜索失败：{}", error))?;
     let mut matches = Vec::new();
 
     while let Some(row) = rows
         .next()
-        .map_err(|error| format!("读取全文搜索结果失败：{}", error))?
+        .map_err(|error| format!("FILE_IO: 读取全文搜索结果失败：{}", error))?
     {
         matches.push(FtsChunkMatch {
             file_path: row
                 .get::<_, String>(0)
-                .map_err(|error| format!("读取搜索结果文件路径失败：{}", error))?,
+                .map_err(|error| format!("FILE_IO: 读取搜索结果文件路径失败：{}", error))?,
             chunk_index: row
                 .get::<_, i64>(1)
                 .map(|value| value.max(0) as usize)
-                .map_err(|error| format!("读取搜索结果位置失败：{}", error))?,
+                .map_err(|error| format!("FILE_IO: 读取搜索结果位置失败：{}", error))?,
             snippet: row
                 .get::<_, String>(2)
-                .map_err(|error| format!("读取搜索结果摘要失败：{}", error))?,
+                .map_err(|error| format!("FILE_IO: 读取搜索结果摘要失败：{}", error))?,
             rank: row
                 .get::<_, f64>(3)
-                .map_err(|error| format!("读取搜索结果分值失败：{}", error))?,
+                .map_err(|error| format!("FILE_IO: 读取搜索结果分值失败：{}", error))?,
         });
     }
 
@@ -714,7 +714,7 @@ where
 {
     conn.query_row(sql, params, |row| row.get::<_, i64>(0))
         .map(|value| value.max(0) as usize)
-        .map_err(|error| format!("执行统计查询失败：{}", error))
+        .map_err(|error| format!("FILE_IO: 执行统计查询失败：{}", error))
 }
 
 fn chunk_text(content: &str) -> Vec<String> {
@@ -778,7 +778,7 @@ fn relative_path(case_root: &Path, file_path: &Path) -> Result<String, String> {
     file_path
         .strip_prefix(case_root)
         .map(|relative| normalize_path_string(relative))
-        .map_err(|error| format!("计算相对路径失败：{}", error))
+        .map_err(|error| format!("FILE_IO: 计算相对路径失败：{}", error))
 }
 
 fn normalize_path_string(path: &Path) -> String {
@@ -794,14 +794,14 @@ fn extension(path: &Path) -> String {
 
 fn file_modified_unix(path: &Path) -> Result<i64, String> {
     let metadata = fs::metadata(path)
-        .map_err(|error| format!("读取文件信息失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 读取文件信息失败：{}", error))?;
     let modified = metadata
         .modified()
-        .map_err(|error| format!("读取文件修改时间失败：{}", error))?;
+        .map_err(|error| format!("FILE_IO: 读取文件修改时间失败：{}", error))?;
     modified
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs() as i64)
-        .map_err(|error| format!("解析文件修改时间失败：{}", error))
+        .map_err(|error| format!("FILE_IO: 解析文件修改时间失败：{}", error))
 }
 
 fn current_unix_timestamp() -> i64 {

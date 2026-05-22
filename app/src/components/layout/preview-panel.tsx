@@ -6,6 +6,7 @@ import { getFileCategory, isBinary } from "@/lib/file-types"
 import { FilePreview } from "@/components/editor/file-preview"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileName } from "@/lib/path-utils"
+import { toAppError } from "@/lib/app-error"
 
 export function PreviewPanel() {
   const selectedFile = useAppStore((s) => s.selectedFile)
@@ -28,7 +29,11 @@ export function PreviewPanel() {
 
     readFile(selectedFile)
       .then(setFileContent)
-      .catch((err) => setFileContent(`加载文件失败：${String(err)}`))
+      .catch((err) => {
+        const appError = toAppError(err)
+        const hintLine = appError.hint ? `\n${appError.hint}` : ""
+        setFileContent(`${appError.title}\n${appError.detail}${hintLine}`)
+      })
   }, [selectedFile, setFileContent])
 
   if (!selectedFile) {

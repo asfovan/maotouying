@@ -1,4 +1,5 @@
 import { listDirectory } from "@/commands/fs"
+import { createAppError } from "@/lib/app-error"
 import {
   formatPageNumberList,
   normalizePageNumberText,
@@ -377,7 +378,9 @@ export async function upsertGroup(
     : nextBook.groups[nextBook.groups.length - 1]
 
   if (!target) {
-    throw new Error("保存证据组失败")
+    throw createAppError("FILE_IO", "保存证据组失败。", {
+      hint: "请重试一次；若仍失败，请检查案件目录权限。",
+    })
   }
 
   return target
@@ -436,7 +439,9 @@ export async function upsertProofItem(
     : group?.proofItems[group.proofItems.length - 1]
 
   if (!target) {
-    throw new Error("保存证明条目失败")
+    throw createAppError("FILE_IO", "保存证明条目失败。", {
+      hint: "请重试一次；若仍失败，请检查案件目录权限。",
+    })
   }
 
   return target
@@ -609,7 +614,7 @@ export async function addTableEntry(
 ): Promise<EvidenceTableEntry> {
   const book = await readEvidenceBook(casePath)
   const group = book.groups.find((g) => g.id === groupId)
-  if (!group) throw new Error("证据组不存在")
+  if (!group) throw createAppError("FILE_IO", "证据组不存在。")
 
   const afterIndex = group.tableEntries.findIndex((e) => e.id === afterEntryId)
   const afterEntry = afterIndex >= 0 ? group.tableEntries[afterIndex] : group.tableEntries[group.tableEntries.length - 1]

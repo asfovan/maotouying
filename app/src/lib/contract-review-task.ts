@@ -1,5 +1,6 @@
 import { readFile } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
+import { createAppError } from "@/lib/app-error"
 import {
   appendContractReviewRecord,
   type ContractReviewHistoryRecord,
@@ -84,7 +85,6 @@ const PLAIN_TEXT_CONTRACT_EXTENSIONS = new Set(["md", "markdown", "txt"])
 const SUPPORTED_CONTRACT_EXTENSIONS = new Set([
   "pdf",
   "docx",
-  "doc",
   ...PLAIN_TEXT_CONTRACT_EXTENSIONS,
 ])
 
@@ -259,7 +259,11 @@ async function collectModelResponse(
   }
 
   if (finishReason === "length") {
-    throw new Error("LLM_LENGTH_LIMIT：模型输出超过长度限制，请缩短合同或降低审查范围后重试。")
+    throw createAppError(
+      "INPUT_TOO_HEAVY",
+      "LLM_LENGTH_LIMIT：模型输出超过长度限制。",
+      { hint: "请缩短合同或降低审查范围后重试，或换用上下文更长的模型。" },
+    )
   }
 
   return response.trim()
@@ -280,7 +284,11 @@ async function readContractContent({
 }) {
   const extension = getExtension(filePath)
   if (!SUPPORTED_CONTRACT_EXTENSIONS.has(extension)) {
-    throw new Error("UNSUPPORTED_FORMAT：合同审查仅支持 .pdf、.docx、.doc、.md、.txt 文件。")
+    throw createAppError(
+      "UNSUPPORTED_FORMAT",
+      "UNSUPPORTED_FORMAT：合同审查仅支持 .pdf、.docx、.md、.txt 文件。",
+      { hint: ".doc 等旧版格式请先在 Word/WPS 中另存为 .docx。" },
+    )
   }
 
   if (UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)) {
@@ -306,8 +314,10 @@ async function readContractContent({
       }
 
       const detail = error instanceof Error ? error.message : String(error)
-      throw new Error(
-        `未能提取合同正文。请确认文件包含可读文本；图片或扫描件需先启用 OCR。${detail ? ` ${detail}` : ""}`,
+      throw createAppError(
+        "FILE_IO",
+        `未能提取合同正文${detail ? `：${detail}` : "。"}`,
+        { hint: "请确认文件包含可读文本；图片或扫描件需先启用 OCR。" },
       )
     }
   }
@@ -319,7 +329,9 @@ async function readContractContent({
     content.startsWith("[Image:") ||
     content.startsWith("[Binary file:")
   ) {
-    throw new Error("未能提取合同正文，请先确认文件包含可读文本，或在设置中启用 OCR 后重试。")
+    throw createAppError("FILE_IO", "未能提取合同正文。", {
+      hint: "请先确认文件包含可读文本，或在设置中启用 OCR 后重试。",
+    })
   }
 
   return content
@@ -329,7 +341,7 @@ function getCaseForTask(casePath?: string): Case {
   const currentCase = useAppStore.getState().currentCase
   if (!casePath) {
     if (!currentCase) {
-      throw new Error("未打开案件")
+      throw createAppError("MISSING_CONFIG", "未打开案件。")
     }
     return currentCase
   }
@@ -464,7 +476,7 @@ export async function runContractReviewTask(
   try {
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
-      throw new Error(configError)
+      throw createAppError("MISSING_CONFIG", configError)
     }
 
     filePath = await assertWithinCase(input.path, currentCase.path)

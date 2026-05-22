@@ -2,6 +2,7 @@ import { readDocumentAsMarkdown, type DocumentReadProgress, type DocumentReadRes
 import { ftsIndexFile } from "@/commands/fts"
 import { deleteFile, fileExists, listDirectory, preprocessFile, readFile, writeFile } from "@/commands/fs"
 import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
+import { createAppError, formatAppErrorDetail, toAppError } from "@/lib/app-error"
 import {
   BATCH_OCR_CANDIDATE_EXTENSIONS,
   getDocumentReadExtension,
@@ -128,7 +129,9 @@ function getFileExtension(filePath: string) {
 function assertCaseRelativePath(casePath: string, absolutePath: string) {
   const nextRelativePath = relativePath(casePath, absolutePath)
   if (nextRelativePath === null) {
-    throw new Error("目标文件不在当前案件目录内，无法建立 OCR 缓存。")
+    throw createAppError("FILE_IO", "目标文件不在当前案件目录内，无法建立 OCR 缓存。", {
+      hint: "请将文件放入当前案件目录后再试。",
+    })
   }
   return normalizePath(nextRelativePath).replace(/^\/+/, "")
 }
@@ -155,7 +158,10 @@ function throwIfAborted(signal?: AbortSignal) {
 function isAbortError(error: unknown): boolean {
   return (
     (error instanceof DOMException && error.name === "AbortError") ||
-    (error instanceof Error && error.message === "aborted")
+    (error instanceof Error &&
+      (error.message === "aborted"
+        || error.message.includes("ABORTED")
+        || (error as { code?: string }).code === "ABORTED"))
   )
 }
 
@@ -164,7 +170,7 @@ export function isOcrSupportedFile(filePath: string): boolean {
 }
 
 export function isOcrConflictErrorMessage(message: string): boolean {
-  return message.startsWith("当前正在执行") && message.includes("发起 OCR")
+  return message.includes("当前正在执行") && message.includes("发起 OCR")
 }
 
 export function getActiveSharedOcrBatch(casePath: string): SharedOcrBatchHandle | null {
@@ -179,7 +185,9 @@ export function beginSharedOcrBatch(
   const caseKey = normalizeCaseKey(casePath)
   const activeBatch = activeSharedOcrBatches.get(caseKey)
   if (activeBatch) {
-    throw new Error(buildSharedOcrConflictMessage(activeBatch, owner))
+    throw createAppError("INPUT_TOO_HEAVY", buildSharedOcrConflictMessage(activeBatch, owner), {
+      hint: "请等待当前任务完成，或先取消正在进行的批处理后再发起。",
+    })
   }
 
   const handle: SharedOcrBatchHandle = {
@@ -218,7 +226,7 @@ export function resetSharedOcrRuntimeForTests() {
 export function buildGlobalOcrCachePath(casePath: string, absoluteFilePath: string): string {
   const nextRelativePath = assertCaseRelativePath(casePath, absoluteFilePath)
   if (!nextRelativePath) {
-    throw new Error("无法为案件根目录创建 OCR 缓存文件。")
+    throw createAppError("FILE_IO", "无法为案件根目录创建 OCR 缓存文件。")
   }
 
   // Canonical shared cache key used by evidence book, OCR preprocessing, and timeline workflows.
@@ -319,7 +327,9 @@ export async function ensureSharedOcrText(
 
   const activeBatch = getActiveSharedOcrBatch(casePath)
   if (activeBatch && activeBatch.token !== batch?.token) {
-    throw new Error(buildSharedOcrConflictMessage(activeBatch, owner))
+    throw createAppError("INPUT_TOO_HEAVY", buildSharedOcrConflictMessage(activeBatch, owner), {
+      hint: "请等待当前任务完成，或先取消正在进行的批处理后再发起。",
+    })
   }
 
   const run = (async () => {
@@ -345,7 +355,9 @@ export async function ensureSharedOcrText(
       )
       throwIfAborted(signal)
       if (!parsed) {
-        throw new Error(`${extension.toUpperCase()} 原生解析未提取到可读文本。`)
+        throw createAppError("FILE_IO", `${extension.toUpperCase()} 原生解析未提取到可读文本。`, {
+          hint: "请检查文件是否损坏，或尝试用 Word/WPS 重新另存。",
+        })
       }
 
       await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, parsed, {
@@ -363,7 +375,9 @@ export async function ensureSharedOcrText(
     }
 
     if (preferOcr && !ocrConfig) {
-      throw new Error("当前未启用 OCR，引导先完成 OCR 设置后再试。")
+      throw createAppError("MISSING_CONFIG", "当前未启用 OCR。", {
+        hint: "请到设置中完成 OCR 配置后再试。",
+      })
     }
 
     const result = await readDocumentAsMarkdown(absoluteFilePath, ocrConfig, {
@@ -374,7 +388,9 @@ export async function ensureSharedOcrText(
     throwIfAborted(signal)
     const text = normalizeExtractedDocumentText(result.markdown, emptyTextFallback)
     if (!text) {
-      throw new Error("提取结果为空")
+      throw createAppError("FILE_IO", "提取结果为空。", {
+        hint: "请确认文件包含可读文本；若是扫描件，请先启用 OCR。",
+      })
     }
 
     await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, text, {
@@ -603,7 +619,7 @@ export async function runOcrCache(
       failures.push({
         filePath: file.relativePath,
         fileName: file.name,
-        message: error instanceof Error ? error.message : String(error),
+        message: formatAppErrorDetail(toAppError(error)),
       })
     }
 

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react"
 import { GitCompare, History, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { deleteVersion, listVersions, readVersion, type SavedVersion } from "@/lib/draft-versions"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast } from "@/stores/toast-store"
 
 interface MarkdownVersionPanelProps {
   filePath: string
@@ -31,7 +31,7 @@ export function MarkdownVersionPanel({
       setVersions(await listVersions(filePath))
       setSelected((current) => current.filter((value) => value !== id))
     } catch (err) {
-      showToast(`删除版本失败：${err instanceof Error ? err.message : String(err)}`, "error")
+      showErrorToast(err, { operation: "删除版本" })
     }
   }
 
@@ -63,7 +63,7 @@ export function MarkdownVersionPanel({
 
       onCompare(contentA, contentB, versionA, versionB)
     } catch (err) {
-      showToast(`加载版本失败：${err instanceof Error ? err.message : String(err)}`, "error")
+      showErrorToast(err, { operation: "加载版本" })
     }
   }
 

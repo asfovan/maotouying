@@ -69,7 +69,7 @@ describe("document-desensitization-processing", () => {
   it("marks LLM length-limit failures so callers do not save partial drafts", () => {
     const error = createLlmLengthLimitError()
 
-    expect(error.message).toBe(DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE)
+    expect(error.message).toContain(DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE)
     expect(isLlmLengthLimitError(error)).toBe(true)
     expect(isLlmLengthLimitError(new Error("其他错误"))).toBe(false)
   })

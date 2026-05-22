@@ -1,3 +1,4 @@
+import { createAppError } from "@/lib/app-error"
 import type { ChatMessage } from "@/lib/llm-client"
 
 const EMPTY_OR_UNAVAILABLE_TEXTS = new Set([
@@ -9,7 +10,9 @@ export function ensureOrganizableDocumentText(text: string): string {
   const trimmed = text.trim()
 
   if (!trimmed || EMPTY_OR_UNAVAILABLE_TEXTS.has(trimmed)) {
-    throw new Error("未能提取到可整理的正文。请确认文件包含可读文本；扫描件请先启用 OCR。")
+    throw createAppError("FILE_IO", "未能提取到可整理的正文。", {
+      hint: "请确认文件包含可读文本；扫描件请先启用 OCR。",
+    })
   }
 
   return trimmed

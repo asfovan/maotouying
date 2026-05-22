@@ -1,11 +1,20 @@
 import { createDirectory, fileExists, readFile, writeFile } from "@/commands/fs"
 import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
+  createAppError,
+  isLegacyOfficeExtension,
+  unsupportedFormatError,
+} from "@/lib/app-error"
+import {
   buildDocumentOrganizationMessages,
   ensureOrganizableDocumentText,
   normalizeOrganizedDocumentMarkdown,
 } from "@/lib/document-organizer"
-import { getDocumentReadExtension } from "@/lib/document-read-strategy"
+import {
+  getDocumentReadExtension,
+  isNativeParseExtension,
+  isOcrPathExtension,
+} from "@/lib/document-read-strategy"
 import { readCaseDocumentText } from "@/lib/document-text"
 import { buildDocumentDraftPath } from "@/lib/ocr-draft"
 import { getFileName, joinPath, relativePath } from "@/lib/path-utils"
@@ -35,7 +44,7 @@ export interface ExtractAndOrganizeResult {
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) {
-    throw new Error("aborted")
+    throw createAppError("ABORTED", "操作已取消。")
   }
 }
 
@@ -94,7 +103,11 @@ async function collectModelResponse(
   }
 
   if (finishReason === "length") {
-    throw new Error("模型整理正文时达到长度限制，当前输出可能不完整。已停止保存，请调小上下文后重试。")
+    throw createAppError(
+      "INPUT_TOO_HEAVY",
+      "模型整理正文时达到长度限制，当前输出可能不完整。",
+      { hint: "请缩小上下文范围（拆分文件或选用更长上下文的模型）后重试。" },
+    )
   }
 
   return response.trim()
@@ -111,12 +124,26 @@ export async function extractAndOrganizeDocument({
 }: ExtractAndOrganizeOptions): Promise<ExtractAndOrganizeResult> {
   const extension = getDocumentReadExtension(filePath)
 
+  // 在调用后端前就拦截不支持的格式，避免落到一坨「原生解析未提取到可读文本」式的错误里。
+  if (isLegacyOfficeExtension(extension)) {
+    throw unsupportedFormatError(extension)
+  }
+  if (
+    !DIRECT_TEXT_EXTENSIONS.has(extension) &&
+    !isNativeParseExtension(extension) &&
+    !isOcrPathExtension(extension)
+  ) {
+    throw unsupportedFormatError(extension)
+  }
+
   if (DIRECT_TEXT_EXTENSIONS.has(extension)) {
     onProgress?.("源文件已是 Markdown/TXT，跳过正文整理...")
     const directMarkdown = await readFile(filePath)
     throwIfAborted(signal)
     if (!directMarkdown.trim()) {
-      throw new Error("源文件正文为空，无法执行文档脱敏。")
+      throw createAppError("FILE_IO", "源文件正文为空，无法执行文档脱敏。", {
+        hint: "请确认文件确实包含可读内容，或换一个文件再试。",
+      })
     }
 
     return {
@@ -132,7 +159,9 @@ export async function extractAndOrganizeDocument({
     const organizedMarkdown = await readFile(organizedFilePath)
     throwIfAborted(signal)
     if (!organizedMarkdown.trim()) {
-      throw new Error("整理后文档内容为空，请检查或删除该文件后重试。")
+      throw createAppError("FILE_IO", "整理后文档内容为空。", {
+        hint: "请删除已有的整理稿后重试，或换一个文件再试。",
+      })
     }
 
     return {
@@ -173,12 +202,16 @@ export async function extractAndOrganizeDocument({
   throwIfAborted(signal)
 
   if (!organizedMarkdown) {
-    throw new Error("LLM 未返回可用的整理结果，请重试。")
+    throw createAppError("UPSTREAM_FAILURE", "LLM 未返回可用的整理结果。", {
+      hint: "请重试一次；若多次失败，请检查 LLM 设置或更换模型。",
+    })
   }
 
   const coverageError = getOrganizedMarkdownCoverageError(sourceText, organizedMarkdown)
   if (coverageError) {
-    throw new Error(coverageError)
+    throw createAppError("INPUT_TOO_HEAVY", coverageError, {
+      hint: "建议拆分文件或换用更长上下文的模型后重试。",
+    })
   }
 
   onProgress?.("正在保存整理后正文...")

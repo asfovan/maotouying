@@ -11,9 +11,9 @@ import {
 } from "@/components/auth/login-view"
 import { usePublicSettings } from "@/hooks/use-public-settings"
 import * as authApi from "@/lib/api/auth"
-import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
+import { createAppError } from "@/lib/app-error"
 
 const DEFAULT_COOLDOWN_SECONDS = 60
 
@@ -94,7 +94,7 @@ export function RegisterView({
         setTurnstileResetKey((current) => current + 1)
       }
     } catch (sendError) {
-      showToast(getErrorMessage(sendError), "error")
+      showErrorToast(sendError)
     } finally {
       setSendingCode(false)
     }
@@ -104,15 +104,15 @@ export function RegisterView({
     event.preventDefault()
 
     if (!canSubmit) {
-      showToast("请完整填写注册信息", "error")
+      showErrorToast(createAppError("MISSING_CONFIG", "请完整填写注册信息。"))
       return
     }
     if (password !== passwordConfirm) {
-      showToast("两次输入的密码不一致", "error")
+      showErrorToast(createAppError("MISSING_CONFIG", "两次输入的密码不一致。"))
       return
     }
     if (invitationRequired && invitationCode.trim().length === 0) {
-      showToast("请输入邀请码", "error")
+      showErrorToast(createAppError("MISSING_CONFIG", "请输入邀请码。"))
       return
     }
 
@@ -129,7 +129,7 @@ export function RegisterView({
       })
       onClose?.()
     } catch (submitError) {
-      showToast(getErrorMessage(submitError), "error")
+      showErrorToast(submitError)
     } finally {
       setSubmitting(false)
     }

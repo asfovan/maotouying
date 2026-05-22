@@ -12,9 +12,8 @@ import {
   formatRedeemType,
 } from "@/components/account/format"
 import * as redeemApi from "@/lib/api/redeem"
-import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { RedeemCode } from "@/lib/api/redeem"
 
 const REDEEM_HISTORY_LIMIT = 25
@@ -36,7 +35,7 @@ export function RedeemTab() {
       const list = await redeemApi.getHistory({ limit: REDEEM_HISTORY_LIMIT })
       setHistory(list)
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
     } finally {
       setLoading(false)
       setRefreshing(false)
@@ -71,7 +70,7 @@ export function RedeemTab() {
 
       await reloadHistory(true)
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
     } finally {
       setRedeeming(false)
     }

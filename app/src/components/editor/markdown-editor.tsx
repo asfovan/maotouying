@@ -15,7 +15,7 @@ import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileName } from "@/lib/path-utils"
 import { saveVersion, type SavedVersion } from "@/lib/draft-versions"
 import { useAppStore } from "@/stores/app-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface MilkdownEditorProps {
   editorKey: string
@@ -268,7 +268,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
       setVersionRefreshKey((value) => value + 1)
       showToast(`已存为版本：${label}`, "success")
     } catch (err) {
-      showToast(`保存版本失败：${err instanceof Error ? err.message : String(err)}`, "error")
+      showErrorToast(err, { operation: "保存版本" })
       throw err
     }
   }

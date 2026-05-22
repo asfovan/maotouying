@@ -27,7 +27,7 @@ import * as paymentApi from "@/lib/api/payment"
 import { isPaidStatus, isPendingStatus } from "@/lib/api/payment"
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore, useProfile } from "@/stores/auth-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { CheckoutInfo, PaymentOrder } from "@/lib/api/payment"
 
 const ORDERS_PAGE_SIZE = 20
@@ -88,7 +88,7 @@ export function WalletTab() {
         setCheckoutInfo(checkoutData)
       } catch (err) {
         if (silent) {
-          showToast(getErrorMessage(err), "error")
+          showErrorToast(err)
         } else {
           setError(getErrorMessage(err))
         }
@@ -127,7 +127,7 @@ export function WalletTab() {
         await reloadOrders(ordersPage)
       }
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
     } finally {
       setVerifyingOrderId(null)
     }
@@ -150,7 +150,7 @@ export function WalletTab() {
       }
       setCancelTarget(null)
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
     } finally {
       setCancelingOrderId(null)
     }

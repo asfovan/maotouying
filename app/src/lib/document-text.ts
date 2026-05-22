@@ -1,6 +1,7 @@
 import type { DocumentReadProgress } from "@/commands/documents"
 import { preprocessFile } from "@/commands/fs"
 import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
+import { createAppError, unsupportedFormatError } from "@/lib/app-error"
 import {
   getDocumentReadExtension,
   isImageOcrExtension,
@@ -40,7 +41,7 @@ export interface ReadCaseDocumentTextOptions {
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
-    throw new Error("aborted")
+    throw createAppError("ABORTED", "操作已取消。")
   }
 }
 
@@ -87,7 +88,11 @@ export async function readCaseDocumentText(
     )
     throwIfAborted(signal)
     if (!parsed) {
-      throw new Error(`${extension.toUpperCase()} 原生解析未提取到可读文本。`)
+      throw createAppError(
+        "FILE_IO",
+        `${extension.toUpperCase()} 原生解析未提取到可读文本。`,
+        { hint: "请检查文件是否损坏，或尝试用 Word/WPS 重新另存。" },
+      )
     }
 
     await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, parsed, {
@@ -104,7 +109,7 @@ export async function readCaseDocumentText(
   }
 
   if (!isOcrPathExtension(extension)) {
-    throw new Error(`当前文件类型不在统一文档读取策略内：.${extension || "unknown"}`)
+    throw unsupportedFormatError(extension)
   }
 
   const result = await ensureSharedOcrText({

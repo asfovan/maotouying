@@ -120,7 +120,7 @@ pub async fn search_in_directory(
         )
     })
     .await
-    .map_err(|error| format!("目录搜索线程失败：{}", error))?;
+    .map_err(|error| format!("FILE_IO: 目录搜索线程失败：{}", error))?;
 
     if let Some(request_id) = request_id.as_deref() {
         app.state::<SearchCancelState>().clear(request_id);
@@ -141,13 +141,13 @@ fn search_in_directory_impl(
 ) -> Result<SearchResult, String> {
     let root = Path::new(&path);
     if !root.exists() {
-        return Err(format!("Path does not exist: '{}'", path));
+        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
     }
     if !root.is_dir() {
-        return Err(format!("Path is not a directory: '{}'", path));
+        return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
     }
     if query.trim().is_empty() {
-        return Err("Search query cannot be empty".to_string());
+        return Err("MISSING_CONFIG: Search query cannot be empty".to_string());
     }
 
     let case_sensitive = case_sensitive.unwrap_or(false);
@@ -286,7 +286,7 @@ fn build_search_patterns(query: &str, case_sensitive: bool) -> Result<SearchPatt
             let literal_query = regex::escape(query);
             try_build_search_patterns(&literal_query, case_sensitive).map_err(|fallback_error| {
                 format!(
-                    "Invalid search query: {}; literal fallback also failed: {}",
+                    "MISSING_CONFIG: Invalid search query: {}; literal fallback also failed: {}",
                     primary_error, fallback_error
                 )
             })
@@ -316,7 +316,7 @@ fn check_search_cancelled(
         .map(|request_id| cancel_state.is_cancelled(request_id))
         .unwrap_or(false)
     {
-        return Err("aborted".to_string());
+        return Err("ABORTED: aborted".to_string());
     }
 
     Ok(())
@@ -401,7 +401,7 @@ fn search_text_file(
                 Ok(true)
             }),
         )
-        .map_err(|err| format!("Failed to search '{}': {}", file_path, err))?;
+        .map_err(|err| format!("FILE_IO: Failed to search '{}': {}", file_path, err))?;
 
     Ok(())
 }

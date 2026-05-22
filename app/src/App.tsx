@@ -34,7 +34,7 @@ import { LoginDialog } from "@/components/auth/login-dialog"
 import { MandatoryUpdateDialog } from "@/components/update/mandatory-update-dialog"
 import { checkForUpdate } from "@/lib/updater"
 import { useUpdateStore } from "@/stores/update-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import type { Case } from "@/types/case"
 
@@ -103,7 +103,7 @@ function AuthenticatedApp() {
 
   useEffect(() => {
     for (const error of getSkillLoadErrors()) {
-      showToast(`技能加载失败：${error.message}`, "error")
+      showErrorToast(error, { operation: "技能加载" })
     }
   }, [])
 
@@ -158,7 +158,7 @@ function AuthenticatedApp() {
       notifySkillsChanged()
 
       for (const error of skillErrors) {
-        showToast(`技能加载失败：${error}`, "error")
+        showErrorToast(error, { operation: "技能加载" })
       }
     }
 

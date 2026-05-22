@@ -4,10 +4,11 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DiffPreview } from "@/components/chat/diff-preview"
 import { applyPendingPatch, usePendingPatchStore } from "@/stores/pending-patch-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { ToolCallRecord } from "@/stores/chat-store"
 import type { ReviewNote } from "@/lib/text-artifacts"
 import type { MessagePart } from "@/lib/message-parts"
+import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
 
 interface PatchProposalResult {
   patchId?: string
@@ -97,13 +98,14 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
   }
 
   if (error) {
+    const displayError = formatAppErrorDetail(toAppError(result?.message ?? error))
     return (
       <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
         <div className="flex items-center gap-2 font-medium text-destructive">
           <AlertTriangle className="h-4 w-4" />
           <span>文本补丁生成失败</span>
         </div>
-        <p className="mt-2 break-words text-muted-foreground">{result?.message ?? error}</p>
+        <p className="mt-2 break-words text-muted-foreground">{displayError}</p>
       </div>
     )
   }
@@ -124,7 +126,7 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
         showToast(applyResult.message, "error")
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error, { operation: "应用补丁" })
     } finally {
       setApplying(false)
     }

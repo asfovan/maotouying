@@ -894,6 +894,11 @@ export function useChatSend() {
               return
             }
             toolLimitExceeded = true
+            discardStreamBuffer()
+            clearStreamingContent()
+            clearStreamingThinkingBlocks()
+            finalContent = ""
+            finalThinkingBlocks = []
             showToast("工具调用超过上限，已强制结束工具链路", "error")
           },
           onRoundComplete: (round) => {

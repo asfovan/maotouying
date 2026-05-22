@@ -5,7 +5,7 @@ import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { cn } from "@/lib/utils"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { FileNode } from "@/types/case"
 
 interface EvidenceFileEntry {
@@ -143,7 +143,7 @@ export function EvidenceFileList({
       await bindEvidenceFileToTarget(casePath, filePath)
       showToast("文件已绑定到当前条目", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -152,7 +152,7 @@ export function EvidenceFileList({
       await unbindEvidenceFileFromTarget(casePath, filePath)
       showToast("文件已从当前条目移除", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 

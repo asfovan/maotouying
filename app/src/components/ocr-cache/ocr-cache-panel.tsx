@@ -39,7 +39,7 @@ import { basename, joinPath, relativePath } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useOcrCacheStore, type OcrCachePhase } from "@/stores/ocr-cache-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { OcrProcessingMode } from "@/stores/evidence-book-store"
 import type { FileNode } from "@/types/case"
 
@@ -367,7 +367,7 @@ export function OcrCachePanel() {
     try {
       await startOcr(casePath, mode)
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -388,7 +388,7 @@ export function OcrCachePanel() {
       setClearConfirmOpen(false)
       showToast(`已清除 ${result.deletedCount} 个 OCR 缓存文件。`, "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -409,7 +409,7 @@ export function OcrCachePanel() {
       setClearInvalidConfirmOpen(false)
       showToast(`已清除 ${result.deletedCount} 个无效 OCR 缓存文件。`, "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 

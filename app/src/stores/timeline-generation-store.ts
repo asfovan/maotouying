@@ -1,8 +1,9 @@
 import { create } from "zustand"
+import { createAppError, toAppError } from "@/lib/app-error"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import { runTimelineExtractionTask } from "@/lib/timeline-task"
 import type { LlmConfig } from "@/stores/app-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface TimelineGenerationStore {
   casePath: string | null
@@ -131,7 +132,7 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
       }
 
       if (result.status === "failed") {
-        throw new Error(result.error?.message ?? "时间线生成失败")
+        throw createAppError("UPSTREAM_FAILURE", result.error?.message ?? "时间线生成失败。")
       }
 
       const finalProgress = useTimelineGenerationStore.getState().progress
@@ -146,7 +147,10 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
         return false
       }
 
-      const message = error instanceof Error ? error.message : String(error)
+      const appError = toAppError(error)
+      const inlineMessage = appError.hint
+        ? `${appError.detail}（${appError.hint}）`
+        : appError.detail
       if (useTimelineGenerationStore.getState().abortController === controller) {
         set({
           abortController: null,
@@ -157,11 +161,11 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
             currentFile: "",
             extractedEvents: 0,
             status: "error",
-            error: message,
+            error: inlineMessage,
           },
         })
       }
-      showToast(`生成时间线失败：${message}`, "error")
+      showErrorToast(error, { operation: "生成时间线" })
       return false
     } finally {
       if (useTimelineGenerationStore.getState().abortController === controller) {

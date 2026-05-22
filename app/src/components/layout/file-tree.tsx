@@ -49,7 +49,7 @@ import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { FileNode } from "@/types/case"
 
 type ContextMenuState =
@@ -458,7 +458,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
       )
       setDeleteTarget(null)
     } catch (error) {
-      showToast(`删除失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "删除" })
     } finally {
       setDeleting(false)
     }
@@ -643,7 +643,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         await navigator.clipboard.writeText(menu.node.path)
                         showToast(`已复制路径：${menu.node.path}`, "success")
                       } catch (error) {
-                        showToast(`复制路径失败：${String(error)}`, "error")
+                        showErrorToast(error, { operation: "复制路径" })
                       }
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
@@ -660,7 +660,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                       try {
                         await revealNodeInFileManager(menu.node)
                       } catch (error) {
-                        showToast(`打开失败：${String(error)}`, "error")
+                        showErrorToast(error, { operation: "打开" })
                       }
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
@@ -685,7 +685,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         await copyFile(menu.node.path, destination)
                         showToast(`已另存为 ${destination}`, "success")
                       } catch (error) {
-                        showToast(`另存为失败：${String(error)}`, "error")
+                        showErrorToast(error, { operation: "另存为" })
                       }
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
@@ -705,7 +705,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                           ocrConfig: ocrAvailability.config,
                         })
                       } catch (error) {
-                        showToast(`打印失败：${String(error)}`, "error")
+                        showErrorToast(error, { operation: "打印" })
                       }
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
@@ -776,7 +776,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         await navigator.clipboard.writeText(menu.node.path)
                         showToast(`已复制路径：${menu.node.path}`, "success")
                       } catch (error) {
-                        showToast(`复制路径失败：${String(error)}`, "error")
+                        showErrorToast(error, { operation: "复制路径" })
                       }
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
@@ -793,7 +793,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                       try {
                         await revealNodeInFileManager(menu.node)
                       } catch (error) {
-                        showToast(`打开失败：${String(error)}`, "error")
+                        showErrorToast(error, { operation: "打开" })
                       }
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"

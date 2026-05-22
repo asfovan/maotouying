@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/button"
 import type { ToolCallRecord } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import type { MessagePart } from "@/lib/message-parts"
+import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
 
 interface FileOutputResult {
   outputPath?: string
@@ -68,13 +69,14 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
   }
 
   if (error) {
+    const displayError = formatAppErrorDetail(toAppError(result?.message ?? error))
     return (
       <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
         <div className="flex items-center gap-2 font-medium text-destructive">
           <AlertTriangle className="h-4 w-4" />
           <span>文本产出物生成失败</span>
         </div>
-        <p className="mt-2 break-words text-muted-foreground">{result?.message ?? error}</p>
+        <p className="mt-2 break-words text-muted-foreground">{displayError}</p>
       </div>
     )
   }

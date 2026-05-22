@@ -82,7 +82,7 @@ fn ensure_allowed_url(url: &str) -> Result<(), String> {
     if ALLOWED_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) {
         Ok(())
     } else {
-        Err(format!("Unsupported LLM proxy URL: {}", url))
+        Err(format!("UNSUPPORTED_FORMAT: Unsupported LLM proxy URL: {}", url))
     }
 }
 
@@ -91,9 +91,9 @@ fn build_headers(headers: HashMap<String, String>) -> Result<HeaderMap, String> 
 
     for (name, value) in headers {
         let header_name = HeaderName::try_from(name.as_str())
-            .map_err(|error| format!("Invalid header name '{}': {}", name, error))?;
+            .map_err(|error| format!("UPSTREAM_FAILURE: Invalid header name '{}': {}", name, error))?;
         let header_value = HeaderValue::from_str(&value)
-            .map_err(|error| format!("Invalid header value for '{}': {}", name, error))?;
+            .map_err(|error| format!("UPSTREAM_FAILURE: Invalid header value for '{}': {}", name, error))?;
         result.insert(header_name, header_value);
     }
 
@@ -160,14 +160,14 @@ pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) 
 
             let client = client_builder
                 .build()
-                .map_err(|error| format!("Failed to create HTTP client: {}", error))?;
+                .map_err(|error| format!("UPSTREAM_FAILURE: Failed to create HTTP client: {}", error))?;
             let mut response = client
                 .post(&request_url)
                 .headers(headers)
                 .json(&request_body)
                 .send()
                 .await
-                .map_err(|error| format!("Failed to send request: {}", error))?;
+                .map_err(|error| format!("UPSTREAM_FAILURE: Failed to send request: {}", error))?;
 
             if !response.status().is_success() {
                 let status = response.status();
@@ -195,7 +195,7 @@ pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) 
                 let body = response
                     .text()
                     .await
-                    .map_err(|error| format!("Failed to read response body: {}", error))?;
+                    .map_err(|error| format!("UPSTREAM_FAILURE: Failed to read response body: {}", error))?;
                 if !body.is_empty() {
                     emit_chunk(&window_for_task, &request_id_for_task, body.into_bytes());
                 }
@@ -207,7 +207,7 @@ pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) 
                 let chunk = response
                     .chunk()
                     .await
-                    .map_err(|error| format!("Failed to read streaming response: {}", error))?;
+                    .map_err(|error| format!("UPSTREAM_FAILURE: Failed to read streaming response: {}", error))?;
 
                 match chunk {
                     Some(bytes) => {

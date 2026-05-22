@@ -6,7 +6,7 @@ import { syncManagedGatewayKeyFromAccount, type AuthKeyRotatedSource } from "@/l
 import { ApiError, getErrorMessage } from "@/lib/api-client"
 import { saveLlmConfig } from "@/lib/project-store"
 import { useAppStore } from "@/stores/app-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { AuthTokens, AuthUser } from "@/lib/account-store"
 import type {
   ForgotPasswordRequest,
@@ -370,7 +370,7 @@ async function syncActiveKeyFromAccount(): Promise<void> {
     if (error instanceof ApiError && error.status === 401) {
       throw error
     }
-    showToast(`同步 API Key 失败：${getErrorMessage(error)}`, "error")
+    showErrorToast(error, { operation: "同步 API Key" })
   }
 }
 

@@ -1,7 +1,8 @@
 import { useCallback } from "react"
 import { ftsIndexCase, type FtsIndexStats } from "@/commands/fts"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast } from "@/stores/toast-store"
+import { toAppError } from "@/lib/app-error"
 
 const pendingIndexRuns = new Map<string, Promise<FtsIndexStats>>()
 
@@ -45,13 +46,16 @@ export function useIndexCase() {
           return stats
         })
         .catch((error) => {
-          const message = error instanceof Error ? error.message : String(error)
+          const appError = toAppError(error)
+          const inlineMessage = appError.hint
+            ? `${appError.title}：${appError.detail}（${appError.hint}）`
+            : `${appError.title}：${appError.detail}`
           updateTask(taskId, {
             status: "error",
-            error: message,
-            progress: `全文索引失败：${message}`,
+            error: inlineMessage,
+            progress: `全文索引失败：${appError.detail}`,
           })
-          showToast(`全文索引失败：${message}`, "error")
+          showErrorToast(error, { operation: "全文索引" })
           throw error
         })
         .finally(() => {

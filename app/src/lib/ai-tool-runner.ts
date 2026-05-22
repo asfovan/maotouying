@@ -93,6 +93,17 @@ function createSoftLimitPrompt(limit: number): ChatMessage {
   }
 }
 
+function createToolLimitFinalAnswerPrompt(limit: number): ChatMessage {
+  return {
+    role: "system",
+    content: [
+      `工具调用已达到 ${limit} 轮上限，本轮新的工具调用不会执行。`,
+      "请立即基于已经取得的上下文和工具结果给出最终回答。",
+      "如果信息不足，请说明已经完成的核查、缺少的信息，以及建议用户如何缩小任务；不要再调用工具或申请追加轮次。",
+    ].join("\n"),
+  }
+}
+
 function stripMoreRoundsMarker(content: string): string {
   return content.trimStart().startsWith(MORE_ROUNDS_MARKER)
     ? content.replace(/^\s*\[REQUEST_MORE_ROUNDS\]\s*/, "")
@@ -198,6 +209,46 @@ export async function runConversation({
 
     if (hardFinalRound || (softLimitDecisionRound && !requestedMoreRounds)) {
       onToolCallLimitExceeded?.(toolCalls, assistantContent)
+      conversationMessages.push(createToolLimitFinalAnswerPrompt(currentSoftLimit))
+
+      let finalStreamError: Error | null = null
+      let finalThinkingBlocks: ThinkingBlock[] = []
+      await streamChat(
+        config,
+        conversationMessages,
+        {
+          onToken: (token) => {
+            onAssistantContent?.(token, round)
+          },
+          onThinkingBlocks: (blocks) => {
+            finalThinkingBlocks = blocks
+            if (blocks.length > 0) {
+              onAssistantThinkingBlocks?.(blocks, round)
+            }
+          },
+          onToolCallDelta: () => {},
+          onToolCalls: () => {},
+          onDone: () => {},
+          onError: (error) => {
+            finalStreamError = error
+          },
+        },
+        {
+          signal,
+          tools,
+          toolChoice: "none",
+        },
+      )
+
+      if (finalStreamError) {
+        throw finalStreamError
+      }
+      if (signal?.aborted) {
+        return
+      }
+      if (finalThinkingBlocks.length > 0) {
+        onAssistantThinkingBlocks?.(finalThinkingBlocks, round)
+      }
       onRoundComplete?.(round)
       return
     }

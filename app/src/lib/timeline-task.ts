@@ -1,4 +1,5 @@
 import { listDirectory } from "@/commands/fs"
+import { createAppError } from "@/lib/app-error"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { throwIfAborted } from "@/lib/ai-tools/shared/common"
 import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
@@ -110,7 +111,7 @@ function getCasePathForTask(casePath?: string) {
 
   const currentCase = useAppStore.getState().currentCase
   if (!currentCase) {
-    throw new Error("未打开案件")
+    throw createAppError("MISSING_CONFIG", "未打开案件。")
   }
 
   return currentCase.path
@@ -275,7 +276,7 @@ export async function runTimelineExtractionTask(
   try {
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
-      throw new Error(configError)
+      throw createAppError("MISSING_CONFIG", configError)
     }
 
     throwIfAborted(controller.signal)

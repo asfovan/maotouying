@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import { saveAssistantContent } from "@/commands/fs"
 import { getPdfPageCount } from "@/commands/documents"
+import { createAppError, toAppError } from "@/lib/app-error"
 import {
   addTableEntry as addTableEntryToStore,
   applyPageMap,
@@ -372,7 +373,7 @@ function buildMatchReportOrNull(book: EvidenceBook | null) {
 
 function assertCanPaginateEvidenceBook(book: EvidenceBook | null) {
   if (!hasEvidenceTableEntries(book)) {
-    throw new Error("请先生成证据表，再进行装册。")
+    throw createAppError("MISSING_CONFIG", "请先生成证据表，再进行装册。")
   }
 }
 
@@ -598,12 +599,16 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
     try {
       if (!ocrAvailability.config) {
-        throw new Error(ocrAvailability.message ?? "请先在设置中启用 OCR。")
+        throw createAppError("MISSING_CONFIG", ocrAvailability.message ?? "请先在设置中启用 OCR。")
       }
 
       const allFiles = await listEvidenceFiles(casePath)
       if (allFiles.length === 0) {
-        throw new Error("evidence/ 目录中没有可进行 OCR 的 PDF、JPG、PNG 或 DOCX 文件。")
+        throw createAppError(
+          "MISSING_CONFIG",
+          "evidence/ 目录中没有可进行 OCR 的 PDF、JPG、PNG 或 DOCX 文件。",
+          { hint: "请先把待 OCR 的证据文件放入 evidence/ 目录后再试。" },
+        )
       }
 
       batch = beginSharedOcrBatch(casePath, "evidence-book", "evidence/")
@@ -766,7 +771,10 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       set({
         abortController: null,
         phase: "error",
-        error: error instanceof Error ? error.message : String(error),
+        error: (() => {
+          const appError = toAppError(error)
+          return appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail
+        })(),
       })
     } finally {
       finishSharedOcrBatch(batch)
@@ -783,7 +791,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
     try {
       if (validationError) {
-        throw new Error(validationError)
+        throw createAppError("MISSING_CONFIG", validationError)
       }
 
       const candidateGroups = targetGroupId
@@ -792,7 +800,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       const candidateProofItemTotal = candidateGroups.reduce((sum, group) => sum + group.proofItems.length, 0)
 
       if (targetGroupId && candidateGroups.length === 0) {
-        throw new Error("未找到目标证据组。")
+        throw createAppError("MISSING_CONFIG", "未找到目标证据组。")
       }
 
       const proofItems = candidateGroups.flatMap((group) =>
@@ -802,20 +810,22 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       )
 
       if (targetGroupId && candidateGroups[0]?.proofItems.length === 0) {
-        throw new Error("该证据组还没有证明条目。")
+        throw createAppError("MISSING_CONFIG", "该证据组还没有证明条目。")
       }
 
       if (candidateProofItemTotal === 0) {
-        throw new Error("请先至少录入一条证明条目。")
+        throw createAppError("MISSING_CONFIG", "请先至少录入一条证明条目。")
       }
 
       const ocrStatus = await get().refreshOcrStatus(casePath)
       if (ocrStatus.totalFiles === 0) {
-        throw new Error("evidence/ 目录中还没有可进行 OCR 的证据文件。")
+        throw createAppError("MISSING_CONFIG", "evidence/ 目录中还没有可进行 OCR 的证据文件。")
       }
       if (!isEvidenceOcrComplete(ocrStatus)) {
-        throw new Error(
-          `OCR 预处理尚未完成，当前还有 ${ocrStatus.uncachedFiles} 个文件未缓存文本。继续生成证据表会导致匹配范围不完整、摘要缺失或漏掉证据文件。`,
+        throw createAppError(
+          "MISSING_CONFIG",
+          `OCR 预处理尚未完成，当前还有 ${ocrStatus.uncachedFiles} 个文件未缓存文本。`,
+          { hint: "请先完成 OCR 预处理；否则证据表会匹配不完整、摘要缺失或漏掉证据文件。" },
         )
       }
 
@@ -838,7 +848,9 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
       const documents = await loadEvidenceDocuments(casePath)
       if (documents.length === 0) {
-        throw new Error("尚未找到可用于匹配的 OCR 文本，请先执行 OCR 预处理。")
+        throw createAppError("MISSING_CONFIG", "尚未找到可用于匹配的 OCR 文本。", {
+          hint: "请先执行 OCR 预处理后再生成证据表。",
+        })
       }
 
       set({
@@ -1038,7 +1050,10 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       set({
         abortController: null,
         phase: "error",
-        error: error instanceof Error ? error.message : String(error),
+        error: (() => {
+          const appError = toAppError(error)
+          return appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail
+        })(),
       })
     }
   },
@@ -1113,7 +1128,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     const availablePaths = (await listEvidenceFiles(casePath)).map((entry) => entry.relativePath)
     const referencedAvailablePaths = collectReferencedAvailableEvidencePaths(book, availablePaths)
     if (referencedAvailablePaths.length === 0) {
-      throw new Error("证据表里还没有绑定可参与装册的文件。")
+      throw createAppError("MISSING_CONFIG", "证据表里还没有绑定可参与装册的文件。")
     }
     const sortedPaths = mergeManualPageOrder(
       get().pageOrder,
@@ -1173,7 +1188,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   bindEvidenceFileToTarget: async (casePath, filePath) => {
     const target = get().bindingTargetEntry
     if (!target) {
-      throw new Error("请先在证据表中选择当前目标条目。")
+      throw createAppError("MISSING_CONFIG", "请先在证据表中选择当前目标条目。")
     }
 
     const book = get().book ?? (await readEvidenceBook(casePath))
@@ -1182,12 +1197,12 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
     if (!group || !entry) {
       set({ bindingTargetEntry: null })
-      throw new Error("当前目标条目已不存在，请重新选择。")
+      throw createAppError("MISSING_CONFIG", "当前目标条目已不存在，请重新选择。")
     }
 
     const selectedReference = normalizeEvidenceReference(filePath)
     if (!selectedReference) {
-      throw new Error("无法识别选中的证据文件。")
+      throw createAppError("FILE_IO", "无法识别选中的证据文件。")
     }
 
     let nextFilePaths = entry.filePaths.map(normalizeEvidenceReference).filter(Boolean)
@@ -1207,7 +1222,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   unbindEvidenceFileFromTarget: async (casePath, filePath) => {
     const target = get().bindingTargetEntry
     if (!target) {
-      throw new Error("请先在证据表中选择当前目标条目。")
+      throw createAppError("MISSING_CONFIG", "请先在证据表中选择当前目标条目。")
     }
 
     const book = get().book ?? (await readEvidenceBook(casePath))
@@ -1216,12 +1231,12 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
     if (!group || !entry) {
       set({ bindingTargetEntry: null })
-      throw new Error("当前目标条目已不存在，请重新选择。")
+      throw createAppError("MISSING_CONFIG", "当前目标条目已不存在，请重新选择。")
     }
 
     const selectedReference = normalizeEvidenceReference(filePath)
     if (!selectedReference) {
-      throw new Error("无法识别选中的证据文件。")
+      throw createAppError("FILE_IO", "无法识别选中的证据文件。")
     }
 
     const nextFilePaths = entry.filePaths

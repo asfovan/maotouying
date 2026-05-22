@@ -40,7 +40,8 @@ import {
   isDocumentDesensitizingPhase,
   useDocumentDesensitizationStore,
 } from "@/stores/document-desensitization-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
+import { createAppError, toAppError } from "@/lib/app-error"
 import type { Case } from "@/types/case"
 
 function stripCodeFence(content: string) {
@@ -431,13 +432,13 @@ export function DocumentDesensitizationRunner() {
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
       store.setError(configError)
-      showToast(configError, "error")
+      showErrorToast(createAppError("MISSING_CONFIG", configError))
       return
     }
 
     const ruleError = validateDocumentDesensitizationConfig(currentConfig)
     if (ruleError) {
-      showToast(ruleError, "error")
+      showErrorToast(createAppError("MISSING_CONFIG", ruleError))
       return
     }
 
@@ -500,7 +501,7 @@ export function DocumentDesensitizationRunner() {
         onProgress: (phase, message) => updateProgress(phase, message),
       })
       if (controller.signal.aborted) {
-        throw new Error("aborted")
+        throw createAppError("ABORTED", "操作已取消。")
       }
 
       const completedAt = new Date()
@@ -518,11 +519,11 @@ export function DocumentDesensitizationRunner() {
         durationMs,
       }
       if (controller.signal.aborted) {
-        throw new Error("aborted")
+        throw createAppError("ABORTED", "操作已取消。")
       }
       await writeFile(outputPath, resultWithOutput.redactedMarkdown)
       if (controller.signal.aborted) {
-        throw new Error("aborted")
+        throw createAppError("ABORTED", "操作已取消。")
       }
       await refreshCaseTree(currentCase)
       bumpDataVersion()
@@ -571,17 +572,17 @@ export function DocumentDesensitizationRunner() {
         return
       }
 
-      const message =
-        desensitizationError instanceof Error
-          ? desensitizationError.message
-          : String(desensitizationError)
-      useDocumentDesensitizationStore.getState().setError(message)
+      const appError = toAppError(desensitizationError)
+      const inlineMessage = appError.hint
+        ? `${appError.title}：${appError.detail}（${appError.hint}）`
+        : `${appError.title}：${appError.detail}`
+      useDocumentDesensitizationStore.getState().setError(inlineMessage)
       updateTask(taskId, {
         status: "error",
-        error: message,
-        progress: `文档脱敏失败：${message}`,
+        error: inlineMessage,
+        progress: `文档脱敏失败：${appError.detail}`,
       })
-      showToast(`文档脱敏失败：${message}`, "error")
+      showErrorToast(desensitizationError, { operation: "文档脱敏" })
       window.setTimeout(() => removeTask(taskId), 5000)
     }
   }

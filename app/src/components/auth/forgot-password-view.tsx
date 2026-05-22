@@ -10,9 +10,8 @@ import {
   type AuthSurfaceMode,
 } from "@/components/auth/login-view"
 import { usePublicSettings } from "@/hooks/use-public-settings"
-import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 const COOLDOWN_SECONDS = 60
 
@@ -74,7 +73,7 @@ export function ForgotPasswordView({
       setCooldown(COOLDOWN_SECONDS)
       showToast("重置链接已发送", "success")
     } catch (submitError) {
-      showToast(getErrorMessage(submitError), "error")
+      showErrorToast(submitError)
     } finally {
       setSubmitting(false)
     }

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import type { Case, CaseMetadata, FileNode } from "@/types/case"
 import type { CaseImportTarget } from "@/lib/material-import"
+import { createAppError } from "@/lib/app-error"
 import { basename, dirname, joinPath, normalizePath } from "@/lib/path-utils"
 
 export async function readFile(path: string): Promise<string> {
@@ -138,7 +139,7 @@ export async function searchInDirectory(
 
   if (options.signal?.aborted) {
     unlisten?.()
-    throw new Error("aborted")
+    throw createAppError("ABORTED", "操作已取消。")
   }
 
   let settled = false
@@ -286,10 +287,14 @@ export async function openCase(path: string): Promise<Case> {
     }
   } catch {
     if (!hasCaseWorkspaceMarkers(entries)) {
-      throw new Error(
-        `所选目录不是猫头鹰案件目录:${normalizedPath}。\n` +
-          `猫头鹰案件目录需要同时包含 drafts/ 和 evidence/ 子目录。\n` +
-          `若这是一个新文件夹,请回到欢迎页使用「新建案件」初始化。`,
+      throw createAppError(
+        "FILE_IO",
+        `所选目录不是猫头鹰案件目录：${normalizedPath}。`,
+        {
+          hint:
+            "猫头鹰案件目录需要同时包含 drafts/ 和 evidence/ 子目录；"
+            + "新文件夹请回到欢迎页使用「新建案件」初始化。",
+        },
       )
     }
 

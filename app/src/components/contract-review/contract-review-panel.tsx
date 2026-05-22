@@ -16,7 +16,8 @@ import {
 import { getFileName, getFileStem, joinPath, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useContractReviewStore } from "@/stores/contract-review-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
+import { createAppError, toAppError } from "@/lib/app-error"
 import { Button } from "@/components/ui/button"
 import { ContractReviewConfig as ContractReviewConfigView } from "./contract-review-config"
 import { ContractReviewProgress } from "./contract-review-progress"
@@ -155,14 +156,14 @@ export function ContractReviewPanel() {
 
   async function handleStartReview() {
     if (!currentCase || !contractReviewFile) {
-      showToast("请先在文件树选择待审查合同", "error")
+      showErrorToast(createAppError("MISSING_CONFIG", "请先在文件树选择待审查合同。"))
       return
     }
 
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
       reviewStore.setError(configError)
-      showToast(configError, "error")
+      showErrorToast(createAppError("MISSING_CONFIG", configError))
       return
     }
 
@@ -197,22 +198,26 @@ export function ContractReviewPanel() {
           reviewStore.retryFromConfig()
           return
         }
-        const message = taskResult.error?.message ?? "合同审查失败"
-        reviewStore.setError(message)
-        showToast(`合同审查失败：${message}`, "error")
+        const fallback = new Error(taskResult.error?.message ?? "合同审查失败")
+        const appError = toAppError(fallback)
+        reviewStore.setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
+        showErrorToast(fallback, { operation: "合同审查" })
         return
       }
 
       if (!taskResult.reviewResult) {
-        throw new Error("合同审查结果缺失")
+        throw createAppError("UNKNOWN", "合同审查结果缺失。", {
+          hint: "请重试一次；若仍失败，请提供文件 + 模型组合给开发同事。",
+        })
       }
 
       reviewStore.setResult(taskResult.reviewResult, new Date(taskResult.reviewedAt))
     } catch (reviewError) {
-      const message =
-        reviewError instanceof Error ? reviewError.message : String(reviewError)
-      reviewStore.setError(message)
-      showToast(`合同审查失败：${message}`, "error")
+      const appError = toAppError(reviewError)
+      if (appError.code !== "ABORTED") {
+        reviewStore.setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
+        showErrorToast(reviewError, { operation: "合同审查" })
+      }
     }
   }
 

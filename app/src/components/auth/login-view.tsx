@@ -6,7 +6,8 @@ import { Label } from "@/components/ui/label"
 import { usePublicSettings } from "@/hooks/use-public-settings"
 import { getErrorMessage } from "@/lib/api-client"
 import { TwoFactorRequiredError, useAuthStore } from "@/stores/auth-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast } from "@/stores/toast-store"
+import { createAppError } from "@/lib/app-error"
 import { cn } from "@/lib/utils"
 import brandLogoUrl from "../../../src-tauri/icons/icon.png"
 
@@ -186,7 +187,7 @@ export function LoginView({
     setTwoFactorBlocked(false)
 
     if (!canSubmit) {
-      showToast("请填写邮箱和至少 6 位登录密码", "error")
+      showErrorToast(createAppError("MISSING_CONFIG", "请填写邮箱和至少 6 位登录密码。"))
       return
     }
 
@@ -202,7 +203,7 @@ export function LoginView({
       if (error instanceof TwoFactorRequiredError) {
         setTwoFactorBlocked(true)
       } else {
-        showToast(getErrorMessage(error), "error")
+        showErrorToast(error)
       }
     } finally {
       setSubmitting(false)

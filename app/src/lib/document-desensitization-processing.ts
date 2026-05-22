@@ -1,3 +1,4 @@
+import { createAppError } from "@/lib/app-error"
 import type {
   DocumentDesensitizationFieldResult,
   DocumentDesensitizationResult,
@@ -12,13 +13,15 @@ const MIN_CHUNK_CHARS = 3000
 const TARGET_CONTEXT_RATIO = 0.6
 
 export function createLlmLengthLimitError(): Error {
-  return new Error(DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE)
+  return createAppError("INPUT_TOO_HEAVY", DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE, {
+    hint: "请缩小一次处理的分块（拆分文件），或换用上下文更长的模型重试。",
+  })
 }
 
 export function isLlmLengthLimitError(error: unknown): boolean {
   return (
     error instanceof Error
-    && error.message === DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE
+    && error.message.includes(DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE)
   )
 }
 

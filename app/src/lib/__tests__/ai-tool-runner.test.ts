@@ -157,4 +157,43 @@ describe("ai-tool-runner", () => {
     expect(executeToolCall).toHaveBeenCalledTimes(6)
     expect(onToolCallLimitExceeded).not.toHaveBeenCalled()
   })
+
+  it("forces a final no-tool answer when the model keeps calling tools after the limit", async () => {
+    let round = 0
+    const content: string[] = []
+    const toolChoices: Array<unknown> = []
+    const executeToolCall = vi.fn(async () => "ok")
+    const onToolCallLimitExceeded = vi.fn()
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks, options?: { toolChoice?: string }) => {
+        toolChoices.push(options?.toolChoice)
+        round += 1
+        if (round <= 6) {
+          callbacks.onToolCalls?.([readCall(`call-${round}`, `materials/${round}.md`)])
+          callbacks.onDone()
+          return
+        }
+
+        callbacks.onToken("基于已读取材料给出结论。")
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "处理多个文件" }],
+      tools: [],
+      executeToolCall,
+      onAssistantContent: (token) => {
+        content.push(token)
+      },
+      onToolCallLimitExceeded,
+    })
+
+    expect(executeToolCall).toHaveBeenCalledTimes(5)
+    expect(onToolCallLimitExceeded).toHaveBeenCalledTimes(1)
+    expect(toolChoices.at(-1)).toBe("none")
+    expect(content.join("")).toBe("基于已读取材料给出结论。")
+  })
 })

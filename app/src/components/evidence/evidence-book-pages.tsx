@@ -24,7 +24,8 @@ import { readPageOrder } from "@/lib/evidence-book-store"
 import { cn } from "@/lib/utils"
 import { getFileName, joinPath, normalizePath, relativePath } from "@/lib/path-utils"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
+import { toAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
 
 interface EvidenceBookPagesProps {
@@ -401,9 +402,11 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
       )
       showToast(`装册 PDF 已生成，共 ${buildResult.totalPages} 页。`, "success")
     } catch (buildError) {
-      const message = buildError instanceof Error ? buildError.message : String(buildError)
-      setError(message)
-      showToast(message, "error")
+      const appError = toAppError(buildError)
+      if (appError.code !== "ABORTED") {
+        setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
+        showErrorToast(buildError, { operation: "装册" })
+      }
     } finally {
       setBuilding(false)
     }
@@ -421,7 +424,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
       await copyFile(mergedPdfPath, destination)
       showToast(`已导出到 ${destination}`, "success")
     } catch (saveError) {
-      showToast(`导出失败：${saveError instanceof Error ? saveError.message : String(saveError)}`, "error")
+      showErrorToast(saveError, { operation: "导出" })
     } finally {
       setSavingTarget(null)
     }
@@ -446,7 +449,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
       await copyFile(mergedPdfPath, destination)
       showToast(`已另存为 ${destination}`, "success")
     } catch (saveError) {
-      showToast(`另存为失败：${saveError instanceof Error ? saveError.message : String(saveError)}`, "error")
+      showErrorToast(saveError, { operation: "另存为" })
     } finally {
       setSavingTarget(null)
     }

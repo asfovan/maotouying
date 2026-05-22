@@ -4,7 +4,8 @@ import { useChatSend } from "@/lib/use-chat-send"
 import { getSkill } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast } from "@/stores/toast-store"
+import { createAppError } from "@/lib/app-error"
 import type { FileNode } from "@/types/case"
 
 export const FOLDER_SKILL_WARN_FILE_COUNT = 20
@@ -56,14 +57,14 @@ export function useRunSkill() {
     ) => {
       const skill = getSkill(skillId)
       if (!skill) {
-        showToast(`技能不存在：${skillId}`, "error")
+        showErrorToast(createAppError("UNKNOWN", `技能不存在：${skillId}`, { hint: "请检查技能是否被删除或重命名。" }))
         return
       }
 
       const appState = useAppStore.getState()
       const currentCase = appState.currentCase
       if (!currentCase) {
-        showToast("请先打开案件后再运行技能", "error")
+        showErrorToast(createAppError("MISSING_CONFIG", "请先打开案件后再运行技能。"))
         return
       }
 
@@ -72,17 +73,17 @@ export function useRunSkill() {
       const selectedKind = selectedNode ? (selectedNode.is_dir ? "directory" : "file") : undefined
 
       if (skill.contextType !== "none" && !selectedPath) {
-        showToast("请先在文件树选择文件/文件夹", "error")
+        showErrorToast(createAppError("MISSING_CONFIG", "请先在文件树选择文件/文件夹。"))
         return
       }
 
       if (skill.contextType === "file" && selectedKind !== "file") {
-        showToast("此技能需要选择文件", "error")
+        showErrorToast(createAppError("MISSING_CONFIG", "此技能需要选择文件。"))
         return
       }
 
       if (skill.contextType === "folder" && selectedKind !== "directory") {
-        showToast("此技能需要选择文件夹", "error")
+        showErrorToast(createAppError("MISSING_CONFIG", "此技能需要选择文件夹。"))
         return
       }
 
@@ -146,14 +147,14 @@ export function useRunSkill() {
     async (skillId: string) => {
       const skill = getSkill(skillId)
       if (!skill) {
-        showToast(`技能不存在：${skillId}`, "error")
+        showErrorToast(createAppError("UNKNOWN", `技能不存在：${skillId}`, { hint: "请检查技能是否被删除或重命名。" }))
         return
       }
 
       const appState = useAppStore.getState()
       const currentCase = appState.currentCase
       if (!currentCase) {
-        showToast("请先打开案件后再运行技能", "error")
+        showErrorToast(createAppError("MISSING_CONFIG", "请先打开案件后再运行技能。"))
         return
       }
 

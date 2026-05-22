@@ -80,7 +80,7 @@ pub async fn build_evidence_catalog_pdf(
 ) -> Result<BuildEvidenceCatalogPdfResult, String> {
     tauri::async_runtime::spawn_blocking(move || build_evidence_catalog_pdf_sync(book, output_path))
         .await
-        .map_err(|error| format!("目录 PDF 生成线程失败：{}", error))?
+        .map_err(|error| format!("FILE_IO: 目录 PDF 生成线程失败：{}", error))?
 }
 
 fn build_evidence_catalog_pdf_sync(
@@ -104,10 +104,10 @@ fn build_evidence_catalog_pdf_sync(
         .map_err(|errors| format_typst_diagnostics(&errors))?;
 
     if let Some(parent) = Path::new(&output_path).parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("创建目录 PDF 目录失败：{}", error))?;
+        fs::create_dir_all(parent).map_err(|error| format!("FILE_IO: 创建目录 PDF 目录失败：{}", error))?;
     }
 
-    fs::write(&output_path, pdf_bytes).map_err(|error| format!("保存目录 PDF 失败：{}", error))?;
+    fs::write(&output_path, pdf_bytes).map_err(|error| format!("FILE_IO: 保存目录 PDF 失败：{}", error))?;
 
     Ok(BuildEvidenceCatalogPdfResult {
         output_path,

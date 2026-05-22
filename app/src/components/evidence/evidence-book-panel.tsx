@@ -19,7 +19,7 @@ import { isTextReadable, getFileCategory } from "@/lib/file-types"
 import { getFileName } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { type OcrProcessingMode, useEvidenceBookStore } from "@/stores/evidence-book-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { EvidenceGroup, EvidenceTableEntry, ProofItem } from "@/types/evidence"
 
 interface GroupDialogState {
@@ -186,7 +186,7 @@ export function EvidenceBookPanel() {
       await saveMeta(activeCasePath, value)
       showToast("证据册元信息已保存", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -195,7 +195,7 @@ export function EvidenceBookPanel() {
       await saveGroup(activeCasePath, value)
       showToast(value.id ? "证据组已更新" : "证据组已新增", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -204,7 +204,7 @@ export function EvidenceBookPanel() {
       await saveProofItem(activeCasePath, group.id, value)
       showToast(value.id ? "证明条目已更新" : "证明条目已新增", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -217,7 +217,7 @@ export function EvidenceBookPanel() {
       await removeGroup(activeCasePath, group.id)
       showToast("证据组已删除", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -230,7 +230,7 @@ export function EvidenceBookPanel() {
       await removeProofItem(activeCasePath, group.id, item.id)
       showToast("证明条目已删除", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -267,7 +267,7 @@ export function EvidenceBookPanel() {
         showToast("OCR 预处理已完成", "success")
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -294,7 +294,7 @@ export function EvidenceBookPanel() {
         showToast("证据表已生成", "success")
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -323,7 +323,7 @@ export function EvidenceBookPanel() {
         showToast(`第 ${group.groupNumber} 组已重新匹配`, "success")
       }
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -336,7 +336,7 @@ export function EvidenceBookPanel() {
       await updateTableEntry(activeCasePath, groupId, entryId, patch)
       showToast("证据表条目已更新", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
       throw error
     }
   }
@@ -345,7 +345,7 @@ export function EvidenceBookPanel() {
     try {
       await addTableEntry(activeCasePath, groupId, afterEntryId)
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 
@@ -354,7 +354,7 @@ export function EvidenceBookPanel() {
       await removeTableEntry(activeCasePath, groupId, entryId)
       showToast("条目已删除", "success")
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), "error")
+      showErrorToast(error)
     }
   }
 

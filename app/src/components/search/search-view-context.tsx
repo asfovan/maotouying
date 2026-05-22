@@ -14,7 +14,7 @@ import {
 import { useIndexCase } from "@/hooks/use-index-case"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { Case } from "@/types/case"
 
 export const SEARCH_FOLDER_FILTER_OPTIONS = [
@@ -85,7 +85,7 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
       setIndexStatus(await ftsGetIndexStatus(casePath))
     } catch (error) {
       setIndexStatus(null)
-      showToast(`读取索引状态失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "读取索引状态" })
     } finally {
       setLoadingStatus(false)
     }
@@ -137,7 +137,7 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
       )
       setResults(nextResults)
     } catch (error) {
-      showToast(`搜索失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "搜索" })
     } finally {
       setSearching(false)
     }

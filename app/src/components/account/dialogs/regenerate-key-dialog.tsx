@@ -1,8 +1,7 @@
 import { Loader2, RotateCcw, TriangleAlert } from "lucide-react"
 import * as keysApi from "@/lib/api/keys"
 import { applyManagedGatewayKey } from "@/lib/account-key-sync"
-import { getErrorMessage } from "@/lib/api-client"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -38,7 +37,7 @@ export function RegenerateKeyDialog({
       await onSuccess()
       onOpenChange(false)
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err, { operation: "重新生成 API Key" })
     } finally {
       setLoading(false)
     }

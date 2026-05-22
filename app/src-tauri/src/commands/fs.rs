@@ -13,7 +13,8 @@ use serde::Serialize;
 use crate::types::FileNode;
 
 /// Known binary formats that need special extraction
-const OFFICE_EXTS: &[&str] = &["docx", "pptx", "xlsx", "odt", "ods", "odp"];
+// .xls 由 calamine 的 open_workbook_auto 支持，归入 OFFICE_EXTS 走 extract_spreadsheet。
+const OFFICE_EXTS: &[&str] = &["docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
 const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tif", "avif", "heic", "heif", "svg",
 ];
@@ -21,7 +22,8 @@ const MEDIA_EXTS: &[&str] = &[
     "mp4", "webm", "mov", "avi", "mkv", "flv", "wmv", "m4v",
     "mp3", "wav", "ogg", "flac", "aac", "m4a", "wma",
 ];
-const LEGACY_DOC_EXTS: &[&str] = &["doc", "xls", "ppt", "pages", "numbers", "key", "epub"];
+// 真正缺少解析器的旧版 / 私有格式。提示用户转换为现代格式后再试。
+const LEGACY_DOC_EXTS: &[&str] = &["doc", "ppt", "wps", "et", "dps", "pages", "numbers", "key", "epub", "rtf"];
 const DIRECTORY_ENTRIES_DEFAULT_MAX: usize = 100;
 const DIRECTORY_ENTRIES_HARD_MAX: usize = 500;
 const DIRECTORY_ENTRIES_DEFAULT_DEPTH: usize = 1;
@@ -50,10 +52,10 @@ pub struct TextFileRangeResult {
 pub fn read_file(path: String) -> Result<String, String> {
     let p = Path::new(&path);
     if !p.exists() {
-        return Err(format!("Path does not exist: '{}'", path));
+        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
     }
     if !p.is_file() {
-        return Err(format!("Path is not a file: '{}'", path));
+        return Err(format!("FILE_IO: Path is not a file: '{}'", path));
     }
     let ext = p
         .extension()
@@ -78,8 +80,11 @@ pub fn read_file(path: String) -> Result<String, String> {
             Ok(format!("[Media: {} ({:.1} MB)]", p.file_name().unwrap_or_default().to_string_lossy(), size as f64 / 1048576.0))
         }
         e if LEGACY_DOC_EXTS.contains(&e) => {
-            Ok(format!("[Document: {} — text extraction not supported for .{} format]",
-                p.file_name().unwrap_or_default().to_string_lossy(), e))
+            Ok(format!(
+                "[Document: {} — 暂不支持 .{} 格式，请先将文件另存为现代格式（.docx / .xlsx / .pptx）后再试]",
+                p.file_name().unwrap_or_default().to_string_lossy(),
+                e
+            ))
         }
         _ => {
             match decode_text_file(&path) {
@@ -100,10 +105,10 @@ pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
 
     let p = Path::new(&path);
     if !p.exists() {
-        return Err(format!("Path does not exist: '{}'", path));
+        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
     }
     if !p.is_file() {
-        return Err(format!("Path is not a file: '{}'", path));
+        return Err(format!("FILE_IO: Path is not a file: '{}'", path));
     }
 
     let ext = p
@@ -112,16 +117,16 @@ pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
         .unwrap_or("")
         .to_lowercase();
     if ext != "docx" {
-        return Err(format!("Path is not a DOCX file: '{}'", path));
+        return Err(format!("FILE_IO: Path is not a DOCX file: '{}'", path));
     }
 
     fs::read(&path)
         .map(|bytes| STANDARD.encode(bytes))
-        .map_err(|e| format!("Failed to read DOCX '{}': {}", path, e))
+        .map_err(|e| format!("FILE_IO: Failed to read DOCX '{}': {}", path, e))
 }
 
 pub(crate) fn decode_text_file(path: &str) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read file '{}': {}", path, e))?;
+    let bytes = fs::read(path).map_err(|e| format!("FILE_IO: Failed to read file '{}': {}", path, e))?;
 
     if bytes.is_empty() {
         return Ok(String::new());
@@ -136,7 +141,7 @@ pub(crate) fn decode_text_file(path: &str) -> Result<String, String> {
     }
 
     if bytes.iter().take(1024).any(|byte| *byte == 0) {
-        return Err("binary file".to_string());
+        return Err("FILE_IO: binary file".to_string());
     }
 
     if let Some(content) = GBK.decode_without_bom_handling_and_without_replacement(&bytes) {
@@ -181,6 +186,13 @@ pub fn preprocess_file(path: String) -> Result<String, String> {
     let text = match ext.as_str() {
         "pdf" => extract_pdf_text(&path)?,
         e if OFFICE_EXTS.contains(&e) => extract_office_text(&path, e)?,
+        e if LEGACY_DOC_EXTS.contains(&e) => {
+            return Err(format!(
+                "UNSUPPORTED_FORMAT: 暂不支持 .{} 格式{}",
+                e,
+                legacy_office_conversion_hint(e),
+            ));
+        }
         _ => return Ok("no preprocessing needed".to_string()),
     };
 
@@ -188,11 +200,32 @@ pub fn preprocess_file(path: String) -> Result<String, String> {
     Ok(text)
 }
 
+fn legacy_office_conversion_hint(ext: &str) -> String {
+    let suggestion = match ext {
+        "doc" => "请用 Word 或 WPS 将文件「另存为 .docx」后再试。",
+        "ppt" => "请用 PowerPoint 或 WPS 将文件「另存为 .pptx」后再试。",
+        "wps" => "请用 WPS 将文件「另存为 .docx」后再试。",
+        "et" => "请用 WPS 将文件「另存为 .xlsx」后再试。",
+        "dps" => "请用 WPS 将文件「另存为 .pptx」后再试。",
+        "pages" => "请在 Pages 中将文件导出为 .docx 后再试。",
+        "numbers" => "请在 Numbers 中将文件导出为 .xlsx 后再试。",
+        "key" => "请在 Keynote 中将文件导出为 .pptx 后再试。",
+        "rtf" => "请用 Word 或 WPS 将文件「另存为 .docx」后再试。",
+        "epub" => "暂不支持 EPUB；可考虑先导出为 PDF。",
+        _ => "",
+    };
+    if suggestion.is_empty() {
+        String::new()
+    } else {
+        format!(" || hint: {}", suggestion)
+    }
+}
+
 #[tauri::command]
 pub fn canonicalize_path(path: String) -> Result<String, String> {
     fs::canonicalize(&path)
         .map(|resolved| normalize_canonical_path(&resolved))
-        .map_err(|e| format!("Failed to canonicalize '{}': {}", path, e))
+        .map_err(|e| format!("FILE_IO: Failed to canonicalize '{}': {}", path, e))
 }
 
 fn normalize_canonical_path(path: &Path) -> String {
@@ -332,7 +365,7 @@ fn write_cache(original: &Path, text: &str) -> Result<(), String> {
         fs::create_dir_all(parent).ok();
     }
     fs::write(&cache_path, text)
-        .map_err(|e| format!("Failed to write cache: {}", e))
+        .map_err(|e| format!("FILE_IO: Failed to write cache: {}", e))
 }
 
 #[cfg(test)]
@@ -360,12 +393,12 @@ mod tests {
 
 fn extract_pdf_text(path: &str) -> Result<String, String> {
     let bytes =
-        fs::read(path).map_err(|e| format!("Failed to read PDF '{}': {}", path, e))?;
+        fs::read(path).map_err(|e| format!("FILE_IO: Failed to read PDF '{}': {}", path, e))?;
     match extract_pdf_text_from_mem(&bytes) {
         Ok(result) => result
-            .map_err(|e| format!("Failed to extract text from PDF '{}': {}", path, e)),
+            .map_err(|e| format!("FILE_IO: Failed to extract text from PDF '{}': {}", path, e)),
         Err(payload) => Err(format!(
-            "Failed to extract text from PDF '{}': {}",
+            "FILE_IO: Failed to extract text from PDF '{}': {}",
             path,
             panic_payload_message(payload)
         )),
@@ -408,9 +441,9 @@ fn extract_office_text(path: &str, ext: &str) -> Result<String, String> {
             Ok(markdown) => Ok(markdown),
             Err(primary_error) => {
                 let file = fs::File::open(path)
-                    .map_err(|e| format!("Failed to open DOCX '{}' for fallback extraction: {}", path, e))?;
+                    .map_err(|e| format!("FILE_IO: Failed to open DOCX '{}' for fallback extraction: {}", path, e))?;
                 let mut archive = zip::ZipArchive::new(file)
-                    .map_err(|e| format!("Failed to read DOCX ZIP archive '{}': {}", path, e))?;
+                    .map_err(|e| format!("FILE_IO: Failed to read DOCX ZIP archive '{}': {}", path, e))?;
                 extract_docx_markdown(&mut archive).map_err(|fallback_error| {
                     format!(
                         "DOCX parsing failed: {}; fallback XML extraction also failed: {}",
@@ -423,9 +456,9 @@ fn extract_office_text(path: &str, ext: &str) -> Result<String, String> {
 
     // PPTX and ODF: use ZIP-based parsing
     let file = fs::File::open(path)
-        .map_err(|e| format!("Failed to open '{}': {}", path, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to open '{}': {}", path, e))?;
     let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| format!("Failed to read ZIP archive '{}': {}", path, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to read ZIP archive '{}': {}", path, e))?;
 
     match ext {
         "pptx" => extract_pptx_markdown(&mut archive),
@@ -436,9 +469,9 @@ fn extract_office_text(path: &str, ext: &str) -> Result<String, String> {
 
 /// Extract DOCX using docx-rs library for proper structural parsing.
 fn extract_docx_with_library(path: &str) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|e| format!("Failed to read DOCX '{}': {}", path, e))?;
+    let bytes = fs::read(path).map_err(|e| format!("FILE_IO: Failed to read DOCX '{}': {}", path, e))?;
     let docx = docx_rs::read_docx(&bytes)
-        .map_err(|e| format!("Failed to parse DOCX '{}': {:?}", path, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to parse DOCX '{}': {:?}", path, e))?;
 
     let mut result = String::new();
 
@@ -801,7 +834,7 @@ fn extract_pptx_markdown(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
 /// Extract spreadsheet to Markdown using calamine (supports xlsx, xls, ods).
 fn extract_spreadsheet(path: &str) -> Result<String, String> {
     let mut workbook = open_workbook_auto(path)
-        .map_err(|e| format!("Failed to open spreadsheet '{}': {}", path, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to open spreadsheet '{}': {}", path, e))?;
 
     let mut result = String::new();
     let sheet_names = workbook.sheet_names().to_vec();
@@ -905,9 +938,9 @@ pub fn write_file(path: String, contents: String) -> Result<(), String> {
     let p = Path::new(&path);
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create parent dirs for '{}': {}", path, e))?;
+            .map_err(|e| format!("FILE_IO: Failed to create parent dirs for '{}': {}", path, e))?;
     }
-    fs::write(&path, contents).map_err(|e| format!("Failed to write file '{}': {}", path, e))
+    fs::write(&path, contents).map_err(|e| format!("FILE_IO: Failed to write file '{}': {}", path, e))
 }
 
 #[tauri::command]
@@ -915,23 +948,23 @@ pub fn write_file_bytes(path: String, data: String) -> Result<(), String> {
     use base64::{Engine as _, engine::general_purpose::STANDARD};
     let bytes = STANDARD
         .decode(&data)
-        .map_err(|e| format!("Base64 decode error: {}", e))?;
+        .map_err(|e| format!("FILE_IO: Base64 decode error: {}", e))?;
     let p = Path::new(&path);
     if let Some(parent) = p.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create parent dirs for '{}': {}", path, e))?;
+            .map_err(|e| format!("FILE_IO: Failed to create parent dirs for '{}': {}", path, e))?;
     }
-    fs::write(&path, bytes).map_err(|e| format!("Failed to write file '{}': {}", path, e))
+    fs::write(&path, bytes).map_err(|e| format!("FILE_IO: Failed to write file '{}': {}", path, e))
 }
 
 #[tauri::command]
 pub fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
     let p = Path::new(&path);
     if !p.exists() {
-        return Err(format!("Path does not exist: '{}'", path));
+        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
     }
     if !p.is_dir() {
-        return Err(format!("Path is not a directory: '{}'", path));
+        return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
     }
     let nodes = build_tree(p, 0, 30)?;
     Ok(nodes)
@@ -946,10 +979,10 @@ pub fn list_directory_entries(
 ) -> Result<DirectoryEntriesResult, String> {
     let p = Path::new(&path);
     if !p.exists() {
-        return Err(format!("Path does not exist: '{}'", path));
+        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
     }
     if !p.is_dir() {
-        return Err(format!("Path is not a directory: '{}'", path));
+        return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
     }
 
     let recursive = recursive.unwrap_or(false);
@@ -996,7 +1029,7 @@ fn collect_directory_entries(
     }
 
     let mut entries: Vec<_> = fs::read_dir(dir)
-        .map_err(|e| format!("Failed to read directory '{}': {}", dir.display(), e))?
+        .map_err(|e| format!("FILE_IO: Failed to read directory '{}': {}", dir.display(), e))?
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
             entry
@@ -1074,17 +1107,17 @@ pub fn read_text_file_range(
 ) -> Result<TextFileRangeResult, String> {
     let p = Path::new(&path);
     if !p.exists() {
-        return Err(format!("Path does not exist: '{}'", path));
+        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
     }
     if !p.is_file() {
-        return Err(format!("Path is not a file: '{}'", path));
+        return Err(format!("FILE_IO: Path is not a file: '{}'", path));
     }
 
     let mut file = fs::File::open(p)
-        .map_err(|e| format!("Failed to open file '{}': {}", path, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to open file '{}': {}", path, e))?;
     let total_bytes = file
         .metadata()
-        .map_err(|e| format!("Failed to read metadata for '{}': {}", path, e))?
+        .map_err(|e| format!("FILE_IO: Failed to read metadata for '{}': {}", path, e))?
         .len();
 
     let prefix_len = total_bytes.min(1024) as usize;
@@ -1092,9 +1125,9 @@ pub fn read_text_file_range(
         let mut prefix = vec![0; prefix_len];
         let read = file
             .read(&mut prefix)
-            .map_err(|e| format!("Failed to read file prefix '{}': {}", path, e))?;
+            .map_err(|e| format!("FILE_IO: Failed to read file prefix '{}': {}", path, e))?;
         if prefix[..read].iter().any(|byte| *byte == 0) {
-            return Err(format!("File appears to be binary: '{}'", path));
+            return Err(format!("FILE_IO: File appears to be binary: '{}'", path));
         }
     }
 
@@ -1106,10 +1139,10 @@ pub fn read_text_file_range(
     let mut buffer = vec![0; readable];
 
     file.seek(SeekFrom::Start(offset))
-        .map_err(|e| format!("Failed to seek file '{}': {}", path, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to seek file '{}': {}", path, e))?;
     let read = file
         .read(&mut buffer)
-        .map_err(|e| format!("Failed to read file range '{}': {}", path, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to read file range '{}': {}", path, e))?;
     buffer.truncate(read);
 
     Ok(TextFileRangeResult {
@@ -1125,7 +1158,7 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
     }
 
     let mut entries: Vec<_> = fs::read_dir(dir)
-        .map_err(|e| format!("Failed to read directory '{}': {}", dir.display(), e))?
+        .map_err(|e| format!("FILE_IO: Failed to read directory '{}': {}", dir.display(), e))?
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
             // Skip dotfiles
@@ -1192,10 +1225,10 @@ pub fn copy_file(source: String, destination: String) -> Result<(), String> {
     let dest = Path::new(&destination);
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
-            .map_err(|e| format!("Failed to create parent dirs: {}", e))?;
+            .map_err(|e| format!("FILE_IO: Failed to create parent dirs: {}", e))?;
     }
     fs::copy(&source, &destination)
-        .map_err(|e| format!("Failed to copy '{}' to '{}': {}", source, destination, e))?;
+        .map_err(|e| format!("FILE_IO: Failed to copy '{}' to '{}': {}", source, destination, e))?;
     Ok(())
 }
 
@@ -1207,7 +1240,7 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
     let dest = Path::new(&destination);
 
     if !src.is_dir() {
-        return Err(format!("'{}' is not a directory", source));
+        return Err(format!("FILE_IO: '{}' is not a directory", source));
     }
 
     let mut copied_files = Vec::new();
@@ -1218,13 +1251,13 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
         files: &mut Vec<String>,
     ) -> Result<(), String> {
         fs::create_dir_all(dest)
-            .map_err(|e| format!("Failed to create dir '{}': {}", dest.display(), e))?;
+            .map_err(|e| format!("FILE_IO: Failed to create dir '{}': {}", dest.display(), e))?;
 
         let entries = fs::read_dir(src)
-            .map_err(|e| format!("Failed to read dir '{}': {}", src.display(), e))?;
+            .map_err(|e| format!("FILE_IO: Failed to read dir '{}': {}", src.display(), e))?;
 
         for entry in entries {
-            let entry = entry.map_err(|e| format!("Dir entry error: {}", e))?;
+            let entry = entry.map_err(|e| format!("FILE_IO: Dir entry error: {}", e))?;
             let path = entry.path();
             let name = entry.file_name();
             let dest_path = dest.join(&name);
@@ -1238,7 +1271,7 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
                 copy_recursive(&path, &dest_path, files)?;
             } else {
                 fs::copy(&path, &dest_path).map_err(|e| {
-                    format!("Failed to copy '{}': {}", path.display(), e)
+                    format!("FILE_IO: Failed to copy '{}': {}", path.display(), e)
                 })?;
                 files.push(dest_path.to_string_lossy().to_string());
             }
@@ -1255,12 +1288,12 @@ pub fn delete_file(path: String) -> Result<(), String> {
     let p = Path::new(&path);
     if p.is_dir() {
         fs::remove_dir_all(&path)
-            .map_err(|e| format!("Failed to delete directory '{}': {}", path, e))?;
+            .map_err(|e| format!("FILE_IO: Failed to delete directory '{}': {}", path, e))?;
         cleanup_global_ocr_cache_for_deleted_path(p, true);
         Ok(())
     } else {
         fs::remove_file(&path)
-            .map_err(|e| format!("Failed to delete file '{}': {}", path, e))?;
+            .map_err(|e| format!("FILE_IO: Failed to delete file '{}': {}", path, e))?;
         cleanup_global_ocr_cache_for_deleted_path(p, false);
         Ok(())
     }
@@ -1269,5 +1302,5 @@ pub fn delete_file(path: String) -> Result<(), String> {
 #[tauri::command]
 pub fn create_directory(path: String) -> Result<(), String> {
     fs::create_dir_all(&path)
-        .map_err(|e| format!("Failed to create directory '{}': {}", path, e))
+        .map_err(|e| format!("FILE_IO: Failed to create directory '{}': {}", path, e))
 }

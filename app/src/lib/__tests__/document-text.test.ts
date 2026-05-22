@@ -144,7 +144,7 @@ describe("document-text", () => {
         owner: "assistant",
         signal: controller.signal,
       }),
-    ).rejects.toThrow("aborted")
+    ).rejects.toThrow("ABORTED")
 
     expect(mocks.persistGlobalOcrCacheArtifact).not.toHaveBeenCalled()
   })

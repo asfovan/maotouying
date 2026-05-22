@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen, type UnlistenFn } from "@tauri-apps/api/event"
+import { createAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
 
 export interface OcrConfig {
@@ -61,7 +62,7 @@ export async function readDocumentAsMarkdown(
   let unlisten: UnlistenFn | null = null
 
   if (options.signal?.aborted) {
-    throw new Error("aborted")
+    throw createAppError("ABORTED", "操作已取消。")
   }
 
   unlisten = await listen<DocumentReadProgress>("document-read-progress", (event) => {
@@ -84,7 +85,7 @@ export async function readDocumentAsMarkdown(
   try {
     if (options.signal?.aborted) {
       abortHandler()
-      throw new Error("aborted")
+      throw createAppError("ABORTED", "操作已取消。")
     }
 
     return await invoke<DocumentReadResult>("read_document_as_markdown", {

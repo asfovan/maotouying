@@ -22,7 +22,7 @@ import * as userApi from "@/lib/api/user"
 import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
 import { useAuthStore } from "@/stores/auth-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { UserProfile } from "@/lib/api/user"
 
 export function ProfileTab() {
@@ -104,7 +104,7 @@ export function ProfileTab() {
       setEditingName(false)
       showToast("昵称已更新", "success")
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
     } finally {
       setSavingName(false)
     }
@@ -134,7 +134,7 @@ export function ProfileTab() {
     try {
       await useAuthStore.getState().changePassword(oldPassword, newPassword)
     } catch (err) {
-      showToast(getErrorMessage(err), "error")
+      showErrorToast(err)
       setChangingPassword(false)
     }
   }

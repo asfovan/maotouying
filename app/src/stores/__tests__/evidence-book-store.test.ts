@@ -399,7 +399,7 @@ describe("evidence-book-store", () => {
     expect(matchingMocks.matchProofItem).not.toHaveBeenCalled()
     expect(useEvidenceBookStore.getState()).toMatchObject({
       phase: "error",
-      error: "OCR 预处理尚未完成，当前还有 1 个文件未缓存文本。继续生成证据表会导致匹配范围不完整、摘要缺失或漏掉证据文件。",
+      error: "OCR 预处理尚未完成，当前还有 1 个文件未缓存文本。（请先完成 OCR 预处理；否则证据表会匹配不完整、摘要缺失或漏掉证据文件。）",
       ocrStatus: {
         totalFiles: 2,
         cachedFiles: 1,
@@ -452,7 +452,7 @@ describe("evidence-book-store", () => {
     expect(matchingMocks.matchProofItem).not.toHaveBeenCalled()
     expect(useEvidenceBookStore.getState()).toMatchObject({
       phase: "error",
-      error: "尚未找到可用于匹配的 OCR 文本，请先执行 OCR 预处理。",
+      error: "尚未找到可用于匹配的 OCR 文本。（请先执行 OCR 预处理后再生成证据表。）",
     })
   })
 

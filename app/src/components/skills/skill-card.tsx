@@ -6,7 +6,7 @@ import type { ParsedSkill } from "@/lib/skill-parser"
 import type { Skill } from "@/lib/skills-registry"
 import { deleteUserSkill } from "@/lib/user-skill-writer"
 import { useAppStore } from "@/stores/app-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface SkillCardProps {
   skill: Skill
@@ -34,7 +34,7 @@ export function SkillCard({ skill, onEdit }: SkillCardProps) {
       showToast("技能已删除", "success")
       reloadSkills()
     } catch (error) {
-      showToast(`删除技能失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "删除技能" })
     } finally {
       setDeleting(false)
     }

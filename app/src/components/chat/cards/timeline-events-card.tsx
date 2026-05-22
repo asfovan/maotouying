@@ -13,7 +13,7 @@ import { readTimelineEvents } from "@/lib/timeline-events-persistence"
 import { getFileName, joinPath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import type { TimelineExtractionAnalysisData } from "@/stores/analysis-result-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import type { DateConfidence, TimelineEvent } from "@/types/timeline"
 
@@ -138,7 +138,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
       }
       showToast(`时间线已导出：${exportPath}`, "success")
     } catch (error) {
-      showToast(`导出失败：${error instanceof Error ? error.message : String(error)}`, "error")
+      showErrorToast(error, { operation: "导出" })
     } finally {
       setExporting(false)
     }

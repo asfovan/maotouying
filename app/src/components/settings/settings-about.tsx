@@ -6,7 +6,7 @@ import remarkGfm from "remark-gfm"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { currentAppVersion, downloadAndInstall, checkForUpdate } from "@/lib/updater"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useUpdateStore, type UpdateState } from "@/stores/update-store"
 
 export function SettingsAboutView() {
@@ -41,7 +41,7 @@ export function SettingsAboutView() {
     } catch (error) {
       const message = formatError(error)
       setState({ kind: "error", message, checkedAt: Date.now() })
-      showToast(`检查更新失败：${message}`, "error")
+      showErrorToast(error, { operation: "检查更新" })
     }
   }, [busy, setState])
 
@@ -65,7 +65,7 @@ export function SettingsAboutView() {
     } catch (error) {
       const message = formatError(error)
       setState({ kind: "error", message, checkedAt: Date.now(), available })
-      showToast(`下载失败：${message}`, "error")
+      showErrorToast(error, { operation: "下载" })
     }
   }, [setState, state])
 

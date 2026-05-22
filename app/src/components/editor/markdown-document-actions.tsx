@@ -18,7 +18,7 @@ import { exportToDocx } from "@/lib/draft-export-docx"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { printDocumentContent } from "@/lib/print-document"
 import { useAppStore } from "@/stores/app-store"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface MarkdownDocumentActionsProps {
   getMarkdown: () => string
@@ -54,7 +54,7 @@ export function MarkdownDocumentActions({
         : outputPath
       showToast(`已导出 DOCX：${displayPath}`, "success")
     } catch (err) {
-      showToast(`导出失败：${err instanceof Error ? err.message : String(err)}`, "error")
+      showErrorToast(err, { operation: "导出" })
     }
   }
 
@@ -78,7 +78,7 @@ export function MarkdownDocumentActions({
     try {
       await printDocumentContent(filePath, getMarkdown())
     } catch (err) {
-      showToast(`打印失败：${err instanceof Error ? err.message : String(err)}`, "error")
+      showErrorToast(err, { operation: "打印" })
     }
   }
 

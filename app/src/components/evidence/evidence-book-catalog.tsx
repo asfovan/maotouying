@@ -15,7 +15,8 @@ import {
 } from "@/lib/evidence-catalog"
 import { cn } from "@/lib/utils"
 import { joinPath } from "@/lib/path-utils"
-import { showToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
+import { toAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
 
 interface EvidenceBookCatalogProps {
@@ -164,9 +165,11 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
       setPreviewVersion(Date.now())
       showToast(`目录 PDF 已生成，共 ${result.totalPages} 页。`, "success")
     } catch (buildError) {
-      const message = buildError instanceof Error ? buildError.message : String(buildError)
-      setError(message)
-      showToast(message, "error")
+      const appError = toAppError(buildError)
+      if (appError.code !== "ABORTED") {
+        setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
+        showErrorToast(buildError, { operation: "生成目录" })
+      }
     } finally {
       setBuilding(false)
     }
@@ -184,7 +187,7 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
       await copyFile(catalogPdfPath, destination)
       showToast(`已导出到 ${destination}`, "success")
     } catch (saveError) {
-      showToast(`导出失败：${saveError instanceof Error ? saveError.message : String(saveError)}`, "error")
+      showErrorToast(saveError, { operation: "导出" })
     } finally {
       setSavingTarget(null)
     }
@@ -209,7 +212,7 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
       await copyFile(catalogPdfPath, destination)
       showToast(`已另存为 ${destination}`, "success")
     } catch (saveError) {
-      showToast(`另存为失败：${saveError instanceof Error ? saveError.message : String(saveError)}`, "error")
+      showErrorToast(saveError, { operation: "另存为" })
     } finally {
       setSavingTarget(null)
     }
