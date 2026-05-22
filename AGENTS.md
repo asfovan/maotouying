@@ -62,6 +62,7 @@
 - `app/`:猫头鹰桌面端主源码(Tauri v2 + React 19),开发主战场
 - `AGENTS.md`:仓库级规则
 - `release-runbook.md`:发版操作手册(每次发版按它走)
+- `macos-signing-notarization.md`:macOS Apple Developer ID 签名 + Apple Notary 公证接入手册(解决"文件已损坏";与 minisign updater 链路独立)
 - `docs/`:可选文档区,不视为权威规则来源
 - `source/`:基座工程与参考仓库,**非必要禁止读取**,以节省 token
 

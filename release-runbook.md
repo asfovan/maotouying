@@ -151,6 +151,7 @@ curl -sS -o /dev/null -w "should be 200: %{http_code}\n" \
   - SSH 到 `zhenguoapi-155` 需要本机 `ssh-keygen -t ed25519 -f ~/.ssh/zhenguoapi_ed25519` 生成新 keypair → `ssh-copy-id -i ~/.ssh/zhenguoapi_ed25519.pub ubuntu@155.229.50.50` 上服务器 → `~/.ssh/config` 加 `Host zhenguoapi-155` 段(WSL 上的 `server-ssh-passwordless-login.md` 不适用于 macOS)
   - `jq` / `ossutil` macOS 默认没装,本地打 DMG 用不到,跑 preflight 时加 `--skip-tools` 跳过(OSS 上线后再 `brew install ossutil`)
   - 首次 `tauri build` 会下载 + 编译全部 Rust 依赖(~3-5 分钟),之后增量编译只要分钟级
+- Apple Developer ID 签名 + 公证接入参见 `macos-signing-notarization.md`(未接入前用户下载安装会报"文件已损坏";接入后每次打包前需 `source ~/.tauri/macos-signing.sh` 注入 `APPLE_*` env)
 
 ### 2.6 发布前置检查脚本
 
@@ -811,7 +812,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 - **不支持降级 / 单机回滚**：出问题靠停发 + 下个版本修复
 - **不支持增量更新**：每次升级下载完整包（macOS ~80MB / Windows ~120MB 量级）
 - **不支持后台静默升级**：用户必须点「下载并重启」；relaunch 会重启窗口
-- **macOS 公证未做**：首次 DMG 安装会被 Gatekeeper 拦"未识别开发者"；用户需右键打开。Apple Developer ID 公证是单独议题
+- **macOS 公证未做**：首次 DMG 安装会被 Gatekeeper 拦：旧 macOS 显示"未识别开发者",可右键打开；Sonoma 14+ / Sequoia 15+ 直接报"文件已损坏",需 `sudo xattr -cr /Applications/maotouying.app` 解除 quarantine 或等公证上线。Apple Developer ID 公证接入流程见 `macos-signing-notarization.md`
 - **Windows 不签名**：NSIS 安装包未做 EV 代码签名，SmartScreen 可能拦"未知发布者"；用户需点击"更多信息 → 仍要运行"
 - **MSI → NSIS 切换的存量用户**：UPD-P6 处理；首版 NSIS 发布前必须先完成 P6 引导
 
