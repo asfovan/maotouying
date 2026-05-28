@@ -25,11 +25,11 @@
 
 ## 2. 当前状态与已完成项
 
-- [x] Apple Developer Program 注册（$99/年；2026-05-23 已完成）
-- [ ] Developer ID Application 证书
-- [ ] App-Specific Password
-- [ ] Tauri 签名/公证环境变量
-- [ ] 首次签证后产物三件套验证
+- [x] Apple Developer Program 注册（$99/年；2026-05-23 完成）
+- [x] Developer ID Application 证书（2026-05-28 签发，身份 `Developer ID Application: Chen Huang (RB7SZNVW2P)`，Team ID `RB7SZNVW2P`）
+- [x] App-Specific Password（2026-05-28 生成）
+- [x] Tauri 签名/公证环境变量（`~/.tauri/macos-signing.sh`，0600）
+- [x] 首次签证后产物三件套验证（2026-05-29 首签 `maotouying_0.2.7_aarch64.dmg` 通过）
 
 ---
 
@@ -59,7 +59,20 @@
 - 选 **Developer ID Application**（不是 Developer ID Installer、不是 Mac App Distribution、也不是 Apple Development）
 - 上传 3.1 的 CSR
 - 下载 `.cer`
-- 双击导入钥匙串（默认进 `login`）
+- 双击导入钥匙串，弹窗里**选 `login`**
+
+> ⚠️ **2026-05-28 实测踩坑**：在某些 macOS（Sonoma 14.x）上双击 `.cer` 不弹"选择 keychain"窗口、直接默默进了 `System` 钥匙串。症状是 Keychain Access GUI 里 `login → My Certificates` 仍是空的，但 `security find-identity` 又能找到证书。修法：
+>
+> ```bash
+> # 把证书重新导一份到 login（私钥已在 login，配对后可用）
+> security import /path/to/developerID_application.cer \
+>     -k ~/Library/Keychains/login.keychain-db
+>
+> # 删掉 System 那份多余副本（要 sudo）
+> sudo security delete-certificate \
+>     -c "Developer ID Application: Your Name (TEAMIDXXXX)" \
+>     /Library/Keychains/System.keychain
+> ```
 
 ### 3.3 验证证书
 
@@ -71,6 +84,7 @@ security find-identity -v -p codesigning
 
 ```
 1) ABC123...... "Developer ID Application: Your Name (TEAMIDXXXX)"
+   1 valid identities found
 ```
 
 记下两个值：
@@ -80,13 +94,46 @@ security find-identity -v -p codesigning
 
 > 建议这两个值都存进密码管理器条目 `maotouying-codesign-identity`。
 
+#### 3.3.1 如果输出 0 valid identities found + 证书被标 `CSSMERR_TP_NOT_TRUSTED`
+
+**2026-05-28 实测踩坑**：新签发的 Developer ID Application 证书是 **G2 Sub-CA** 签的，部分 macOS（包括 Sonoma 14.x 全新安装）**不会自动 fetch** Apple 的中间证书，证书链不完整 → 标 `CSSMERR_TP_NOT_TRUSTED`。
+
+诊断（不带 `-v` 看所有 identity，含失效原因）：
+
+```bash
+security find-identity
+# 期望:Matching identities + Valid identities
+# 如果 Matching 有 1 条但 Valid 是 0,且条目后括号里写 (CSSMERR_TP_NOT_TRUSTED) → 缺中间证书
+```
+
+修法（下载 Apple 官方两张中间证书装上）：
+
+```bash
+mkdir -p /Users/asfos/Documents/maotouying/cert && cd $_
+curl -fsSL -o DeveloperIDG2CA.cer https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+curl -fsSL -o AppleWWDRCAG3.cer  https://www.apple.com/certificateauthority/AppleWWDRCAG3.cer
+# Finder 进 cert/ 目录,依次双击两个 .cer,弹窗里都选 login keychain → Add
+
+# 装完再跑一次 find-identity,Valid 应当变成 1
+security find-identity -v -p codesigning
+```
+
+`/cert/` 已在 `.gitignore`,放公开的 `.cer` 中间证书安全;不要把 `.p12` 放这里。
+
 ### 3.4 备份证书私钥（强烈推荐）
 
-证书丢了等于钱白花。从钥匙串导出 `.p12` 备份：
+证书丢了等于 $99 白花,5 年内换机 / 重装系统 / 误删私钥都会触发。从钥匙串导出 `.p12` 备份:
 
-`Keychain Access` → 选中 `Developer ID Application: ...` → 右键 `Export` → 保存为 `maotouying-developer-id.p12` → 设个强密码 → 存进密码管理器（连同密码）。
+1. `Keychain Access` → 左侧 `login` → Category 选 **`My Certificates`**(注意区别于 `Certificates`,前者只显示有私钥的)
+2. 选中 `Developer ID Application: ...`,展开三角确认下面挂着私钥
+3. 右键 → `Export` → 文件名 `maotouying-developer-id.p12`
+4. **保存位置:`~/.tauri/maotouying-developer-id.p12`**(跟 `~/.tauri/zhenguo_updater.key` 放一起,统一收紧权限),**绝对不要**放进 `cert/` 或 `~/Documents/`(后者可能开了 iCloud 同步)
+5. 设强密码,与文件一起存进密码管理器 `maotouying-developer-id-p12`
+6. 落盘后立刻 `chmod 600 ~/.tauri/maotouying-developer-id.p12`
 
-> 换机 / 重装系统时双击 `.p12` + 输密码即可恢复。
+异地备份(避免硬盘损坏丢失):把 `.p12` 文件本身**作为附件上传到密码管理器**(1Password / Bitwarden 都支持),同条目内附 `.p12` 解密密码。不要发邮件、不要传明文云盘。
+
+> 换机 / 重装系统时双击 `.p12` + 输密码即可恢复;证书 + 私钥配对一并进新机器钥匙串。
 
 ### 3.5 创建 App-Specific Password（公证用）
 
@@ -157,53 +204,98 @@ source ~/.tauri/macos-signing.sh
 rm -f src-tauri/target/release/bundle/dmg/maotouying_*.dmg
 rm -f src-tauri/target/release/bundle/macos/maotouying.app.tar.gz*
 
-# 打包(首次会比未签名多 1-5 分钟,主要是 Apple notary 排队)
+# 打包
 npm run tauri -- build --bundles dmg,app --ci
 ```
 
 构建日志期望看到：
 
 ```
-Notarizing /path/to/maotouying_0.2.x_aarch64.dmg
-Submitted notarization request <uuid>, waiting for response...
-Notarization done.
-Stapling /path/to/maotouying_0.2.x_aarch64.dmg
+Notarizing /path/to/maotouying.app
+Notarizing Finished with status Accepted for id <uuid> (Processing complete)
+Stapling app...
+Bundling maotouying_0.2.x_aarch64.dmg ...
+Signing /path/to/maotouying_0.2.x_aarch64.dmg
 ```
 
-公证常态 1-5 分钟。超过 15 分钟仍未返回多半是 Apple 端排队 / 网络抖,继续等;长期失败看 §7。
+> ⚠️ **2026-05-29 实测踩坑(首次提交)**:**用一个全新的 Developer ID 第一次提交公证,Apple 会做"in-depth analysis",实测耗时 76 分钟**(成功 Accepted)。这是 Apple 已知行为,Apple Developer Technical Support 原文:
+>
+> > As you notarise your apps, the system will learn how to recognize them, and you should see fewer delays.
+>
+> 同一身份的第二次及之后的提交是秒级(实测 30 秒内 Accepted)。
+>
+> 期间不要 kill build 进程,本地公证轮询逻辑还在等。如果你必须出门,**插上电源 + 不要合盖**,加一道 `caffeinate -i -s -w <build-pid> &` 防系统休眠:
+>
+> ```bash
+> BUILD_PID=$(pgrep -f "npm.*tauri.*build" | head -1)
+> nohup caffeinate -i -s -w $BUILD_PID > /tmp/caffeinate.log 2>&1 &
+> ```
+>
+> 合盖 = 强制睡眠(除非外接显示器 + 键盘 + 电源走 clamshell 模式),`caffeinate` 管不到合盖。
+>
+> 查公证进度(只读,不影响 build):
+>
+> ```bash
+> source ~/.tauri/macos-signing.sh
+> xcrun notarytool history --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
+> ```
 
-### 5.2 验证三件套
+### 5.2 给 DMG 补 staple(Tauri v2 不自动做)
+
+> ⚠️ **2026-05-29 实测踩坑**:Tauri v2(2.x)默认只公证 + staple `.app`,**不**对 DMG 本身做公证 + staple。表现:`xcrun stapler validate "$DMG"` 报 `does not have a ticket stapled to it`,但 `.app` 内部 staple 正常。
+>
+> 仅签 `.app` 也能让 Gatekeeper 放行(用户拖 `.app` 到 `/Applications`,首启时 Gatekeeper 验 `.app` 的 staple ticket → accepted);但严格按 release-runbook 验证清单,DMG 也应当 staple。手动补一步:
 
 ```bash
-VERSION=0.2.7   # 替换为当前版本
+source ~/.tauri/macos-signing.sh
+VERSION=0.2.7
+DMG=/Users/asfos/Documents/maotouying/app/src-tauri/target/release/bundle/dmg/maotouying_${VERSION}_aarch64.dmg
+
+# 第二次提交,Apple 已认 cert,通常秒级
+xcrun notarytool submit "$DMG" --wait \
+  --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
+# 期望最后一行:status: Accepted
+
+xcrun stapler staple "$DMG"
+# 期望:The staple and validate action worked!
+```
+
+### 5.3 验证三件套
+
+```bash
+VERSION=0.2.7
 DMG=src-tauri/target/release/bundle/dmg/maotouying_${VERSION}_aarch64.dmg
 
-# 1. DMG 已 staple
+# 1. DMG 已 staple(必须在 §5.2 补完之后才会过)
 xcrun stapler validate "$DMG"
 # 期望:The validate action worked!
 
-# 2. 挂载后看 .app 签名
+# 2. 挂载后看 .app 签名 + Gatekeeper
 mkdir -p /tmp/dmg-verify
 hdiutil attach -nobrowse -readonly "$DMG" -mountpoint /tmp/dmg-verify
 
-codesign -dv /tmp/dmg-verify/maotouying.app 2>&1 | grep -E 'TeamIdentifier|Authority'
-# 期望:
-#   Authority=Developer ID Application: Your Name (TEAMIDXXXX)
-#   Authority=Developer ID Certification Authority
-#   Authority=Apple Root CA
-#   TeamIdentifier=TEAMIDXXXX     <-- 关键:不能是 "not set"
+# 2a. .app 自身 staple
+xcrun stapler validate /tmp/dmg-verify/maotouying.app
+# 期望:The validate action worked!
 
-# 3. Gatekeeper 放行
+# 2b. .app codesign 身份
+codesign -dv /tmp/dmg-verify/maotouying.app 2>&1 | grep -E 'TeamIdentifier|Authority|Identifier='
+# 期望:
+#   Identifier=com.maotouying.desktop
+#   TeamIdentifier=TEAMIDXXXX        <-- 关键:不能是 "not set"
+
+# 2c. Gatekeeper 放行
 spctl -a -vvv /tmp/dmg-verify/maotouying.app
 # 期望:.../maotouying.app: accepted
 #       source=Notarized Developer ID
+#       origin=Developer ID Application: Your Name (TEAMIDXXXX)
 
 hdiutil detach /tmp/dmg-verify
 ```
 
 3 条都过 = 整链路通。
 
-### 5.3 端到端验证
+### 5.4 端到端验证
 
 最后一步,装到一台**之前没装过本 app、没接触过本仓库 cert** 的 Mac 上(同事的机器 / VM 都行),走完整下载 → 打开流程,确认不再出现"文件已损坏"。
 
@@ -237,6 +329,11 @@ xattr -cr ~/Downloads/maotouying_0.2.7_aarch64.dmg
 | 打完包验证 spctl 显示 `rejected` | 1) `xcrun stapler validate` 看 staple 是否成功;2) 重新打包,Tauri v2 staple 失败不会让 build 整体失败,但产物不可用 |
 | Gatekeeper 仍报"已损坏" | 验证 DMG 来源(scp 是否截断、HTTP 下载 Content-Length 与本地是否一致);若网传 DMG 损坏,本地 staple 验证仍会过,但用户下载到的是坏文件 |
 | `TeamIdentifier=not set` | `.app` 用的是 ad-hoc 签名(Tauri 默认行为,当 `APPLE_SIGNING_IDENTITY` 未读到时退回 ad-hoc);env 没注入到 `tauri build` 进程,重新 `source` 后再打 |
+| `security find-identity -v` 输出 0 valid identities + 不带 `-v` 时显示 `CSSMERR_TP_NOT_TRUSTED` | 缺 Apple 中间证书。装 `DeveloperIDG2CA.cer` + `AppleWWDRCAG3.cer`,见 §3.3.1 |
+| Keychain Access GUI `login → My Certificates` 是空的,但 `security find-identity` 能找到证书 | 证书被默默导进了 `System` 而非 `login` keychain。`security import` 重导一份到 login,可选 `sudo security delete-certificate` 清掉 System 那份,见 §3.2 |
+| `xcrun stapler validate "$DMG"` 报 `does not have a ticket stapled to it`,但 `.app` 内部 staple 正常 | Tauri v2 默认不 staple DMG。`xcrun notarytool submit "$DMG" --wait` + `xcrun stapler staple "$DMG"` 手动补,见 §5.2 |
+| `tauri build` 卡 `Notarizing ...` 超过 30 分钟仍无 Accepted | 首次提交一个全新 Developer ID,Apple 会做深度分析,实测可到 76 分钟,继续等;`xcrun notarytool history` 看队列状态。同身份后续提交秒级 |
+| `failed to decode secret key: incorrect updater private key password: Wrong password for that key` | minisign updater 私钥密码错。这与 Apple 签名链路独立,但 `.app.tar.gz` 不会被签 → 自动更新链路坏。改 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后用 `npm run tauri -- signer sign --private-key "$TAURI_SIGNING_PRIVATE_KEY" --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" /tmp/x` 测密码,通过后再打全包 |
 
 ---
 
@@ -277,4 +374,12 @@ Developer ID Application 证书 **5 年有效**。到期前在 Apple Developer �
 
 ## 10. 修订历史
 
+- **v1.1 (2026-05-29)**:首次端到端跑通 0.2.7 签名 + 公证 + DMG 替换上传,回写实测细节:
+  - §2 状态全部勾上,记录签发出来的 Team ID (`RB7SZNVW2P`) 与身份
+  - §3.2 加 keychain 落位陷阱(证书可能被默默导入 System 而非 login,以及 `security import` / `security delete-certificate` 修法)
+  - §3.3 新增子节 §3.3.1,讲 `CSSMERR_TP_NOT_TRUSTED` + 手动装 G2 / WWDR 中间证书(`DeveloperIDG2CA.cer` + `AppleWWDRCAG3.cer`)
+  - §3.4 调 `.p12` 备份位置到 `~/.tauri/`(与 `zhenguo_updater.key` 一致),强调异地备份要走密码管理器附件
+  - §5.1 修正首次公证耗时预期(全新 Developer ID 首签可达 76 分钟,Apple 会做 in-depth analysis;同身份后续秒级),加 `caffeinate -i -s -w $BUILD_PID` 防睡眠用法
+  - §5.2 新增"给 DMG 补 staple"小节:Tauri v2 默认只 staple `.app`,不 staple DMG,要手动 `notarytool submit --wait` + `stapler staple`;§5.3 验证清单同步更新(原 §5.3 端到端验证顺延为 §5.4)
+  - §7 排查表新增 5 行(0 valid identities / Keychain 错位 / DMG 未 staple / 首次公证超时 / minisign 密码错)
 - **v1 (2026-05-23)**:首次整理。0.2.7 用户反馈"文件已损坏"后落地此手册。证书 / 公证流程为设计稿(未实测),待首次签出 0.2.x 公证版后回写实测细节、修订 §7 排查表。
