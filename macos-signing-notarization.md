@@ -240,6 +240,26 @@ Signing /path/to/maotouying_0.2.x_aarch64.dmg
 > xcrun notarytool history --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_PASSWORD"
 > ```
 
+> ⚠️ **2026-06-30 实测踩坑:公证 HTTP 403 "required agreement missing or has expired"**
+>
+> 打 0.2.8 时连吃两次 403:
+>
+> ```
+> failed to notarize app: Error: HTTP status code: 403.
+> A required agreement is missing or has expired.
+> ```
+>
+> 这是 Apple 推了新版法律协议(常见 Program License Agreement / Paid Apps Agreement),团队还没接受 / 协议过期。**签名本身没事**(`codesign` 正常),只在 Notary submit 那步被 Apple 拒。
+>
+> 处理:
+>
+> 1. **必须用 Account Holder 角色登录**接受协议;Admin / App Manager 签了无效。https://developer.apple.com/account 顶部有红色横幅提示 "Review and accept the updated agreements"
+> 2. 同时去 https://appstoreconnect.apple.com/agreements_tax_banking 检查;**两套协议库独立**,常被漏(实测 0.2.8 第一次只接受了 developer.apple.com 的,二次重试仍 403,补签 App Store Connect 那套后才通过)
+> 3. 接受后 **Apple Notary 服务端有缓存**,需要等大约 10-30 分钟才生效。期间重试仍会 403;不是协议没签上,是缓存还在
+> 4. 缓存过期后 build 即可正常公证,**已编译产物保留,只重跑 `npm run tauri build` 续打公证步骤**(前面 Rust 3 分钟编译不会重做)
+>
+> Apple 不会主动邮件通知协议更新,只在登录后台时弹横幅。建议每次发版前先打开一次 developer.apple.com 顶部看一眼,免得 build 跑到一半被 403 卡。
+
 ### 5.2 给 DMG 补 staple(Tauri v2 不自动做)
 
 > ⚠️ **2026-05-29 实测踩坑**:Tauri v2(2.x)默认只公证 + staple `.app`,**不**对 DMG 本身做公证 + staple。表现:`xcrun stapler validate "$DMG"` 报 `does not have a ticket stapled to it`,但 `.app` 内部 staple 正常。
@@ -333,6 +353,7 @@ xattr -cr ~/Downloads/maotouying_0.2.7_aarch64.dmg
 | Keychain Access GUI `login → My Certificates` 是空的,但 `security find-identity` 能找到证书 | 证书被默默导进了 `System` 而非 `login` keychain。`security import` 重导一份到 login,可选 `sudo security delete-certificate` 清掉 System 那份,见 §3.2 |
 | `xcrun stapler validate "$DMG"` 报 `does not have a ticket stapled to it`,但 `.app` 内部 staple 正常 | Tauri v2 默认不 staple DMG。`xcrun notarytool submit "$DMG" --wait` + `xcrun stapler staple "$DMG"` 手动补,见 §5.2 |
 | `tauri build` 卡 `Notarizing ...` 超过 30 分钟仍无 Accepted | 首次提交一个全新 Developer ID,Apple 会做深度分析,实测可到 76 分钟,继续等;`xcrun notarytool history` 看队列状态。同身份后续提交秒级 |
+| 公证报 `HTTP status code: 403. A required agreement is missing or has expired` | Apple 推了新版法律协议未签 / 已过期。**Account Holder** 登 https://developer.apple.com/account 接受顶部横幅协议;同时检查 https://appstoreconnect.apple.com/agreements_tax_banking(两套独立)。接受后 Notary 端有 ~10-30 分钟缓存,期间重试仍 403,详见 §5.1 末尾踩坑段 |
 | `failed to decode secret key: incorrect updater private key password: Wrong password for that key` | minisign updater 私钥密码错。这与 Apple 签名链路独立,但 `.app.tar.gz` 不会被签 → 自动更新链路坏。改 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` 后用 `npm run tauri -- signer sign --private-key "$TAURI_SIGNING_PRIVATE_KEY" --password "$TAURI_SIGNING_PRIVATE_KEY_PASSWORD" /tmp/x` 测密码,通过后再打全包 |
 
 ---
@@ -374,6 +395,7 @@ Developer ID Application 证书 **5 年有效**。到期前在 Apple Developer �
 
 ## 10. 修订历史
 
+- **v1.2 (2026-06-30)**:0.2.8 发版连吃两次公证 HTTP 403 实测回写。Apple 推了新版法律协议未签,签名通过、Notary submit 被拒。§5.1 末尾新增踩坑段(必须 Account Holder 接受 + developer.apple.com 与 App Store Connect 两套独立协议都要查 + 接受后 Apple Notary 端 ~10-30min 缓存);§7 排查表新增一行 403 协议过期对应处理。
 - **v1.1 (2026-05-29)**:首次端到端跑通 0.2.7 签名 + 公证 + DMG 替换上传,回写实测细节:
   - §2 状态全部勾上,记录签发出来的 Team ID (`RB7SZNVW2P`) 与身份
   - §3.2 加 keychain 落位陷阱(证书可能被默默导入 System 而非 login,以及 `security import` / `security delete-certificate` 修法)
