@@ -15,6 +15,7 @@ import type { ProviderId } from "@/lib/zhenguo-models"
 import { createToolCallRecords } from "@/lib/ai-tools/tool-call-records"
 import {
   executeRegisteredTool,
+  getRegisteredAiTool,
   getToolDefinitionsForToolset,
   registerAiTool,
   type ToolsetTag,
@@ -22,6 +23,7 @@ import {
 import type { ToolExecutionOptions } from "@/lib/ai-tools/context"
 import { parseToolArguments } from "@/lib/ai-tools/shared/common"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
+import { parseToolArgumentsFromMarkup } from "@/lib/content-tool-call-parser"
 
 const GENERAL_CHAT_TOOLS = [
   readByRefTool,
@@ -73,13 +75,41 @@ export function getAiToolDefinitions(
 
 export const TOOL_DEFINITIONS = getAiToolDefinitions("general_chat")
 
+function parseToolCallArguments(name: string, argumentsText: string): Record<string, unknown> {
+  try {
+    return parseToolArguments(argumentsText)
+  } catch (error) {
+    const tool = getRegisteredAiTool(name)
+    const fallbackArgs = parseToolArgumentsFromMarkup(
+      name,
+      argumentsText,
+      tool
+        ? [
+            {
+              type: "function",
+              function: {
+                name,
+                description: tool.description,
+                parameters: tool.parameters,
+              },
+            },
+          ]
+        : undefined,
+    )
+    if (fallbackArgs) {
+      return fallbackArgs
+    }
+    throw error
+  }
+}
+
 export async function executeToolCall(
   call: Pick<ToolCallRequest, "function"> | { name: string; arguments: Record<string, unknown> },
   casePath: string,
   options: ToolExecutionOptions = {},
 ): Promise<string> {
   const name = "function" in call ? call.function.name : call.name
-  const args = "function" in call ? parseToolArguments(call.function.arguments) : call.arguments
+  const args = "function" in call ? parseToolCallArguments(name, call.function.arguments) : call.arguments
   const result = await executeRegisteredTool(name, args, { ...options, casePath })
   return typeof result === "string" ? result : JSON.stringify(result, null, 2)
 }

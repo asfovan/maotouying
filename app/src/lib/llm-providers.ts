@@ -1,5 +1,10 @@
 import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
 import { getProvider, normalizeModel, type ProviderDef, type ProviderId } from "@/lib/zhenguo-models"
+import {
+  parsedContentToolCallToRequest,
+  parseContentToolCallsFromText,
+  stripContentToolCallBlocks,
+} from "@/lib/content-tool-call-parser"
 
 function thinkingActive(level: ThinkingLevel): boolean {
   return level !== "off"
@@ -812,10 +817,14 @@ function parseChatCompletionsResponse(payload: unknown): {
   const parsed = payload as { choices?: ResponseChoice[] }
   const message = parsed.choices?.[0]?.message
   const thinkingBlocks = parseOpenAIChatThinkingBlocks(message)
+  const rawContent = typeof message?.content === "string" ? message.content : ""
+  const contentToolCalls = parseContentToolCallsFromText(rawContent).map((toolCall, index) =>
+    parsedContentToolCallToRequest(toolCall, `content_tool_call_${index}`),
+  )
 
   return {
-    content: typeof message?.content === "string" ? message.content : "",
-    toolCalls: parseToolCallsFromResponse(payload),
+    content: stripContentToolCallBlocks(rawContent),
+    toolCalls: [...parseToolCallsFromResponse(payload), ...contentToolCalls],
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
   }
 }
@@ -1109,6 +1118,9 @@ function parseResponsesResponse(payload: unknown): {
     .filter((block) => block.type === "output_text" && typeof block.text === "string")
     .map((block) => block.text ?? "")
     .join("")
+  const contentToolCalls = parseContentToolCallsFromText(content).map((toolCall, index) =>
+    parsedContentToolCallToRequest(toolCall, `content_tool_call_${index}`),
+  )
 
   const toolCalls = output
     .filter((item) => item.type === "function_call" && typeof item.call_id === "string" && typeof item.name === "string")
@@ -1137,8 +1149,8 @@ function parseResponsesResponse(payload: unknown): {
   }
 
   return {
-    content,
-    toolCalls,
+    content: stripContentToolCallBlocks(content),
+    toolCalls: [...toolCalls, ...contentToolCalls],
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
   }
 }

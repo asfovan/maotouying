@@ -11,6 +11,11 @@ import {
   type ThinkingBlock,
   type ToolCallRequest,
 } from "./llm-providers"
+import {
+  parsedContentToolCallToRequest,
+  StreamingContentToolCallExtractor,
+  type ParsedContentToolCall,
+} from "@/lib/content-tool-call-parser"
 
 export type { ChatMessage, ThinkingBlock, ToolCallRequest, ToolDefinition } from "./llm-providers"
 
@@ -146,11 +151,51 @@ function cloneToolCall(call: ToolCallRequest): ToolCallRequest {
   }
 }
 
+function getKnownToolNames(tools: BuildBodyOptions["tools"]): Set<string> {
+  return new Set((tools ?? []).map((tool) => tool.function.name))
+}
+
+function getKnownToolParameterNames(tools: BuildBodyOptions["tools"]): Set<string> {
+  const names = new Set<string>()
+  for (const tool of tools ?? []) {
+    for (const name of Object.keys(tool.function.parameters.properties)) {
+      names.add(name)
+    }
+  }
+  return names
+}
+
+function shouldDropStructuredToolCall(
+  call: ToolCallRequest,
+  knownToolNames: Set<string>,
+  knownParameterNames: Set<string>,
+): boolean {
+  const name = call.function.name.trim()
+  if (!name) {
+    return true
+  }
+
+  return knownToolNames.size > 0 && !knownToolNames.has(name) && knownParameterNames.has(name)
+}
+
+function filterStructuredToolCalls(
+  calls: ToolCallRequest[],
+  tools: BuildBodyOptions["tools"],
+): ToolCallRequest[] {
+  if (!tools?.length) {
+    return calls.filter((call) => call.function.name.trim())
+  }
+
+  const knownToolNames = getKnownToolNames(tools)
+  const knownParameterNames = getKnownToolParameterNames(tools)
+  return calls.filter((call) => !shouldDropStructuredToolCall(call, knownToolNames, knownParameterNames))
+}
+
 function emitParsedEvent(
   event: StreamEvent,
   pendingCalls: Map<number, ToolCallRequest>,
   pendingThinkingBlocks: Map<number, ThinkingBlock>,
-  onToken: (token: string) => void,
+  onContentDelta: (delta: string) => void,
   onToolCallDelta?: (call: ToolCallRequest) => void,
   onThinkingBlocks?: (blocks: ThinkingBlock[]) => void,
 ): "stop" | "tool_calls" | "length" | null {
@@ -160,7 +205,7 @@ function emitParsedEvent(
 
   switch (event.type) {
     case "content":
-      onToken(event.delta)
+      onContentDelta(event.delta)
       return null
     case "thinking":
       mergeThinkingDelta(pendingThinkingBlocks, event)
@@ -221,15 +266,46 @@ async function streamChatViaTauri(
   const pendingThinkingBlocks = new Map<number, ThinkingBlock>()
   const requestBody = providerConfig.buildBody(messages, options)
   const decoder = new TextDecoder()
+  const contentToolExtractor = new StreamingContentToolCallExtractor(options.tools)
   let lineBuffer = ""
   let jsonBuffer = ""
   let contentType = ""
   let finishReason: "stop" | "tool_calls" | "length" | null = null
+  let nextContentToolCallIndex = 0
   let settled = false
   let resolveDone!: () => void
   const donePromise = new Promise<void>((resolve) => {
     resolveDone = resolve
   })
+
+  const addContentToolCalls = (calls: ParsedContentToolCall[]) => {
+    for (const parsedCall of calls) {
+      const index = Number.MAX_SAFE_INTEGER - 1000 + nextContentToolCallIndex
+      const call = parsedContentToolCallToRequest(
+        parsedCall,
+        `content_tool_call_${requestId}_${nextContentToolCallIndex}`,
+      )
+      nextContentToolCallIndex += 1
+      pendingCalls.set(index, call)
+      onToolCallDelta?.(cloneToolCall(call))
+    }
+  }
+
+  const handleContentDelta = (delta: string) => {
+    const extracted = contentToolExtractor.process(delta)
+    if (extracted.contentDelta) {
+      onToken(extracted.contentDelta)
+    }
+    addContentToolCalls(extracted.toolCalls)
+  }
+
+  const flushContentToolExtractor = () => {
+    const extracted = contentToolExtractor.finish()
+    if (extracted.contentDelta) {
+      onToken(extracted.contentDelta)
+    }
+    addContentToolCalls(extracted.toolCalls)
+  }
 
   const unlistenFns = await Promise.all([
     listen<TauriLlmStreamMetaPayload>("llm-stream-meta", (event) => {
@@ -261,7 +337,7 @@ async function streamChatViaTauri(
           providerConfig.parseStream(trimmed),
           pendingCalls,
           pendingThinkingBlocks,
-          onToken,
+          handleContentDelta,
           onToolCallDelta,
           onThinkingBlocks,
         ) ?? finishReason
@@ -296,8 +372,9 @@ async function streamChatViaTauri(
         if (parsed.thinkingBlocks?.length) {
           onThinkingBlocks?.(parsed.thinkingBlocks)
         }
-        if (parsed.toolCalls.length > 0) {
-          onToolCalls?.(parsed.toolCalls)
+        const toolCalls = filterStructuredToolCalls(parsed.toolCalls, options.tools)
+        if (toolCalls.length > 0) {
+          onToolCalls?.(toolCalls)
         }
         onDone()
       } catch (err) {
@@ -318,7 +395,7 @@ async function streamChatViaTauri(
           providerConfig.parseStream(trimmed),
           pendingCalls,
           pendingThinkingBlocks,
-          onToken,
+          handleContentDelta,
           onToolCallDelta,
           onThinkingBlocks,
         ) ?? finishReason
@@ -330,20 +407,25 @@ async function streamChatViaTauri(
         providerConfig.parseStream(lineBuffer.trim()),
         pendingCalls,
         pendingThinkingBlocks,
-        onToken,
+        handleContentDelta,
         onToolCallDelta,
         onThinkingBlocks,
       ) ?? finishReason
     }
+
+    flushContentToolExtractor()
 
     if (pendingThinkingBlocks.size > 0) {
       onThinkingBlocks?.(getSortedThinkingBlocks(pendingThinkingBlocks))
     }
 
     if ((finishReason === "tool_calls" || pendingCalls.size > 0) && pendingCalls.size > 0) {
-      onToolCalls?.([...pendingCalls.entries()]
+      const calls = filterStructuredToolCalls([...pendingCalls.entries()]
         .sort((a, b) => a[0] - b[0])
-        .map(([, call]) => call))
+        .map(([, call]) => call), options.tools)
+      if (calls.length > 0) {
+        onToolCalls?.(calls)
+      }
     }
 
     if (finishReason) {

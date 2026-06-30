@@ -151,6 +151,42 @@ describe("OpenAI-compatible chat provider", () => {
     ])
   })
 
+  it("parses DSML tool calls embedded in non-stream content", () => {
+    const cfg = getProviderConfig(makeConfig())
+
+    expect(
+      cfg.parseResponse({
+        choices: [
+          {
+            message: {
+              content: [
+                "先搜索材料。",
+                "<｜DSML｜tool_calls>",
+                "<｜DSML｜invoke name=\"search_in_directory\">",
+                "<｜DSML｜parameter name=\"path\">materials</｜DSML｜parameter>",
+                "<｜DSML｜parameter name=\"query\">付款</｜DSML｜parameter>",
+                "</｜DSML｜invoke>",
+                "</｜DSML｜tool_calls>",
+              ].join(""),
+            },
+          },
+        ],
+      }),
+    ).toEqual({
+      content: "先搜索材料。",
+      toolCalls: [
+        {
+          id: "content_tool_call_0",
+          type: "function",
+          function: {
+            name: "search_in_directory",
+            arguments: "{\"path\":\"materials\",\"query\":\"付款\"}",
+          },
+        },
+      ],
+    })
+  })
+
   it("parses reasoning content from a non-stream response", () => {
     const cfg = getProviderConfig(makeConfig())
 

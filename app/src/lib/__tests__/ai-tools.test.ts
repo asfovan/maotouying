@@ -257,6 +257,30 @@ describe("ai-tools", () => {
     expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
+  it("parses XML parameter markup when a provider puts it in tool arguments", async () => {
+    mocks.canonicalizePath
+      .mockResolvedValueOnce("/cases/demo")
+      .mockResolvedValueOnce("/cases/demo/notes/sample.md")
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: [
+              "<parameter name=\"path\">notes/sample.md</parameter>",
+              "<parameter name=\"offset\">128</parameter>",
+              "<parameter name=\"limit\">256</parameter>",
+            ].join(""),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).resolves.toBe("hello")
+
+    expect(mocks.readTextFileRange).toHaveBeenCalledWith("/cases/demo/notes/sample.md", 128, 256)
+  })
+
   it("cleans noisy model path arguments before reading", async () => {
     mocks.canonicalizePath
       .mockResolvedValueOnce("/cases/demo")
@@ -449,6 +473,43 @@ describe("ai-tools", () => {
       "付款",
       false,
       50,
+      "/cases/demo",
+      {
+        signal: undefined,
+        onProgress: undefined,
+      },
+    )
+  })
+
+  it("parses DSML parameter markup for directory search arguments", async () => {
+    mocks.searchInDirectory.mockResolvedValue({
+      matches: [],
+      truncated: false,
+      total: 0,
+      scanned_files: 0,
+      skipped_files: [],
+    })
+
+    await executeToolCall(
+      {
+        function: {
+          name: "search_in_directory",
+          arguments: [
+            "<｜DSML｜parameter name=\"path\">materials</｜DSML｜parameter>",
+            "<｜DSML｜parameter name=\"query\">付款</｜DSML｜parameter>",
+            "<｜DSML｜parameter name=\"case_sensitive\">true</｜DSML｜parameter>",
+            "<｜DSML｜parameter name=\"max_results\">5</｜DSML｜parameter>",
+          ].join(""),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(mocks.searchInDirectory).toHaveBeenCalledWith(
+      "/cases/demo/materials",
+      "付款",
+      true,
+      5,
       "/cases/demo",
       {
         signal: undefined,
