@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   createEmptyProviderApiKeys,
   getAvailableProviders,
+  getProvider,
   type ProviderApiKeys,
 } from "@/lib/zhenguo-models"
 
@@ -48,5 +49,16 @@ describe("zhenguo model provider gating", () => {
     })
 
     expect(ids(keys, 10)).toEqual(["anthropic", "deepseek"])
+  })
+
+  it("uses the current GLM and MiniMax model lists", () => {
+    expect(getProvider("glm").models.map((model) => model.id)).toEqual([
+      "glm-5.1",
+      "glm-5.2",
+    ])
+    expect(getProvider("minimax").models.map((model) => model.id)).toEqual([
+      "MiniMax-M2.7",
+      "MiniMax-M3",
+    ])
   })
 })

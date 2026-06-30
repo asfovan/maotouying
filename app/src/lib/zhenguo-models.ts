@@ -57,7 +57,7 @@ export const PROVIDERS: readonly ProviderDef[] = [
     chatPath: "/chat/completions",
     models: [
       { id: "glm-5.1", label: "glm-5.1" },
-      { id: "glm-5-turbo", label: "glm-5-turbo" },
+      { id: "glm-5.2", label: "glm-5.2" },
     ],
     defaultModel: "glm-5.1",
     supportsThinking: true,
@@ -70,7 +70,7 @@ export const PROVIDERS: readonly ProviderDef[] = [
     chatPath: "/text/chatcompletion_v2",
     models: [
       { id: "MiniMax-M2.7", label: "M2.7" },
-      { id: "MiniMax-M2.7-highspeed", label: "M2.7-highspeed" },
+      { id: "MiniMax-M3", label: "M3" },
     ],
     defaultModel: "MiniMax-M2.7",
     supportsThinking: true,
