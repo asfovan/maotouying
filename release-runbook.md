@@ -1,12 +1,12 @@
 # 猫头鹰桌面端发布 runbook
 
-> 状态：操作手册（v0.9 — 2026-05-23 补充官网 macOS DMG 下载与 updater 产物分流）
+> 状态：操作手册（v1.0 - 2026-07-11 切换新服务器与 `download.zhenguo.ai` CDN）
 > 落地工具：发版人（人工驱动或 AI 代理；当前 Windows-only patch 已可由代理全程执行,Mac 仍需打包机人工跑）
 > 前置：客户端 updater 链路已就绪（`app/src-tauri/tauri.conf.json` 含 `plugins.updater` 段、`app/src/lib/updater.ts` 等已在 main 上），`api.zhenguo.ai` 的 `/api/v1/desktop/update-manifest` 端点已部署
 > 本文件是**可执行手册**，按步骤复制命令即可完成一次发版；非规则文档
 > 配套护栏：`app/scripts/release-preflight.mjs`（`npm run release:preflight`）；规则层依据 `AGENTS.md`（特别是 L99-111 本地 DMG 打包规则）
 >
-> **当前实际生产状态（2026-05-23）**：阿里云 OSS 尚未配置；Windows 安装包、macOS updater 包与 macOS DMG 均临时托管在 `api.zhenguo.ai` 服务器自身的 nginx 静态目录 `/var/www/zhenguo-updater/`；后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入只能直接 `INSERT` 到 DB。下文 §3 各步骤已根据当前现实改写；OSS 配齐后再按 §10 切换。
+> **当前实际生产状态（2026-07-11）**：阿里云 OSS 尚未配置；Windows 安装包、macOS updater 包与 macOS DMG 托管在新服务器 `162.0.222.41` 的 nginx 静态目录 `/var/www/zhenguo-updater/`，统一通过 Cloudflare 橙色云域名 `download.zhenguo.ai` 下载。后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入仍直接 `INSERT` 到 DB。下文 §3 已按当前生产链路更新；OSS 配齐后再按 §10 切换。
 >
 > **平台节奏**：Windows 与 macOS **完全解耦**——可以只发其中一台,也可以**先发一台事后补另一台**(DB 里 `desktop_releases` 表按 `(channel, version, target)` 三元组组织,每平台一行;缺失的平台客户端 manifest 返回 204)。0.1.2 即是这么走的:Windows 先发(版本号 bump 已合 main),后续 Mac 打包机就位后直接从 main 打包补 `darwin-aarch64` 行——**不需要新开 release 分支**,因为 bump commit 已在 main 上。
 
@@ -19,7 +19,7 @@
 - 猫头鹰桌面端 `app/` 的 stable / beta 版本发布
 - macOS aarch64（Apple Silicon）+ macOS x86_64（Intel，按需）+ Windows x86_64
 - NSIS 安装包（Windows）+ DMG / .app.tar.gz（macOS）
-- 通过 `api.zhenguo.ai` manifest + OSS 安装包托管的"在线升级"链路
+- 通过 `api.zhenguo.ai` manifest + `download.zhenguo.ai` 安装包托管的在线升级链路
 
 **不适用**：
 
@@ -60,9 +60,9 @@ export TAURI_SIGNING_PRIVATE_KEY_PASSWORD='<密码>'
 
 ### 2.2 安装包托管（**当前：服务器 nginx 静态目录；目标：阿里云 OSS**）
 
-#### 2.2.A 当前生效（2026-05-16）：服务器 nginx 静态目录
+#### 2.2.A 当前生效（2026-07-11）：服务器 nginx + Cloudflare CDN
 
-`api.zhenguo.ai` 反代是 **nginx**（仓库里 `deploy/Caddyfile` 是没用上的示例）。已在 `/etc/nginx/sites-enabled/api.zhenguo.ai` 加了静态路由：
+新服务器使用 **nginx**，配置文件为 `/etc/nginx/sites-enabled/zhenguo.conf`。`download.zhenguo.ai` 提供静态下载路由：
 
 ```nginx
 location /static/updater/ {
@@ -71,12 +71,13 @@ location /static/updater/ {
 }
 ```
 
-- 上传目录：`/var/www/zhenguo-updater/`（owner: ubuntu）
-- 公网 URL 形式：`https://api.zhenguo.ai/static/updater/<filename>`
-- 上传方式：`scp` 走 `zhenguoapi-155` 别名（凭证见 `/mnt/e/fengniao/docs/server-ssh-passwordless-login.md`）
-- 改 nginx 后必须 `sudo nginx -t` + `sudo systemctl reload nginx`；任何 `.bak` 文件**必须移出 `sites-enabled/`**，否则 nginx 会把它当作另一个 vhost 加载并报 conflicting server name
+- 上传目录：`/var/www/zhenguo-updater/`（通过 `root` SSH 用户维护）
+- 公网 URL 形式：`https://download.zhenguo.ai/static/updater/<filename>`
+- 上传方式：`scp` 走 `zhenguoapi-162` 别名（凭证见 `/mnt/e/zhenguo/fengniao/docs/server-ssh-passwordless-login-162.md`）
+- Cloudflare：`download.zhenguo.ai` 保持橙色云，`/static/updater/` Cache Rule 长期缓存版本化文件
+- 改 nginx 后必须 `nginx -t` + `systemctl reload nginx`；任何 `.bak` 文件**必须移出 `sites-enabled/`**，否则 nginx 会把它当作另一个 vhost 加载并报 conflicting server name
 
-> **代价**：服务器扛全量下载流量，磁盘也吃这块；`/var/www/zhenguo-updater/` 不会自动清理旧版本，需要发版人按 §5.4 手动清理。
+> **代价**：服务器仍保存全部安装包并承担 Cloudflare 未命中时的回源流量；`/var/www/zhenguo-updater/` 不会自动清理旧版本，需要发版人按 §5.4 手动清理。
 
 #### 2.2.B 长期目标：阿里云 OSS
 
@@ -117,11 +118,11 @@ ossutil config -e <endpoint> -i <ak> -k <sk> -L CH
 后端的 admin api key 生成端点本身就要 admin 鉴权，鸡生蛋。首次只能直接 upsert DB：
 
 ```bash
-# 在打包机或任何能 ssh zhenguoapi-155 的机器上：
+# 在打包机或任何能 ssh zhenguoapi-162 的机器上：
 ADMIN_KEY="admin-$(openssl rand -hex 32)"
 echo "Generated key (SAVE TO PASSWORD MANAGER NOW): $ADMIN_KEY"
 
-ssh zhenguoapi-155 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
+ssh zhenguoapi-162 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
 INSERT INTO settings(key, value, updated_at)
 VALUES('admin_api_key', '$ADMIN_KEY', now())
 ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value, updated_at=now()
@@ -148,7 +149,7 @@ curl -sS -o /dev/null -w "should be 200: %{http_code}\n" \
 - 已 `npm install`、Xcode CLT 已装
 - **首次配置(macOS 实测踩坑)**:
   - `~/.tauri/zhenguo_updater.key` 私钥需要从可信渠道(密码管理器 / 团队 1Password / U 盘)同步过来,**不要放在 git 工作区**;同步后 `chmod 600` 并设到 §2.1 环境变量
-  - SSH 到 `zhenguoapi-155` 需要本机 `ssh-keygen -t ed25519 -f ~/.ssh/zhenguoapi_ed25519` 生成新 keypair → `ssh-copy-id -i ~/.ssh/zhenguoapi_ed25519.pub ubuntu@155.229.50.50` 上服务器 → `~/.ssh/config` 加 `Host zhenguoapi-155` 段(WSL 上的 `server-ssh-passwordless-login.md` 不适用于 macOS)
+  - SSH 到 `zhenguoapi-162` 需要为打包机生成独立 Ed25519 keypair，并通过 VPS 控制台或现有管理员把公钥加入新服务器 `/root/.ssh/authorized_keys`；服务器已关闭密码登录，不能直接使用 `ssh-copy-id`。配置格式参考 `server-ssh-passwordless-login-162.md`
   - `jq` / `ossutil` macOS 默认没装,本地打 DMG 用不到,跑 preflight 时加 `--skip-tools` 跳过(OSS 上线后再 `brew install ossutil`)
   - 首次 `tauri build` 会下载 + 编译全部 Rust 依赖(~3-5 分钟),之后增量编译只要分钟级
 - Apple Developer ID 签名 + 公证接入参见 `macos-signing-notarization.md`(未接入前用户下载安装会报"文件已损坏";接入后每次打包前需 `source ~/.tauri/macos-signing.sh` 注入 `APPLE_*` env)
@@ -384,49 +385,49 @@ VERSION=0.2.0
 
 # Windows x86_64(首装包 + updater 升级包同一个 .exe;产物已是 ASCII 名,直接传)
 scp src-tauri/target/release/bundle/nsis/maotouying_${VERSION}_x64-setup.exe \
-    zhenguoapi-155:/var/www/zhenguo-updater/
+    zhenguoapi-162:/var/www/zhenguo-updater/
 scp src-tauri/target/release/bundle/nsis/maotouying_${VERSION}_x64-setup.exe.sig \
-    zhenguoapi-155:/var/www/zhenguo-updater/
+    zhenguoapi-162:/var/www/zhenguo-updater/
 
 # macOS aarch64(.app.tar.gz 没有版本号,scp 时补上)
 scp src-tauri/target/release/bundle/macos/maotouying.app.tar.gz \
-    zhenguoapi-155:/var/www/zhenguo-updater/maotouying_${VERSION}_aarch64.app.tar.gz
+    zhenguoapi-162:/var/www/zhenguo-updater/maotouying_${VERSION}_aarch64.app.tar.gz
 scp src-tauri/target/release/bundle/macos/maotouying.app.tar.gz.sig \
-    zhenguoapi-155:/var/www/zhenguo-updater/maotouying_${VERSION}_aarch64.app.tar.gz.sig
+    zhenguoapi-162:/var/www/zhenguo-updater/maotouying_${VERSION}_aarch64.app.tar.gz.sig
 
 # macOS aarch64 DMG(官网首次安装下载;不写入 updater signature)
 scp src-tauri/target/release/bundle/dmg/maotouying_${VERSION}_aarch64.dmg \
-    zhenguoapi-155:/var/www/zhenguo-updater/
+    zhenguoapi-162:/var/www/zhenguo-updater/
 
 # macOS x86_64(如有)
 # scp src-tauri/target/x86_64-apple-darwin/release/bundle/macos/maotouying.app.tar.gz \
-#     zhenguoapi-155:/var/www/zhenguo-updater/maotouying_${VERSION}_x64.app.tar.gz
+#     zhenguoapi-162:/var/www/zhenguo-updater/maotouying_${VERSION}_x64.app.tar.gz
 # scp src-tauri/target/x86_64-apple-darwin/release/bundle/macos/maotouying.app.tar.gz.sig \
-#     zhenguoapi-155:/var/www/zhenguo-updater/maotouying_${VERSION}_x64.app.tar.gz.sig
+#     zhenguoapi-162:/var/www/zhenguo-updater/maotouying_${VERSION}_x64.app.tar.gz.sig
 # scp src-tauri/target/x86_64-apple-darwin/release/bundle/dmg/maotouying_${VERSION}_x64.dmg \
-#     zhenguoapi-155:/var/www/zhenguo-updater/
+#     zhenguoapi-162:/var/www/zhenguo-updater/
 ```
 
 校验公网可下载：
 
 ```bash
-ssh zhenguoapi-155 'ls -lh /var/www/zhenguo-updater/'
+ssh zhenguoapi-162 'ls -lh /var/www/zhenguo-updater/'
 
-curl -sI "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_x64-setup.exe" | head -3
-# 期望第一行：HTTP/1.1 200 OK
-curl -fsS "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_x64-setup.exe.sig" | head -c 80
+curl -sI "https://download.zhenguo.ai/static/updater/maotouying_${VERSION}_x64-setup.exe" | head -3
+# 期望状态码：200
+curl -fsS "https://download.zhenguo.ai/static/updater/maotouying_${VERSION}_x64-setup.exe.sig" | head -c 80
 # 期望开头：dW50cnVzdGVkIGNvbW1lbnQ6...（base64-encoded "untrusted comment:..."）
 
-curl -sI "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.app.tar.gz" | head -3
-# 期望第一行：HTTP/1.1 200 OK
-curl -fsS "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.app.tar.gz.sig" | head -c 80
+curl -sI "https://download.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.app.tar.gz" | head -3
+# 期望状态码：200
+curl -fsS "https://download.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.app.tar.gz.sig" | head -c 80
 # 期望开头：dW50cnVzdGVkIGNvbW1lbnQ6...（base64-encoded "untrusted comment:..."）
 
-curl -sI "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.dmg" | head -3
-# 期望第一行：HTTP/1.1 200 OK
+curl -sI "https://download.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.dmg" | head -3
+# 期望状态码：200
 ```
 
-> **未来当一个版本太老时**，可以 `ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_<old>*'` 清理。当前没有自动清理。
+> **未来当一个版本太老时**，可以 `ssh zhenguoapi-162 'sudo rm /var/www/zhenguo-updater/maotouying_<old>*'` 清理。当前没有自动清理。
 
 ### 3.6.1 官网 Mac 下载与 updater 分流
 
@@ -436,21 +437,21 @@ curl -sI "https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.dm
 /api/v1/desktop/update-manifest?target=darwin&arch=aarch64&current=0.0.0
 ```
 
-官网前端读取 `platforms.darwin-aarch64.download_url || installer_url || url`。当前后端 manifest 只返回 `url/signature`;macOS 的 `url` 按 updater 规则指向 `maotouying_<version>_aarch64.app.tar.gz`,所以浏览器会下载 updater 包。Safari / Finder 自动解压后,用户看到的就是 `maotouying.app`,而不是预期的 DMG。
+官网前端读取 `platforms.darwin-aarch64.download_url || installer_url || url`。历史版本的后端 manifest 只返回 `url/signature`;macOS 的 `url` 按 updater 规则指向 `maotouying_<version>_aarch64.app.tar.gz`,所以浏览器会下载 updater 包。当前后端已经根据 `.app.tar.gz` URL 自动返回同版本 `.dmg` 的 `download_url`。
 
 处理原则:
 
 - **不要**把 `desktop_releases.url` 改成 `.dmg`:Tauri updater 需要带签名的 `.app.tar.gz`,改成 DMG 会破坏客户端在线升级
 - 每次 macOS 发版都上传 `.dmg`,并保持 `.app.tar.gz` + `.sig` 不变
-- 后端 manifest 需要为官网提供安装包字段,建议在 `platforms.<target>` 增加 `download_url` 或 `installer_url`,值指向 `https://api.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.dmg`
-- 官网前端已经按 `download_url || installer_url || url` 优先级读取;后端吐出该字段后,官网 Mac 按钮会优先下载 DMG
+- 后端 manifest 已为 macOS 平台提供 `download_url`,值指向 `https://download.zhenguo.ai/static/updater/maotouying_${VERSION}_aarch64.dmg`
+- 官网前端按 `download_url || installer_url || url` 优先级读取，并统一归一化到 `download.zhenguo.ai`
 - 如果不想污染 updater manifest,也可以给官网单独做下载接口;但不要让官网继续直接消费 macOS updater 的 `url`
 
 给后端 / 官网代理的快速入口:
 
 ```text
 E:\zhenguo\fengniao\backend\internal\service\desktop_release_service.go
-  DesktopUpdatePlatform 当前只有 signature/url;这里是增加 download_url 的主要入口
+  DesktopUpdatePlatform 和 desktopInstallerDownloadURL 负责生成 download_url
 
 E:\zhenguo\fengniao\backend\migrations\140_desktop_releases.sql
   desktop_releases 当前只有 url/signature;如需落库官网安装包 URL,需要新增列或新增安装包映射表
@@ -467,7 +468,7 @@ E:\zhenguo\frontend\docs\maotouying-download-links.md
 - 如果打包机仍有同版本 DMG(例如 `src-tauri/target/release/bundle/dmg/maotouying_0.2.7_aarch64.dmg`),不需要重新发版;只上传 DMG,再补后端/官网下载字段
 - 如果 DMG 已丢失,从该版本对应 tag/commit 重新打 `--bundles dmg,app`;只取 DMG 补上传,**不要覆盖**已 published 的 `.app.tar.gz` 和 `.sig`
 - 如果无法回到同一份源码,或代码/配置已有变化会影响产物,必须 bump patch 版本完整重发
-- 补救完成后验证:`curl -sI https://api.zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg` 与 `curl -sI https://zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg` 均返回 200,并用浏览器点官网 Mac 下载确认文件名是 `.dmg`
+- 补救完成后验证:`curl -sI https://download.zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg` 返回 200,并用浏览器点官网 Mac 下载确认文件名是 `.dmg`、地址栏域名是 `download.zhenguo.ai`
 
 ### 3.7 录入后端
 
@@ -488,7 +489,7 @@ cd /mnt/e/zhenguo/maotouying/app
 VERSION=0.2.0
 CHANNEL=stable           # 首发若灰度，用 'beta'，但猫头鹰当前没 channel 切换 UI（§3.8），暂时统一发 stable
 PUB_DATE_UTC=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-URL_PREFIX="https://api.zhenguo.ai/static/updater"
+URL_PREFIX="https://download.zhenguo.ai/static/updater"
 NOTES=$(cat /tmp/zhenguo-release-notes-${VERSION}.md)
 
 # mandatory / min_version：
@@ -520,16 +521,16 @@ INSERT 一到三条记录（每个发布的 target 一行;**首次只插,不 pub
 >        '${PUB_DATE_UTC}'::timestamptz, '$MIN_VERSION', $MANDATORY, false, now(), now())
 > RETURNING id, channel, version, target, published;
 > EOF
-> ssh zhenguoapi-155 'sudo -u postgres psql -d sub2api -tA' < /tmp/zhenguo-insert-${VERSION}.sql
+> ssh zhenguoapi-162 'cd /tmp && sudo -u postgres psql -d sub2api -tA' < /tmp/zhenguo-insert-${VERSION}.sql
 > ```
 >
 > 期望输出 `<id>|<channel>|<version>|<target>|f`(published 还是 false,等最后一次 UPDATE 切 true)。
 >
-> 备注:`could not change directory to "/home/ubuntu"` 是 `sudo -u postgres` 切用户后的良性警告,忽略即可(后端用 unix socket peer auth,不依赖 cwd)。
+> 备注：新服务器 SSH 用户是 `root`。执行 `sudo -u postgres` 前统一 `cd /tmp`，避免 PostgreSQL 用户无法进入 `/root` 产生 cwd 权限警告。
 
 ```bash
 # Windows x86_64
-ssh zhenguoapi-155 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
+ssh zhenguoapi-162 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
 INSERT INTO desktop_releases(channel, version, target, url, signature, notes, pub_date, min_version, mandatory, published, created_at, updated_at)
 VALUES('$CHANNEL', '$VERSION', 'windows-x86_64',
        '$URL_PREFIX/maotouying_${VERSION}_x64-setup.exe',
@@ -539,7 +540,7 @@ VALUES('$CHANNEL', '$VERSION', 'windows-x86_64',
 RETURNING id\""
 
 # macOS aarch64（如有）：
-# ssh zhenguoapi-155 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
+# ssh zhenguoapi-162 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
 # INSERT INTO desktop_releases(channel, version, target, url, signature, notes, pub_date, min_version, mandatory, published, created_at, updated_at)
 # VALUES('$CHANNEL', '$VERSION', 'darwin-aarch64',
 #        '$URL_PREFIX/maotouying_${VERSION}_aarch64.app.tar.gz',
@@ -551,7 +552,7 @@ RETURNING id\""
 # macOS x86_64（如有）：同上把 target 换成 darwin-x86_64
 
 # 全部插完后一次性 publish：
-ssh zhenguoapi-155 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
+ssh zhenguoapi-162 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
 UPDATE desktop_releases SET published=true, updated_at=now()
 WHERE channel='$CHANNEL' AND version='$VERSION'
 RETURNING id, target, published\""
@@ -560,7 +561,7 @@ RETURNING id, target, published\""
 > **补发场景(同 channel+version 已有其它 target 在线)**:UPDATE 的 WHERE 必须**收窄到本次新插的 target**,避免误改已 published 行的 `updated_at`(实际不会改 published,但会污染审计字段):
 >
 > ```bash
-> ssh zhenguoapi-155 "sudo -u postgres psql -d sub2api -tAc \"
+> ssh zhenguoapi-162 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
 > UPDATE desktop_releases SET published=true, updated_at=now()
 > WHERE channel='$CHANNEL' AND version='$VERSION' AND target='darwin-aarch64'
 > RETURNING id, target, published\""
@@ -691,9 +692,9 @@ git tag -a v0.2.0 -m "Release 0.2.0" && git push origin v0.2.0
 - 新版本号 + 主要变化
 - 提醒"应用启动后会自动检查更新"
 - 首次安装用户的下载链接（当前阶段）：
-  - Windows：`https://api.zhenguo.ai/static/updater/maotouying_<version>_x64-setup.exe`
-  - macOS Apple Silicon：`https://api.zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg`
-  - macOS Intel（如有）：`https://api.zhenguo.ai/static/updater/maotouying_<version>_x64.dmg`
+  - Windows：`https://download.zhenguo.ai/static/updater/maotouying_<version>_x64-setup.exe`
+  - macOS Apple Silicon：`https://download.zhenguo.ai/static/updater/maotouying_<version>_aarch64.dmg`
+  - macOS Intel（如有）：`https://download.zhenguo.ai/static/updater/maotouying_<version>_x64.dmg`
 
 ---
 
@@ -724,7 +725,7 @@ git tag -a v0.2.0 -m "Release 0.2.0" && git push origin v0.2.0
 ### 5.1 立即停止新用户升级
 
 ```bash
-ssh zhenguoapi-155 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
+ssh zhenguoapi-162 "cd /tmp && sudo -u postgres psql -d sub2api -tAc \"
 UPDATE desktop_releases SET published=false, updated_at=now()
 WHERE channel='stable' AND version='<version>'
 RETURNING id, target, published\""
@@ -740,16 +741,16 @@ RETURNING id, target, published\""
 
 - 若 `/var/www/zhenguo-updater/` 下文件被删但 DB 还在指向 → 客户端下载 404 → UI error 分支
 - 解决：重新 `scp` 补文件；或 §5.1 停发该版本
-- 如果整个 nginx 路由出问题：`ssh zhenguoapi-155 'sudo nginx -t && sudo systemctl reload nginx'` 排查；vhost 在 `/etc/nginx/sites-enabled/api.zhenguo.ai`，备份在 `/home/ubuntu/api.zhenguo.ai.bak.<date>`
+- 如果整个 nginx 路由出问题：`ssh zhenguoapi-162 'nginx -t && systemctl reload nginx'` 排查；vhost 在 `/etc/nginx/sites-enabled/zhenguo.conf`
 
 ### 5.4 清理服务器旧版本（手动）
 
 `/var/www/zhenguo-updater/` 不会自动清理。建议每发 3-5 个版本清理一次旧的：
 
 ```bash
-ssh zhenguoapi-155 'ls -lh /var/www/zhenguo-updater/ | sort'
+ssh zhenguoapi-162 'ls -lh /var/www/zhenguo-updater/ | sort'
 # 选定要删的版本号
-ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
+ssh zhenguoapi-162 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 ```
 
 > 删除前确认 DB 里对应版本已经 `published=false` 且没有客户端会去拿（旧版本一般是被新版本覆盖过的，没有客户端会回头）。
@@ -767,7 +768,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 - [ ] release notes 草稿已 review
 - [ ] 上一次版本号已确认（避免版本号倒退）
 - [ ] mandatory 决定有明确依据（若为 true）
-- [ ] `ssh zhenguoapi-155 echo ok` 通；服务器 `/var/www/zhenguo-updater/` 可写（OSS 上线后改：bucket 可写、ossutil 已 config）
+- [ ] `ssh zhenguoapi-162 echo ok` 通；服务器 `/var/www/zhenguo-updater/` 可写（OSS 上线后改：bucket 可写、ossutil 已 config）
 - [ ] admin api key 在密码管理器里且能调通（`curl -H "x-api-key: ..." https://api.zhenguo.ai/api/v1/admin/desktop/releases` 应 200）
 
 ### Post-release（§3.9 之前）
@@ -793,7 +794,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 | `tauri build` 报 "no signing private key" | §2.1 环境变量未注入 | `echo $TAURI_SIGNING_PRIVATE_KEY \| head -c 20` 应非空 |
 | `tauri build` 报 "wrong password" | 密码错或私钥内容错 | 用 `minisign -V` 单独验证私钥；或重新 `npx @tauri-apps/cli signer generate` 再发新公钥 |
 | Windows 产物缺 `-setup.exe.sig` | `createUpdaterArtifacts: true` 未生效 / 私钥环境变量未注入 | 检查 `tauri.conf.json` bundle 段；从 WSL 桥接打包时确认 `windows-build.ps1` 的 `Hydrate-TauriSigningEnv` 把 `TAURI_SIGNING_PRIVATE_KEY[_PASSWORD]` 从 User scope 注入了进程 |
-| 静态目录公网 404 | scp 路径写错 / nginx 没 reload | `ssh zhenguoapi-155 'ls /var/www/zhenguo-updater/'` 看文件是否到位；`sudo nginx -t && sudo systemctl reload nginx`；确认 `/etc/nginx/sites-enabled/` 没残留 `.bak` 文件 |
+| 静态目录公网 404 | scp 路径写错 / nginx 没 reload | `ssh zhenguoapi-162 'ls /var/www/zhenguo-updater/'` 看文件是否到位；`sudo nginx -t && sudo systemctl reload nginx`；确认 `/etc/nginx/sites-enabled/` 没残留 `.bak` 文件 |
 | admin POST `desktop/releases` 返回 400 `field=signature` | **后端未修的 bug**：`strings.Contains(input.Signature, "untrusted comment:")` 拒 base64 sig | 当前只能直接 INSERT DB（§3.7）；fix 见 §10 |
 | manifest 端点 204（其实有版本） | **多见**：URL 用了 `target=windows-x86_64`（runbook v0.2 的写法），但 Tauri 实际发 `target=windows`；DB 没匹配记录 | 用 `target=windows&arch=x86_64` 测；后端 v0.3 已 hotfix 归一化，若仍 204 检查后端版本是否 < v0.3 |
 | 官网 Mac 下载后看到 `.app` 而不是 DMG | 官网消费了 updater manifest 的 `url`;macOS `url` 指向 `.app.tar.gz`,Safari / Finder 可能自动解压成 `.app` | 按 §3.6.1 分流:保留 updater 的 `.app.tar.gz`,上传 DMG,让后端给官网返回 `download_url` / `installer_url` 指向 `.dmg` |
@@ -820,6 +821,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 
 ## 9. 修订历史
 
+- **v1.0 (2026-07-11)**：生产迁移到 `162.0.222.41`；上传和数据库维护统一使用 `zhenguoapi-162`；安装包 URL 统一为 `download.zhenguo.ai/static/updater/`，并补充 Cloudflare CDN 缓存与新服务器 SSH 约束。
 - **v0.9 (2026-05-23)**:补充官网 macOS 下载拿到 `.app.tar.gz` / `.app` 而非 DMG 的问题记录。§3.6 改为上传 DMG,新增 §3.6.1 说明 updater `.app.tar.gz` 与官网 `.dmg` 分流、已发布版本补救方式,并同步检查清单 / 常见错误。
 - **v0.8 (2026-05-21)**:Windows-only patch 0.2.2 → 0.2.3。多组件改动(`write_docx_file` AI 工具、右键打开所在位置、窗口标题统一)+ Rust 侧 tauri 2.10.3 → 2.11.2 拉齐 JS `@tauri-apps/api` 2.11。runbook 大幅瘦身(删一次性 §3.0 品牌迁移、压缩 §9 历史、删 §10.5 backend hotfix follow-up)。
 - **v0.7 (2026-05-21)**:Windows-only patch 0.2.1 → 0.2.2(修 timeline 在 Mac 端假死)。**首次完全由 AI 代理端到端跑完发版链路**;头部"落地工具"放宽到"人工驱动或 AI 代理"。
@@ -837,7 +839,7 @@ ssh zhenguoapi-155 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 
 ### 10.1 修后端 admin POST 的 sig 校验 bug（**P1**）
 
-`/mnt/e/fengniao/backend/internal/service/desktop_release_service.go` 第 ~302 行：
+`/mnt/e/zhenguo/fengniao/backend/internal/service/desktop_release_service.go` 第 ~302 行：
 
 ```go
 if !strings.Contains(input.Signature, "untrusted comment:") {
