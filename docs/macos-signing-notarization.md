@@ -3,7 +3,7 @@
 > 状态：一次性接入手册（v1 — 2026-05-23 起草）
 > 适用：解决"下载 DMG 装好后，启动提示文件已损坏"
 > 角色：macOS 打包人 / 项目负责人
-> 配套：`release-runbook.md`（每次发版主流程）、`AGENTS.md`（L99-111 本地 DMG 规则）
+> 配套：`release-runbook.md`（每次发版主流程）、`../AGENTS.md`（仓库级规则与构建环境约定）
 >
 > **关系定位**：本手册只覆盖 Apple Developer ID 签名 + Apple Notary 公证。与现有 Tauri updater 的 `minisign` 私钥链路（`~/.tauri/zhenguo_updater.key`）**互相独立、互不替代**：
 > - minisign 签名 → Tauri 客户端验自动更新包合法

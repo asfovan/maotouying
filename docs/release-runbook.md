@@ -4,7 +4,7 @@
 > 落地工具：发版人（人工驱动或 AI 代理；当前 Windows-only patch 已可由代理全程执行,Mac 仍需打包机人工跑）
 > 前置：客户端 updater 链路已就绪（`app/src-tauri/tauri.conf.json` 含 `plugins.updater` 段、`app/src/lib/updater.ts` 等已在 main 上），`api.zhenguo.ai` 的 `/api/v1/desktop/update-manifest` 端点已部署
 > 本文件是**可执行手册**，按步骤复制命令即可完成一次发版；非规则文档
-> 配套护栏：`app/scripts/release-preflight.mjs`（`npm run release:preflight`）；规则层依据 `AGENTS.md`（特别是 L99-111 本地 DMG 打包规则）
+> 配套护栏：`app/scripts/release-preflight.mjs`（`npm run release:preflight`）；规则层依据 `../AGENTS.md`（特别是“Git 与代理约定”“开发命令”“当前仓库约定”）
 >
 > **当前实际生产状态（2026-07-11）**：阿里云 OSS 尚未配置；Windows 安装包、macOS updater 包与 macOS DMG 托管在新服务器 `162.0.222.41` 的 nginx 静态目录 `/var/www/zhenguo-updater/`，统一通过 Cloudflare 橙色云域名 `download.zhenguo.ai` 下载。后端 admin POST 接口因签名格式校验 bug 暂不可用，发版录入仍直接 `INSERT` 到 DB。下文 §3 已按当前生产链路更新；OSS 配齐后再按 §10 切换。
 >
@@ -138,7 +138,7 @@ curl -sS -o /dev/null -w "should be 200: %{http_code}\n" \
 
 ### 2.4 Windows 桥接环境
 
-按 AGENTS.md「WSL 到 Windows 的桥接命令」段确认：
+按 `../AGENTS.md`「开发命令」段确认：
 
 - Windows 侧 Rust 工具链：`C:\Users\Administrator\.cargo\bin\cargo.exe` 存在
 - WSL 里 `npm run bridge:windows:tauri:build` 可正常运行（之前 P1 / P2 / P3 自测时已验证过即可）
@@ -244,7 +244,7 @@ git commit -m "chore(release): bump version to 0.2.0"
 > /mnt/c/Users/Administrator/.cargo/bin/cargo.exe update -p zhenguo --offline
 > ```
 >
-> 路径取自 AGENTS.md 「Rust 工具链显式绑定」段。AGENTS.md 已明确"Rust / Tauri 构建统一切到 Windows 侧执行",WSL 侧不需要再装 Linux cargo。
+> 路径取自 `../AGENTS.md`「当前仓库约定」段。`../AGENTS.md` 已明确"Rust / Tauri 构建统一切到 Windows 侧执行",WSL 侧不需要再装 Linux cargo。
 
 校验：
 
@@ -274,7 +274,7 @@ npm run release:preflight -- --version 0.2.0 --skip-env --skip-tools
 
 ### 3.4 macOS 打包
 
-在 macOS 打包机上执行（按 AGENTS.md L99-111 的本地 DMG 打包规则）：
+在 macOS 打包机上执行（遵循 `../AGENTS.md` 的仓库与构建环境约定）：
 
 ```bash
 cd /path/to/maotouying/app
@@ -312,7 +312,7 @@ file src-tauri/target/release/bundle/macos/maotouying.app.tar.gz.sig
 # 期望:ASCII text;内容是 base64,首字符是 `dW50cnVzdGVk...`(base64 of "untrusted...")
 ```
 
-按 AGENTS.md 的规则**挂载 DMG 抽查**:
+按下列步骤**挂载 DMG 抽查**:
 
 ```bash
 mkdir -p /tmp/dmg-check
@@ -799,7 +799,7 @@ ssh zhenguoapi-162 'sudo rm /var/www/zhenguo-updater/maotouying_0.1.0_*'
 | manifest 端点 204（其实有版本） | **多见**：URL 用了 `target=windows-x86_64`（runbook v0.2 的写法），但 Tauri 实际发 `target=windows`；DB 没匹配记录 | 用 `target=windows&arch=x86_64` 测；后端 v0.3 已 hotfix 归一化，若仍 204 检查后端版本是否 < v0.3 |
 | 官网 Mac 下载后看到 `.app` 而不是 DMG | 官网消费了 updater manifest 的 `url`;macOS `url` 指向 `.app.tar.gz`,Safari / Finder 可能自动解压成 `.app` | 按 §3.6.1 分流:保留 updater 的 `.app.tar.gz`,上传 DMG,让后端给官网返回 `download_url` / `installer_url` 指向 `.dmg` |
 | 客户端 admin 401 | 旧 admin token / 没拿对 header | 用 `x-api-key: admin-...`（§2.3）而非 `Authorization: Bearer`；旧的 JWT 会过期 |
-| 客户端升级后启动空白 | DMG 与已安装 app 不一致 / CSP 错 | 按 AGENTS.md L110 比对 `CFBundleIdentifier`、前端入口文件名、CSP 中 `ipc:` 是否在 |
+| 客户端升级后启动空白 | DMG 与已安装 app 不一致 / CSP 错 | 按 §3.4 的产物校验步骤比对 `CFBundleIdentifier`、前端入口文件名、CSP 中 `ipc:` 是否在 |
 | 客户端 "Failed to verify signature" | 1) pubkey ≠ 签名所用 privkey；2) `.sig` 文件污染 | `tauri.conf.json` pubkey 与本次打包用的私钥必须配对；旧客户端 baked 的 pubkey 也得对得上；scp / 编辑器是否动过文件 |
 | 启动 5s 后 Toast 不出现，"上次检查"也没更新 | 客户端不是 production 包 | UPD-P3 启动检查有 `import.meta.env.PROD` 守卫；`tauri dev` 模式不会触发 |
 | Toast 不出现，但"上次检查"显示了刚才的时间，且"已是最新" | 客户端实际接收 204；可能 1) 当前装的本来就是最新版本；2) 后端 manifest 真返回 204；3) 客户端进程内存缓存 | 在测试机用 `curl.exe` 模拟同样 URL 看后端实际响应；任务管理器 kill 所有 zhenguo / 榛果 / maotouying 进程后再启动 |

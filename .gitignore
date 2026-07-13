@@ -31,7 +31,6 @@ coverage/
 
 # Repository-local exclusions
 source/
-docs/
 rules/
 skills/
 
