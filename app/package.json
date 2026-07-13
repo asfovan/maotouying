@@ -57,7 +57,7 @@
     "@tauri-apps/cli": "^2.10.1",
     "@tailwindcss/vite": "^4.2.2",
     "@types/diff": "^7.0.2",
-    "@types/node": "^25.5.2",
+    "@types/node": "^26.1.1",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
     "@types/turndown": "^5.0.6",
