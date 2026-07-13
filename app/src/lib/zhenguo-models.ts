@@ -31,10 +31,11 @@ export const PROVIDERS: readonly ProviderDef[] = [
     transport: "openai-responses",
     baseUrl: UNIFIED_ENDPOINT,
     models: [
-      { id: "gpt-5.5", label: "gpt-5.5" },
-      { id: "gpt-5.4", label: "gpt-5.4" },
+      { id: "gpt-5.6-luna", label: "gpt-5.6-luna" },
+      { id: "gpt-5.6-terra", label: "gpt-5.6-terra" },
+      { id: "gpt-5.6-sol", label: "gpt-5.6-sol" },
     ],
-    defaultModel: "gpt-5.5",
+    defaultModel: "gpt-5.6-luna",
     supportsThinking: true,
   },
   {
@@ -43,10 +44,10 @@ export const PROVIDERS: readonly ProviderDef[] = [
     transport: "anthropic-messages",
     baseUrl: UNIFIED_ENDPOINT,
     models: [
-      { id: "claude-sonnet-4-6", label: "Sonnet 4.6" },
-      { id: "claude-opus-4-7", label: "Opus 4.7" },
+      { id: "claude-opus-4-8", label: "Opus 4.8" },
+      { id: "claude-fable-5", label: "Fable 5" },
     ],
-    defaultModel: "claude-sonnet-4-6",
+    defaultModel: "claude-opus-4-8",
     supportsThinking: true,
   },
   {

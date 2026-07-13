@@ -10,7 +10,7 @@ function makeClaudeConfig(): LlmConfig {
       anthropic: "sk-test",
     },
     selectedProvider: "anthropic",
-    selectedModel: "claude-sonnet-4-6",
+    selectedModel: "claude-opus-4-8",
   }
 }
 
@@ -22,7 +22,7 @@ function makeOpenAIConfig(): LlmConfig {
       openai: "sk-test",
     },
     selectedProvider: "openai",
-    selectedModel: "gpt-5.5",
+    selectedModel: "gpt-5.6-luna",
   }
 }
 

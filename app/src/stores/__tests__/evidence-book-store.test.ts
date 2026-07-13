@@ -77,7 +77,7 @@ const appStoreState = vi.hoisted(() => ({
     },
     maxContextSize: 204800,
     selectedProvider: "openai",
-    selectedModel: "gpt-5.5",
+    selectedModel: "gpt-5.6-luna",
     thinkingLevel: "off",
     ocrApiUrl: "",
     ocrModel: "",

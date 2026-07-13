@@ -3,6 +3,7 @@ import {
   createEmptyProviderApiKeys,
   getAvailableProviders,
   getProvider,
+  normalizeModel,
   type ProviderApiKeys,
 } from "@/lib/zhenguo-models"
 
@@ -51,7 +52,20 @@ describe("zhenguo model provider gating", () => {
     expect(ids(keys, 10)).toEqual(["anthropic", "deepseek"])
   })
 
-  it("uses the current GLM and MiniMax model lists", () => {
+  it("uses the current provider model lists", () => {
+    expect(getProvider("openai").models.map((model) => model.id)).toEqual([
+      "gpt-5.6-luna",
+      "gpt-5.6-terra",
+      "gpt-5.6-sol",
+    ])
+    expect(getProvider("openai").defaultModel).toBe("gpt-5.6-luna")
+
+    expect(getProvider("anthropic").models.map((model) => model.id)).toEqual([
+      "claude-opus-4-8",
+      "claude-fable-5",
+    ])
+    expect(getProvider("anthropic").defaultModel).toBe("claude-opus-4-8")
+
     expect(getProvider("glm").models.map((model) => model.id)).toEqual([
       "glm-5.1",
       "glm-5.2",
@@ -60,5 +74,11 @@ describe("zhenguo model provider gating", () => {
       "MiniMax-M2.7",
       "MiniMax-M3",
     ])
+  })
+
+  it("falls back removed saved models to the new provider defaults", () => {
+    expect(normalizeModel("openai", "gpt-5.5")).toBe("gpt-5.6-luna")
+    expect(normalizeModel("openai", "gpt-5.4")).toBe("gpt-5.6-luna")
+    expect(normalizeModel("anthropic", "claude-sonnet-4-6")).toBe("claude-opus-4-8")
   })
 })

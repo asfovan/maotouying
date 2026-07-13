@@ -81,7 +81,7 @@ describe("Windows secure credential migration", () => {
   it("migrates provider API keys and rewrites app-state without plaintext secrets", async () => {
     mocks.values.set("llmConfig", {
       selectedProvider: "openai",
-      selectedModel: "gpt-5.5",
+      selectedModel: "gpt-5.6-luna",
       thinkingLevel: "off",
       maxContextSize: 204800,
       apiKeys: {
@@ -115,7 +115,7 @@ describe("Windows secure credential migration", () => {
         deepseek: "",
       },
       selectedProvider: "openai",
-      selectedModel: "gpt-5.5",
+      selectedModel: "gpt-5.6-luna",
       thinkingLevel: "off",
       maxContextSize: 204800,
       ocrApiUrl: "",
@@ -129,7 +129,7 @@ describe("Windows secure credential migration", () => {
     const persisted = mocks.set.mock.calls.find(([key]) => key === "llmConfig")?.[1]
     expect(persisted).toEqual(expect.objectContaining({
       selectedProvider: "openai",
-      selectedModel: "gpt-5.5",
+      selectedModel: "gpt-5.6-luna",
     }))
     expect(persisted).not.toHaveProperty("apiKeys")
   })

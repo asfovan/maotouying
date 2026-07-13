@@ -58,9 +58,9 @@ function makeConfig(provider: "anthropic" | "deepseek" | "glm" | "minimax" | "op
     selectedProvider: provider,
     selectedModel:
       provider === "openai"
-        ? "gpt-5.4"
+        ? "gpt-5.6-terra"
         : provider === "anthropic"
-          ? "claude-sonnet-4-6"
+          ? "claude-fable-5"
           : provider === "deepseek"
             ? "deepseek-v4-pro"
             : provider === "minimax"
@@ -78,7 +78,7 @@ describe("zhenguo body builders", () => {
       toolChoice: "required",
     }) as Record<string, unknown>
 
-    expect(body.model).toBe("claude-sonnet-4-6")
+    expect(body.model).toBe("claude-fable-5")
     expect(body.system).toBe("System prompt A\n\nSystem prompt B")
     expect(body.max_tokens).toBe(25600)
     expect(body.tool_choice).toEqual({ type: "any" })
@@ -260,7 +260,7 @@ describe("zhenguo body builders", () => {
       toolChoice: "required",
     }) as Record<string, unknown>
 
-    expect(body.model).toBe("gpt-5.4")
+    expect(body.model).toBe("gpt-5.6-terra")
     expect(body.store).toBe(false)
     expect(body.reasoning).toEqual({ effort: "high", summary: "auto" })
     expect(body.tool_choice).toBe("required")

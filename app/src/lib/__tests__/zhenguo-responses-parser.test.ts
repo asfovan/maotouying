@@ -10,7 +10,7 @@ function makeOpenAiConfig(): LlmConfig {
       openai: "sk-test",
     },
     selectedProvider: "openai",
-    selectedModel: "gpt-5.4",
+    selectedModel: "gpt-5.6-sol",
   }
 }
 
