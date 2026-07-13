@@ -186,6 +186,10 @@ describe("ai-tool-runner", () => {
 
     expect(executeToolCall).toHaveBeenCalledTimes(15)
     expect(onToolCallLimitExceeded).toHaveBeenCalledTimes(1)
+    expect(onToolCallLimitExceeded.mock.calls[0]?.[0]).toMatchObject({
+      hardLimit: 15,
+      reason: "hard_limit",
+    })
     expect(toolChoices.at(-1)).toBe("none")
     expect(content.join("")).toBe("基于已读取材料给出结论。")
   })

@@ -18,6 +18,7 @@ import { registerToolResultRef } from "@/lib/tool-result-refs"
 import { useAppStore } from "@/stores/app-store"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { showToast } from "@/stores/toast-store"
+import { useToolBudgetDialogStore } from "@/stores/tool-budget-dialog-store"
 import {
   createPermissionDeniedToolResult,
   usePermissionStore,
@@ -46,6 +47,10 @@ let activeStreamBuffer:
 export const MANUAL_STOP_TOOL_ERROR = "aborted"
 export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
 export const CHAT_SESSION_CANCELLED_MESSAGE = "已取消登录,请重新发送消息"
+
+export function notifyToolCallLimitExceeded(hardLimit: number): void {
+  useToolBudgetDialogStore.getState().show(hardLimit)
+}
 
 export function formatChatRequestFailure(error: unknown): {
   friendlyMessage: string
@@ -945,7 +950,7 @@ export function useChatSend() {
             clearStreamingThinkingBlocks()
             finalContent = ""
             finalThinkingBlocks = []
-            showToast(`已达到 ${hardLimit} 轮工具预算，正在基于已获取材料生成部分结果`, "warning")
+            notifyToolCallLimitExceeded(hardLimit)
           },
           onRoundComplete: (round, hardLimit) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {

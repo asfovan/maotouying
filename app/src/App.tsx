@@ -35,6 +35,7 @@ import {
 import { ToastRegion } from "@/components/ui/toast-region"
 import { AuthGate } from "@/components/auth/auth-gate"
 import { LoginDialog } from "@/components/auth/login-dialog"
+import { ToolBudgetDialog } from "@/components/chat/tool-budget-dialog"
 import { MandatoryUpdateDialog } from "@/components/update/mandatory-update-dialog"
 import { checkForUpdate } from "@/lib/updater"
 import { useUpdateStore } from "@/stores/update-store"
@@ -490,6 +491,7 @@ function App() {
         <AuthenticatedApp />
       </AuthGate>
       <LoginDialog />
+      <ToolBudgetDialog />
       <MandatoryUpdateDialog />
     </>
   )

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { beforeEach, describe, expect, it } from "vitest"
 
 import { ApiError } from "@/lib/api-client"
 import {
@@ -10,10 +10,18 @@ import {
   isCurrentChatRequest,
   MANUAL_STOP_NOTICE,
   MANUAL_STOP_TOOL_ERROR,
+  notifyToolCallLimitExceeded,
   shouldApplyChatRequestUpdate,
 } from "@/lib/use-chat-send"
+import { useToastStore } from "@/stores/toast-store"
+import { useToolBudgetDialogStore } from "@/stores/tool-budget-dialog-store"
 
 describe("use-chat-send helpers", () => {
+  beforeEach(() => {
+    useToastStore.setState({ toasts: [] })
+    useToolBudgetDialogStore.getState().close()
+  })
+
   it("keeps legal-practice boundaries in the base system prompt", async () => {
     const [systemMessage] = await buildSystemMessages({ currentCase: null })
 
@@ -121,6 +129,13 @@ describe("use-chat-send helpers", () => {
       systemMessage: "请求失败：LLM 服务暂时不可用,请稍后重试",
       showToast: true,
     })
+  })
+
+  it("opens the tool budget dialog without adding a warning toast", () => {
+    notifyToolCallLimitExceeded(15)
+
+    expect(useToolBudgetDialogStore.getState().hardLimit).toBe(15)
+    expect(useToastStore.getState().toasts).toEqual([])
   })
 
   it("keeps remote key rotation failures out of toast", () => {
