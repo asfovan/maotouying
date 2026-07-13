@@ -122,6 +122,7 @@ async function executeRunDocumentDesensitization(
       fields: result.fields,
       reviewNotes: result.reviewNotes,
       summary: result.summary,
+      warnings: result.warnings ?? [],
     },
     null,
     2,

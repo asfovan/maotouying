@@ -4,6 +4,7 @@ import type { AuthTokens, AuthUser } from "@/lib/account-store"
 type MockAuthStatus = "idle" | "authenticating" | "authenticated" | "unauthenticated"
 
 type MockAuthState = {
+  generation: number
   status: MockAuthStatus
   accessToken: string | null
   refreshToken: string | null
@@ -17,6 +18,7 @@ type MockAuthState = {
 const mocks = vi.hoisted(() => {
   const authState: MockAuthState = {
     status: "authenticated",
+    generation: 1,
     accessToken: "expired-access",
     refreshToken: "refresh-token",
     expiresAt: Date.now() - 1000,
@@ -65,17 +67,30 @@ describe("api-client refresh handling", () => {
   beforeEach(() => {
     vi.resetModules()
     mocks.authState.status = "authenticated"
+    mocks.authState.generation = 1
     mocks.authState.accessToken = "expired-access"
     mocks.authState.refreshToken = "refresh-token"
     mocks.authState.expiresAt = Date.now() - 1000
-    mocks.authState.setSession = vi.fn(async (tokens: AuthTokens, user: AuthUser | null) => {
+    mocks.authState.setSession = vi.fn(async (
+      tokens: AuthTokens,
+      user: AuthUser | null,
+      guard?: { generation: number; refreshToken: string },
+    ) => {
+      if (
+        guard &&
+        (mocks.authState.generation !== guard.generation || mocks.authState.refreshToken !== guard.refreshToken)
+      ) {
+        return false
+      }
       mocks.authState.accessToken = tokens.accessToken
       mocks.authState.refreshToken = tokens.refreshToken
       mocks.authState.expiresAt = tokens.expiresAt
       mocks.authState.user = user ?? mocks.authState.user
+      return true
     })
     mocks.authState.clearSession = vi.fn(async () => {
       mocks.authState.status = "unauthenticated"
+      mocks.authState.generation += 1
       mocks.authState.accessToken = null
       mocks.authState.refreshToken = null
       mocks.authState.expiresAt = null
@@ -151,6 +166,51 @@ describe("api-client refresh handling", () => {
     ).toHaveLength(3)
     expect(mocks.authState.clearSession).not.toHaveBeenCalled()
     expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
+  })
+
+  it("does not restore a session when logout happens during refresh", async () => {
+    let releaseRefresh: (() => void) | undefined
+    const refreshBlocked = new Promise<void>((resolve) => {
+      releaseRefresh = resolve
+    })
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/auth/refresh")) {
+        await refreshBlocked
+        return jsonResponse({
+          code: 0,
+          data: {
+            access_token: "stale-access",
+            refresh_token: "stale-refresh",
+            expires_in: 3600,
+          },
+        })
+      }
+
+      if (getAuthorization(init) === "Bearer expired-access") {
+        return jsonResponse({ code: "TOKEN_EXPIRED", message: "expired" }, 401, "Unauthorized")
+      }
+      return jsonResponse({ code: 0, data: { ok: true } })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { apiGet } = await import("@/lib/api-client")
+    const request = apiGet("/user/profile")
+    await vi.waitFor(() => {
+      expect(fetchMock.mock.calls.some(([input]) => String(input).endsWith("/auth/refresh"))).toBe(true)
+    })
+
+    mocks.authState.status = "unauthenticated"
+    mocks.authState.generation += 1
+    mocks.authState.accessToken = null
+    mocks.authState.refreshToken = null
+    releaseRefresh?.()
+
+    await expect(request).rejects.toMatchObject({ code: "AUTH_STATE_CHANGED" })
+    expect(mocks.authState.setSession).toHaveBeenCalledTimes(1)
+    expect(mocks.authState.accessToken).toBeNull()
+    expect(mocks.authState.refreshToken).toBeNull()
   })
 
   it("prompts for login and replays the request when refresh fails", async () => {

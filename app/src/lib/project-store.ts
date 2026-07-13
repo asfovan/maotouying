@@ -7,11 +7,19 @@ import {
   type ThinkingLevel,
 } from "@/stores/app-store"
 import {
+  createEmptyProviderApiKeys,
   isProviderId,
   normalizeProviderApiKeys,
   normalizeModel,
+  PROVIDERS,
   type ProviderId,
 } from "@/lib/zhenguo-models"
+import {
+  deleteSecureCredential,
+  getSecureCredential,
+  isSecureCredentialStoreAvailable,
+  setSecureCredential,
+} from "@/lib/secure-credential-store"
 
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
@@ -92,10 +100,12 @@ export async function addToRecentCases(
 
 const LLM_CONFIG_KEY = "llmConfig"
 
-export async function saveLlmConfig(config: LlmConfig): Promise<void> {
-  const store = await getStore()
-  await store.set(LLM_CONFIG_KEY, {
-    apiKeys: normalizeProviderApiKeys(config.apiKeys),
+function providerCredentialKey(providerId: ProviderId): string {
+  return `llm.api_key.${providerId}`
+}
+
+function llmConfigWithoutSecrets(config: LlmConfig) {
+  return {
     maxContextSize: config.maxContextSize,
     selectedProvider: config.selectedProvider,
     selectedModel: config.selectedModel,
@@ -103,6 +113,28 @@ export async function saveLlmConfig(config: LlmConfig): Promise<void> {
     ocrApiUrl: config.ocrApiUrl,
     ocrModel: config.ocrModel,
     webSearchEnabled: config.webSearchEnabled,
+  }
+}
+
+export async function saveLlmConfig(config: LlmConfig): Promise<void> {
+  const store = await getStore()
+  const apiKeys = normalizeProviderApiKeys(config.apiKeys)
+  if (await isSecureCredentialStoreAvailable()) {
+    for (const provider of PROVIDERS) {
+      const key = apiKeys[provider.id].trim()
+      if (key) {
+        await setSecureCredential(providerCredentialKey(provider.id), key)
+      } else {
+        await deleteSecureCredential(providerCredentialKey(provider.id))
+      }
+    }
+    await store.set(LLM_CONFIG_KEY, llmConfigWithoutSecrets(config))
+    return
+  }
+
+  await store.set(LLM_CONFIG_KEY, {
+    ...llmConfigWithoutSecrets(config),
+    apiKeys,
   })
 }
 
@@ -177,7 +209,44 @@ function getSavedModel(candidate: Record<string, unknown>): string {
 
 export async function loadLlmConfig(): Promise<LlmConfig | null> {
   const store = await getStore()
-  return normalizeLlmConfig(await store.get(LLM_CONFIG_KEY))
+  const raw = await store.get(LLM_CONFIG_KEY)
+  const normalized = normalizeLlmConfig(raw)
+  if (!normalized || !(await isSecureCredentialStoreAvailable())) {
+    return normalized
+  }
+
+  const legacyKeys = normalizeProviderApiKeys(
+    raw && typeof raw === "object"
+      ? (raw as Record<string, unknown>).apiKeys
+      : undefined,
+  )
+  const apiKeys = createEmptyProviderApiKeys()
+  let migratedLegacyKey = false
+  for (const provider of PROVIDERS) {
+    const credentialKey = providerCredentialKey(provider.id)
+    const secureValue = await getSecureCredential(credentialKey)
+    if (secureValue) {
+      apiKeys[provider.id] = secureValue
+      continue
+    }
+    const legacyValue = legacyKeys[provider.id].trim()
+    if (legacyValue) {
+      await setSecureCredential(credentialKey, legacyValue)
+      apiKeys[provider.id] = legacyValue
+      migratedLegacyKey = true
+    }
+  }
+
+  if (
+    migratedLegacyKey
+    || (raw && typeof raw === "object" && "apiKeys" in raw)
+  ) {
+    await store.set(LLM_CONFIG_KEY, llmConfigWithoutSecrets(normalized))
+  }
+  return {
+    ...normalized,
+    apiKeys,
+  }
 }
 
 export async function removeFromRecentCases(

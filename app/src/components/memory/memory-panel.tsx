@@ -87,14 +87,25 @@ export function MemoryPanel() {
   const [editing, setEditing] = useState<MemoryItem | undefined>(undefined)
 
   useEffect(() => {
+    let cancelled = false
+
     if (!currentCase) {
       setItems([])
-      return
+      return () => {
+        cancelled = true
+      }
     }
 
-    void readMemory(currentCase.path).then((memory) => {
-      setItems(memory.items)
+    const casePath = currentCase.path
+    void readMemory(casePath).then((memory) => {
+      if (!cancelled && useAppStore.getState().currentCase?.path === casePath) {
+        setItems(memory.items)
+      }
     })
+
+    return () => {
+      cancelled = true
+    }
   }, [currentCase, dataVersion])
 
   const grouped = useMemo(

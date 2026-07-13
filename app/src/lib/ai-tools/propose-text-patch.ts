@@ -17,6 +17,7 @@ import {
   getCanonicalCaseRoot,
 } from "@/lib/ai-tools/shared/case-paths"
 import { getRequiredString, throwIfAborted } from "@/lib/ai-tools/shared/common"
+import { assertPatchableTextPath } from "@/lib/text-file-policy"
 
 interface ProposeTextPatchArgs {
   path: string
@@ -108,6 +109,7 @@ async function executeProposeTextPatch(
 ): Promise<string> {
   options.onProgress?.("正在准备文本补丁")
   const targetPath = await assertWithinCase(args.path, casePath)
+  assertPatchableTextPath(targetPath)
   const caseRoot = await getCanonicalCaseRoot(casePath)
   const targetRelativePath = relativePath(caseRoot, targetPath) ?? targetPath
 

@@ -1,4 +1,6 @@
-import { createDirectory, readFile, writeFile } from "@/commands/fs"
+import { createDirectory, deleteFile, readFile, writeFile } from "@/commands/fs"
+import { toAppError } from "@/lib/app-error"
+import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { basename, dirname, joinPath } from "@/lib/path-utils"
 
 export interface SavedVersion {
@@ -12,8 +14,7 @@ export type DraftVersion = SavedVersion
 const MAX_VERSIONS = 50
 
 function versionsDir(filePath: string): string {
-  const stem = basename(filePath).replace(/\.[^.]+$/, "")
-  return joinPath(dirname(filePath), ".versions", stem)
+  return joinPath(dirname(filePath), ".versions", basename(filePath))
 }
 
 function versionFilePath(filePath: string, versionId: string): string {
@@ -27,10 +28,25 @@ function metaPath(filePath: string): string {
 }
 
 export async function listVersions(filePath: string): Promise<SavedVersion[]> {
+  const versions = await readJsonFile<unknown[]>(metaPath(filePath), [])
+  return versions.filter((value): value is SavedVersion => {
+    const version = value as Partial<SavedVersion> | null
+    return Boolean(
+      version
+      && typeof version.id === "string"
+      && typeof version.label === "string"
+      && typeof version.createdAt === "string",
+    )
+  })
+}
+
+async function removeVersionFile(filePath: string, versionId: string): Promise<void> {
   try {
-    return JSON.parse(await readFile(metaPath(filePath))) as SavedVersion[]
-  } catch {
-    return []
+    await deleteFile(versionFilePath(filePath, versionId))
+  } catch (error) {
+    if (toAppError(error).code !== "FILE_NOT_FOUND") {
+      throw error
+    }
   }
 }
 
@@ -47,10 +63,21 @@ export async function saveVersion(filePath: string, label: string): Promise<Save
   const id = `v${nextIndex}`
   const version: SavedVersion = { id, label, createdAt: new Date().toISOString() }
 
-  await writeFile(versionFilePath(filePath, id), await readFile(filePath))
+  const savedVersionPath = versionFilePath(filePath, id)
+  await writeFile(savedVersionPath, await readFile(filePath))
 
   const updated = [...versions, version].slice(-MAX_VERSIONS)
-  await writeFile(metaPath(filePath), JSON.stringify(updated, null, 2))
+  try {
+    await writeJsonFile(metaPath(filePath), updated)
+  } catch (error) {
+    await removeVersionFile(filePath, id).catch(() => {})
+    throw error
+  }
+
+  const retainedIds = new Set(updated.map((item) => item.id))
+  for (const removed of versions.filter((item) => !retainedIds.has(item.id))) {
+    await removeVersionFile(filePath, removed.id)
+  }
   return version
 }
 
@@ -60,8 +87,6 @@ export async function readVersion(filePath: string, versionId: string): Promise<
 
 export async function deleteVersion(filePath: string, versionId: string): Promise<void> {
   const versions = await listVersions(filePath)
-  await writeFile(
-    metaPath(filePath),
-    JSON.stringify(versions.filter((v) => v.id !== versionId), null, 2),
-  )
+  await writeJsonFile(metaPath(filePath), versions.filter((version) => version.id !== versionId))
+  await removeVersionFile(filePath, versionId)
 }

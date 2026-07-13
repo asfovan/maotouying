@@ -1,5 +1,6 @@
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
+import { openExternalUrl } from "@/lib/open-external-url"
 
 interface MarkdownContentRendererProps {
   content: string
@@ -58,8 +59,16 @@ export function MarkdownContentRenderer({
               {children}
             </blockquote>
           ),
-          a: ({ children, ...props }) => (
-            <a className="text-primary underline underline-offset-4" {...props}>
+          a: ({ children, href, ...props }) => (
+            <a
+              className="text-primary underline underline-offset-4"
+              href={href}
+              onClick={(event) => {
+                event.preventDefault()
+                if (href) void openExternalUrl(href)
+              }}
+              {...props}
+            >
               {children}
             </a>
           ),

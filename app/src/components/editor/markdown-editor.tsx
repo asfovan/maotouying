@@ -1,7 +1,10 @@
 import type { ComponentType } from "react"
 import { useEffect, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
-import { readFile, writeFile } from "@/commands/fs"
+import {
+  writeCaseFileIfFingerprint,
+  type FileFingerprint,
+} from "@/commands/fs"
 import { FilePreview } from "@/components/editor/file-preview"
 import { PlainTextEditor } from "@/components/editor/plain-text-editor"
 import {
@@ -14,7 +17,12 @@ import { MarkdownDiffViewer } from "@/components/editor/markdown-diff-viewer"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileName } from "@/lib/path-utils"
 import { saveVersion, type SavedVersion } from "@/lib/draft-versions"
+import { readStableTextFile } from "@/lib/editor-file-session"
 import { useAppStore } from "@/stores/app-store"
+import {
+  confirmDiscardDirtyDocuments,
+  useEditorSessionStore,
+} from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface MilkdownEditorProps {
@@ -35,7 +43,9 @@ interface MarkdownEditorProps {
 
 export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
+  const currentCasePath = useAppStore((s) => s.currentCase?.path ?? null)
   const activeFileRef = useRef(filePath)
+  const loadedFingerprintRef = useRef<FileFingerprint | null>(null)
   const savedResetTimerRef = useRef<number | null>(null)
   const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
   const [activeFilePath, setActiveFilePath] = useState(filePath)
@@ -68,6 +78,20 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
   }, [activeFilePath])
 
   useEffect(() => {
+    if (!currentCasePath) {
+      return
+    }
+    if (dirty) {
+      useEditorSessionStore.getState().markDirty({
+        casePath: currentCasePath,
+        filePath: activeFilePath,
+      })
+    } else {
+      useEditorSessionStore.getState().clearDirty(currentCasePath, activeFilePath)
+    }
+  }, [activeFilePath, currentCasePath, dirty])
+
+  useEffect(() => {
     return () => {
       if (savedResetTimerRef.current) {
         window.clearTimeout(savedResetTimerRef.current)
@@ -81,7 +105,14 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
       return
     }
 
-    if (dirty && !window.confirm("未保存的修改将丢失，是否继续？")) {
+    if (
+      dirty
+      && currentCasePath
+      && !confirmDiscardDirtyDocuments({
+        casePath: currentCasePath,
+        filePath: activeFileRef.current,
+      })
+    ) {
       setSelectedFile(activeFileRef.current)
       return
     }
@@ -92,6 +123,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     }
 
     setActiveFilePath(filePath)
+    loadedFingerprintRef.current = null
     setContent("")
     setDirty(false)
     setSaved(false)
@@ -104,7 +136,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     setMarkdownEditMode("rich")
     setMilkdownRuntimeError("")
     milkdownHandleRef.current = null
-  }, [dirty, filePath, setSelectedFile])
+  }, [currentCasePath, dirty, filePath, setSelectedFile])
 
   useEffect(() => {
     let cancelled = false
@@ -113,15 +145,17 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
       setIsLoadingContent(true)
 
       try {
-        const nextContent = await readFile(activeFilePath)
+        const snapshot = await readStableTextFile(activeFilePath)
         if (!cancelled) {
-          setContent(nextContent)
+          loadedFingerprintRef.current = snapshot.fingerprint
+          setContent(snapshot.content)
           setDirty(false)
           setError("")
           setIsLoadingContent(false)
         }
       } catch (loadError) {
         if (!cancelled) {
+          loadedFingerprintRef.current = null
           setContent("")
           setError(`加载文件失败：${String(loadError)}`)
           setIsLoadingContent(false)
@@ -214,7 +248,15 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     setError("")
 
     try {
-      await writeFile(activeFilePath, nextContent)
+      if (!currentCasePath || !loadedFingerprintRef.current) {
+        throw new Error("缺少文件加载指纹，无法安全保存。")
+      }
+      loadedFingerprintRef.current = await writeCaseFileIfFingerprint(
+        currentCasePath,
+        activeFilePath,
+        nextContent,
+        loadedFingerprintRef.current,
+      )
       setContent(nextContent)
       setDirty(false)
       setSaved(true)
@@ -244,7 +286,15 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
       setError("")
 
       try {
-        await writeFile(activeFilePath, nextContent)
+        if (!currentCasePath || !loadedFingerprintRef.current) {
+          throw new Error("缺少文件加载指纹，无法安全保存。")
+        }
+        loadedFingerprintRef.current = await writeCaseFileIfFingerprint(
+          currentCasePath,
+          activeFilePath,
+          nextContent,
+          loadedFingerprintRef.current,
+        )
         setContent(nextContent)
         setDirty(false)
         setSaved(true)

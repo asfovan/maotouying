@@ -32,6 +32,10 @@ describe("commands/fs openCase", () => {
 
   it("opens a case with metadata", async () => {
     mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "authorize_case_assets") {
+        return undefined
+      }
+
       if (command === "list_directory") {
         return [dir("drafts"), dir("evidence")]
       }
@@ -61,6 +65,10 @@ describe("commands/fs openCase", () => {
 
   it("opens a legacy workspace when system directories already exist", async () => {
     mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "authorize_case_assets") {
+        return undefined
+      }
+
       if (command === "list_directory") {
         return [dir("drafts"), dir("evidence"), dir("materials")]
       }
@@ -95,5 +103,22 @@ describe("commands/fs openCase", () => {
     })
 
     await expect(openCase("E:/cases")).rejects.toThrow("所选目录不是猫头鹰案件目录")
+  })
+
+  it("does not fall back to a legacy workspace when case metadata is damaged", async () => {
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "list_directory") {
+        return [dir("drafts"), dir("evidence")]
+      }
+
+      if (command === "read_file") {
+        return "{ damaged json"
+      }
+
+      throw new Error(`Unexpected command: ${command}`)
+    })
+
+    await expect(openCase("E:/cases/demo")).rejects.toThrow("案件元数据无法解析")
+    expect(mocks.invoke).not.toHaveBeenCalledWith("authorize_case_assets", expect.anything())
   })
 })

@@ -45,5 +45,21 @@ export default defineConfig(async () => ({
   build: {
     cssCodeSplit: false,
     modulePreload: false,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          minSize: 20 * 1024,
+          maxSize: 450 * 1024,
+          groups: [
+            {
+              name: "vendor",
+              test: /node_modules[\\/]/,
+              priority: 10,
+              entriesAware: true,
+            },
+          ],
+        },
+      },
+    },
   },
 }))

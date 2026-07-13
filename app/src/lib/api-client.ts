@@ -180,8 +180,11 @@ async function request<T>(
         try {
           await ensureRefreshed()
           return request<T>(method, path, { ...options, retryOn401: false }, body, query)
-        } catch {
-          await authState.clearSession()
+        } catch (error) {
+          if (error instanceof ApiError && error.code === "AUTH_STATE_CHANGED") {
+            throw error
+          }
+          await useAuthStore.getState().clearSession()
         }
       } else if (authState.status === "authenticated" || authState.accessToken) {
         await authState.clearSession()
@@ -377,6 +380,9 @@ async function doRefresh(): Promise<AuthTokens> {
       message: "登录已过期,请重新登录",
     })
   }
+  const refreshToken = state.refreshToken
+  const generation = state.generation
+  const user = state.user
 
   const response = await doFetch(
     "POST",
@@ -385,12 +391,22 @@ async function doRefresh(): Promise<AuthTokens> {
       skipAuth: true,
       retryOn401: false,
     },
-    { refresh_token: state.refreshToken },
+    { refresh_token: refreshToken },
   )
 
   const payload = await readResponse<unknown>(response)
   const tokens = tokensFromPayload(payload)
-  await useAuthStore.getState().setSession(tokens, state.user)
+  const committed = await useAuthStore.getState().setSession(tokens, user, {
+    generation,
+    refreshToken,
+  })
+  if (!committed) {
+    throw new ApiError({
+      status: 401,
+      code: "AUTH_STATE_CHANGED",
+      message: "登录状态已变化，已忽略旧会话续期结果",
+    })
+  }
   return tokens
 }
 

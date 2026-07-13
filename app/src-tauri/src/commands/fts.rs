@@ -1,13 +1,17 @@
 use std::collections::HashSet;
 use std::fs;
+use std::hash::{Hash, Hasher};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 
 use ignore::WalkBuilder;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-use crate::commands::fs::{decode_text_file, preprocess_file};
+use crate::commands::fs::{
+    compute_file_fingerprint, decode_text_file, preprocess_file, FileFingerprint,
+};
 
 const CHUNK_SIZE: usize = 1200;
 const CHUNK_OVERLAP: usize = 150;
@@ -15,6 +19,9 @@ const MAX_RESULTS: usize = 50;
 const SCANNED_PDF_TEXT_THRESHOLD: usize = 100;
 const DOCUMENT_SIDECAR_PREFIX: &str = "整理 - ";
 const DOCUMENT_SIDECAR_HEADER_PREFIX: &str = "> 提取原文";
+const FTS_PARSER_SCHEMA_VERSION: u64 = 2;
+const OCR_CACHE_SCHEMA_VERSION: u32 = 2;
+const OCR_CACHE_EXTRACTOR_VERSION: &str = "maotouying-document-text-2026-07-13";
 const SKIP_DIRS: &[&str] = &[
     ".zhenguo",
     ".git",
@@ -24,12 +31,14 @@ const SKIP_DIRS: &[&str] = &[
     ".cache",
     ".versions",
 ];
-const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "heic", "heif"];
-const PREPROCESS_EXTS: &[&str] = &["docx", "xlsx"];
+const IMAGE_EXTS: &[&str] = &[
+    "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "heic", "heif",
+];
+const PREPROCESS_EXTS: &[&str] = &["docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
 const TEXT_EXTS: &[&str] = &[
-    "txt", "md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv", "log", "html",
-    "htm", "xml", "css", "scss", "less", "js", "jsx", "ts", "tsx", "mjs", "cjs", "rs", "py",
-    "java", "go", "rb", "php", "sh", "bash", "zsh", "ps1", "sql", "vue", "svelte",
+    "txt", "md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv", "log", "html", "htm",
+    "xml", "css", "scss", "less", "js", "jsx", "ts", "tsx", "mjs", "cjs", "rs", "py", "java", "go",
+    "rb", "php", "sh", "bash", "zsh", "ps1", "sql", "vue", "svelte",
 ];
 
 #[derive(Debug, Serialize)]
@@ -159,7 +168,10 @@ fn fts_index_file_sync(case_path: String, file_path: String) -> Result<(), Strin
     let relative_path = relative_path(&case_root, &original_file)?;
 
     match index_single_file(&conn, &original_file, &relative_path, &case_root, true)? {
-        FileIndexOutcome::Failed => Err(format!("FILE_IO: 索引文件失败：{}", normalize_path_string(&original_file))),
+        FileIndexOutcome::Failed => Err(format!(
+            "FILE_IO: 索引文件失败：{}",
+            normalize_path_string(&original_file)
+        )),
         _ => Ok(()),
     }
 }
@@ -208,7 +220,11 @@ pub fn fts_get_index_status(case_path: String) -> Result<FtsIndexStatus, String>
         params![],
     )?;
     let last_indexed = conn
-        .query_row("SELECT MAX(last_indexed) FROM fts_files", params![], |row| row.get(0))
+        .query_row(
+            "SELECT MAX(last_indexed) FROM fts_files",
+            params![],
+            |row| row.get(0),
+        )
         .map_err(|error| format!("FILE_IO: 获取索引状态失败：{}", error))?;
 
     Ok(FtsIndexStatus {
@@ -227,8 +243,7 @@ fn ensure_case_root(case_path: &str) -> Result<PathBuf, String> {
     if !case_root.is_dir() {
         return Err(format!("FILE_IO: 案件路径不是目录：{}", case_path));
     }
-    fs::canonicalize(&case_root)
-        .map_err(|error| format!("FILE_IO: 案件路径无法访问：{}", error))
+    fs::canonicalize(&case_root).map_err(|error| format!("FILE_IO: 案件路径无法访问：{}", error))
 }
 
 fn fts_open_or_create_db(case_root: &Path) -> Result<Connection, String> {
@@ -324,11 +339,40 @@ fn derive_original_path_from_sidecar(sidecar_path: &Path) -> PathBuf {
     sidecar_path.with_file_name(original_file_name)
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OcrCacheExtractorMetadata {
+    version: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct OcrCacheMetadata {
+    schema_version: u32,
+    source_relative_path: String,
+    source_fingerprint: FileFingerprint,
+    extractor: OcrCacheExtractorMetadata,
+}
+
 fn read_global_ocr_cache(case_root: &Path, relative_path: &str) -> Option<String> {
     let cache_path = case_root
         .join(".zhenguo")
         .join("ocr")
         .join(format!("{}.txt", relative_path));
+    let metadata_path = cache_path.with_file_name(format!(
+        "{}.meta.json",
+        cache_path.file_name()?.to_string_lossy()
+    ));
+    let metadata: OcrCacheMetadata =
+        serde_json::from_str(&fs::read_to_string(metadata_path).ok()?).ok()?;
+    let source_path = case_root.join(relative_path);
+    if metadata.schema_version != OCR_CACHE_SCHEMA_VERSION
+        || metadata.source_relative_path.replace('\\', "/") != relative_path.replace('\\', "/")
+        || metadata.extractor.version != OCR_CACHE_EXTRACTOR_VERSION
+        || metadata.source_fingerprint != compute_file_fingerprint(&source_path).ok()?
+    {
+        return None;
+    }
     match fs::read_to_string(&cache_path) {
         Ok(text) if !text.trim().is_empty() => Some(text),
         _ => None,
@@ -376,7 +420,13 @@ fn index_single_file(
             Ok(content) => {
                 let normalized = sanitize_indexable_text(&content);
                 if normalized.chars().count() >= SCANNED_PDF_TEXT_THRESHOLD {
-                    replace_file_chunks(conn, relative_path, &normalized, last_modified, "indexed")?;
+                    replace_file_chunks(
+                        conn,
+                        relative_path,
+                        &normalized,
+                        last_modified,
+                        "indexed",
+                    )?;
                     return Ok(FileIndexOutcome::Indexed);
                 }
                 return match index_from_sidecar_or_mark(
@@ -445,7 +495,7 @@ fn index_single_file(
 
 fn should_skip_existing_record(existing: &FtsFileRecord, last_modified: i64) -> bool {
     existing.last_modified == last_modified
-        && matches!(existing.status.as_str(), "indexed" | "needs_ocr" | "failed")
+        && matches!(existing.status.as_str(), "indexed" | "needs_ocr")
 }
 
 fn index_from_sidecar_or_mark(
@@ -521,8 +571,11 @@ fn replace_file_chunks(
     let chunks = chunk_text(content);
     let last_indexed = current_unix_timestamp();
 
-    conn.execute("DELETE FROM fts_content WHERE file_path = ?1", params![file_path])
-        .map_err(|error| format!("FILE_IO: 清理旧索引失败：{}", error))?;
+    conn.execute(
+        "DELETE FROM fts_content WHERE file_path = ?1",
+        params![file_path],
+    )
+    .map_err(|error| format!("FILE_IO: 清理旧索引失败：{}", error))?;
 
     for (chunk_index, chunk) in chunks.iter().enumerate() {
         conn.execute(
@@ -542,7 +595,13 @@ fn replace_file_chunks(
             status = excluded.status,
             chunk_count = excluded.chunk_count
         ",
-        params![file_path, last_modified, last_indexed, status, chunks.len() as i64],
+        params![
+            file_path,
+            last_modified,
+            last_indexed,
+            status,
+            chunks.len() as i64
+        ],
     )
     .map_err(|error| format!("FILE_IO: 更新索引元数据失败：{}", error))?;
 
@@ -580,10 +639,16 @@ fn mark_file_status(
 }
 
 fn remove_file_index(conn: &Connection, file_path: &str) -> Result<(), String> {
-    conn.execute("DELETE FROM fts_content WHERE file_path = ?1", params![file_path])
-        .map_err(|error| format!("FILE_IO: 删除全文索引失败：{}", error))?;
-    conn.execute("DELETE FROM fts_files WHERE file_path = ?1", params![file_path])
-        .map_err(|error| format!("FILE_IO: 删除索引元数据失败：{}", error))?;
+    conn.execute(
+        "DELETE FROM fts_content WHERE file_path = ?1",
+        params![file_path],
+    )
+    .map_err(|error| format!("FILE_IO: 删除全文索引失败：{}", error))?;
+    conn.execute(
+        "DELETE FROM fts_files WHERE file_path = ?1",
+        params![file_path],
+    )
+    .map_err(|error| format!("FILE_IO: 删除索引元数据失败：{}", error))?;
     Ok(())
 }
 
@@ -611,7 +676,8 @@ fn prune_deleted_files(conn: &Connection, seen_files: &HashSet<String>) -> Resul
         .map_err(|error| format!("FILE_IO: 读取索引文件列表失败：{}", error))?;
 
     for file_path in indexed_paths {
-        let file_path = file_path.map_err(|error| format!("FILE_IO: 读取索引文件记录失败：{}", error))?;
+        let file_path =
+            file_path.map_err(|error| format!("FILE_IO: 读取索引文件记录失败：{}", error))?;
         if !seen_files.contains(&file_path) {
             remove_file_index(conn, &file_path)?;
         }
@@ -760,11 +826,15 @@ fn is_text_file(path: &Path, ext: &str) -> bool {
 }
 
 fn is_probably_text_file(path: &Path) -> bool {
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = [0_u8; 1024];
+    let Ok(read) = file.read(&mut bytes) else {
         return false;
     };
 
-    !bytes.iter().take(1024).any(|byte| *byte == 0)
+    !bytes[..read].contains(&0)
 }
 
 fn is_document_sidecar_path(path: &Path) -> bool {
@@ -777,7 +847,7 @@ fn is_document_sidecar_path(path: &Path) -> bool {
 fn relative_path(case_root: &Path, file_path: &Path) -> Result<String, String> {
     file_path
         .strip_prefix(case_root)
-        .map(|relative| normalize_path_string(relative))
+        .map(normalize_path_string)
         .map_err(|error| format!("FILE_IO: 计算相对路径失败：{}", error))
 }
 
@@ -793,15 +863,28 @@ fn extension(path: &Path) -> String {
 }
 
 fn file_modified_unix(path: &Path) -> Result<i64, String> {
-    let metadata = fs::metadata(path)
-        .map_err(|error| format!("FILE_IO: 读取文件信息失败：{}", error))?;
+    let metadata =
+        fs::metadata(path).map_err(|error| format!("FILE_IO: 读取文件信息失败：{}", error))?;
     let modified = metadata
         .modified()
         .map_err(|error| format!("FILE_IO: 读取文件修改时间失败：{}", error))?;
-    modified
+    let modified_ns = modified
         .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_secs() as i64)
-        .map_err(|error| format!("FILE_IO: 解析文件修改时间失败：{}", error))
+        .map(|duration| duration.as_nanos())
+        .map_err(|error| format!("FILE_IO: 解析文件修改时间失败：{}", error))?;
+    Ok(file_version_key(
+        modified_ns,
+        metadata.len(),
+        FTS_PARSER_SCHEMA_VERSION,
+    ))
+}
+
+fn file_version_key(modified_ns: u128, size_bytes: u64, parser_schema: u64) -> i64 {
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    modified_ns.hash(&mut hasher);
+    size_bytes.hash(&mut hasher);
+    parser_schema.hash(&mut hasher);
+    (hasher.finish() & i64::MAX as u64) as i64
 }
 
 fn current_unix_timestamp() -> i64 {
@@ -824,14 +907,24 @@ mod tests {
 
     #[test]
     fn skips_unchanged_terminal_index_statuses() {
-        for status in ["indexed", "needs_ocr", "failed"] {
+        for status in ["indexed", "needs_ocr"] {
             assert!(should_skip_existing_record(&record(status, 42), 42));
         }
+        assert!(!should_skip_existing_record(&record("failed", 42), 42));
     }
 
     #[test]
     fn reindexes_stale_or_unknown_statuses() {
         assert!(!should_skip_existing_record(&record("indexed", 41), 42));
         assert!(!should_skip_existing_record(&record("running", 42), 42));
+    }
+
+    #[test]
+    fn file_version_key_tracks_nanoseconds_size_and_parser_schema() {
+        let baseline = file_version_key(1_000_000_001, 10, 2);
+
+        assert_ne!(baseline, file_version_key(1_000_000_002, 10, 2));
+        assert_ne!(baseline, file_version_key(1_000_000_001, 11, 2));
+        assert_ne!(baseline, file_version_key(1_000_000_001, 10, 3));
     }
 }

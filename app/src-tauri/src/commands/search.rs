@@ -1,5 +1,6 @@
 use std::collections::HashSet;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -14,18 +15,16 @@ use crate::commands::fs::preprocess_file;
 
 const MAX_SCANNED_FILES: usize = 200;
 const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", ".cache"];
-const PREPROCESS_EXTS: &[&str] = &["pdf", "docx", "xlsx", "doc"];
+const PREPROCESS_EXTS: &[&str] = &["pdf", "docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
 const TEXT_EXTS: &[&str] = &[
-    "txt", "md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv", "log",
-    "html", "htm", "xml", "css", "scss", "less", "js", "jsx", "ts", "tsx", "mjs",
-    "cjs", "rs", "py", "java", "go", "rb", "php", "sh", "bash", "zsh", "ps1",
-    "sql", "vue", "svelte",
+    "txt", "md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv", "log", "html", "htm",
+    "xml", "css", "scss", "less", "js", "jsx", "ts", "tsx", "mjs", "cjs", "rs", "py", "java", "go",
+    "rb", "php", "sh", "bash", "zsh", "ps1", "sql", "vue", "svelte",
 ];
 const BINARY_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tif", "avif", "heic",
-    "heif", "svg", "mp4", "webm", "mov", "avi", "mkv", "flv", "wmv", "m4v", "mp3",
-    "wav", "ogg", "flac", "aac", "m4a", "wma", "zip", "rar", "7z", "tar", "gz",
-    "exe", "dll", "bin",
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tif", "avif", "heic", "heif",
+    "svg", "mp4", "webm", "mov", "avi", "mkv", "flv", "wmv", "m4v", "mp3", "wav", "ogg", "flac",
+    "aac", "m4a", "wma", "zip", "rar", "7z", "tar", "gz", "exe", "dll", "bin",
 ];
 
 #[derive(Debug, Serialize)]
@@ -85,6 +84,15 @@ pub struct SearchProgressPayload {
     current_file: Option<String>,
 }
 
+struct SearchDirectoryInput {
+    path: String,
+    query: String,
+    case_sensitive: Option<bool>,
+    max_results: Option<usize>,
+    case_path: Option<String>,
+    request_id: Option<String>,
+}
+
 #[tauri::command]
 pub fn cancel_search_request(
     state: State<'_, SearchCancelState>,
@@ -106,18 +114,17 @@ pub async fn search_in_directory(
 ) -> Result<SearchResult, String> {
     let app_for_worker = app.clone();
     let request_id_for_worker = request_id.clone();
+    let input = SearchDirectoryInput {
+        path,
+        query,
+        case_sensitive,
+        max_results,
+        case_path,
+        request_id: request_id_for_worker,
+    };
     let result = tauri::async_runtime::spawn_blocking(move || {
         let cancel_state = app_for_worker.state::<SearchCancelState>();
-        search_in_directory_impl(
-            &app_for_worker,
-            &cancel_state,
-            path,
-            query,
-            case_sensitive,
-            max_results,
-            case_path,
-            request_id_for_worker,
-        )
+        search_in_directory_impl(&app_for_worker, &cancel_state, input)
     })
     .await
     .map_err(|error| format!("FILE_IO: 目录搜索线程失败：{}", error))?;
@@ -132,13 +139,16 @@ pub async fn search_in_directory(
 fn search_in_directory_impl(
     app: &AppHandle,
     cancel_state: &SearchCancelState,
-    path: String,
-    query: String,
-    case_sensitive: Option<bool>,
-    max_results: Option<usize>,
-    case_path: Option<String>,
-    request_id: Option<String>,
+    input: SearchDirectoryInput,
 ) -> Result<SearchResult, String> {
+    let SearchDirectoryInput {
+        path,
+        query,
+        case_sensitive,
+        max_results,
+        case_path,
+        request_id,
+    } = input;
     let root = Path::new(&path);
     if !root.exists() {
         return Err(format!("FILE_IO: Path does not exist: '{}'", path));
@@ -178,7 +188,11 @@ fn search_in_directory_impl(
         .git_exclude(true)
         .git_global(true)
         .filter_entry(|entry| {
-            if !entry.file_type().map(|file_type| file_type.is_dir()).unwrap_or(false) {
+            if !entry
+                .file_type()
+                .map(|file_type| file_type.is_dir())
+                .unwrap_or(false)
+            {
                 return true;
             }
 
@@ -201,7 +215,11 @@ fn search_in_directory_impl(
         };
 
         let entry_path = entry.path();
-        if !entry.file_type().map(|file_type| file_type.is_file()).unwrap_or(false) {
+        if !entry
+            .file_type()
+            .map(|file_type| file_type.is_file())
+            .unwrap_or(false)
+        {
             continue;
         }
 
@@ -246,12 +264,9 @@ fn search_in_directory_impl(
                 reason: "unsupported_type".to_string(),
             });
         } else if TEXT_EXTS.contains(&ext.as_str()) || is_probably_text_file(entry_path) {
-            if let Err(error) = search_text_file(
-                entry_path,
-                &patterns.matcher,
-                max_results,
-                &mut result,
-            ) {
+            if let Err(error) =
+                search_text_file(entry_path, &patterns.matcher, max_results, &mut result)
+            {
                 result.skipped_files.push(SkippedFile {
                     path: file_path,
                     reason: format!("search_failed: {}", error),
@@ -471,11 +486,15 @@ fn extension(path: &Path) -> String {
 }
 
 fn is_probably_text_file(path: &Path) -> bool {
-    let Ok(bytes) = fs::read(path) else {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut bytes = [0_u8; 1024];
+    let Ok(read) = file.read(&mut bytes) else {
         return false;
     };
 
-    !bytes.iter().take(1024).any(|byte| *byte == 0)
+    !bytes[..read].contains(&0)
 }
 
 #[cfg(test)]
@@ -484,7 +503,8 @@ mod tests {
 
     #[test]
     fn search_patterns_keep_valid_regex_queries() {
-        let patterns = build_search_patterns("付款|转账", false).expect("valid regex should compile");
+        let patterns =
+            build_search_patterns("付款|转账", false).expect("valid regex should compile");
 
         assert!(patterns.regex.is_match("银行转账记录"));
         assert!(patterns.regex.is_match("付款凭证"));
@@ -493,7 +513,8 @@ mod tests {
 
     #[test]
     fn search_patterns_fall_back_to_literal_for_invalid_regex_queries() {
-        let patterns = build_search_patterns("合同（2024[", false).expect("literal fallback should compile");
+        let patterns =
+            build_search_patterns("合同（2024[", false).expect("literal fallback should compile");
 
         assert!(patterns.regex.is_match("合同（2024[扫描件"));
         assert!(!patterns.regex.is_match("合同（2024扫描件"));

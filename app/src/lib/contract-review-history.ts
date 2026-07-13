@@ -1,10 +1,10 @@
-import { createDirectory, readFile, writeFile } from "@/commands/fs"
 import {
   type ContractPerspective,
   type ContractReviewConfig,
   type ContractReviewResult,
   type ContractType,
 } from "@/lib/contract-review-prompts"
+import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 
 const CONTRACT_REVIEW_INDEX_FILE = ".zhenguo/contract-review-index.json"
@@ -26,10 +26,6 @@ export interface ContractReviewIndex {
   records: ContractReviewHistoryRecord[]
 }
 
-function getIndexDirPath(casePath: string): string {
-  return normalizePath(joinPath(casePath, ".zhenguo"))
-}
-
 function getIndexFilePath(casePath: string): string {
   return normalizePath(joinPath(casePath, CONTRACT_REVIEW_INDEX_FILE))
 }
@@ -48,17 +44,14 @@ function isValidRecord(value: unknown): value is ContractReviewHistoryRecord {
 }
 
 export async function readContractReviewHistory(casePath: string): Promise<ContractReviewIndex> {
-  try {
-    const raw = await readFile(getIndexFilePath(casePath))
-    const parsed = JSON.parse(raw) as Partial<ContractReviewIndex> | null
-
-    return {
-      records: Array.isArray(parsed?.records)
-        ? parsed.records.filter(isValidRecord)
-        : [],
-    }
-  } catch {
-    return { records: [] }
+  const parsed = await readJsonFile<Partial<ContractReviewIndex> | null>(
+    getIndexFilePath(casePath),
+    null,
+  )
+  return {
+    records: Array.isArray(parsed?.records)
+      ? parsed.records.filter(isValidRecord)
+      : [],
   }
 }
 
@@ -69,22 +62,13 @@ export async function appendContractReviewRecord(
   const index = await readContractReviewHistory(casePath)
   index.records.push(record)
 
-  await createDirectory(getIndexDirPath(casePath))
-  await writeFile(getIndexFilePath(casePath), JSON.stringify(index, null, 2))
+  await writeJsonFile(getIndexFilePath(casePath), index)
 }
 
 export async function deleteContractReviewRecord(casePath: string, id: string): Promise<void> {
   const index = await readContractReviewHistory(casePath)
 
-  await createDirectory(getIndexDirPath(casePath))
-  await writeFile(
-    getIndexFilePath(casePath),
-    JSON.stringify(
-      {
-        records: index.records.filter((record) => record.id !== id),
-      },
-      null,
-      2,
-    ),
-  )
+  await writeJsonFile(getIndexFilePath(casePath), {
+    records: index.records.filter((record) => record.id !== id),
+  })
 }

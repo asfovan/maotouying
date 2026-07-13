@@ -193,6 +193,20 @@ function hydrateEvidenceBook(book: EvidenceBook | null | undefined): EvidenceBoo
     headerRight: trimText(book?.headerRight ?? legacyBook?.petitioner) || undefined,
     groups: hydrateGroups(book?.groups),
     updatedAt: trimText(book?.updatedAt) || now(),
+    ...(book?.matchCheckpoint
+      && typeof book.matchCheckpoint.runId === "string"
+      && Array.isArray(book.matchCheckpoint.processedItemIds)
+      ? {
+          matchCheckpoint: {
+            runId: book.matchCheckpoint.runId,
+            processedItemIds: book.matchCheckpoint.processedItemIds
+              .filter((id): id is string => typeof id === "string"),
+            totalItems: Number(book.matchCheckpoint.totalItems) || 0,
+            complete: book.matchCheckpoint.complete === true,
+            updatedAt: trimText(book.matchCheckpoint.updatedAt) || now(),
+          },
+        }
+      : {}),
   }
 }
 
@@ -516,6 +530,48 @@ export async function setTableEntries(
   })
 
   return nextBook.groups.find((group) => group.id === groupId)?.tableEntries ?? []
+}
+
+export async function checkpointEvidenceMatchBatch(
+  casePath: string,
+  groupId: string,
+  entries: Array<Omit<EvidenceTableEntry, "id"> & { id?: string }>,
+  statusUpdates: Array<{ itemId: string; status: ProofItem["status"] }>,
+  checkpoint: NonNullable<EvidenceBook["matchCheckpoint"]>,
+): Promise<EvidenceBook> {
+  return updateEvidenceBook(casePath, (book) => {
+    const existingIds = book.groups.flatMap((group) =>
+      group.tableEntries.map((entry) => entry.id)
+    )
+    const statusById = new Map(
+      statusUpdates.map((update) => [update.itemId, update.status]),
+    )
+
+    return {
+      ...book,
+      matchCheckpoint: checkpoint,
+      groups: book.groups.map((group) => {
+        if (group.id !== groupId) {
+          return group
+        }
+        const nextEntries = entries.map((entry) => {
+          const id = trimText(entry.id) || nextId("et", existingIds)
+          if (!existingIds.includes(id)) {
+            existingIds.push(id)
+          }
+          return { ...entry, id }
+        })
+        return {
+          ...group,
+          proofItems: group.proofItems.map((item) => {
+            const status = statusById.get(item.id)
+            return status ? { ...item, status } : item
+          }),
+          tableEntries: nextEntries,
+        }
+      }),
+    }
+  })
 }
 
 export async function updateTableEntry(

@@ -23,6 +23,7 @@ vi.mock("@/lib/json-file-store", () => ({
 
 import {
   applyPageMap,
+  checkpointEvidenceMatchBatch,
   cleanupStaleEvidenceReferences,
   getEvidenceFileSyncStatus,
   readEvidenceBook,
@@ -393,6 +394,52 @@ describe("evidence-book-store", () => {
         id: "entry-1",
         pageNumbers: "46",
         manualPageNumbers: undefined,
+      }),
+    )
+  })
+
+  it("commits match status, table entries, and checkpoint in one JSON write", async () => {
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) =>
+      path.endsWith("/.zhenguo/evidence-book.json") ? sampleBook : fallback,
+    )
+
+    const result = await checkpointEvidenceMatchBatch(
+      "/cases/demo",
+      "group-1",
+      [
+        {
+          id: "entry-new",
+          proofItemId: "proof-1",
+          number: "1.1",
+          name: "新匹配证据",
+          dates: [],
+          content: "新结果",
+          filePaths: ["evidence/新证据.pdf"],
+          isPlaceholder: false,
+        },
+      ],
+      [{ itemId: "proof-1", status: "matched" }],
+      {
+        runId: "run-1",
+        processedItemIds: ["proof-1"],
+        totalItems: 1,
+        complete: true,
+        updatedAt: "2026-07-13T00:00:00.000Z",
+      },
+    )
+
+    expect(result.matchCheckpoint).toMatchObject({ runId: "run-1", complete: true })
+    expect(jsonMocks.writeJsonFile).toHaveBeenCalledTimes(1)
+    expect(jsonMocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/evidence-book.json",
+      expect.objectContaining({
+        matchCheckpoint: expect.objectContaining({ runId: "run-1", complete: true }),
+        groups: [
+          expect.objectContaining({
+            proofItems: [expect.objectContaining({ id: "proof-1", status: "matched" })],
+            tableEntries: [expect.objectContaining({ id: "entry-new", name: "新匹配证据" })],
+          }),
+        ],
       }),
     )
   })

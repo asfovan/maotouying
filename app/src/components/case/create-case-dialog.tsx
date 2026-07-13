@@ -10,6 +10,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ensureStarterUserSkillsInitialized } from "@/lib/starter-user-skills"
+import { validateCaseName } from "@/lib/case-name"
 import { showToast } from "@/stores/toast-store"
 import type { Case } from "@/types/case"
 
@@ -48,8 +49,9 @@ export function CreateCaseDialog({
   }
 
   async function handleCreate() {
-    if (!form.name.trim()) {
-      setError("请输入案件名称")
+    const caseNameError = validateCaseName(form.name)
+    if (caseNameError) {
+      setError(caseNameError)
       return
     }
 

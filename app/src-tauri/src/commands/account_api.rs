@@ -31,7 +31,10 @@ fn ensure_allowed_path(path: &str) -> Result<(), String> {
     if path.starts_with('/') && !path.contains("://") {
         Ok(())
     } else {
-        Err(format!("UNSUPPORTED_FORMAT: Unsupported account API path: {}", path))
+        Err(format!(
+            "UNSUPPORTED_FORMAT: Unsupported account API path: {}",
+            path
+        ))
     }
 }
 
@@ -52,10 +55,18 @@ fn build_headers(headers: HashMap<String, String>) -> Result<HeaderMap, String> 
     let mut result = HeaderMap::new();
 
     for (name, value) in headers {
-        let header_name = HeaderName::try_from(name.as_str())
-            .map_err(|error| format!("UPSTREAM_FAILURE: Invalid header name '{}': {}", name, error))?;
-        let header_value = HeaderValue::from_str(&value)
-            .map_err(|error| format!("UPSTREAM_FAILURE: Invalid header value for '{}': {}", name, error))?;
+        let header_name = HeaderName::try_from(name.as_str()).map_err(|error| {
+            format!(
+                "UPSTREAM_FAILURE: Invalid header name '{}': {}",
+                name, error
+            )
+        })?;
+        let header_value = HeaderValue::from_str(&value).map_err(|error| {
+            format!(
+                "UPSTREAM_FAILURE: Invalid header value for '{}': {}",
+                name, error
+            )
+        })?;
         result.insert(header_name, header_value);
     }
 
@@ -63,8 +74,12 @@ fn build_headers(headers: HashMap<String, String>) -> Result<HeaderMap, String> 
 }
 
 fn parse_method(method: &str) -> Result<reqwest::Method, String> {
-    reqwest::Method::from_bytes(method.as_bytes())
-        .map_err(|error| format!("UPSTREAM_FAILURE: Invalid HTTP method '{}': {}", method, error))
+    reqwest::Method::from_bytes(method.as_bytes()).map_err(|error| {
+        format!(
+            "UPSTREAM_FAILURE: Invalid HTTP method '{}': {}",
+            method, error
+        )
+    })
 }
 
 #[tauri::command]
@@ -76,23 +91,32 @@ pub async fn account_api_request(request: AccountApiRequest) -> Result<AccountAp
         .connect_timeout(Duration::from_secs(20))
         .timeout(Duration::from_secs(60))
         .build()
-        .map_err(|error| format!("UPSTREAM_FAILURE: Failed to create account API client: {}", error))?;
+        .map_err(|error| {
+            format!(
+                "UPSTREAM_FAILURE: Failed to create account API client: {}",
+                error
+            )
+        })?;
 
     let mut builder = client.request(method, url).headers(headers);
     if let Some(body) = request.body {
         builder = builder.json(&body);
     }
 
-    let response = builder
-        .send()
-        .await
-        .map_err(|error| format!("UPSTREAM_FAILURE: Failed to send account API request: {}", error))?;
+    let response = builder.send().await.map_err(|error| {
+        format!(
+            "UPSTREAM_FAILURE: Failed to send account API request: {}",
+            error
+        )
+    })?;
     let status = response.status();
     let status_text = status.canonical_reason().unwrap_or("").to_string();
-    let body = response
-        .text()
-        .await
-        .map_err(|error| format!("UPSTREAM_FAILURE: Failed to read account API response: {}", error))?;
+    let body = response.text().await.map_err(|error| {
+        format!(
+            "UPSTREAM_FAILURE: Failed to read account API response: {}",
+            error
+        )
+    })?;
 
     Ok(AccountApiResponse {
         status: status.as_u16(),

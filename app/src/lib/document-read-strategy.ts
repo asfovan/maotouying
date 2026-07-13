@@ -3,7 +3,15 @@ const OCR_PATH_EXTENSION_VALUES = ["pdf", ...IMAGE_OCR_EXTENSION_VALUES]
 // 真正能被 Rust preprocess_file → extract_office_text 解析的扩展名。
 // 注意：.doc / .ppt / .wps 等旧版/私有格式后端没有解析器，由 isLegacyOfficeExtension
 // 在入口处直接拦截并提示用户转换。
-const NATIVE_PARSE_EXTENSION_VALUES = ["docx", "xlsx", "xls"]
+const NATIVE_PARSE_EXTENSION_VALUES = [
+  "docx",
+  "pptx",
+  "xlsx",
+  "xls",
+  "odt",
+  "ods",
+  "odp",
+]
 const BATCH_OCR_CANDIDATE_EXTENSION_VALUES = ["pdf", "docx", ...IMAGE_OCR_EXTENSION_VALUES]
 
 const EXTRACTION_PLACEHOLDERS = new Set([

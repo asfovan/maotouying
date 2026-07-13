@@ -7,8 +7,7 @@ import {
 } from "@/lib/contract-review-history"
 import {
   DEFAULT_CONTRACT_REVIEW_CONFIG,
-  buildElementsMessages,
-  buildRisksMessages,
+  buildContractChunkMessages,
   buildSummaryMessages,
   type ContractElements,
   type ContractFocusArea,
@@ -65,6 +64,7 @@ export interface ContractReviewTaskResult {
   fileLabel: string
   config?: ContractReviewConfig
   reviewResult?: ContractReviewResult
+  warnings?: string[]
   error?: { code: string; message: string }
 }
 
@@ -87,6 +87,16 @@ const SUPPORTED_CONTRACT_EXTENSIONS = new Set([
   "docx",
   ...PLAIN_TEXT_CONTRACT_EXTENSIONS,
 ])
+const CONTRACT_CHUNK_CHARS = 12_000
+const CONTRACT_CHUNK_OVERLAP_CHARS = 800
+const CONTRACT_MAX_TEXT_CHARS = 480_000
+
+interface ContractTextChunk {
+  index: number
+  start: number
+  end: number
+  text: string
+}
 
 function stripCodeFence(content: string) {
   const trimmed = content.trim()
@@ -223,6 +233,95 @@ function withFocusClauseHint(contractText: string, focusClauses?: string[]) {
     "",
     contractText,
   ].join("\n")
+}
+
+export function buildContractTextChunks(contractText: string): ContractTextChunk[] {
+  const normalized = contractText.trim()
+  if (!normalized) {
+    return []
+  }
+  if (normalized.length > CONTRACT_MAX_TEXT_CHARS) {
+    throw createAppError(
+      "INPUT_TOO_HEAVY",
+      `合同正文约 ${normalized.length.toLocaleString()} 字符，超过 ${CONTRACT_MAX_TEXT_CHARS.toLocaleString()} 字符安全上限。`,
+      { hint: "请先按附件或章节拆分合同；系统不会静默截断尾部内容。" },
+    )
+  }
+
+  const chunks: ContractTextChunk[] = []
+  const step = CONTRACT_CHUNK_CHARS - CONTRACT_CHUNK_OVERLAP_CHARS
+  for (let start = 0; start < normalized.length; start += step) {
+    const end = Math.min(normalized.length, start + CONTRACT_CHUNK_CHARS)
+    chunks.push({
+      index: chunks.length,
+      start,
+      end,
+      text: normalized.slice(start, end),
+    })
+    if (end >= normalized.length) {
+      break
+    }
+  }
+  return chunks
+}
+
+function pickMostFrequentString(values: string[], fallback: string): string {
+  const meaningful = values
+    .map((value) => value.trim())
+    .filter((value) => value && value !== "未识别" && value !== "未明确")
+  if (meaningful.length === 0) {
+    return fallback
+  }
+  const counts = new Map<string, number>()
+  for (const value of meaningful) {
+    counts.set(value, (counts.get(value) ?? 0) + 1)
+  }
+  return [...counts.entries()]
+    .sort((left, right) => right[1] - left[1] || right[0].length - left[0].length)[0]?.[0]
+    ?? fallback
+}
+
+function pickNullableString(values: Array<string | null>): string | null {
+  const selected = pickMostFrequentString(
+    values.filter((value): value is string => Boolean(value)),
+    "",
+  )
+  return selected || null
+}
+
+function mergeContractElements(elements: ContractElements[]): ContractElements {
+  return {
+    party_a: pickMostFrequentString(elements.map((item) => item.party_a), "未识别"),
+    party_b: pickMostFrequentString(elements.map((item) => item.party_b), "未识别"),
+    contract_type: pickMostFrequentString(
+      elements.map((item) => item.contract_type),
+      "未识别",
+    ),
+    subject: pickMostFrequentString(elements.map((item) => item.subject), "未识别"),
+    amount: pickNullableString(elements.map((item) => item.amount)),
+    start_date: pickNullableString(elements.map((item) => item.start_date)),
+    end_date: pickNullableString(elements.map((item) => item.end_date)),
+    jurisdiction: pickNullableString(elements.map((item) => item.jurisdiction)),
+    key_obligations: Array.from(
+      new Set(elements.flatMap((item) => item.key_obligations).filter(Boolean)),
+    ).slice(0, 100),
+  }
+}
+
+function mergeContractRisks(riskGroups: PromptContractRisk[][]): PromptContractRisk[] {
+  const merged = new Map<string, PromptContractRisk>()
+  for (const risk of riskGroups.flat()) {
+    const key = [
+      risk.severity,
+      risk.category,
+      risk.clause_reference,
+      risk.description,
+    ].join("::")
+    if (!merged.has(key)) {
+      merged.set(key, risk)
+    }
+  }
+  return [...merged.values()].slice(0, 500)
 }
 
 async function collectModelResponse(
@@ -503,30 +602,43 @@ export async function runContractReviewTask(
     ctx.onSourceText?.(contractText)
 
     const config = buildConfig(input)
+    const chunks = buildContractTextChunks(contractText)
     updateProgress({
       phase: "analyzing_elements",
-      message: "正在提取合同要素...",
+      message: `已将合同划分为 ${chunks.length} 个文本块，正在提取要素和风险...`,
       progressRatio: getProgressRatio("analyzing_elements"),
     })
-    const elementsResponse = await collectModelResponse(
-      llmConfig,
-      buildElementsMessages(fileLabel, contractText),
-      signal,
-    )
-    const elements = normalizeElements(parseJsonObject(elementsResponse))
-
-    updateProgress({
-      phase: "analyzing_risks",
-      message: "正在扫描风险条款...",
-      progressRatio: getProgressRatio("analyzing_risks"),
-    })
-    const riskReviewText = withFocusClauseHint(contractText, input.focusClauses)
-    const risksResponse = await collectModelResponse(
-      llmConfig,
-      buildRisksMessages(riskReviewText, elements, config),
-      signal,
-    )
-    const risks = normalizeRisks(parseJsonObject(risksResponse))
+    const chunkElements: ContractElements[] = []
+    const chunkRisks: PromptContractRisk[][] = []
+    for (const chunk of chunks) {
+      throwIfAborted(signal)
+      updateProgress({
+        phase: "analyzing_risks",
+        message: `正在审查第 ${chunk.index + 1}/${chunks.length} 个文本块...`,
+        progressRatio: 0.25 + ((chunk.index + 1) / Math.max(1, chunks.length)) * 0.5,
+      })
+      const chunkText = withFocusClauseHint(chunk.text, input.focusClauses)
+      const response = await collectModelResponse(
+        llmConfig,
+        buildContractChunkMessages(
+          fileLabel,
+          `${chunk.index + 1}/${chunks.length}（字符 ${chunk.start}-${chunk.end}）`,
+          chunkText,
+          config,
+        ),
+        signal,
+      )
+      const payload = parseJsonObject(response)
+      const rawElements = (
+        payload.elements && typeof payload.elements === "object"
+          ? payload.elements
+          : {}
+      ) as Record<string, unknown>
+      chunkElements.push(normalizeElements(rawElements))
+      chunkRisks.push(normalizeRisks(payload))
+    }
+    const elements = mergeContractElements(chunkElements)
+    const risks = mergeContractRisks(chunkRisks)
 
     updateProgress({
       phase: "analyzing_summary",
@@ -535,7 +647,7 @@ export async function runContractReviewTask(
     })
     const summaryResponse = await collectModelResponse(
       llmConfig,
-      buildSummaryMessages(contractText, elements, risks),
+      buildSummaryMessages(elements, risks),
       signal,
     )
     const summary = normalizeSummary(parseJsonObject(summaryResponse))
@@ -555,7 +667,14 @@ export async function runContractReviewTask(
       config,
       result: reviewResult,
     }
-    await appendContractReviewRecord(currentCase.path, record).catch(() => {})
+    const warnings: string[] = []
+    try {
+      await appendContractReviewRecord(currentCase.path, record)
+    } catch (historyError) {
+      warnings.push(
+        `审查结果已生成，但历史记录保存失败：${historyError instanceof Error ? historyError.message : String(historyError)}`,
+      )
+    }
 
     backgroundStore.updateTask(taskId, {
       status: "done",
@@ -575,6 +694,7 @@ export async function runContractReviewTask(
       fileLabel,
       config,
       reviewResult,
+      ...(warnings.length > 0 ? { warnings } : {}),
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

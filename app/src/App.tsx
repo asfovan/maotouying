@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useEffect } from "react"
+import { lazy, Suspense, useState, useEffect, useRef } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
@@ -12,6 +12,10 @@ import {
 } from "@/lib/project-store"
 import { loadChatHistory } from "@/lib/persist"
 import { setupAutoSave } from "@/lib/auto-save"
+import {
+  confirmDiscardDirtyDocuments,
+  getDirtyDocuments,
+} from "@/stores/editor-session-store"
 import { loadExternalSkills } from "@/lib/external-skills-loader"
 import {
   getSkillLoadErrors,
@@ -84,9 +88,22 @@ function AuthenticatedApp() {
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [openCaseError, setOpenCaseError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const caseOpenGenerationRef = useRef(0)
 
   useEffect(() => {
-    setupAutoSave()
+    return setupAutoSave()
+  }, [])
+
+  useEffect(() => {
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (getDirtyDocuments().length === 0) {
+        return
+      }
+      event.preventDefault()
+      event.returnValue = ""
+    }
+    window.addEventListener("beforeunload", handleBeforeUnload)
+    return () => window.removeEventListener("beforeunload", handleBeforeUnload)
   }, [])
 
   useEffect(() => {
@@ -225,6 +242,15 @@ function AuthenticatedApp() {
   }, [])
 
   async function handleCaseOpened(nextCase: Case) {
+    const previousCase = useAppStore.getState().currentCase
+    if (
+      previousCase
+      && previousCase.path !== nextCase.path
+      && !confirmDiscardDirtyDocuments({ casePath: previousCase.path })
+    ) {
+      return
+    }
+    const generation = ++caseOpenGenerationRef.current
     setCurrentCase(nextCase)
     setSelectedFile(null)
     setFileContent("")
@@ -232,18 +258,33 @@ function AuthenticatedApp() {
     setSearchQuery("")
     setContractReviewFile(null)
     setDocumentDesensitizationFile(null)
+    setFileTree([])
+    useChatStore.getState().reset()
     await saveLastCase(nextCase)
+
+    const isCurrentRequest = () => (
+      caseOpenGenerationRef.current === generation &&
+      useAppStore.getState().currentCase?.path === nextCase.path
+    )
+    if (!isCurrentRequest()) {
+      return
+    }
 
     try {
       await ensureCaseSubdirs(nextCase.path)
       const tree = await listDirectory(nextCase.path)
-      setFileTree(tree)
+      if (isCurrentRequest()) {
+        setFileTree(tree)
+      }
     } catch (err) {
       console.error("Failed to load file tree:", err)
     }
 
     try {
       const savedChat = await loadChatHistory(nextCase.path)
+      if (!isCurrentRequest()) {
+        return
+      }
       useChatStore.getState().reset()
       useChatStore.getState().setConversations(savedChat.conversations)
       useChatStore.getState().setMessages(savedChat.messages)
@@ -254,7 +295,9 @@ function AuthenticatedApp() {
         }
       }
     } catch {
-      useChatStore.getState().reset()
+      if (isCurrentRequest()) {
+        useChatStore.getState().reset()
+      }
     }
   }
 
@@ -283,6 +326,14 @@ function AuthenticatedApp() {
   }
 
   function handleSwitchCase() {
+    const activeCase = useAppStore.getState().currentCase
+    if (
+      activeCase
+      && !confirmDiscardDirtyDocuments({ casePath: activeCase.path })
+    ) {
+      return
+    }
+    caseOpenGenerationRef.current += 1
     setCurrentCase(null)
     setFileTree([])
     setSelectedFile(null)

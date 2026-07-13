@@ -2,6 +2,7 @@ import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
 import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
+import { confirmDiscardDirtyDocuments } from "@/stores/editor-session-store"
 import {
   createEmptyProviderApiKeys,
   OCR_API_URL,
@@ -104,7 +105,7 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   webSearchEnabled: false,
 }
 
-export const useAppStore = create<AppState>((set) => ({
+export const useAppStore = create<AppState>((set, get) => ({
   currentCase: null,
   fileTree: [],
   selectedFile: null,
@@ -154,7 +155,11 @@ export const useAppStore = create<AppState>((set) => ({
         : state.pendingChatMentions.slice(-1),
     })),
   setRightPanelCollapsed: (rightPanelCollapsed) => set({ rightPanelCollapsed }),
-  setActiveView: (activeView) => set({ activeView }),
+  setActiveView: (activeView) => {
+    if (get().activeView === activeView || confirmDiscardDirtyDocuments()) {
+      set({ activeView })
+    }
+  },
   setActiveSkillGroup: (activeSkillGroup) => set({ activeSkillGroup }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setAccountTab: (accountTab) => set({ accountTab }),

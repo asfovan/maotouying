@@ -16,6 +16,7 @@ pub fn run() {
     builder
         .manage(commands::documents::DocumentCancelState::default())
         .manage(commands::search::SearchCancelState::default())
+        .manage(commands::system::UnsavedDocumentState::default())
         .invoke_handler(tauri::generate_handler![
             commands::account_api::account_api_request,
             commands::documents::read_document_as_markdown,
@@ -29,11 +30,17 @@ pub fn run() {
             commands::fts::fts_get_index_status,
             commands::fs::read_file,
             commands::fs::read_docx_file_bytes,
+            commands::fs::create_case,
             commands::fs::write_file,
             commands::fs::write_file_bytes,
+            commands::fs::write_case_file,
+            commands::fs::write_case_file_if_fingerprint,
+            commands::fs::write_case_file_bytes,
             commands::fs::list_directory,
             commands::fs::list_directory_entries,
             commands::fs::read_text_file_range,
+            commands::fs::get_file_fingerprint,
+            commands::fs::authorize_case_assets,
             commands::fs::copy_file,
             commands::fs::copy_directory,
             commands::fs::preprocess_file,
@@ -43,6 +50,11 @@ pub fn run() {
             commands::search::search_in_directory,
             commands::search::cancel_search_request,
             commands::system::get_user_home,
+            commands::system::set_unsaved_document_count,
+            commands::system::secure_credential_store_available,
+            commands::system::set_secure_credential,
+            commands::system::get_secure_credential,
+            commands::system::delete_secure_credential,
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,
             commands::web_search::glm_web_search,
@@ -67,9 +79,20 @@ pub fn run() {
                     let app = window.app_handle().clone();
                     tauri::async_runtime::spawn(async move {
                         use tauri_plugin_dialog::DialogExt;
+                        let unsaved_count = app
+                            .state::<commands::system::UnsavedDocumentState>()
+                            .count();
+                        let message = if unsaved_count > 0 {
+                            format!(
+                                "有 {} 份文档尚未保存。确定放弃修改并退出猫头鹰？",
+                                unsaved_count
+                            )
+                        } else {
+                            "确定退出猫头鹰？".to_string()
+                        };
                         let confirmed = app
                             .dialog()
-                            .message("确定退出猫头鹰？")
+                            .message(message)
                             .title("退出确认")
                             .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
                             .blocking_show();

@@ -8,6 +8,7 @@ import {
   TimelineEventsCard,
 } from "@/components/chat/cards/timeline-events-card"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
+import type { AnalysisData } from "@/stores/analysis-result-store"
 
 interface AnalysisResultPartProps {
   part: Extract<MessagePart, { type: "analysis_result" }>
@@ -26,8 +27,16 @@ function UnknownAnalysisResultCard({ summary }: { summary: string }) {
 
 export function AnalysisResultPart({ part }: AnalysisResultPartProps) {
   const record = useAnalysisResultStore((state) => state.get(part.resultId))
+  const persistedData = (
+    part.payload
+    && typeof part.payload === "object"
+    && "type" in part.payload
+  )
+    ? part.payload as AnalysisData
+    : undefined
+  const data = record?.data ?? persistedData
 
-  if (!record) {
+  if (!data) {
     if (part.analysisType === "contract_review") {
       return <DegradedContractReviewResultCard summary={part.summary} />
     }
@@ -39,12 +48,12 @@ export function AnalysisResultPart({ part }: AnalysisResultPartProps) {
 
   switch (part.analysisType) {
     case "contract_review":
-      return record.data.type === "contract_review"
-        ? <ContractReviewResultCard data={record.data} />
+      return data.type === "contract_review"
+        ? <ContractReviewResultCard data={data} />
         : <UnknownAnalysisResultCard summary={part.summary} />
     case "timeline_extraction":
-      return record.data.type === "timeline_extraction"
-        ? <TimelineEventsCard data={record.data} />
+      return data.type === "timeline_extraction"
+        ? <TimelineEventsCard data={data} />
         : <UnknownAnalysisResultCard summary={part.summary} />
     default:
       return <UnknownAnalysisResultCard summary={part.summary} />

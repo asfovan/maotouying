@@ -1,5 +1,5 @@
 import type { DocumentReadProgress } from "@/commands/documents"
-import { preprocessFile } from "@/commands/fs"
+import { getFileFingerprint, preprocessFile } from "@/commands/fs"
 import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
 import { createAppError, unsupportedFormatError } from "@/lib/app-error"
 import {
@@ -61,7 +61,9 @@ export async function readCaseDocumentText(
   } = options
 
   throwIfAborted(signal)
-  const cached = await readGlobalOcrCache(casePath, absoluteFilePath)
+  const cached = await readGlobalOcrCache(casePath, absoluteFilePath, {
+    ocrModel: ocrConfig?.model,
+  })
   throwIfAborted(signal)
   if (cached) {
     return {
@@ -76,6 +78,7 @@ export async function readCaseDocumentText(
   const extension = getDocumentReadExtension(absoluteFilePath)
 
   if (isNativeParseExtension(extension)) {
+    const sourceFingerprint = await getFileFingerprint(absoluteFilePath)
     onProgress?.({
       requestId: "native",
       stage: "native-parse",
@@ -98,6 +101,7 @@ export async function readCaseDocumentText(
     await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, parsed, {
       reindex: true,
       bumpDataVersion,
+      sourceFingerprint,
       ...(signal ? { signal } : {}),
     })
     throwIfAborted(signal)

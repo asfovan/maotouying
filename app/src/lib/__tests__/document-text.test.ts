@@ -2,12 +2,14 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   ensureSharedOcrText: vi.fn(),
+  getFileFingerprint: vi.fn(),
   persistGlobalOcrCacheArtifact: vi.fn(),
   preprocessFile: vi.fn(),
   readGlobalOcrCache: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
+  getFileFingerprint: mocks.getFileFingerprint,
   preprocessFile: mocks.preprocessFile,
 }))
 
@@ -24,6 +26,11 @@ describe("document-text", () => {
     vi.clearAllMocks()
     mocks.readGlobalOcrCache.mockResolvedValue(null)
     mocks.preprocessFile.mockResolvedValue("native text")
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 11,
+      modifiedNs: "1234567890",
+      sha256: "a".repeat(64),
+    })
     mocks.persistGlobalOcrCacheArtifact.mockResolvedValue(undefined)
     mocks.ensureSharedOcrText.mockResolvedValue({
       text: "ocr text",
@@ -125,6 +132,11 @@ describe("document-text", () => {
       {
         reindex: true,
         bumpDataVersion: true,
+        sourceFingerprint: {
+          sizeBytes: 11,
+          modifiedNs: "1234567890",
+          sha256: "a".repeat(64),
+        },
       },
     )
     expect(mocks.ensureSharedOcrText).not.toHaveBeenCalled()

@@ -39,6 +39,13 @@ export interface EvidenceBook {
   headerRight?: string
   groups: EvidenceGroup[]
   updatedAt: string
+  matchCheckpoint?: {
+    runId: string
+    processedItemIds: string[]
+    totalItems: number
+    complete: boolean
+    updatedAt: string
+  }
 }
 
 /** page-map.json 的结构 */

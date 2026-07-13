@@ -1,7 +1,14 @@
 import { load, type Store } from "@tauri-apps/plugin-store"
+import {
+  deleteSecureCredential,
+  getSecureCredential,
+  isSecureCredentialStoreAvailable,
+  setSecureCredential,
+} from "@/lib/secure-credential-store"
 
 const STORE_NAME = "account.json"
 const AUTH_TOKENS_KEY = "authTokens"
+const AUTH_TOKENS_CREDENTIAL_KEY = "auth.tokens"
 const AUTH_USER_KEY = "authUser"
 const API_KEYS_ACTIVE_KEY = "apiKeys.activeKeyId"
 const API_KEYS_CACHE_KEY = "apiKeys.cache"
@@ -100,6 +107,35 @@ async function deleteInvalidKey(key: string): Promise<void> {
 
 export async function getAuthTokens(): Promise<AuthTokens | null> {
   const store = await getStore()
+  if (await isSecureCredentialStoreAvailable()) {
+    const secureValue = await getSecureCredential(AUTH_TOKENS_CREDENTIAL_KEY)
+    if (secureValue) {
+      try {
+        const parsed = JSON.parse(secureValue) as unknown
+        if (isAuthTokens(parsed)) {
+          return parsed
+        }
+      } catch {
+        // Invalid secure payload is deleted below.
+      }
+      await deleteSecureCredential(AUTH_TOKENS_CREDENTIAL_KEY)
+    }
+
+    const legacyValue = await store.get(AUTH_TOKENS_KEY)
+    if (isAuthTokens(legacyValue)) {
+      await setSecureCredential(
+        AUTH_TOKENS_CREDENTIAL_KEY,
+        JSON.stringify(legacyValue),
+      )
+      await store.delete(AUTH_TOKENS_KEY)
+      return legacyValue
+    }
+    if (legacyValue !== undefined && legacyValue !== null) {
+      await store.delete(AUTH_TOKENS_KEY)
+    }
+    return null
+  }
+
   const value = await store.get(AUTH_TOKENS_KEY)
   if (value === undefined || value === null) {
     return null
@@ -117,11 +153,17 @@ export async function setAuthTokens(tokens: AuthTokens): Promise<void> {
   }
 
   const store = await getStore()
+  if (await isSecureCredentialStoreAvailable()) {
+    await setSecureCredential(AUTH_TOKENS_CREDENTIAL_KEY, JSON.stringify(tokens))
+    await store.delete(AUTH_TOKENS_KEY)
+    return
+  }
   await store.set(AUTH_TOKENS_KEY, tokens)
 }
 
 export async function clearAuthTokens(): Promise<void> {
   const store = await getStore()
+  await deleteSecureCredential(AUTH_TOKENS_CREDENTIAL_KEY)
   await store.delete(AUTH_TOKENS_KEY)
 }
 
@@ -195,6 +237,7 @@ export async function setKeyCache(entries: KeyCacheEntry[]): Promise<void> {
 }
 
 export async function clearAccount(): Promise<void> {
+  await deleteSecureCredential(AUTH_TOKENS_CREDENTIAL_KEY)
   const store = await getStore()
   await store.clear()
 }

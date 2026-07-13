@@ -205,6 +205,56 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     type: "function",
     permissions: ["read_case"],
     function: {
+      name: "run_batch_analysis",
+      description: "对案件或目录建立稳定文件 manifest，在一个高层工具调用内按文件/文本块执行通用批量摘要、分类、比较或信息抽取；持久化成功、失败、跳过和待处理状态，支持通过 taskId 断点续跑。大量文件任务应优先使用本工具，而不是逐个 read_file。",
+      parameters: {
+        type: "object",
+        properties: {
+          scope: {
+            type: "string",
+            enum: ["case", "directory"],
+            description: "新建任务的范围；case 扫描当前案件，directory 扫描 path 指定目录。",
+          },
+          path: {
+            type: "string",
+            description: "scope=directory 时必填；支持案件内相对路径或绝对路径。",
+          },
+          instruction: {
+            type: "string",
+            description: "要对每份文件执行并最终归并的任务，例如“逐份摘要并比较争议金额与日期”。",
+          },
+          extensions: {
+            type: "array",
+            items: { type: "string" },
+            description: "可选扩展名过滤，例如 [\"pdf\", \"docx\", \"md\"]。",
+          },
+          resume_task_id: {
+            type: "string",
+            description: "恢复既有 checkpoint 时填写；恢复时 scope/path/instruction 可省略。",
+          },
+          retry_failed: {
+            type: "boolean",
+            default: true,
+            description: "恢复任务时是否重试失败文件，默认 true。",
+          },
+          allow_skipped: {
+            type: "boolean",
+            default: false,
+            description: "仅在用户明确同意忽略不支持/超限文件时设为 true；否则存在 skipped 时不会标记全部完成。",
+          },
+          max_files_per_run: {
+            type: "integer",
+            default: 20,
+            description: "本次高层调用最多处理文件数，默认 20，上限 50；剩余文件保留为 pending，可用 taskId 继续。",
+          },
+        },
+      },
+    },
+  },
+  {
+    type: "function",
+    permissions: ["read_case"],
+    function: {
       name: "run_contract_review",
       description: "对案件目录内的合同运行完整合同审查流水线，提取关键条款并输出结构化风险清单。适合用户明确要求合同审查、风险分析、找问题或全面检查合同。",
       parameters: {

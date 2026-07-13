@@ -1,4 +1,10 @@
-import { listDirectory, readFile } from "@/commands/fs"
+import {
+  getFileFingerprint,
+  listDirectory,
+  readFile,
+  type FileFingerprint,
+} from "@/commands/fs"
+import { createAppError } from "@/lib/app-error"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { readCaseDocumentText } from "@/lib/document-text"
 import {
@@ -18,6 +24,15 @@ interface ExtractedTimelineEvent {
   date: string
   event: string
   source: string
+  sourceLocation: string
+  excerpt: string
+}
+
+export interface TimelineTextChunk {
+  index: number
+  start: number
+  end: number
+  text: string
 }
 
 export interface TimelineGenerationProgress {
@@ -35,7 +50,13 @@ const TIMELINE_EXTRACT_SYSTEM = `你是法律助理，负责从文档 OCR 文本
 2. 日期格式：优先 YYYY-MM-DD，无日只写 YYYY-MM，无月只写 YYYY，完全无日期写 unknown
 3. 每条事件必须包含关键主体、动作；金额、合同号等关键数字原文保留
 4. 同一文档内多个事件分开输出
-5. 必须调用 submit_timeline_events 工具返回结果，不输出任何其他文本`
+5. excerpt 必须逐字引用当前文本块中支持该事件的短句，不得改写
+6. 必须调用 submit_timeline_events 工具返回结果，不输出任何其他文本`
+
+const TIMELINE_CHUNK_CHARS = 12_000
+const TIMELINE_CHUNK_OVERLAP_CHARS = 800
+const TIMELINE_MAX_TEXT_CHARS = 480_000
+const TIMELINE_EXTRACTOR_VERSION = "maotouying-timeline-2026-07-13"
 
 export const TIMELINE_SUPPORTED_EXTENSIONS = new Set(["pdf", "docx", "xlsx", "txt", "md"])
 
@@ -55,8 +76,9 @@ const SUBMIT_EVENTS_TOOL: ToolDefinition = {
               date: { type: "string" },
               event: { type: "string" },
               source: { type: "string" },
+              excerpt: { type: "string" },
             },
-            required: ["date", "event", "source"],
+            required: ["date", "event", "source", "excerpt"],
           },
         },
       },
@@ -94,6 +116,14 @@ function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new DOMException("Timeline generation cancelled", "AbortError")
   }
+}
+
+function fingerprintsEqual(left: FileFingerprint, right: FileFingerprint): boolean {
+  return (
+    left.sizeBytes === right.sizeBytes
+    && left.modifiedNs === right.modifiedNs
+    && left.sha256 === right.sha256
+  )
 }
 
 function asString(value: unknown) {
@@ -161,21 +191,54 @@ function normalizeTimelineDate(input: string) {
   return "unknown"
 }
 
-function buildDocumentMessages(ocrText: string, relativeFilePath: string): ChatMessage[] {
-  const excerpt = ocrText.trim().slice(0, 1500)
+export function buildTimelineTextChunks(ocrText: string): TimelineTextChunk[] {
+  const normalized = ocrText.trim()
+  if (!normalized) {
+    return []
+  }
+  if (normalized.length > TIMELINE_MAX_TEXT_CHARS) {
+    throw createAppError(
+      "INPUT_TOO_HEAVY",
+      `时间线单文件正文约 ${normalized.length.toLocaleString()} 字符，超过 ${TIMELINE_MAX_TEXT_CHARS.toLocaleString()} 字符安全上限。`,
+      { hint: "请先拆分文档后重试；系统不会静默截断正文。" },
+    )
+  }
 
+  const chunks: TimelineTextChunk[] = []
+  const step = TIMELINE_CHUNK_CHARS - TIMELINE_CHUNK_OVERLAP_CHARS
+  for (let start = 0; start < normalized.length; start += step) {
+    const end = Math.min(normalized.length, start + TIMELINE_CHUNK_CHARS)
+    chunks.push({
+      index: chunks.length,
+      start,
+      end,
+      text: normalized.slice(start, end),
+    })
+    if (end >= normalized.length) {
+      break
+    }
+  }
+  return chunks
+}
+
+function buildDocumentMessages(
+  chunk: TimelineTextChunk,
+  totalChunks: number,
+  relativeFilePath: string,
+): ChatMessage[] {
   return [
     { role: "system", content: TIMELINE_EXTRACT_SYSTEM },
     {
       role: "user",
       content: [
         `当前文档：${relativeFilePath}`,
-        "请从以下 OCR 文本中提取时间事件。",
+        `当前文本块：${chunk.index + 1}/${totalChunks}（字符 ${chunk.start}-${chunk.end}）`,
+        "请从以下完整文本块中提取时间事件；不要假设块外内容。",
         `返回的每条事件 source 必须严格填写为：${relativeFilePath}`,
         "如果没有明确时间事件，也必须调用 submit_timeline_events 并返回 events: []。",
         "",
         "[OCR 文本]",
-        excerpt || "（无可读文本）",
+        chunk.text,
       ].join("\n"),
     },
   ]
@@ -184,6 +247,7 @@ function buildDocumentMessages(ocrText: string, relativeFilePath: string): ChatM
 function parseTimelineToolPayload(
   toolCalls: ToolCallRequest[],
   relativeFilePath: string,
+  chunk: TimelineTextChunk,
 ): ExtractedTimelineEvent[] {
   const toolCall = toolCalls.find((call) => call.function.name === SUBMIT_EVENTS_TOOL.function.name)
   if (!toolCall) {
@@ -204,6 +268,7 @@ function parseTimelineToolPayload(
     .map((item) => {
       const record = (item ?? {}) as Record<string, unknown>
       const event = asString(record.event)
+      const excerpt = asString(record.excerpt).slice(0, 500)
       if (!event) {
         return null
       }
@@ -215,28 +280,27 @@ function parseTimelineToolPayload(
         date: normalizeTimelineDate(asString(record.date)),
         event,
         source: source === normalizedPath ? source : normalizedPath,
+        sourceLocation: `${normalizedPath}#chars=${chunk.start}-${chunk.end}`,
+        excerpt,
       } satisfies ExtractedTimelineEvent
     })
     .filter((event): event is ExtractedTimelineEvent => Boolean(event))
+    .slice(0, 200)
 }
 
-async function extractEventsFromDocument(
-  ocrText: string,
+async function extractEventsFromChunk(
+  chunk: TimelineTextChunk,
+  totalChunks: number,
   relativeFilePath: string,
   config: LlmConfig,
   signal?: AbortSignal,
 ): Promise<ExtractedTimelineEvent[]> {
-  const excerpt = ocrText.trim().slice(0, 1500)
-  if (!excerpt) {
-    return []
-  }
-
   let toolCalls: ToolCallRequest[] = []
   let streamError: Error | null = null
 
   await streamChat(
     config,
-    buildDocumentMessages(excerpt, relativeFilePath),
+    buildDocumentMessages(chunk, totalChunks, relativeFilePath),
     {
       onToken: () => {},
       onToolCalls: (calls) => {
@@ -258,7 +322,30 @@ async function extractEventsFromDocument(
     throw streamError
   }
 
-  return parseTimelineToolPayload(toolCalls, relativeFilePath)
+  return parseTimelineToolPayload(toolCalls, relativeFilePath, chunk)
+}
+
+async function extractEventsFromDocument(
+  ocrText: string,
+  relativeFilePath: string,
+  config: LlmConfig,
+  signal?: AbortSignal,
+): Promise<ExtractedTimelineEvent[]> {
+  const chunks = buildTimelineTextChunks(ocrText)
+  const events: ExtractedTimelineEvent[] = []
+  for (const chunk of chunks) {
+    throwIfAborted(signal)
+    events.push(
+      ...await extractEventsFromChunk(
+        chunk,
+        chunks.length,
+        relativeFilePath,
+        config,
+        signal,
+      ),
+    )
+  }
+  return events
 }
 
 async function getOcrText(
@@ -289,6 +376,7 @@ async function getOcrText(
     owner: "timeline",
     emptyTextFallback: "（OCR 未提取到可读文本）",
     bumpDataVersion: true,
+    ...(signal ? { signal } : {}),
   })
   return result.text.trim() || null
 }
@@ -376,6 +464,7 @@ export async function generateTimeline(params: {
             continue
           }
 
+          const sourceFingerprint = await getFileFingerprint(file.absolutePath)
           const ocrText = await getOcrText(file.absolutePath, casePath, config, signal)
           throwIfAborted(signal)
 
@@ -388,9 +477,18 @@ export async function generateTimeline(params: {
               signal,
             )
           }
+          const currentFingerprint = await getFileFingerprint(file.absolutePath)
+          if (!fingerprintsEqual(sourceFingerprint, currentFingerprint)) {
+            throw createAppError(
+              "FILE_IO",
+              "源文件在时间线提取期间发生变化，已放弃本次结果。",
+              { hint: "请等待外部编辑或同步完成后重试。" },
+            )
+          }
 
           const capturedEvents = [...events]
           const capturedRelPath = file.relativePath
+          const capturedFingerprint = currentFingerprint
 
           writeChain = writeChain.then(async () => {
             throwIfAborted(signal)
@@ -403,6 +501,8 @@ export async function generateTimeline(params: {
               relativePath: capturedRelPath,
               processedAt: new Date().toISOString(),
               eventsExtracted: capturedEvents.length,
+              sourceFingerprint: capturedFingerprint,
+              extractorVersion: TIMELINE_EXTRACTOR_VERSION,
             })
           })
 

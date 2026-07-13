@@ -99,7 +99,11 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
     })
 
     try {
-      const stats = await getOcrDirectoryStats(targetDir, casePath)
+      const stats = await getOcrDirectoryStats(
+        targetDir,
+        casePath,
+        getOcrAvailability().config,
+      )
 
       if (requestToken !== scanRequestToken) {
         return
@@ -198,7 +202,11 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
           set({ progress })
         },
       })
-      const stats = await getOcrDirectoryStats(targetDir, casePath)
+      const stats = await getOcrDirectoryStats(
+        targetDir,
+        casePath,
+        ocrAvailability.config,
+      )
 
       if (result.succeededCount > 0) {
         useAppStore.getState().bumpDataVersion()

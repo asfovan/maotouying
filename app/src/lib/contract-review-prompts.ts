@@ -187,8 +187,60 @@ export function buildRisksMessages(
   ]
 }
 
-export function buildSummaryMessages(
+export function buildContractChunkMessages(
+  filePath: string,
+  chunkLabel: string,
   contractText: string,
+  config: ContractReviewConfig,
+): ChatMessage[] {
+  return [
+    {
+      role: "system",
+      content: buildJsonOutputRules(
+        [
+          "你正在分块审查一份合同。只根据当前文本块提取可核对的信息，不得假设其他块内容。",
+          "请同时返回当前块能确认的合同要素和风险；缺失字段使用 null、空字符串或空数组。",
+          "输出 JSON schema：",
+          "{",
+          '  "elements": {',
+          '    "party_a": "string",',
+          '    "party_b": "string",',
+          '    "contract_type": "string",',
+          '    "subject": "string",',
+          '    "amount": "string | null",',
+          '    "start_date": "string | null",',
+          '    "end_date": "string | null",',
+          '    "jurisdiction": "string | null",',
+          '    "key_obligations": ["string"]',
+          "  },",
+          '  "risks": [',
+          "    {",
+          '      "severity": "high | medium | low",',
+          '      "category": "string",',
+          '      "clause_reference": "string",',
+          '      "description": "string",',
+          '      "suggestion": "string"',
+          "    }",
+          "  ]",
+          "}",
+        ].join("\n"),
+      ),
+    },
+    {
+      role: "user",
+      content: [
+        `文件路径：${filePath}`,
+        `当前文本块：${chunkLabel}`,
+        `代理立场：${CONTRACT_PERSPECTIVE_LABELS[config.perspective]}`,
+        `重点关注：${joinFocusAreas(config.focusAreas)}`,
+        "合同当前文本块如下：",
+        contractText,
+      ].join("\n\n"),
+    },
+  ]
+}
+
+export function buildSummaryMessages(
   elements: ContractElements,
   risks: ContractRisk[],
 ): ChatMessage[] {
@@ -214,8 +266,7 @@ export function buildSummaryMessages(
         JSON.stringify(elements, null, 2),
         "风险扫描结果：",
         JSON.stringify({ risks }, null, 2),
-        "合同原文如下：",
-        contractText,
+        "请仅基于以上已分块提取并去重的结构化结果生成综合评估。",
       ].join("\n\n"),
     },
   ]

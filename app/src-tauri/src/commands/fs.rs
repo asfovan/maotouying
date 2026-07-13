@@ -1,14 +1,17 @@
 use std::collections::hash_map::DefaultHasher;
 use std::fs;
 use std::hash::{Hash, Hasher};
-use std::io::{Read as IoRead, Seek, SeekFrom};
+use std::io::{Read as IoRead, Seek, SeekFrom, Write as IoWrite};
 use std::panic::{self, catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use calamine::{Reader, open_workbook_auto, Data};
+use calamine::{open_workbook_auto, Data, Reader};
 use encoding_rs::{GBK, UTF_16BE, UTF_16LE};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use tauri::Manager;
+use tempfile::{Builder as TempFileBuilder, NamedTempFile};
 
 use crate::types::FileNode;
 
@@ -19,17 +22,29 @@ const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tif", "avif", "heic", "heif", "svg",
 ];
 const MEDIA_EXTS: &[&str] = &[
-    "mp4", "webm", "mov", "avi", "mkv", "flv", "wmv", "m4v",
-    "mp3", "wav", "ogg", "flac", "aac", "m4a", "wma",
+    "mp4", "webm", "mov", "avi", "mkv", "flv", "wmv", "m4v", "mp3", "wav", "ogg", "flac", "aac",
+    "m4a", "wma",
 ];
 // 真正缺少解析器的旧版 / 私有格式。提示用户转换为现代格式后再试。
-const LEGACY_DOC_EXTS: &[&str] = &["doc", "ppt", "wps", "et", "dps", "pages", "numbers", "key", "epub", "rtf"];
+const LEGACY_DOC_EXTS: &[&str] = &[
+    "doc", "ppt", "wps", "et", "dps", "pages", "numbers", "key", "epub", "rtf",
+];
 const DIRECTORY_ENTRIES_DEFAULT_MAX: usize = 100;
-const DIRECTORY_ENTRIES_HARD_MAX: usize = 500;
+const DIRECTORY_ENTRIES_HARD_MAX: usize = 5_000;
 const DIRECTORY_ENTRIES_DEFAULT_DEPTH: usize = 1;
 const DIRECTORY_ENTRIES_HARD_DEPTH: usize = 8;
 const TEXT_RANGE_DEFAULT_LIMIT: u64 = 8192;
 const TEXT_RANGE_HARD_LIMIT: u64 = 65536;
+const MAX_DIRECT_TEXT_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_OFFICE_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 10_000;
+const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_SPREADSHEET_SHEETS: usize = 200;
+const MAX_SPREADSHEET_ROWS: usize = 100_000;
+const MAX_SPREADSHEET_CELLS: usize = 2_000_000;
+const MAX_EXTRACTED_TEXT_BYTES: usize = 64 * 1024 * 1024;
 static PDF_EXTRACT_PANIC_HOOK_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Debug, Serialize)]
@@ -48,13 +63,668 @@ pub struct TextFileRangeResult {
     pub next_offset: u64,
 }
 
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct FileFingerprint {
+    pub size_bytes: u64,
+    pub modified_ns: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreatedCase {
+    pub name: String,
+    pub path: String,
+    pub case_number: Option<String>,
+    pub case_type: Option<String>,
+    pub created_at: String,
+}
+
+fn is_windows_reserved_name(name: &str) -> bool {
+    let stem = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end_matches([' ', '.'])
+        .to_ascii_uppercase();
+
+    matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || stem
+            .strip_prefix("COM")
+            .and_then(|value| value.parse::<u8>().ok())
+            .is_some_and(|value| (1..=9).contains(&value))
+        || stem
+            .strip_prefix("LPT")
+            .and_then(|value| value.parse::<u8>().ok())
+            .is_some_and(|value| (1..=9).contains(&value))
+}
+
+fn validate_case_name(name: &str) -> Result<&str, String> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() {
+        return Err("INVALID_CASE_NAME: 案件名称不能为空".to_string());
+    }
+    if trimmed.chars().count() > 120 {
+        return Err("INVALID_CASE_NAME: 案件名称不能超过 120 个字符".to_string());
+    }
+    if matches!(trimmed, "." | "..") {
+        return Err("INVALID_CASE_NAME: 案件名称不能是 . 或 ..".to_string());
+    }
+    if trimmed.ends_with([' ', '.']) {
+        return Err("INVALID_CASE_NAME: 案件名称不能以空格或句点结尾".to_string());
+    }
+    if trimmed.chars().any(|character| {
+        character.is_control()
+            || matches!(
+                character,
+                '/' | '\\' | '<' | '>' | ':' | '"' | '|' | '?' | '*'
+            )
+    }) {
+        return Err("INVALID_CASE_NAME: 案件名称包含路径分隔符或 Windows 不允许的字符".to_string());
+    }
+    if is_windows_reserved_name(trimmed) {
+        return Err("INVALID_CASE_NAME: 案件名称不能使用 Windows 保留名".to_string());
+    }
+
+    Ok(trimmed)
+}
+
+fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
+    if metadata.file_type().is_symlink() {
+        return true;
+    }
+
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    false
+}
+
+fn io_error_code(error: &std::io::Error) -> &'static str {
+    match error.kind() {
+        std::io::ErrorKind::NotFound => "FILE_NOT_FOUND",
+        std::io::ErrorKind::PermissionDenied => "PERMISSION_DENIED",
+        std::io::ErrorKind::AlreadyExists => "FILE_EXISTS",
+        _ => "FILE_IO",
+    }
+}
+
+fn format_io_error(action: &str, path: &Path, error: &std::io::Error) -> String {
+    format!(
+        "{}: {} '{}': {}",
+        io_error_code(error),
+        action,
+        path.display(),
+        error
+    )
+}
+
+fn is_json_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("json"))
+}
+
+fn backup_path(path: &Path) -> Result<PathBuf, String> {
+    let file_name = path
+        .file_name()
+        .ok_or_else(|| format!("FILE_IO: 目标文件没有文件名：'{}'", path.display()))?;
+    let mut backup_name = file_name.to_os_string();
+    backup_name.push(".bak");
+    Ok(path.with_file_name(backup_name))
+}
+
+fn persist_temp_file(
+    temp_file: NamedTempFile,
+    target: &Path,
+    create_new: bool,
+) -> Result<(), String> {
+    let result = if create_new {
+        temp_file.persist_noclobber(target)
+    } else {
+        temp_file.persist(target)
+    };
+
+    result
+        .map(|persisted| {
+            let _ = persisted.sync_all();
+        })
+        .map_err(|error| format_io_error("Failed to atomically replace", target, &error.error))
+}
+
+fn write_temp_file(parent: &Path, bytes: &[u8]) -> Result<NamedTempFile, String> {
+    let mut temp_file = TempFileBuilder::new()
+        .prefix(".maotouying-write-")
+        .tempfile_in(parent)
+        .map_err(|error| format_io_error("Failed to create temporary file in", parent, &error))?;
+    temp_file
+        .write_all(bytes)
+        .map_err(|error| format_io_error("Failed to write temporary file in", parent, &error))?;
+    temp_file
+        .flush()
+        .map_err(|error| format_io_error("Failed to flush temporary file in", parent, &error))?;
+    temp_file
+        .as_file()
+        .sync_all()
+        .map_err(|error| format_io_error("Failed to sync temporary file in", parent, &error))?;
+    Ok(temp_file)
+}
+
+fn create_atomic_backup(path: &Path) -> Result<(), String> {
+    if !path.exists() {
+        return Ok(());
+    }
+
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("FILE_IO: 目标文件没有父目录：'{}'", path.display()))?;
+    let backup = backup_path(path)?;
+    let mut temp_file = TempFileBuilder::new()
+        .prefix(".maotouying-backup-")
+        .tempfile_in(parent)
+        .map_err(|error| format_io_error("Failed to create backup file in", parent, &error))?;
+    let mut source = fs::File::open(path)
+        .map_err(|error| format_io_error("Failed to open backup source", path, &error))?;
+    std::io::copy(&mut source, &mut temp_file)
+        .map_err(|error| format_io_error("Failed to copy backup source", path, &error))?;
+    temp_file
+        .flush()
+        .map_err(|error| format_io_error("Failed to flush backup file", &backup, &error))?;
+    temp_file
+        .as_file()
+        .sync_all()
+        .map_err(|error| format_io_error("Failed to sync backup file", &backup, &error))?;
+    persist_temp_file(temp_file, &backup, false)
+}
+
+fn atomic_write_bytes(
+    path: &Path,
+    bytes: &[u8],
+    create_new: bool,
+    keep_json_backup: bool,
+) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .ok_or_else(|| format!("FILE_IO: 目标文件没有父目录：'{}'", path.display()))?;
+    fs::create_dir_all(parent)
+        .map_err(|error| format_io_error("Failed to create parent directory", parent, &error))?;
+
+    if create_new && path.exists() {
+        return Err(format!("FILE_EXISTS: 目标文件已存在：'{}'", path.display()));
+    }
+
+    let temp_file = write_temp_file(parent, bytes)?;
+    if !create_new && keep_json_backup && is_json_path(path) {
+        create_atomic_backup(path)?;
+    }
+    persist_temp_file(temp_file, path, create_new)
+}
+
+fn metadata_modified_ns(metadata: &fs::Metadata, path: &Path) -> Result<String, String> {
+    metadata
+        .modified()
+        .map_err(|error| format_io_error("Failed to read modification time for", path, &error))?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos().to_string())
+        .map_err(|error| {
+            format!(
+                "FILE_IO: Failed to normalize modification time for '{}': {}",
+                path.display(),
+                error
+            )
+        })
+}
+
+pub(crate) fn compute_file_fingerprint(path: &Path) -> Result<FileFingerprint, String> {
+    let before = fs::metadata(path)
+        .map_err(|error| format_io_error("Failed to inspect file", path, &error))?;
+    if !before.is_file() {
+        return Err(format!(
+            "FILE_IO: Path is not a regular file: '{}'",
+            path.display()
+        ));
+    }
+    let before_modified_ns = metadata_modified_ns(&before, path)?;
+
+    let mut file = fs::File::open(path)
+        .map_err(|error| format_io_error("Failed to open file", path, &error))?;
+    let mut hasher = Sha256::new();
+    let mut buffer = vec![0_u8; 1024 * 1024];
+    loop {
+        let read = file
+            .read(&mut buffer)
+            .map_err(|error| format_io_error("Failed to hash file", path, &error))?;
+        if read == 0 {
+            break;
+        }
+        hasher.update(&buffer[..read]);
+    }
+
+    let after = fs::metadata(path)
+        .map_err(|error| format_io_error("Failed to recheck file", path, &error))?;
+    let after_modified_ns = metadata_modified_ns(&after, path)?;
+    if before.len() != after.len() || before_modified_ns != after_modified_ns {
+        return Err(format!(
+            "FILE_IO: 文件在读取期间发生变化，请重试：'{}'",
+            path.display()
+        ));
+    }
+
+    Ok(FileFingerprint {
+        size_bytes: after.len(),
+        modified_ns: after_modified_ns,
+        sha256: format!("{:x}", hasher.finalize()),
+    })
+}
+
+fn ensure_file_size_within(path: &Path, max_bytes: u64, label: &str) -> Result<u64, String> {
+    let metadata = fs::metadata(path)
+        .map_err(|error| format_io_error("Failed to inspect file", path, &error))?;
+    if !metadata.is_file() {
+        return Err(format!(
+            "FILE_IO: Path is not a regular file: '{}'",
+            path.display()
+        ));
+    }
+    if metadata.len() > max_bytes {
+        return Err(format!(
+            "INPUT_TOO_HEAVY: {} 大小为 {:.1} MB，超过 {:.1} MB 的安全上限 || hint: 请先拆分或压缩文件后重试。",
+            label,
+            metadata.len() as f64 / 1_048_576.0,
+            max_bytes as f64 / 1_048_576.0,
+        ));
+    }
+    Ok(metadata.len())
+}
+
+fn validate_zip_archive_budget(path: &Path) -> Result<(), String> {
+    let file = fs::File::open(path)
+        .map_err(|error| format_io_error("Failed to open archive", path, &error))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|error| {
+        format!(
+            "FILE_IO: Failed to read ZIP archive '{}': {}",
+            path.display(),
+            error
+        )
+    })?;
+    if archive.len() > MAX_ARCHIVE_ENTRIES {
+        return Err(format!(
+            "INPUT_TOO_HEAVY: 压缩容器包含 {} 个条目，超过 {} 个安全上限。",
+            archive.len(),
+            MAX_ARCHIVE_ENTRIES
+        ));
+    }
+
+    let mut total_uncompressed = 0_u64;
+    for index in 0..archive.len() {
+        let entry = archive
+            .by_index(index)
+            .map_err(|error| format!("FILE_IO: Failed to inspect ZIP entry: {}", error))?;
+        if entry.size() > MAX_ARCHIVE_ENTRY_BYTES {
+            return Err(format!(
+                "INPUT_TOO_HEAVY: 压缩容器条目 '{}' 解压后超过 {:.1} MB 安全上限。",
+                entry.name(),
+                MAX_ARCHIVE_ENTRY_BYTES as f64 / 1_048_576.0,
+            ));
+        }
+        total_uncompressed = total_uncompressed
+            .checked_add(entry.size())
+            .ok_or_else(|| "INPUT_TOO_HEAVY: 压缩容器解压大小溢出。".to_string())?;
+        if total_uncompressed > MAX_ARCHIVE_UNCOMPRESSED_BYTES {
+            return Err(format!(
+                "INPUT_TOO_HEAVY: 压缩容器预计解压 {:.1} MB，超过 {:.1} MB 安全上限。",
+                total_uncompressed as f64 / 1_048_576.0,
+                MAX_ARCHIVE_UNCOMPRESSED_BYTES as f64 / 1_048_576.0,
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn ensure_extracted_text_budget(text: String, label: &str) -> Result<String, String> {
+    if text.len() > MAX_EXTRACTED_TEXT_BYTES {
+        return Err(format!(
+            "INPUT_TOO_HEAVY: {}提取结果约 {:.1} MB，超过 {:.1} MB 安全上限。",
+            label,
+            text.len() as f64 / 1_048_576.0,
+            MAX_EXTRACTED_TEXT_BYTES as f64 / 1_048_576.0,
+        ));
+    }
+    Ok(text)
+}
+
+#[tauri::command]
+pub fn get_file_fingerprint(path: String) -> Result<FileFingerprint, String> {
+    compute_file_fingerprint(Path::new(&path))
+}
+
+#[tauri::command]
+pub fn authorize_case_assets(app: tauri::AppHandle, case_path: String) -> Result<(), String> {
+    let case_root = fs::canonicalize(&case_path).map_err(|error| {
+        format_io_error(
+            "Failed to canonicalize case directory",
+            Path::new(&case_path),
+            &error,
+        )
+    })?;
+    if !case_root.is_dir() {
+        return Err(format!(
+            "FILE_IO: 案件资源授权目标不是目录：'{}'",
+            case_root.display()
+        ));
+    }
+    let has_metadata = case_root.join(".zhenguo").join("case.json").is_file();
+    let has_legacy_markers =
+        case_root.join("drafts").is_dir() && case_root.join("evidence").is_dir();
+    if !has_metadata && !has_legacy_markers {
+        return Err(format!(
+            "PATH_OUT_OF_CASE: 拒绝授权非案件目录的 asset 访问：'{}'",
+            case_root.display()
+        ));
+    }
+
+    app.asset_protocol_scope()
+        .allow_directory(&case_root, true)
+        .map_err(|error| {
+            format!(
+                "FILE_IO: 无法授权案件资源目录 '{}': {}",
+                case_root.display(),
+                error
+            )
+        })
+}
+
+fn ensure_path_within(root: &Path, target: &Path) -> Result<(), String> {
+    if target == root || target.starts_with(root) {
+        return Ok(());
+    }
+    Err(format!(
+        "PATH_OUT_OF_CASE: '{}' 不在案件目录 '{}' 内",
+        target.display(),
+        root.display()
+    ))
+}
+
+fn closest_existing_parent(path: &Path) -> Result<&Path, String> {
+    let mut current = path.parent();
+    while let Some(parent) = current {
+        if parent.exists() {
+            return Ok(parent);
+        }
+        current = parent.parent();
+    }
+    Err(format!(
+        "FILE_IO: 找不到目标路径 '{}' 的已存在父目录",
+        path.display()
+    ))
+}
+
+fn resolve_new_path(path: &Path) -> Result<PathBuf, String> {
+    let existing_parent = closest_existing_parent(path)?;
+    let canonical_parent = fs::canonicalize(existing_parent).map_err(|error| {
+        format!(
+            "FILE_IO: Failed to canonicalize parent '{}': {}",
+            existing_parent.display(),
+            error
+        )
+    })?;
+    let suffix = path.strip_prefix(existing_parent).map_err(|_| {
+        format!(
+            "FILE_IO: Failed to resolve new target path '{}'",
+            path.display()
+        )
+    })?;
+
+    if suffix.components().any(|component| {
+        matches!(
+            component,
+            std::path::Component::ParentDir
+                | std::path::Component::RootDir
+                | std::path::Component::Prefix(_)
+        )
+    }) {
+        return Err(format!(
+            "FILE_IO: 新目标路径包含非法路径片段：'{}'",
+            path.display()
+        ));
+    }
+
+    Ok(canonical_parent.join(suffix))
+}
+
+fn resolve_case_file_target(
+    case_path: &str,
+    path: &str,
+    overwrite: bool,
+) -> Result<(PathBuf, PathBuf), String> {
+    let case_root = fs::canonicalize(case_path).map_err(|error| {
+        format!(
+            "FILE_IO: Failed to canonicalize case root '{}': {}",
+            case_path, error
+        )
+    })?;
+    let target = PathBuf::from(path);
+
+    if target.exists() {
+        let metadata = fs::symlink_metadata(&target).map_err(|error| {
+            format!(
+                "FILE_IO: Failed to inspect '{}': {}",
+                target.display(),
+                error
+            )
+        })?;
+        if is_link_or_reparse(&metadata) {
+            return Err(format!(
+                "PATH_OUT_OF_CASE: 拒绝写入符号链接或 junction：'{}'",
+                target.display()
+            ));
+        }
+        if !overwrite {
+            return Err(format!(
+                "FILE_EXISTS: 目标文件已存在：'{}'",
+                target.display()
+            ));
+        }
+        let canonical_target = fs::canonicalize(&target).map_err(|error| {
+            format!(
+                "FILE_IO: Failed to canonicalize target '{}': {}",
+                target.display(),
+                error
+            )
+        })?;
+        ensure_path_within(&case_root, &canonical_target)?;
+        if !canonical_target.is_file() {
+            return Err(format!("FILE_IO: 目标不是普通文件：'{}'", target.display()));
+        }
+        return Ok((case_root, canonical_target));
+    }
+
+    if overwrite {
+        return Err(format!(
+            "FILE_IO: 要覆盖的目标文件不存在：'{}'",
+            target.display()
+        ));
+    }
+
+    let resolved_target = resolve_new_path(&target)?;
+    ensure_path_within(&case_root, &resolved_target)?;
+    Ok((case_root, resolved_target))
+}
+
+fn write_case_bytes(
+    case_path: &str,
+    path: &str,
+    bytes: &[u8],
+    overwrite: bool,
+) -> Result<(), String> {
+    let (case_root, target) = resolve_case_file_target(case_path, path, overwrite)?;
+    let parent = target
+        .parent()
+        .ok_or_else(|| format!("FILE_IO: 目标文件没有父目录：'{}'", target.display()))?;
+    fs::create_dir_all(parent).map_err(|error| {
+        format!(
+            "FILE_IO: Failed to create parent dirs for '{}': {}",
+            target.display(),
+            error
+        )
+    })?;
+    let canonical_parent = fs::canonicalize(parent).map_err(|error| {
+        format!(
+            "FILE_IO: Failed to canonicalize parent '{}': {}",
+            parent.display(),
+            error
+        )
+    })?;
+    ensure_path_within(&case_root, &canonical_parent)?;
+
+    atomic_write_bytes(&target, bytes, !overwrite, true)
+}
+
+#[tauri::command]
+pub fn create_case(
+    parent_dir: String,
+    name: String,
+    case_number: Option<String>,
+    case_type: Option<String>,
+) -> Result<CreatedCase, String> {
+    let safe_name = validate_case_name(&name)?.to_string();
+    let canonical_parent = fs::canonicalize(&parent_dir).map_err(|error| {
+        format!(
+            "FILE_IO: Failed to canonicalize case parent '{}': {}",
+            parent_dir, error
+        )
+    })?;
+    if !canonical_parent.is_dir() {
+        return Err(format!("FILE_IO: 案件存放位置不是目录：'{}'", parent_dir));
+    }
+
+    let case_path = canonical_parent.join(&safe_name);
+    if case_path.exists() {
+        return Err(format!(
+            "FILE_EXISTS: 目标目录已存在：'{}'",
+            case_path.display()
+        ));
+    }
+
+    fs::create_dir(&case_path).map_err(|error| {
+        format!(
+            "FILE_IO: Failed to create case '{}': {}",
+            case_path.display(),
+            error
+        )
+    })?;
+
+    let result = (|| -> Result<CreatedCase, String> {
+        for directory in [
+            "materials",
+            "evidence",
+            "drafts",
+            "notes",
+            "exports",
+            ".zhenguo",
+        ] {
+            fs::create_dir(case_path.join(directory)).map_err(|error| {
+                format!(
+                    "FILE_IO: Failed to create case directory '{}': {}",
+                    directory, error
+                )
+            })?;
+        }
+
+        let now = chrono::Utc::now().to_rfc3339();
+        let metadata = serde_json::json!({
+            "name": safe_name,
+            "case_number": case_number.as_deref().filter(|value| !value.trim().is_empty()),
+            "case_type": case_type.as_deref().filter(|value| !value.trim().is_empty()),
+            "created_at": now,
+            "updated_at": now,
+            "version": 1,
+        });
+        let metadata_path = case_path.join(".zhenguo").join("case.json");
+        atomic_write_bytes(
+            &metadata_path,
+            &serde_json::to_vec_pretty(&metadata).map_err(|error| {
+                format!("FILE_IO: Failed to serialize case metadata: {}", error)
+            })?,
+            true,
+            false,
+        )?;
+
+        Ok(CreatedCase {
+            name: safe_name.clone(),
+            path: case_path.to_string_lossy().to_string(),
+            case_number: case_number.filter(|value| !value.trim().is_empty()),
+            case_type: case_type.filter(|value| !value.trim().is_empty()),
+            created_at: now,
+        })
+    })();
+
+    if result.is_err() {
+        let _ = fs::remove_dir_all(&case_path);
+    }
+    result
+}
+
+#[tauri::command]
+pub fn write_case_file(
+    case_path: String,
+    path: String,
+    contents: String,
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    write_case_bytes(
+        &case_path,
+        &path,
+        contents.as_bytes(),
+        overwrite.unwrap_or(false),
+    )
+}
+
+#[tauri::command]
+pub fn write_case_file_if_fingerprint(
+    case_path: String,
+    path: String,
+    contents: String,
+    expected: FileFingerprint,
+) -> Result<FileFingerprint, String> {
+    let (_, target) = resolve_case_file_target(&case_path, &path, true)?;
+    let current = compute_file_fingerprint(&target)?;
+    if current != expected {
+        return Err(format!(
+            "FILE_CONFLICT: 文件已被外部程序修改，已拒绝覆盖：'{}' || hint: 请重新加载并比较差异后再保存。",
+            target.display()
+        ));
+    }
+    write_case_bytes(&case_path, &path, contents.as_bytes(), true)?;
+    compute_file_fingerprint(&target)
+}
+
+#[tauri::command]
+pub fn write_case_file_bytes(
+    case_path: String,
+    path: String,
+    data: String,
+    overwrite: Option<bool>,
+) -> Result<(), String> {
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    let bytes = STANDARD
+        .decode(&data)
+        .map_err(|error| format!("FILE_IO: Base64 decode error: {}", error))?;
+    write_case_bytes(&case_path, &path, &bytes, overwrite.unwrap_or(false))
+}
+
 #[tauri::command]
 pub fn read_file(path: String) -> Result<String, String> {
     let p = Path::new(&path);
-    if !p.exists() {
-        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
-    }
-    if !p.is_file() {
+    let metadata =
+        fs::metadata(p).map_err(|error| format_io_error("Failed to inspect file", p, &error))?;
+    if !metadata.is_file() {
         return Err(format!("FILE_IO: Path is not a file: '{}'", path));
     }
     let ext = p
@@ -63,9 +733,23 @@ pub fn read_file(path: String) -> Result<String, String> {
         .unwrap_or("")
         .to_lowercase();
 
-    // Check cache first for any extractable format
-    if let Some(cached) = read_cache(p) {
-        return Ok(cached);
+    if ext == "pdf" || OFFICE_EXTS.contains(&ext.as_str()) {
+        ensure_file_size_within(
+            p,
+            if ext == "pdf" {
+                MAX_PDF_BYTES
+            } else {
+                MAX_OFFICE_BYTES
+            },
+            if ext == "pdf" {
+                "PDF 文件"
+            } else {
+                "Office 文件"
+            },
+        )?;
+        if let Some(cached) = read_cache(p) {
+            return Ok(cached);
+        }
     }
 
     match ext.as_str() {
@@ -89,6 +773,7 @@ pub fn read_file(path: String) -> Result<String, String> {
         _ => {
             match decode_text_file(&path) {
                 Ok(content) => Ok(content),
+                Err(error) if error.starts_with("INPUT_TOO_HEAVY:") => Err(error),
                 Err(_) => {
                     let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                     Ok(format!("[Binary file: {} ({:.1} KB)]",
@@ -104,10 +789,9 @@ pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
     let p = Path::new(&path);
-    if !p.exists() {
-        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
-    }
-    if !p.is_file() {
+    let metadata =
+        fs::metadata(p).map_err(|error| format_io_error("Failed to inspect DOCX", p, &error))?;
+    if !metadata.is_file() {
         return Err(format!("FILE_IO: Path is not a file: '{}'", path));
     }
 
@@ -119,6 +803,7 @@ pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
     if ext != "docx" {
         return Err(format!("FILE_IO: Path is not a DOCX file: '{}'", path));
     }
+    ensure_file_size_within(p, MAX_OFFICE_BYTES, "DOCX 文件")?;
 
     fs::read(&path)
         .map(|bytes| STANDARD.encode(bytes))
@@ -126,15 +811,18 @@ pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
 }
 
 pub(crate) fn decode_text_file(path: &str) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|e| format!("FILE_IO: Failed to read file '{}': {}", path, e))?;
+    ensure_file_size_within(Path::new(path), MAX_DIRECT_TEXT_BYTES, "文本文件")?;
+    let bytes =
+        fs::read(path).map_err(|e| format!("FILE_IO: Failed to read file '{}': {}", path, e))?;
 
     if bytes.is_empty() {
         return Ok(String::new());
     }
 
-    if let Ok(content) = String::from_utf8(bytes.clone()) {
-        return Ok(content);
-    }
+    let bytes = match String::from_utf8(bytes) {
+        Ok(content) => return Ok(content),
+        Err(error) => error.into_bytes(),
+    };
 
     if let Some(content) = decode_utf16_with_bom(&bytes) {
         return Ok(content);
@@ -243,7 +931,7 @@ fn normalize_canonical_path(path: &Path) -> String {
             return stripped.to_string();
         }
 
-        return normalized;
+        normalized
     }
 
     #[cfg(not(windows))]
@@ -277,6 +965,29 @@ fn cache_path_for(original: &Path) -> PathBuf {
     cache_root_dir().join(format!("{}-{}.txt", cache_key_for(original), file_name))
 }
 
+const PREPROCESSED_CACHE_SCHEMA_VERSION: u32 = 2;
+const PREPROCESSED_PARSER_VERSION: &str = "maotouying-document-parser-2026-07-13";
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreprocessedCacheMetadata {
+    schema_version: u32,
+    parser_version: String,
+    source_fingerprint: FileFingerprint,
+}
+
+fn cache_metadata_path(cache_path: &Path) -> Result<PathBuf, String> {
+    let file_name = cache_path.file_name().ok_or_else(|| {
+        format!(
+            "FILE_IO: Cache path has no file name: '{}'",
+            cache_path.display()
+        )
+    })?;
+    let mut metadata_name = file_name.to_os_string();
+    metadata_name.push(".meta.json");
+    Ok(cache_path.with_file_name(metadata_name))
+}
+
 fn is_global_ocr_supported_path(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
@@ -284,18 +995,24 @@ fn is_global_ocr_supported_path(path: &Path) -> bool {
         .map(|ext| {
             matches!(
                 ext.as_str(),
-                "pdf" | "docx" | "doc" | "xlsx" | "xls" | "jpg" | "jpeg" | "png"
+                "pdf"
+                    | "docx"
+                    | "pptx"
+                    | "xlsx"
+                    | "xls"
+                    | "odt"
+                    | "ods"
+                    | "odp"
+                    | "jpg"
+                    | "jpeg"
+                    | "png"
             )
         })
         .unwrap_or(false)
 }
 
 fn find_case_root(path: &Path) -> Option<PathBuf> {
-    let start = if path.is_dir() {
-        path
-    } else {
-        path.parent()?
-    };
+    let start = if path.is_dir() { path } else { path.parent()? };
 
     start
         .ancestors()
@@ -319,7 +1036,12 @@ fn case_relative_path(case_root: &Path, target_path: &Path) -> Option<String> {
 
 fn build_global_ocr_cache_path_for_target(case_root: &Path, target_path: &Path) -> Option<PathBuf> {
     let relative = case_relative_path(case_root, target_path)?;
-    Some(case_root.join(".zhenguo").join("ocr").join(format!("{relative}.txt")))
+    Some(
+        case_root
+            .join(".zhenguo")
+            .join("ocr")
+            .join(format!("{relative}.txt")),
+    )
 }
 
 fn build_global_ocr_cache_dir_for_target(case_root: &Path, target_path: &Path) -> Option<PathBuf> {
@@ -350,27 +1072,40 @@ fn cleanup_global_ocr_cache_for_deleted_path(target_path: &Path, deleted_dir: bo
 
 fn read_cache(original: &Path) -> Option<String> {
     let cache_path = cache_path_for(original);
-    let original_modified = fs::metadata(original).ok()?.modified().ok()?;
-    let cache_modified = fs::metadata(&cache_path).ok()?.modified().ok()?;
-    if cache_modified >= original_modified {
-        fs::read_to_string(&cache_path).ok()
-    } else {
-        None
+    let metadata_path = cache_metadata_path(&cache_path).ok()?;
+    let metadata: PreprocessedCacheMetadata =
+        serde_json::from_str(&fs::read_to_string(metadata_path).ok()?).ok()?;
+    if metadata.schema_version != PREPROCESSED_CACHE_SCHEMA_VERSION
+        || metadata.parser_version != PREPROCESSED_PARSER_VERSION
+        || metadata.source_fingerprint != compute_file_fingerprint(original).ok()?
+    {
+        return None;
     }
+    fs::read_to_string(&cache_path).ok()
 }
 
 fn write_cache(original: &Path, text: &str) -> Result<(), String> {
     let cache_path = cache_path_for(original);
-    if let Some(parent) = cache_path.parent() {
-        fs::create_dir_all(parent).ok();
-    }
-    fs::write(&cache_path, text)
-        .map_err(|e| format!("FILE_IO: Failed to write cache: {}", e))
+    let metadata_path = cache_metadata_path(&cache_path)?;
+    let metadata = PreprocessedCacheMetadata {
+        schema_version: PREPROCESSED_CACHE_SCHEMA_VERSION,
+        parser_version: PREPROCESSED_PARSER_VERSION.to_string(),
+        source_fingerprint: compute_file_fingerprint(original)?,
+    };
+    atomic_write_bytes(&cache_path, text.as_bytes(), false, false)?;
+    atomic_write_bytes(
+        &metadata_path,
+        &serde_json::to_vec_pretty(&metadata)
+            .map_err(|error| format!("FILE_IO: Failed to serialize cache metadata: {}", error))?,
+        false,
+        true,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
 
     #[test]
     fn cache_path_is_not_created_beside_original_file() {
@@ -389,12 +1124,89 @@ mod tests {
 
         assert_ne!(a, b);
     }
+
+    #[test]
+    fn atomic_json_write_keeps_the_previous_complete_backup() {
+        let directory = tempdir().expect("temp dir");
+        let target = directory.path().join("case.json");
+        fs::write(&target, br#"{"version":1}"#).expect("seed json");
+
+        atomic_write_bytes(&target, br#"{"version":2}"#, false, true).expect("atomic write");
+
+        assert_eq!(fs::read(&target).expect("new json"), br#"{"version":2}"#);
+        assert_eq!(
+            fs::read(directory.path().join("case.json.bak")).expect("backup json"),
+            br#"{"version":1}"#,
+        );
+    }
+
+    #[test]
+    fn fingerprint_detects_same_size_content_changes() {
+        let directory = tempdir().expect("temp dir");
+        let target = directory.path().join("draft.md");
+        fs::write(&target, b"abcd").expect("seed file");
+        let before = compute_file_fingerprint(&target).expect("before fingerprint");
+
+        fs::write(&target, b"wxyz").expect("replace file");
+        let after = compute_file_fingerprint(&target).expect("after fingerprint");
+
+        assert_eq!(before.size_bytes, after.size_bytes);
+        assert_ne!(before.sha256, after.sha256);
+    }
+
+    #[test]
+    fn compare_and_swap_refuses_to_overwrite_external_changes() {
+        let directory = tempdir().expect("temp dir");
+        let target = directory.path().join("draft.md");
+        fs::write(&target, b"original").expect("seed file");
+        let expected = compute_file_fingerprint(&target).expect("expected fingerprint");
+        fs::write(&target, b"external").expect("external edit");
+
+        let error = write_case_file_if_fingerprint(
+            directory.path().to_string_lossy().to_string(),
+            target.to_string_lossy().to_string(),
+            "editor save".to_string(),
+            expected,
+        )
+        .expect_err("stale save must fail");
+
+        assert!(error.starts_with("FILE_CONFLICT:"));
+        assert_eq!(
+            fs::read(&target).expect("preserved external edit"),
+            b"external"
+        );
+    }
+
+    #[test]
+    fn delete_missing_path_has_a_structured_not_found_error() {
+        let directory = tempdir().expect("temp dir");
+        let missing = directory.path().join("missing.json");
+
+        let error =
+            delete_file(missing.to_string_lossy().to_string()).expect_err("missing path must fail");
+
+        assert!(error.starts_with("FILE_NOT_FOUND:"));
+    }
+
+    #[test]
+    fn rust_case_name_boundary_rejects_path_segments_and_reserved_names() {
+        for invalid in [".", "..", "a/b", "a\\b", "CON", "name. "] {
+            assert!(validate_case_name(invalid).is_err(), "accepted {invalid:?}");
+        }
+        assert_eq!(
+            validate_case_name("合同纠纷").expect("valid name"),
+            "合同纠纷"
+        );
+        assert!(validate_case_name(&"案".repeat(120)).is_ok());
+        assert!(validate_case_name(&"案".repeat(121)).is_err());
+    }
 }
 
 fn extract_pdf_text(path: &str) -> Result<String, String> {
+    ensure_file_size_within(Path::new(path), MAX_PDF_BYTES, "PDF 文件")?;
     let bytes =
         fs::read(path).map_err(|e| format!("FILE_IO: Failed to read PDF '{}': {}", path, e))?;
-    match extract_pdf_text_from_mem(&bytes) {
+    let extracted = match extract_pdf_text_from_mem(&bytes) {
         Ok(result) => result
             .map_err(|e| format!("FILE_IO: Failed to extract text from PDF '{}': {}", path, e)),
         Err(payload) => Err(format!(
@@ -402,7 +1214,8 @@ fn extract_pdf_text(path: &str) -> Result<String, String> {
             path,
             panic_payload_message(payload)
         )),
-    }
+    }?;
+    ensure_extracted_text_budget(extracted, "PDF ")
 }
 
 fn extract_pdf_text_from_mem(
@@ -413,7 +1226,9 @@ fn extract_pdf_text_from_mem(
     })?;
     let previous_hook = panic::take_hook();
     panic::set_hook(Box::new(|_| {}));
-    let result = catch_unwind(AssertUnwindSafe(|| pdf_extract::extract_text_from_mem(bytes)));
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        pdf_extract::extract_text_from_mem(bytes)
+    }));
     panic::set_hook(previous_hook);
     result
 }
@@ -430,20 +1245,28 @@ fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
 
 /// Extract text from Office Open XML formats, converting to Markdown.
 fn extract_office_text(path: &str, ext: &str) -> Result<String, String> {
-    // Spreadsheets: use calamine (supports xlsx, xls, ods)
-    if matches!(ext, "xlsx" | "xls" | "ods") {
-        return extract_spreadsheet(path);
+    ensure_file_size_within(Path::new(path), MAX_OFFICE_BYTES, "Office 文件")?;
+    if ext != "xls" {
+        validate_zip_archive_budget(Path::new(path))?;
     }
 
-    // DOCX: prefer docx-rs, then fall back to ZIP/XML extraction for incompatible files.
-    if ext == "docx" {
-        return match extract_docx_with_library(path) {
+    // Spreadsheets: use calamine (supports xlsx, xls, ods)
+    let extracted = if matches!(ext, "xlsx" | "xls" | "ods") {
+        extract_spreadsheet(path)?
+    } else if ext == "docx" {
+        // DOCX: prefer docx-rs, then fall back to ZIP/XML extraction for incompatible files.
+        match extract_docx_with_library(path) {
             Ok(markdown) => Ok(markdown),
             Err(primary_error) => {
-                let file = fs::File::open(path)
-                    .map_err(|e| format!("FILE_IO: Failed to open DOCX '{}' for fallback extraction: {}", path, e))?;
-                let mut archive = zip::ZipArchive::new(file)
-                    .map_err(|e| format!("FILE_IO: Failed to read DOCX ZIP archive '{}': {}", path, e))?;
+                let file = fs::File::open(path).map_err(|e| {
+                    format!(
+                        "FILE_IO: Failed to open DOCX '{}' for fallback extraction: {}",
+                        path, e
+                    )
+                })?;
+                let mut archive = zip::ZipArchive::new(file).map_err(|e| {
+                    format!("FILE_IO: Failed to read DOCX ZIP archive '{}': {}", path, e)
+                })?;
                 extract_docx_markdown(&mut archive).map_err(|fallback_error| {
                     format!(
                         "DOCX parsing failed: {}; fallback XML extraction also failed: {}",
@@ -451,25 +1274,29 @@ fn extract_office_text(path: &str, ext: &str) -> Result<String, String> {
                     )
                 })
             }
-        };
-    }
+        }?
+    } else {
+        // PPTX and ODF: use ZIP-based parsing.
+        let file = fs::File::open(path)
+            .map_err(|e| format!("FILE_IO: Failed to open '{}': {}", path, e))?;
+        let mut archive = zip::ZipArchive::new(file)
+            .map_err(|e| format!("FILE_IO: Failed to read ZIP archive '{}': {}", path, e))?;
 
-    // PPTX and ODF: use ZIP-based parsing
-    let file = fs::File::open(path)
-        .map_err(|e| format!("FILE_IO: Failed to open '{}': {}", path, e))?;
-    let mut archive = zip::ZipArchive::new(file)
-        .map_err(|e| format!("FILE_IO: Failed to read ZIP archive '{}': {}", path, e))?;
+        match ext {
+            "pptx" => extract_pptx_markdown(&mut archive),
+            "odt" | "odp" => extract_odf_text(&mut archive),
+            _ => Ok("[Unsupported format]".to_string()),
+        }?
+    };
 
-    match ext {
-        "pptx" => extract_pptx_markdown(&mut archive),
-        "odt" | "odp" => extract_odf_text(&mut archive),
-        _ => Ok("[Unsupported format]".to_string()),
-    }
+    ensure_extracted_text_budget(extracted, "Office ")
 }
 
 /// Extract DOCX using docx-rs library for proper structural parsing.
 fn extract_docx_with_library(path: &str) -> Result<String, String> {
-    let bytes = fs::read(path).map_err(|e| format!("FILE_IO: Failed to read DOCX '{}': {}", path, e))?;
+    ensure_file_size_within(Path::new(path), MAX_OFFICE_BYTES, "DOCX 文件")?;
+    let bytes =
+        fs::read(path).map_err(|e| format!("FILE_IO: Failed to read DOCX '{}': {}", path, e))?;
     let docx = docx_rs::read_docx(&bytes)
         .map_err(|e| format!("FILE_IO: Failed to parse DOCX '{}': {:?}", path, e))?;
 
@@ -524,7 +1351,9 @@ fn extract_docx_with_library(path: &str) -> Result<String, String> {
                 }
 
                 let text = para_text.trim().to_string();
-                if text.is_empty() { continue; }
+                if text.is_empty() {
+                    continue;
+                }
 
                 if is_heading {
                     let prefix = "#".repeat(heading_level as usize);
@@ -571,7 +1400,9 @@ fn extract_docx_with_library(path: &str) -> Result<String, String> {
                         result.push_str(" |\n");
                         if i == 0 {
                             result.push('|');
-                            for _ in 0..max_cols { result.push_str(" --- |"); }
+                            for _ in 0..max_cols {
+                                result.push_str(" --- |");
+                            }
                             result.push('\n');
                         }
                     }
@@ -593,9 +1424,17 @@ fn extract_docx_with_library(path: &str) -> Result<String, String> {
 }
 
 fn read_zip_file(archive: &mut zip::ZipArchive<fs::File>, name: &str) -> Option<String> {
-    let mut file = archive.by_name(name).ok()?;
+    let file = archive.by_name(name).ok()?;
+    if file.size() > MAX_ARCHIVE_ENTRY_BYTES {
+        return None;
+    }
     let mut content = String::new();
-    file.read_to_string(&mut content).ok()?;
+    file.take(MAX_ARCHIVE_ENTRY_BYTES + 1)
+        .read_to_string(&mut content)
+        .ok()?;
+    if content.len() > MAX_ARCHIVE_ENTRY_BYTES as usize {
+        return None;
+    }
     Some(content)
 }
 
@@ -635,7 +1474,9 @@ fn extract_docx_markdown(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
         if chars[i] == '<' {
             i += 1;
             let is_closing = i < len && chars[i] == '/';
-            if is_closing { i += 1; }
+            if is_closing {
+                i += 1;
+            }
 
             let mut tag_name = String::new();
             while i < len && chars[i] != '>' && chars[i] != ' ' && chars[i] != '/' {
@@ -648,7 +1489,9 @@ fn extract_docx_markdown(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
                 tag_content.push(chars[i]);
                 i += 1;
             }
-            if i < len { i += 1; }
+            if i < len {
+                i += 1;
+            }
 
             match tag_name.as_str() {
                 "w:p" if !is_closing => {
@@ -685,14 +1528,24 @@ fn extract_docx_markdown(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
                             }
                         }
                     }
-                    if tag_content.contains("ListParagraph") || tag_content.contains("listParagraph") {
+                    if tag_content.contains("ListParagraph")
+                        || tag_content.contains("listParagraph")
+                    {
                         in_list_item = true;
                     }
                 }
-                "w:b" if !is_closing && !tag_content.contains("w:val=\"0\"") && !tag_content.contains("w:val=\"false\"") => {
+                "w:b"
+                    if !is_closing
+                        && !tag_content.contains("w:val=\"0\"")
+                        && !tag_content.contains("w:val=\"false\"") =>
+                {
                     is_bold = true;
                 }
-                "w:i" if !is_closing && !tag_content.contains("w:val=\"0\"") && !tag_content.contains("w:val=\"false\"") => {
+                "w:i"
+                    if !is_closing
+                        && !tag_content.contains("w:val=\"0\"")
+                        && !tag_content.contains("w:val=\"false\"") =>
+                {
                     is_italic = true;
                 }
                 "w:r" if is_closing => {
@@ -736,7 +1589,7 @@ fn extract_docx_markdown(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
                         result.push_str(&table_row.join(" | "));
                         result.push_str(" |\n");
                         if is_first_table_row {
-                            result.push_str("|");
+                            result.push('|');
                             for _ in &table_row {
                                 result.push_str(" --- |");
                             }
@@ -777,8 +1630,16 @@ fn extract_pptx_markdown(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
 
     // Sort by slide number
     slide_names.sort_by(|a, b| {
-        let num_a = a.trim_start_matches("ppt/slides/slide").trim_end_matches(".xml").parse::<u32>().unwrap_or(0);
-        let num_b = b.trim_start_matches("ppt/slides/slide").trim_end_matches(".xml").parse::<u32>().unwrap_or(0);
+        let num_a = a
+            .trim_start_matches("ppt/slides/slide")
+            .trim_end_matches(".xml")
+            .parse::<u32>()
+            .unwrap_or(0);
+        let num_b = b
+            .trim_start_matches("ppt/slides/slide")
+            .trim_end_matches(".xml")
+            .parse::<u32>()
+            .unwrap_or(0);
         num_a.cmp(&num_b)
     });
 
@@ -838,10 +1699,21 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
 
     let mut result = String::new();
     let sheet_names = workbook.sheet_names().to_vec();
+    if sheet_names.len() > MAX_SPREADSHEET_SHEETS {
+        return Err(format!(
+            "INPUT_TOO_HEAVY: 工作簿包含 {} 个工作表，超过 {} 个安全上限。",
+            sheet_names.len(),
+            MAX_SPREADSHEET_SHEETS,
+        ));
+    }
+    let mut total_rows = 0_usize;
+    let mut total_cells = 0_usize;
 
     for sheet_name in &sheet_names {
         if let Ok(range) = workbook.worksheet_range(sheet_name) {
-            if range.is_empty() { continue; }
+            if range.is_empty() {
+                continue;
+            }
 
             if sheet_names.len() > 1 {
                 result.push_str(&format!("## {}\n\n", sheet_name));
@@ -851,8 +1723,17 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
             let mut max_cols = 0;
 
             for row in range.rows() {
-                let cells: Vec<String> = row.iter().map(|cell| {
-                    match cell {
+                total_rows += 1;
+                total_cells = total_cells.saturating_add(row.len());
+                if total_rows > MAX_SPREADSHEET_ROWS || total_cells > MAX_SPREADSHEET_CELLS {
+                    return Err(format!(
+                        "INPUT_TOO_HEAVY: 工作簿超过 {} 行或 {} 个单元格的安全上限。",
+                        MAX_SPREADSHEET_ROWS, MAX_SPREADSHEET_CELLS,
+                    ));
+                }
+                let cells: Vec<String> = row
+                    .iter()
+                    .map(|cell| match cell {
                         Data::Empty => String::new(),
                         Data::String(s) => s.clone(),
                         Data::Float(f) => {
@@ -868,14 +1749,18 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
                         Data::DateTimeIso(s) => s.clone(),
                         Data::DurationIso(s) => s.clone(),
                         Data::Error(e) => format!("ERR:{:?}", e),
-                    }
-                }).collect();
-                if cells.len() > max_cols { max_cols = cells.len(); }
+                    })
+                    .collect();
+                if cells.len() > max_cols {
+                    max_cols = cells.len();
+                }
                 rows.push(cells);
             }
 
             // Skip empty sheets
-            if rows.is_empty() || max_cols == 0 { continue; }
+            if rows.is_empty() || max_cols == 0 {
+                continue;
+            }
 
             for (i, row) in rows.iter().enumerate() {
                 let mut padded = row.clone();
@@ -888,8 +1773,16 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
 
                 if i == 0 {
                     result.push('|');
-                    for _ in 0..max_cols { result.push_str(" --- |"); }
+                    for _ in 0..max_cols {
+                        result.push_str(" --- |");
+                    }
                     result.push('\n');
+                }
+                if result.len() > MAX_EXTRACTED_TEXT_BYTES {
+                    return Err(format!(
+                        "INPUT_TOO_HEAVY: 表格提取结果超过 {:.1} MB 安全上限。",
+                        MAX_EXTRACTED_TEXT_BYTES as f64 / 1_048_576.0,
+                    ));
                 }
             }
             result.push('\n');
@@ -905,8 +1798,8 @@ fn extract_spreadsheet(path: &str) -> Result<String, String> {
 
 /// Extract OpenDocument format text (basic).
 fn extract_odf_text(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, String> {
-    let xml = read_zip_file(archive, "content.xml")
-        .ok_or_else(|| "No content.xml found".to_string())?;
+    let xml =
+        read_zip_file(archive, "content.xml").ok_or_else(|| "No content.xml found".to_string())?;
 
     let mut result = String::new();
     let mut in_tag = false;
@@ -924,7 +1817,11 @@ fn extract_odf_text(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, S
     }
 
     let cleaned = decode_xml_entities(&result);
-    let lines: Vec<&str> = cleaned.lines().map(|l| l.trim()).filter(|l| !l.is_empty()).collect();
+    let lines: Vec<&str> = cleaned
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .collect();
 
     if lines.is_empty() {
         Ok("[Could not extract text from this file]".to_string())
@@ -935,26 +1832,16 @@ fn extract_odf_text(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, S
 
 #[tauri::command]
 pub fn write_file(path: String, contents: String) -> Result<(), String> {
-    let p = Path::new(&path);
-    if let Some(parent) = p.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("FILE_IO: Failed to create parent dirs for '{}': {}", path, e))?;
-    }
-    fs::write(&path, contents).map_err(|e| format!("FILE_IO: Failed to write file '{}': {}", path, e))
+    atomic_write_bytes(Path::new(&path), contents.as_bytes(), false, true)
 }
 
 #[tauri::command]
 pub fn write_file_bytes(path: String, data: String) -> Result<(), String> {
-    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
     let bytes = STANDARD
         .decode(&data)
         .map_err(|e| format!("FILE_IO: Base64 decode error: {}", e))?;
-    let p = Path::new(&path);
-    if let Some(parent) = p.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|e| format!("FILE_IO: Failed to create parent dirs for '{}': {}", path, e))?;
-    }
-    fs::write(&path, bytes).map_err(|e| format!("FILE_IO: Failed to write file '{}': {}", path, e))
+    atomic_write_bytes(Path::new(&path), &bytes, false, true)
 }
 
 #[tauri::command]
@@ -992,111 +1879,107 @@ pub fn list_directory_entries(
     let max_depth = max_depth
         .unwrap_or(DIRECTORY_ENTRIES_DEFAULT_DEPTH)
         .clamp(1, DIRECTORY_ENTRIES_HARD_DEPTH);
-    let mut entries = Vec::new();
-    let mut total = 0;
-    let mut truncated = false;
-
-    collect_directory_entries(
-        p,
-        0,
-        max_depth,
+    let mut collector = DirectoryEntryCollector {
         recursive,
         max_entries,
-        &mut entries,
-        &mut total,
-        &mut truncated,
-    )?;
+        max_depth,
+        nodes: Vec::new(),
+        total: 0,
+        truncated: false,
+    };
+    collector.collect(p, 0)?;
 
     Ok(DirectoryEntriesResult {
-        entries,
-        truncated,
-        total,
+        entries: collector.nodes,
+        truncated: collector.truncated,
+        total: collector.total,
     })
 }
 
-fn collect_directory_entries(
-    dir: &Path,
-    depth: usize,
-    max_depth: usize,
+struct DirectoryEntryCollector {
     recursive: bool,
     max_entries: usize,
-    nodes: &mut Vec<FileNode>,
-    total: &mut usize,
-    truncated: &mut bool,
-) -> Result<(), String> {
-    if *truncated || depth >= max_depth {
-        return Ok(());
-    }
+    max_depth: usize,
+    nodes: Vec<FileNode>,
+    total: usize,
+    truncated: bool,
+}
 
-    let mut entries: Vec<_> = fs::read_dir(dir)
-        .map_err(|e| format!("FILE_IO: Failed to read directory '{}': {}", dir.display(), e))?
-        .filter_map(|entry| entry.ok())
-        .filter(|entry| {
-            entry
-                .file_name()
-                .to_str()
-                .map(|name| !name.starts_with('.'))
-                .unwrap_or(false)
-        })
-        .collect();
-
-    entries.sort_by(|a, b| {
-        let a_is_dir = a.path().is_dir();
-        let b_is_dir = b.path().is_dir();
-        match (a_is_dir, b_is_dir) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.file_name().cmp(&b.file_name()),
-        }
-    });
-
-    for entry in entries {
-        if *truncated {
-            break;
+impl DirectoryEntryCollector {
+    fn collect(&mut self, dir: &Path, depth: usize) -> Result<(), String> {
+        if depth >= self.max_depth {
+            return Ok(());
         }
 
-        let entry_path = entry.path();
-        let name = entry
-            .file_name()
-            .to_str()
-            .unwrap_or("")
-            .to_string();
-        let is_dir = entry_path.is_dir();
-        let size = if is_dir {
-            None
-        } else {
-            entry.metadata().ok().map(|metadata| metadata.len())
-        };
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .map_err(|e| {
+                format!(
+                    "FILE_IO: Failed to read directory '{}': {}",
+                    dir.display(),
+                    e
+                )
+            })?
+            .filter_map(|entry| entry.ok())
+            .filter(|entry| {
+                entry
+                    .file_name()
+                    .to_str()
+                    .map(|name| !name.starts_with('.'))
+                    .unwrap_or(false)
+            })
+            .collect();
 
-        *total += 1;
-        if nodes.len() >= max_entries {
-            *truncated = true;
-            break;
-        }
-
-        nodes.push(FileNode {
-            name,
-            path: entry_path.to_string_lossy().to_string(),
-            is_dir,
-            size,
-            children: None,
+        entries.sort_by(|a, b| {
+            let a_is_dir = a.file_type().map(|value| value.is_dir()).unwrap_or(false);
+            let b_is_dir = b.file_type().map(|value| value.is_dir()).unwrap_or(false);
+            match (a_is_dir, b_is_dir) {
+                (true, false) => std::cmp::Ordering::Less,
+                (false, true) => std::cmp::Ordering::Greater,
+                _ => a.file_name().cmp(&b.file_name()),
+            }
         });
 
-        if recursive && is_dir {
-            collect_directory_entries(
-                &entry_path,
-                depth + 1,
-                max_depth,
-                recursive,
-                max_entries,
-                nodes,
-                total,
-                truncated,
-            )?;
-        }
-    }
+        for entry in entries {
+            let entry_path = entry.path();
+            let file_type = match entry.file_type() {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            let metadata = match fs::symlink_metadata(&entry_path) {
+                Ok(value) => value,
+                Err(_) => continue,
+            };
+            if file_type.is_symlink() || is_link_or_reparse(&metadata) {
+                continue;
+            }
+            let name = entry.file_name().to_str().unwrap_or("").to_string();
+            let is_dir = file_type.is_dir();
+            let size = if is_dir {
+                None
+            } else {
+                entry.metadata().ok().map(|metadata| metadata.len())
+            };
 
-    Ok(())
+            self.total += 1;
+            if self.nodes.len() < self.max_entries {
+                self.nodes.push(FileNode {
+                    name,
+                    path: entry_path.to_string_lossy().to_string(),
+                    is_dir,
+                    size,
+                    children: None,
+                });
+            } else {
+                self.truncated = true;
+            }
+
+            if self.recursive && is_dir {
+                self.collect(&entry_path, depth + 1)?;
+            }
+        }
+
+        Ok(())
+    }
 }
 
 #[tauri::command]
@@ -1113,8 +1996,8 @@ pub fn read_text_file_range(
         return Err(format!("FILE_IO: Path is not a file: '{}'", path));
     }
 
-    let mut file = fs::File::open(p)
-        .map_err(|e| format!("FILE_IO: Failed to open file '{}': {}", path, e))?;
+    let mut file =
+        fs::File::open(p).map_err(|e| format!("FILE_IO: Failed to open file '{}': {}", path, e))?;
     let total_bytes = file
         .metadata()
         .map_err(|e| format!("FILE_IO: Failed to read metadata for '{}': {}", path, e))?
@@ -1126,7 +2009,7 @@ pub fn read_text_file_range(
         let read = file
             .read(&mut prefix)
             .map_err(|e| format!("FILE_IO: Failed to read file prefix '{}': {}", path, e))?;
-        if prefix[..read].iter().any(|byte| *byte == 0) {
+        if prefix[..read].contains(&0) {
             return Err(format!("FILE_IO: File appears to be binary: '{}'", path));
         }
     }
@@ -1158,7 +2041,13 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
     }
 
     let mut entries: Vec<_> = fs::read_dir(dir)
-        .map_err(|e| format!("FILE_IO: Failed to read directory '{}': {}", dir.display(), e))?
+        .map_err(|e| {
+            format!(
+                "FILE_IO: Failed to read directory '{}': {}",
+                dir.display(),
+                e
+            )
+        })?
         .filter_map(|entry| entry.ok())
         .filter(|entry| {
             // Skip dotfiles
@@ -1172,8 +2061,8 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
 
     // Sort: directories first, then alphabetical within each group
     entries.sort_by(|a, b| {
-        let a_is_dir = a.path().is_dir();
-        let b_is_dir = b.path().is_dir();
+        let a_is_dir = a.file_type().map(|value| value.is_dir()).unwrap_or(false);
+        let b_is_dir = b.file_type().map(|value| value.is_dir()).unwrap_or(false);
         match (a_is_dir, b_is_dir) {
             (true, false) => std::cmp::Ordering::Less,
             (false, true) => std::cmp::Ordering::Greater,
@@ -1184,13 +2073,26 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
     let mut nodes = Vec::new();
     for entry in entries {
         let entry_path = entry.path();
-        let name = entry
-            .file_name()
-            .to_str()
-            .unwrap_or("")
-            .to_string();
+        let file_type = entry.file_type().map_err(|error| {
+            format!(
+                "FILE_IO: Failed to inspect '{}': {}",
+                entry_path.display(),
+                error
+            )
+        })?;
+        let metadata = fs::symlink_metadata(&entry_path).map_err(|error| {
+            format!(
+                "FILE_IO: Failed to inspect '{}': {}",
+                entry_path.display(),
+                error
+            )
+        })?;
+        if file_type.is_symlink() || is_link_or_reparse(&metadata) {
+            continue;
+        }
+        let name = entry.file_name().to_str().unwrap_or("").to_string();
         let path_str = entry_path.to_string_lossy().to_string();
-        let is_dir = entry_path.is_dir();
+        let is_dir = file_type.is_dir();
         let size = if is_dir {
             None
         } else {
@@ -1227,8 +2129,12 @@ pub fn copy_file(source: String, destination: String) -> Result<(), String> {
         fs::create_dir_all(parent)
             .map_err(|e| format!("FILE_IO: Failed to create parent dirs: {}", e))?;
     }
-    fs::copy(&source, &destination)
-        .map_err(|e| format!("FILE_IO: Failed to copy '{}' to '{}': {}", source, destination, e))?;
+    fs::copy(&source, &destination).map_err(|e| {
+        format!(
+            "FILE_IO: Failed to copy '{}' to '{}': {}",
+            source, destination, e
+        )
+    })?;
     Ok(())
 }
 
@@ -1239,17 +2145,37 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
     let src = Path::new(&source);
     let dest = Path::new(&destination);
 
-    if !src.is_dir() {
+    let source_metadata = fs::symlink_metadata(src)
+        .map_err(|error| format!("FILE_IO: Failed to inspect '{}': {}", source, error))?;
+    if is_link_or_reparse(&source_metadata) {
+        return Err(format!(
+            "FILE_IO: 拒绝导入符号链接或 junction 目录：'{}'",
+            source
+        ));
+    }
+    if !source_metadata.is_dir() {
         return Err(format!("FILE_IO: '{}' is not a directory", source));
+    }
+    if dest.exists() {
+        return Err(format!("FILE_EXISTS: 目标目录已存在：'{}'", destination));
+    }
+
+    let canonical_source = fs::canonicalize(src)
+        .map_err(|error| format!("FILE_IO: Failed to canonicalize '{}': {}", source, error))?;
+    let resolved_destination = resolve_new_path(dest)?;
+    if resolved_destination == canonical_source
+        || resolved_destination.starts_with(&canonical_source)
+        || canonical_source.starts_with(&resolved_destination)
+    {
+        return Err(format!(
+            "FILE_IO: 拒绝复制包含关系目录：source='{}', destination='{}'",
+            source, destination
+        ));
     }
 
     let mut copied_files = Vec::new();
 
-    fn copy_recursive(
-        src: &Path,
-        dest: &Path,
-        files: &mut Vec<String>,
-    ) -> Result<(), String> {
+    fn copy_recursive(src: &Path, dest: &Path, files: &mut Vec<String>) -> Result<(), String> {
         fs::create_dir_all(dest)
             .map_err(|e| format!("FILE_IO: Failed to create dir '{}': {}", dest.display(), e))?;
 
@@ -1267,33 +2193,52 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
                 continue;
             }
 
-            if path.is_dir() {
+            let file_type = entry.file_type().map_err(|error| {
+                format!("FILE_IO: Failed to inspect '{}': {}", path.display(), error)
+            })?;
+            let metadata = fs::symlink_metadata(&path).map_err(|error| {
+                format!("FILE_IO: Failed to inspect '{}': {}", path.display(), error)
+            })?;
+            if file_type.is_symlink() || is_link_or_reparse(&metadata) {
+                return Err(format!(
+                    "FILE_IO: 拒绝复制符号链接或 junction：'{}'",
+                    path.display()
+                ));
+            }
+
+            if file_type.is_dir() {
                 copy_recursive(&path, &dest_path, files)?;
-            } else {
-                fs::copy(&path, &dest_path).map_err(|e| {
-                    format!("FILE_IO: Failed to copy '{}': {}", path.display(), e)
-                })?;
+            } else if file_type.is_file() {
+                fs::copy(&path, &dest_path)
+                    .map_err(|e| format!("FILE_IO: Failed to copy '{}': {}", path.display(), e))?;
                 files.push(dest_path.to_string_lossy().to_string());
             }
         }
         Ok(())
     }
 
-    copy_recursive(src, dest, &mut copied_files)?;
-    Ok(copied_files)
+    match copy_recursive(src, dest, &mut copied_files) {
+        Ok(()) => Ok(copied_files),
+        Err(error) => {
+            let _ = fs::remove_dir_all(dest);
+            Err(error)
+        }
+    }
 }
 
 #[tauri::command]
 pub fn delete_file(path: String) -> Result<(), String> {
     let p = Path::new(&path);
-    if p.is_dir() {
-        fs::remove_dir_all(&path)
-            .map_err(|e| format!("FILE_IO: Failed to delete directory '{}': {}", path, e))?;
+    let metadata = fs::symlink_metadata(p)
+        .map_err(|error| format_io_error("Failed to inspect before deleting", p, &error))?;
+
+    if metadata.is_dir() && !metadata.file_type().is_symlink() {
+        fs::remove_dir_all(p)
+            .map_err(|error| format_io_error("Failed to delete directory", p, &error))?;
         cleanup_global_ocr_cache_for_deleted_path(p, true);
         Ok(())
     } else {
-        fs::remove_file(&path)
-            .map_err(|e| format!("FILE_IO: Failed to delete file '{}': {}", path, e))?;
+        fs::remove_file(p).map_err(|error| format_io_error("Failed to delete file", p, &error))?;
         cleanup_global_ocr_cache_for_deleted_path(p, false);
         Ok(())
     }

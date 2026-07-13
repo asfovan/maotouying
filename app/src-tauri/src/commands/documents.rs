@@ -18,6 +18,7 @@ const DEFAULT_GLM_OCR_API_URL: &str = "https://open.bigmodel.cn/api/paas/v4/layo
 const DEFAULT_GLM_OCR_MODEL: &str = "glm-ocr";
 const OCR_CONNECT_TIMEOUT_SECONDS: u64 = 20;
 const OCR_REQUEST_TIMEOUT_SECONDS: u64 = 180;
+const MAX_OCR_INPUT_BYTES: u64 = 20 * 1024 * 1024;
 const PDF_PAGE_FOOTER_HEIGHT: f64 = 32.0;
 const PDF_PAGE_FOOTER_FONT_SIZE: f64 = 11.0;
 const PDF_PAGE_FOOTER_BASELINE_OFFSET: f64 = 10.0;
@@ -308,8 +309,7 @@ async fn read_pdf_as_markdown(
                         markdown: PDF_OCR_REQUIRED_PLACEHOLDER.to_string(),
                         used_ocr: false,
                         warnings: vec![
-                            "未检测到稳定文字层，且当前未启用 OCR；已返回扫描件提示。"
-                                .to_string(),
+                            "未检测到稳定文字层，且当前未启用 OCR；已返回扫描件提示。".to_string()
                         ],
                     })
                 }
@@ -382,6 +382,19 @@ fn require_glm_ocr_config(ocr_config: Option<OcrConfig>) -> Result<OcrConfig, St
     } else {
         config.api_url.trim().to_string()
     };
+    let parsed_url = reqwest::Url::parse(&api_url)
+        .map_err(|_| "MISSING_CONFIG: OCR API 地址无效。".to_string())?;
+    if parsed_url.scheme() != "https"
+        || parsed_url.host_str() != Some("open.bigmodel.cn")
+        || parsed_url.port_or_known_default() != Some(443)
+        || !parsed_url.username().is_empty()
+        || parsed_url.password().is_some()
+    {
+        return Err(
+            "MISSING_CONFIG: OCR API 地址仅允许使用 https://open.bigmodel.cn 官方端点。"
+                .to_string(),
+        );
+    }
 
     let model = if config.model.trim().is_empty() {
         DEFAULT_GLM_OCR_MODEL.to_string()
@@ -510,6 +523,15 @@ async fn wait_until_document_cancelled(cancel_state: &DocumentCancelState, reque
 async fn encode_file_as_data_uri(path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let file_path = Path::new(&path);
+        let metadata = fs::metadata(file_path)
+            .map_err(|error| format!("FILE_IO: 读取文件信息失败：{}", error))?;
+        if metadata.len() > MAX_OCR_INPUT_BYTES {
+            return Err(format!(
+                "INPUT_TOO_HEAVY: OCR 文件大小为 {:.1} MB，超过 {:.1} MB 的安全上限 || hint: 请先拆分或压缩文件后重试。",
+                metadata.len() as f64 / 1_048_576.0,
+                MAX_OCR_INPUT_BYTES as f64 / 1_048_576.0,
+            ));
+        }
         let bytes = fs::read(file_path).map_err(|error| format!("FILE_IO: 读取文件失败：{}", error))?;
         let mime_type = match extension(file_path).as_str() {
             "pdf" => "application/pdf",
@@ -579,7 +601,8 @@ pub async fn get_pdf_page_count(path: String) -> Result<u32, String> {
     }
 
     let bytes = std::fs::read(&path).map_err(|e| format!("FILE_IO: 读取文件失败：{e}"))?;
-    let doc = lopdf::Document::load_mem(&bytes).map_err(|e| format!("FILE_IO: 解析 PDF 失败：{e}"))?;
+    let doc =
+        lopdf::Document::load_mem(&bytes).map_err(|e| format!("FILE_IO: 解析 PDF 失败：{e}"))?;
     Ok(doc.get_pages().len() as u32)
 }
 
@@ -638,7 +661,8 @@ fn build_evidence_print_pdf_sync(
     let total_pages = document.get_pages().len();
 
     if let Some(parent) = Path::new(&output_path).parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("FILE_IO: 创建装册 PDF 目录失败：{}", error))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("FILE_IO: 创建装册 PDF 目录失败：{}", error))?;
     }
 
     document
@@ -683,17 +707,20 @@ fn build_image_pdf_document(path: &str) -> Result<Document, String> {
     });
     document.trailer.set("Root", catalog_id);
 
-    let image = xobject::image(path).map_err(|error| format!("FILE_IO: 读取图片失败：{}", error))?;
+    let image =
+        xobject::image(path).map_err(|error| format!("FILE_IO: 读取图片失败：{}", error))?;
     let image_width = image
         .dict
         .get(b"Width")
         .and_then(Object::as_i64)
-        .map_err(|error| format!("FILE_IO: 读取图片宽度失败：{}", error))? as f32;
+        .map_err(|error| format!("FILE_IO: 读取图片宽度失败：{}", error))?
+        as f32;
     let image_height = image
         .dict
         .get(b"Height")
         .and_then(Object::as_i64)
-        .map_err(|error| format!("FILE_IO: 读取图片高度失败：{}", error))? as f32;
+        .map_err(|error| format!("FILE_IO: 读取图片高度失败：{}", error))?
+        as f32;
 
     if image_width <= 0.0 || image_height <= 0.0 {
         return Err("FILE_IO: 图片尺寸无效，无法装册。".to_string());
@@ -752,8 +779,7 @@ fn add_pdf_page_numbers(document: &mut Document) -> Result<(), String> {
             expand_page_for_footer(document, *page_id, PDF_PAGE_FOOTER_HEIGHT)?;
         let page_width = right - left;
         let page_label = format!("{} / {}", index + 1, total_pages);
-        let label_width =
-            estimate_footer_label_width(&page_label, PDF_PAGE_FOOTER_FONT_SIZE);
+        let label_width = estimate_footer_label_width(&page_label, PDF_PAGE_FOOTER_FONT_SIZE);
         let x = left + ((page_width - label_width) / 2.0).max(0.0);
         let y = bottom + PDF_PAGE_FOOTER_BASELINE_OFFSET;
         let footer_content = Content {
@@ -766,21 +792,17 @@ fn add_pdf_page_numbers(document: &mut Document) -> Result<(), String> {
                         Object::Real(PDF_PAGE_FOOTER_FONT_SIZE as f32),
                     ],
                 ),
-                Operation::new(
-                    "Td",
-                    vec![Object::Real(x as f32), Object::Real(y as f32)],
-                ),
-                Operation::new(
-                    "Tj",
-                    vec![Object::string_literal(page_label)],
-                ),
+                Operation::new("Td", vec![Object::Real(x as f32), Object::Real(y as f32)]),
+                Operation::new("Tj", vec![Object::string_literal(page_label)]),
                 Operation::new("ET", vec![]),
             ],
         }
         .encode()
         .map_err(|error| format!("FILE_IO: 生成页脚内容失败：{}", error))?;
-        let footer_content_id =
-            document.add_object(Object::Stream(Stream::new(Dictionary::new(), footer_content)));
+        let footer_content_id = document.add_object(Object::Stream(Stream::new(
+            Dictionary::new(),
+            footer_content,
+        )));
         wrap_page_contents_for_footer(
             document,
             *page_id,
@@ -799,8 +821,24 @@ fn expand_page_for_footer(
 ) -> Result<(f64, f64, f64, f64), String> {
     let (left, bottom, right, top) = get_page_media_box(document, page_id)?;
     let expanded_top = top + footer_height.max(1.0);
-    set_page_box(document, page_id, "MediaBox", left, bottom, right, expanded_top)?;
-    set_page_box(document, page_id, "CropBox", left, bottom, right, expanded_top)?;
+    set_page_box(
+        document,
+        page_id,
+        "MediaBox",
+        left,
+        bottom,
+        right,
+        expanded_top,
+    )?;
+    set_page_box(
+        document,
+        page_id,
+        "CropBox",
+        left,
+        bottom,
+        right,
+        expanded_top,
+    )?;
     Ok((left, bottom, right, expanded_top))
 }
 
@@ -834,10 +872,14 @@ fn wrap_page_contents_for_footer(
     .encode()
     .map_err(|error| format!("FILE_IO: 生成正文恢复内容失败：{}", error))?;
 
-    let translate_id =
-        document.add_object(Object::Stream(Stream::new(Dictionary::new(), translate_content)));
-    let restore_id =
-        document.add_object(Object::Stream(Stream::new(Dictionary::new(), restore_content)));
+    let translate_id = document.add_object(Object::Stream(Stream::new(
+        Dictionary::new(),
+        translate_content,
+    )));
+    let restore_id = document.add_object(Object::Stream(Stream::new(
+        Dictionary::new(),
+        restore_content,
+    )));
     let existing_contents = collect_page_content_references(document, page_id)?;
     let mut wrapped_contents = Vec::with_capacity(existing_contents.len() + 3);
     wrapped_contents.push(Object::Reference(translate_id));
@@ -1202,6 +1244,17 @@ fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
     Ok(document)
 }
 
+fn extension(path: &Path) -> String {
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
+fn is_image_extension(ext: &str) -> bool {
+    matches!(ext, "jpg" | "jpeg" | "png")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1237,7 +1290,8 @@ mod tests {
 
         let page_contents = document.get_page_contents(page_id);
         assert!(page_contents.len() >= 4);
-        let media_box = get_page_media_box(&document, page_id).expect("page size should be readable");
+        let media_box =
+            get_page_media_box(&document, page_id).expect("page size should be readable");
         assert_eq!(media_box.1, 0.0);
         assert_eq!(media_box.3, 842.0 + PDF_PAGE_FOOTER_HEIGHT);
         let extracted = document
@@ -1245,15 +1299,4 @@ mod tests {
             .expect("footer text should be extractable");
         assert!(extracted.contains("1 / 1"));
     }
-}
-
-fn extension(path: &Path) -> String {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .unwrap_or_default()
-        .to_lowercase()
-}
-
-fn is_image_extension(ext: &str) -> bool {
-    matches!(ext, "jpg" | "jpeg" | "png")
 }

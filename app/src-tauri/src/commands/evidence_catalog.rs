@@ -104,10 +104,12 @@ fn build_evidence_catalog_pdf_sync(
         .map_err(|errors| format_typst_diagnostics(&errors))?;
 
     if let Some(parent) = Path::new(&output_path).parent() {
-        fs::create_dir_all(parent).map_err(|error| format!("FILE_IO: 创建目录 PDF 目录失败：{}", error))?;
+        fs::create_dir_all(parent)
+            .map_err(|error| format!("FILE_IO: 创建目录 PDF 目录失败：{}", error))?;
     }
 
-    fs::write(&output_path, pdf_bytes).map_err(|error| format!("FILE_IO: 保存目录 PDF 失败：{}", error))?;
+    fs::write(&output_path, pdf_bytes)
+        .map_err(|error| format!("FILE_IO: 保存目录 PDF 失败：{}", error))?;
 
     Ok(BuildEvidenceCatalogPdfResult {
         output_path,

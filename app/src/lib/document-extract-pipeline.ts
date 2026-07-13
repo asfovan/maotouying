@@ -1,4 +1,10 @@
-import { createDirectory, fileExists, readFile, writeFile } from "@/commands/fs"
+import {
+  fileExists,
+  getFileFingerprint,
+  readFile,
+  writeCaseFile,
+  type FileFingerprint,
+} from "@/commands/fs"
 import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
   createAppError,
@@ -16,8 +22,12 @@ import {
   isOcrPathExtension,
 } from "@/lib/document-read-strategy"
 import { readCaseDocumentText } from "@/lib/document-text"
-import { buildDocumentDraftPath } from "@/lib/ocr-draft"
-import { getFileName, joinPath, relativePath } from "@/lib/path-utils"
+import {
+  buildDocumentDraftMetadataPath,
+  buildDocumentDraftPath,
+} from "@/lib/ocr-draft"
+import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
+import { getFileName, relativePath } from "@/lib/path-utils"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import type { LlmConfig } from "@/stores/app-store"
 import type { Case } from "@/types/case"
@@ -25,6 +35,16 @@ import type { Case } from "@/types/case"
 const DIRECT_TEXT_EXTENSIONS = new Set(["md", "markdown", "txt"])
 const ORGANIZED_MARKDOWN_MIN_COVERAGE_RATIO = 0.6
 const ORGANIZED_MARKDOWN_MIN_CHECK_CHARS = 200
+const ORGANIZED_DRAFT_SCHEMA_VERSION = 1
+const ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-07-13"
+
+interface OrganizedDraftMetadata {
+  schemaVersion: number
+  extractorVersion: string
+  sourceRelativePath: string
+  sourceFingerprint: FileFingerprint
+  createdAt: string
+}
 
 export interface ExtractAndOrganizeOptions {
   currentCase: Case
@@ -46,6 +66,29 @@ function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) {
     throw createAppError("ABORTED", "操作已取消。")
   }
+}
+
+function fingerprintsEqual(left: FileFingerprint, right: FileFingerprint): boolean {
+  return (
+    left.sizeBytes === right.sizeBytes
+    && left.modifiedNs === right.modifiedNs
+    && left.sha256 === right.sha256
+  )
+}
+
+function canReuseOrganizedDraft(
+  metadata: OrganizedDraftMetadata | null,
+  sourceRelativePath: string,
+  sourceFingerprint: FileFingerprint,
+): boolean {
+  return Boolean(
+    metadata
+    && metadata.schemaVersion === ORGANIZED_DRAFT_SCHEMA_VERSION
+    && metadata.extractorVersion === ORGANIZED_DRAFT_EXTRACTOR_VERSION
+    && metadata.sourceRelativePath === sourceRelativePath
+    && metadata.sourceFingerprint
+    && fingerprintsEqual(metadata.sourceFingerprint, sourceFingerprint),
+  )
 }
 
 function getCoverageTextLength(text: string): number {
@@ -154,21 +197,31 @@ export async function extractAndOrganizeDocument({
   }
 
   const organizedFilePath = buildDocumentDraftPath(currentCase.path, filePath)
+  const organizedMetadataPath = buildDocumentDraftMetadataPath(currentCase.path, filePath)
+  const sourceRelativePath = relativePath(currentCase.path, filePath) ?? getFileName(filePath)
+  const sourceFingerprint = await getFileFingerprint(filePath)
   if (reuseExisting && await fileExists(organizedFilePath)) {
-    onProgress?.("已命中整理后文档，跳过整理...")
-    const organizedMarkdown = await readFile(organizedFilePath)
-    throwIfAborted(signal)
-    if (!organizedMarkdown.trim()) {
-      throw createAppError("FILE_IO", "整理后文档内容为空。", {
-        hint: "请删除已有的整理稿后重试，或换一个文件再试。",
-      })
-    }
+    const metadata = await readJsonFile<OrganizedDraftMetadata | null>(
+      organizedMetadataPath,
+      null,
+    ).catch(() => null)
+    if (canReuseOrganizedDraft(metadata, sourceRelativePath, sourceFingerprint)) {
+      onProgress?.("已命中并验证整理后文档，跳过整理...")
+      const organizedMarkdown = await readFile(organizedFilePath)
+      throwIfAborted(signal)
+      if (!organizedMarkdown.trim()) {
+        throw createAppError("FILE_IO", "整理后文档内容为空。", {
+          hint: "请删除已有的整理稿后重试，或换一个文件再试。",
+        })
+      }
 
-    return {
-      organizedMarkdown,
-      organizedFilePath,
-      source: "cache-file",
+      return {
+        organizedMarkdown,
+        organizedFilePath,
+        source: "cache-file",
+      }
     }
+    onProgress?.("已有整理稿与当前源文件不匹配，正在重新整理...")
   }
 
   onProgress?.("正在提取正文（OCR/解析）...")
@@ -215,9 +268,29 @@ export async function extractAndOrganizeDocument({
   }
 
   onProgress?.("正在保存整理后正文...")
-  await createDirectory(joinPath(currentCase.path, "drafts"))
   throwIfAborted(signal)
-  await writeFile(organizedFilePath, organizedMarkdown)
+  const currentFingerprint = await getFileFingerprint(filePath)
+  if (!fingerprintsEqual(sourceFingerprint, currentFingerprint)) {
+    throw createAppError(
+      "FILE_IO",
+      "源文件在整理期间发生变化，已停止保存整理稿。",
+      { hint: "请等待外部编辑或同步完成后重新执行。" },
+    )
+  }
+  const overwrite = await fileExists(organizedFilePath)
+  await writeCaseFile(
+    currentCase.path,
+    organizedFilePath,
+    organizedMarkdown,
+    overwrite,
+  )
+  await writeJsonFile(organizedMetadataPath, {
+    schemaVersion: ORGANIZED_DRAFT_SCHEMA_VERSION,
+    extractorVersion: ORGANIZED_DRAFT_EXTRACTOR_VERSION,
+    sourceRelativePath,
+    sourceFingerprint: currentFingerprint,
+    createdAt: new Date().toISOString(),
+  } satisfies OrganizedDraftMetadata)
   throwIfAborted(signal)
 
   return {

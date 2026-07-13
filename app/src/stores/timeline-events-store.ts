@@ -16,6 +16,8 @@ interface TimelineEventsState {
   setPreviewFile: (path: string | null) => void
 }
 
+let timelineLoadGeneration = 0
+
 export const useTimelineEventsStore = create<TimelineEventsState>((set, get) => ({
   casePath: null,
   events: [],
@@ -24,12 +26,17 @@ export const useTimelineEventsStore = create<TimelineEventsState>((set, get) => 
   saving: false,
 
   async initializeForCase(casePath) {
+    const generation = ++timelineLoadGeneration
     set({ casePath, previewFile: null, loading: true })
     try {
       const events = await readTimelineEvents(casePath)
-      set({ events, loading: false })
+      if (generation === timelineLoadGeneration && get().casePath === casePath) {
+        set({ events, loading: false })
+      }
     } catch {
-      set({ events: [], loading: false })
+      if (generation === timelineLoadGeneration && get().casePath === casePath) {
+        set({ events: [], loading: false })
+      }
     }
   },
 
@@ -39,12 +46,17 @@ export const useTimelineEventsStore = create<TimelineEventsState>((set, get) => 
       return
     }
 
+    const generation = ++timelineLoadGeneration
     set({ loading: true })
     try {
       const events = await readTimelineEvents(casePath)
-      set({ events, loading: false })
+      if (generation === timelineLoadGeneration && get().casePath === casePath) {
+        set({ events, loading: false })
+      }
     } catch {
-      set({ loading: false })
+      if (generation === timelineLoadGeneration && get().casePath === casePath) {
+        set({ loading: false })
+      }
     }
   },
 

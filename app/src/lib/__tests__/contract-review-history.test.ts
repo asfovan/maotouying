@@ -91,7 +91,7 @@ describe("contract-review-history", () => {
 
     await appendContractReviewRecord("/cases/demo", nextRecord)
 
-    expect(mocks.createDirectory).toHaveBeenCalledWith("/cases/demo/.zhenguo")
+    expect(mocks.createDirectory).not.toHaveBeenCalled()
     expect(mocks.writeFile).toHaveBeenCalledTimes(1)
     expect(mocks.writeFile).toHaveBeenCalledWith(
       "/cases/demo/.zhenguo/contract-review-index.json",

@@ -79,10 +79,16 @@ fn ensure_allowed_url(url: &str) -> Result<(), String> {
         "https://open.bigmodel.cn/",
     ];
 
-    if ALLOWED_PREFIXES.iter().any(|prefix| url.starts_with(prefix)) {
+    if ALLOWED_PREFIXES
+        .iter()
+        .any(|prefix| url.starts_with(prefix))
+    {
         Ok(())
     } else {
-        Err(format!("UNSUPPORTED_FORMAT: Unsupported LLM proxy URL: {}", url))
+        Err(format!(
+            "UNSUPPORTED_FORMAT: Unsupported LLM proxy URL: {}",
+            url
+        ))
     }
 }
 
@@ -90,10 +96,18 @@ fn build_headers(headers: HashMap<String, String>) -> Result<HeaderMap, String> 
     let mut result = HeaderMap::new();
 
     for (name, value) in headers {
-        let header_name = HeaderName::try_from(name.as_str())
-            .map_err(|error| format!("UPSTREAM_FAILURE: Invalid header name '{}': {}", name, error))?;
-        let header_value = HeaderValue::from_str(&value)
-            .map_err(|error| format!("UPSTREAM_FAILURE: Invalid header value for '{}': {}", name, error))?;
+        let header_name = HeaderName::try_from(name.as_str()).map_err(|error| {
+            format!(
+                "UPSTREAM_FAILURE: Invalid header name '{}': {}",
+                name, error
+            )
+        })?;
+        let header_value = HeaderValue::from_str(&value).map_err(|error| {
+            format!(
+                "UPSTREAM_FAILURE: Invalid header value for '{}': {}",
+                name, error
+            )
+        })?;
         result.insert(header_name, header_value);
     }
 
@@ -140,7 +154,10 @@ fn emit_error(window: &WebviewWindow, request_id: &str, message: String) {
 }
 
 #[tauri::command]
-pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) -> Result<(), String> {
+pub async fn start_llm_stream(
+    window: WebviewWindow,
+    request: LlmStreamRequest,
+) -> Result<(), String> {
     ensure_allowed_url(&request.url)?;
     let headers = build_headers(request.headers)?;
     let request_id = request.request_id.clone();
@@ -152,15 +169,16 @@ pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) 
 
     let handle = tauri::async_runtime::spawn(async move {
         let result: Result<(), String> = async {
-            let mut client_builder = reqwest::Client::builder().connect_timeout(Duration::from_secs(20));
+            let mut client_builder =
+                reqwest::Client::builder().connect_timeout(Duration::from_secs(20));
 
             if let Some(timeout_ms) = request_timeout_ms {
                 client_builder = client_builder.timeout(Duration::from_millis(timeout_ms));
             }
 
-            let client = client_builder
-                .build()
-                .map_err(|error| format!("UPSTREAM_FAILURE: Failed to create HTTP client: {}", error))?;
+            let client = client_builder.build().map_err(|error| {
+                format!("UPSTREAM_FAILURE: Failed to create HTTP client: {}", error)
+            })?;
             let mut response = client
                 .post(&request_url)
                 .headers(headers)
@@ -191,11 +209,12 @@ pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) 
 
             emit_meta(&window_for_task, &request_id_for_task, content_type.clone());
 
-            if content_type.contains("application/json") && !content_type.contains("text/event-stream") {
-                let body = response
-                    .text()
-                    .await
-                    .map_err(|error| format!("UPSTREAM_FAILURE: Failed to read response body: {}", error))?;
+            if content_type.contains("application/json")
+                && !content_type.contains("text/event-stream")
+            {
+                let body = response.text().await.map_err(|error| {
+                    format!("UPSTREAM_FAILURE: Failed to read response body: {}", error)
+                })?;
                 if !body.is_empty() {
                     emit_chunk(&window_for_task, &request_id_for_task, body.into_bytes());
                 }
@@ -204,10 +223,12 @@ pub async fn start_llm_stream(window: WebviewWindow, request: LlmStreamRequest) 
             }
 
             loop {
-                let chunk = response
-                    .chunk()
-                    .await
-                    .map_err(|error| format!("UPSTREAM_FAILURE: Failed to read streaming response: {}", error))?;
+                let chunk = response.chunk().await.map_err(|error| {
+                    format!(
+                        "UPSTREAM_FAILURE: Failed to read streaming response: {}",
+                        error
+                    )
+                })?;
 
                 match chunk {
                     Some(bytes) => {

@@ -69,6 +69,7 @@ export interface DesensitizationTaskResult {
   reviewNotes: ReviewNote[]
   durationMs: number
   summary?: string
+  warnings?: string[]
   error?: { code: string; message: string }
 }
 
@@ -613,7 +614,14 @@ export async function runDocumentDesensitizationTask(
       result: resultWithOutput,
     }
 
-    await appendDocumentDesensitizationRecord(currentCase.path, record).catch(() => {})
+    const warnings: string[] = []
+    try {
+      await appendDocumentDesensitizationRecord(currentCase.path, record)
+    } catch (historyError) {
+      warnings.push(
+        `脱敏草稿已保存，但历史记录保存失败：${historyError instanceof Error ? historyError.message : String(historyError)}`,
+      )
+    }
     backgroundStore.updateTask(taskId, {
       status: "done",
       progress: "文档脱敏已完成",
@@ -630,6 +638,7 @@ export async function runDocumentDesensitizationTask(
       reviewNotes,
       durationMs,
       summary: resultWithOutput.summary,
+      ...(warnings.length > 0 ? { warnings } : {}),
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)

@@ -9,6 +9,7 @@ import { proposeTextPatchTool } from "@/lib/ai-tools/propose-text-patch"
 import { runDocumentDesensitizationTool } from "@/lib/ai-tools/run-document-desensitization"
 import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
 import { runTimelineExtractionTool } from "@/lib/ai-tools/run-timeline-extraction"
+import { runBatchAnalysisTool } from "@/lib/ai-tools/run-batch-analysis"
 import { webSearchTool } from "@/lib/ai-tools/web-search"
 import { buildMentionContext } from "@/lib/ai-tools/mention-context"
 import type { ProviderId } from "@/lib/zhenguo-models"
@@ -36,6 +37,7 @@ const GENERAL_CHAT_TOOLS = [
   runDocumentDesensitizationTool,
   runContractReviewTool,
   runTimelineExtractionTool,
+  runBatchAnalysisTool,
   webSearchTool,
 ]
 

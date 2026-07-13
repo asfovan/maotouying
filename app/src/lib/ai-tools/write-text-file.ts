@@ -1,4 +1,4 @@
-import { fileExists, readFile, writeFile } from "@/commands/fs"
+import { fileExists, readFile, writeCaseFile } from "@/commands/fs"
 import { saveVersion } from "@/lib/draft-versions"
 import { dirname, getFileName, joinPath, relativePath } from "@/lib/path-utils"
 import {
@@ -143,7 +143,7 @@ async function executeWriteTextFile(
 
   throwIfAborted(options.signal)
   options.onProgress?.(`正在写入：${getFileName(outputPath)}`)
-  await writeFile(outputPath, content)
+  await writeCaseFile(casePath, outputPath, content, args.mode === "overwrite_draft")
   const sha256After = await sha256Text(content)
   await refreshCaseFiles(casePath)
 

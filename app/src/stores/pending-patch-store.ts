@@ -11,6 +11,7 @@ import { useAppStore } from "@/stores/app-store"
 import { usePermissionStore } from "@/stores/permission-store"
 import type { PermissionTag } from "@/lib/permissions"
 import { canPersistPermissionAlways } from "@/lib/permissions"
+import { assertPatchableTextPath } from "@/lib/text-file-policy"
 
 export interface PendingPatch {
   id: string
@@ -215,6 +216,14 @@ export async function applyPendingPatch(patchId: string): Promise<ApplyPendingPa
 
   if (!patch || patch.status !== "pending") {
     return { status: "cancelled" }
+  }
+
+  try {
+    assertPatchableTextPath(patch.path)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    store.markError(patch.id, message)
+    return { status: "error", message, restored: true }
   }
 
   const currentContent = await readFile(patch.path)

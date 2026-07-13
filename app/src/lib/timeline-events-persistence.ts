@@ -1,4 +1,5 @@
-import { createDirectory, readFile, writeFile } from "@/commands/fs"
+import { createDirectory } from "@/commands/fs"
+import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 import type { TimelineData, TimelineEvent } from "@/types/timeline"
 
@@ -22,24 +23,25 @@ function isValidEvent(value: unknown): value is TimelineEvent {
 }
 
 export async function readTimelineEvents(casePath: string): Promise<TimelineEvent[]> {
-  try {
-    const raw = await readFile(getFilePath(casePath))
-    const parsed = JSON.parse(raw) as Partial<TimelineData> | null
-    return Array.isArray(parsed?.events) ? parsed.events.filter(isValidEvent) : []
-  } catch {
-    return []
-  }
+  const parsed = await readJsonFile<Partial<TimelineData> | null>(getFilePath(casePath), null)
+  return Array.isArray(parsed?.events) ? parsed.events.filter(isValidEvent) : []
 }
 
 export async function writeTimelineEvents(casePath: string, events: TimelineEvent[]): Promise<void> {
   await ensureDir(casePath)
   const data: TimelineData = { events, updatedAt: new Date().toISOString() }
-  await writeFile(getFilePath(casePath), JSON.stringify(data, null, 2))
+  await writeJsonFile(getFilePath(casePath), data)
 }
 
 export async function mergeGeneratedTimelineEvents(
   casePath: string,
-  rawEvents: Array<{ date: string; event: string; source: string }>,
+  rawEvents: Array<{
+    date: string
+    event: string
+    source: string
+    sourceLocation?: string
+    excerpt?: string
+  }>,
 ): Promise<void> {
   if (rawEvents.length === 0) {
     return
@@ -51,7 +53,23 @@ export async function mergeGeneratedTimelineEvents(
 
   for (const raw of rawEvents) {
     const key = `${raw.date}::${raw.event}`
-    if (!dedupMap.has(key)) {
+    const sourceNote = [
+      raw.sourceLocation ? `位置：${raw.sourceLocation}` : "",
+      raw.excerpt ? `原文摘录：${raw.excerpt}` : "",
+    ].filter(Boolean).join("；")
+    const existingEvent = dedupMap.get(key)
+    if (existingEvent) {
+      const refs = Array.from(new Set([...existingEvent.refs, raw.source]))
+      const notes = sourceNote && !existingEvent.notes?.includes(sourceNote)
+        ? [existingEvent.notes, sourceNote].filter(Boolean).join("\n")
+        : existingEvent.notes
+      dedupMap.set(key, {
+        ...existingEvent,
+        refs,
+        ...(notes ? { notes } : {}),
+        updatedAt: now,
+      })
+    } else {
       const confidence =
         raw.date === "unknown"
           ? "unknown"
@@ -66,6 +84,7 @@ export async function mergeGeneratedTimelineEvents(
         event: raw.event,
         parties: [],
         refs: [raw.source],
+        ...(sourceNote ? { notes: sourceNote } : {}),
         createdAt: now,
         updatedAt: now,
         skillOrigin: "timeline-generator",

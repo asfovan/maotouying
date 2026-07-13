@@ -3,6 +3,7 @@ import { AlertCircle, CheckCircle2, Download, LoaderCircle, RefreshCw } from "lu
 import ReactMarkdown from "react-markdown"
 import remarkBreaks from "remark-breaks"
 import remarkGfm from "remark-gfm"
+import { openExternalUrl } from "@/lib/open-external-url"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { currentAppVersion, downloadAndInstall, checkForUpdate } from "@/lib/updater"
@@ -296,8 +297,16 @@ function ReleaseNotes({ body }: { body?: string }) {
                 {children}
               </li>
             ),
-            a: ({ children, ...props }) => (
-              <a className="text-primary underline underline-offset-4" target="_blank" rel="noreferrer" {...props}>
+            a: ({ children, href, ...props }) => (
+              <a
+                className="text-primary underline underline-offset-4"
+                href={href}
+                onClick={(event) => {
+                  event.preventDefault()
+                  if (href) void openExternalUrl(href)
+                }}
+                {...props}
+              >
                 {children}
               </a>
             ),

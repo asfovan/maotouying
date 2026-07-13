@@ -1,0 +1,136 @@
+import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { LlmConfig } from "@/stores/app-store"
+
+const mocks = vi.hoisted(() => {
+  const values = new Map<string, unknown>()
+  return {
+    values,
+    load: vi.fn(),
+    get: vi.fn(async (key: string) => values.get(key)),
+    set: vi.fn(async (key: string, value: unknown) => {
+      values.set(key, value)
+    }),
+    delete: vi.fn(async (key: string) => {
+      values.delete(key)
+    }),
+    available: vi.fn(async () => true),
+    getSecure: vi.fn(async () => null as string | null),
+    setSecure: vi.fn(async () => {}),
+    deleteSecure: vi.fn(async () => {}),
+  }
+})
+
+vi.mock("@tauri-apps/plugin-store", () => ({
+  load: mocks.load,
+}))
+
+vi.mock("@/lib/secure-credential-store", () => ({
+  isSecureCredentialStoreAvailable: mocks.available,
+  getSecureCredential: mocks.getSecure,
+  setSecureCredential: mocks.setSecure,
+  deleteSecureCredential: mocks.deleteSecure,
+}))
+
+import { getAuthTokens, setAuthTokens } from "@/lib/account-store"
+import { loadLlmConfig, saveLlmConfig } from "@/lib/project-store"
+
+const store = {
+  get: mocks.get,
+  set: mocks.set,
+  delete: mocks.delete,
+}
+
+describe("Windows secure credential migration", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.values.clear()
+    mocks.load.mockResolvedValue(store)
+    mocks.available.mockResolvedValue(true)
+    mocks.getSecure.mockResolvedValue(null)
+  })
+
+  it("moves legacy auth tokens out of account.json", async () => {
+    const tokens = {
+      accessToken: "access-token",
+      refreshToken: "refresh-token",
+      expiresAt: 1_900_000_000_000,
+    }
+    mocks.values.set("authTokens", tokens)
+
+    await expect(getAuthTokens()).resolves.toEqual(tokens)
+
+    expect(mocks.setSecure).toHaveBeenCalledWith("auth.tokens", JSON.stringify(tokens))
+    expect(mocks.delete).toHaveBeenCalledWith("authTokens")
+    expect(mocks.values.has("authTokens")).toBe(false)
+  })
+
+  it("stores new auth tokens only in the credential manager", async () => {
+    const tokens = {
+      accessToken: "new-access-token",
+      refreshToken: "new-refresh-token",
+      expiresAt: 1_900_000_000_000,
+    }
+
+    await setAuthTokens(tokens)
+
+    expect(mocks.setSecure).toHaveBeenCalledWith("auth.tokens", JSON.stringify(tokens))
+    expect(mocks.delete).toHaveBeenCalledWith("authTokens")
+    expect(mocks.set).not.toHaveBeenCalledWith("authTokens", expect.anything())
+  })
+
+  it("migrates provider API keys and rewrites app-state without plaintext secrets", async () => {
+    mocks.values.set("llmConfig", {
+      selectedProvider: "openai",
+      selectedModel: "gpt-5.5",
+      thinkingLevel: "off",
+      maxContextSize: 204800,
+      apiKeys: {
+        openai: "openai-secret",
+        anthropic: "",
+        glm: "glm-secret",
+        minimax: "",
+        deepseek: "",
+      },
+    })
+
+    const loaded = await loadLlmConfig()
+
+    expect(loaded?.apiKeys).toMatchObject({
+      openai: "openai-secret",
+      glm: "glm-secret",
+    })
+    expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.openai", "openai-secret")
+    expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.glm", "glm-secret")
+    const rewritten = mocks.set.mock.calls.find(([key]) => key === "llmConfig")?.[1]
+    expect(rewritten).not.toHaveProperty("apiKeys")
+  })
+
+  it("writes provider keys to secure storage and persists only non-secret settings", async () => {
+    const config = {
+      apiKeys: {
+        openai: "openai-secret",
+        anthropic: "",
+        glm: "",
+        minimax: "",
+        deepseek: "",
+      },
+      selectedProvider: "openai",
+      selectedModel: "gpt-5.5",
+      thinkingLevel: "off",
+      maxContextSize: 204800,
+      ocrApiUrl: "",
+      ocrModel: "",
+      webSearchEnabled: false,
+    } as LlmConfig
+
+    await saveLlmConfig(config)
+
+    expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.openai", "openai-secret")
+    const persisted = mocks.set.mock.calls.find(([key]) => key === "llmConfig")?.[1]
+    expect(persisted).toEqual(expect.objectContaining({
+      selectedProvider: "openai",
+      selectedModel: "gpt-5.5",
+    }))
+    expect(persisted).not.toHaveProperty("apiKeys")
+  })
+})

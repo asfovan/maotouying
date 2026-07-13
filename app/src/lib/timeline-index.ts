@@ -1,4 +1,5 @@
-import { createDirectory, readFile, writeFile } from "@/commands/fs"
+import type { FileFingerprint } from "@/commands/fs"
+import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 
 const TIMELINE_INDEX_FILE = ".zhenguo/timeline-index.json"
@@ -7,22 +8,16 @@ export interface TimelineFileRecord {
   relativePath: string
   processedAt: string
   eventsExtracted: number
+  sourceFingerprint: FileFingerprint
+  extractorVersion: string
 }
 
 export interface TimelineIndex {
   processedFiles: TimelineFileRecord[]
 }
 
-function getTimelineIndexDirPath(casePath: string) {
-  return normalizePath(joinPath(casePath, ".zhenguo"))
-}
-
 function getTimelineIndexPath(casePath: string) {
   return normalizePath(joinPath(casePath, TIMELINE_INDEX_FILE))
-}
-
-async function ensureTimelineIndexDir(casePath: string): Promise<void> {
-  await createDirectory(getTimelineIndexDirPath(casePath))
 }
 
 function isTimelineFileRecord(value: unknown): value is TimelineFileRecord {
@@ -31,22 +26,21 @@ function isTimelineFileRecord(value: unknown): value is TimelineFileRecord {
     record
     && typeof record.relativePath === "string"
     && typeof record.processedAt === "string"
-    && typeof record.eventsExtracted === "number",
+    && typeof record.eventsExtracted === "number"
+    && typeof record.extractorVersion === "string"
+    && record.sourceFingerprint != null
   )
 }
 
 export async function readTimelineIndex(casePath: string): Promise<TimelineIndex> {
-  try {
-    const raw = await readFile(getTimelineIndexPath(casePath))
-    const parsed = JSON.parse(raw) as Partial<TimelineIndex> | null
-
-    return {
-      processedFiles: Array.isArray(parsed?.processedFiles)
-        ? parsed.processedFiles.filter(isTimelineFileRecord)
-        : [],
-    }
-  } catch {
-    return { processedFiles: [] }
+  const parsed = await readJsonFile<Partial<TimelineIndex> | null>(
+    getTimelineIndexPath(casePath),
+    null,
+  )
+  return {
+    processedFiles: Array.isArray(parsed?.processedFiles)
+      ? parsed.processedFiles.filter(isTimelineFileRecord)
+      : [],
   }
 }
 
@@ -60,6 +54,5 @@ export async function upsertTimelineRecord(casePath: string, record: TimelineFil
     index.processedFiles.push(record)
   }
 
-  await ensureTimelineIndexDir(casePath)
-  await writeFile(getTimelineIndexPath(casePath), JSON.stringify(index, null, 2))
+  await writeJsonFile(getTimelineIndexPath(casePath), index)
 }

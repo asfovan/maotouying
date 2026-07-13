@@ -1,4 +1,4 @@
-import { fileExists, writeFileBytes } from "@/commands/fs"
+import { fileExists, writeCaseFileBytes } from "@/commands/fs"
 import { docxBytesToBase64, htmlToDocxBytes } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
 import { dirname, getFileName, joinPath, relativePath } from "@/lib/path-utils"
@@ -103,7 +103,7 @@ async function executeWriteDocxFile(
   throwIfAborted(options.signal)
 
   options.onProgress?.(`正在写入：${getFileName(resolved.path)}`)
-  await writeFileBytes(resolved.path, docxBytesToBase64(bytes))
+  await writeCaseFileBytes(casePath, resolved.path, docxBytesToBase64(bytes))
   await refreshCaseFiles(casePath)
 
   return JSON.stringify(

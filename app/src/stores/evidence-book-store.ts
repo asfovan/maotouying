@@ -5,6 +5,7 @@ import { createAppError, toAppError } from "@/lib/app-error"
 import {
   addTableEntry as addTableEntryToStore,
   applyPageMap,
+  checkpointEvidenceMatchBatch,
   cleanupStaleEvidenceReferences,
   deleteGroup,
   deleteProofItem,
@@ -15,7 +16,6 @@ import {
   readPageMap,
   readPageOrder,
   removeTableEntry as removeTableEntryFromStore,
-  setTableEntries,
   updateEvidenceBookMeta,
   updateProofItemStatus,
   updateTableEntry as updateTableEntryInStore,
@@ -62,6 +62,8 @@ export type EvidenceBookPhase =
   | "error"
 
 export type OcrProcessingMode = "full" | "incremental"
+
+let evidenceBookLoadGeneration = 0
 
 type ProcessingKind = "ocr" | "matching" | null
 type EvidenceBookTab = "book" | "table" | "catalog" | "pages"
@@ -325,7 +327,11 @@ async function readEvidenceOcrStatus(casePath: string): Promise<EvidenceOcrStatu
     return DEFAULT_OCR_STATUS
   }
 
-  const uncachedFiles = await filterUncachedFiles(allFiles, casePath).catch(() => allFiles)
+  const uncachedFiles = await filterUncachedFiles(
+    allFiles,
+    casePath,
+    getOcrAvailability().config,
+  ).catch(() => allFiles)
   const uncachedCount = Math.min(allFiles.length, uncachedFiles.length)
   const cachedCount = Math.max(0, allFiles.length - uncachedCount)
 
@@ -342,9 +348,14 @@ function isEvidenceOcrComplete(ocrStatus: EvidenceOcrStatus) {
 
 async function loadEvidenceDocuments(casePath: string) {
   const files = await listEvidenceFiles(casePath)
+  const ocrConfig = getOcrAvailability().config
   const documents = await Promise.all(
     files.map(async (file) => {
-      const ocrText = (await readGlobalOcrCache(casePath, file.absolutePath)) ?? ""
+      const ocrText = (
+        await readGlobalOcrCache(casePath, file.absolutePath, {
+          ocrModel: ocrConfig?.model,
+        })
+      ) ?? ""
       return {
         filePath: file.relativePath,
         fileName: file.name,
@@ -446,9 +457,28 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   ...DEFAULT_STATE,
 
   loadBook: async (casePath) => {
-    const book = await readEvidenceBook(casePath)
+    const generation = ++evidenceBookLoadGeneration
+    const previous = get()
     set({
       casePath,
+      book: null,
+      fileSyncStatus: null,
+      pageOrder: null,
+      bindingTargetEntry: null,
+      phase: "idle",
+      error: null,
+      abortController: null,
+      matchReport: null,
+      ocrProgress: DEFAULT_OCR_PROGRESS,
+      matchProgress: DEFAULT_MATCH_PROGRESS,
+      activeTab: previous.casePath === casePath ? previous.activeTab : "book",
+      previewFile: previous.casePath === casePath ? previous.previewFile : null,
+    })
+    const book = await readEvidenceBook(casePath)
+    if (generation !== evidenceBookLoadGeneration || get().casePath !== casePath) {
+      return
+    }
+    set({
       book,
       fileSyncStatus: null,
       pageOrder: null,
@@ -459,8 +489,6 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       matchReport: buildMatchReportOrNull(book),
       ocrProgress: DEFAULT_OCR_PROGRESS,
       matchProgress: DEFAULT_MATCH_PROGRESS,
-      activeTab: get().casePath === casePath ? get().activeTab : "book",
-      previewFile: get().casePath === casePath ? get().previewFile : null,
     })
     void get().refreshOcrStatus(casePath)
     void get().checkFileSync(casePath)
@@ -532,15 +560,17 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       !hasSameEvidenceReferenceSet(previousEntry.filePaths, updatedEntry.filePaths)
 
     if (updatedEntry && didFileBindingsChange) {
-      const [pageMap, pageCountMap] = await Promise.all([
+      const [pageMap, pageCountMap, latestBook] = await Promise.all([
         readPageMap(casePath),
         readPageCountMap(casePath),
+        readEvidenceBook(casePath),
       ])
       const previousFilePaths = previousEntry?.filePaths ?? []
       const nextFilePaths = updatedEntry.filePaths
+      const referencedPaths = new Set(collectEvidencePathsFromBook(latestBook))
 
       previousFilePaths
-        .filter((filePath) => !nextFilePaths.includes(filePath))
+        .filter((filePath) => !nextFilePaths.includes(filePath) && !referencedPaths.has(filePath))
         .forEach((filePath) => {
           delete pageMap[filePath]
           delete pageCountMap[filePath]
@@ -613,7 +643,9 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
       batch = beginSharedOcrBatch(casePath, "evidence-book", "evidence/")
 
-      const files = mode === "incremental" ? await filterUncachedFiles(allFiles, casePath) : allFiles
+      const files = mode === "incremental"
+        ? await filterUncachedFiles(allFiles, casePath, ocrAvailability.config)
+        : allFiles
 
       if (files.length === 0) {
         const book = await readEvidenceBook(casePath)
@@ -675,6 +707,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
             batch,
             force: mode === "full",
             emptyTextFallback: "（OCR 未提取到可读文本）",
+            signal: controller.signal,
             onProgress: () => {
               set((state) => ({
                 ocrProgress: {
@@ -871,6 +904,8 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       })
 
       const CONCURRENCY = 3
+      const matchRunId = crypto.randomUUID()
+      const processedItemIds = new Set<string>()
 
       for (const group of currentBook.groups) {
         const groupItemsToProcess =
@@ -988,10 +1023,22 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
             }
           })
 
-          // 批次结束后统一写磁盘状态（串行，避免并发文件冲突）
-          for (const { itemId, status } of batchStatusUpdates) {
-            await updateProofItemStatus(casePath, group.id, itemId, status)
+          for (const update of batchStatusUpdates) {
+            processedItemIds.add(update.itemId)
           }
+          const checkpointBook = await checkpointEvidenceMatchBatch(
+            casePath,
+            group.id,
+            nextEntries,
+            batchStatusUpdates,
+            {
+              runId: matchRunId,
+              processedItemIds: [...processedItemIds],
+              totalItems: proofItems.length,
+              complete: processedItemIds.size >= proofItems.length,
+              updatedAt: new Date().toISOString(),
+            },
+          )
 
           // 更新内存状态 + 进度
           set((state) => ({
@@ -1000,23 +1047,9 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
               done: state.matchProgress.done + batch.length,
               currentLabel: batchLabel,
             },
-            book: mutateBook(state.book, (book) => ({
-              ...book,
-              groups: book.groups.map((bookGroup) => ({
-                ...bookGroup,
-                proofItems:
-                  bookGroup.id === group.id
-                    ? bookGroup.proofItems.map((item) => {
-                        const update = batchStatusUpdates.find((u) => u.itemId === item.id)
-                        return update ? { ...item, status: update.status } : item
-                      })
-                    : bookGroup.proofItems,
-              })),
-            })),
+            book: checkpointBook,
           }))
         }
-
-        await setTableEntries(casePath, group.id, nextEntries)
       }
 
       await applyPageMap(casePath)

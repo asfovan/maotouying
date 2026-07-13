@@ -52,6 +52,8 @@ function statusBadge(status?: string) {
       return <Badge variant="neutral" size="xs">已拒绝</Badge>
     case "stale":
       return <Badge variant="warning" size="xs">已过期</Badge>
+    case "expired":
+      return <Badge variant="warning" size="xs">重启后失效</Badge>
     default:
       return <Badge variant="pending" size="xs">待审阅</Badge>
   }
@@ -73,8 +75,8 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
   const markRejected = usePendingPatchStore((state) => state.markRejected)
   const [applying, setApplying] = useState(false)
   const error = toolCall?.error || result?.error
-  const status = patch?.status ?? result?.status
-  const isPending = status === "pending" || (!status && Boolean(result?.patchId))
+  const status = patch?.status ?? (result?.patchId && result.status === "pending" ? "expired" : result?.status)
+  const isPending = patch?.status === "pending"
   const reviewNotes = result?.reviewNotes ?? patch?.reviewNotes ?? []
   const failed = result?.replacementsFailed ?? []
   const tooLargeForInlineDiff = (result?.diffTotalLines ?? 0) > 200 || (result?.diffOmittedLines ?? 0) > 0
@@ -124,6 +126,8 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
         showToast("文件已被修改，请让 AI 重新生成补丁", "error")
       } else if (applyResult.status === "error") {
         showToast(applyResult.message, "error")
+      } else if (applyResult.status === "cancelled") {
+        showToast("该补丁已失效或已处理，请重新生成", "warning")
       }
     } catch (error) {
       showErrorToast(error, { operation: "应用补丁" })
@@ -185,6 +189,12 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
       <p className="break-all rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
         {result?.relativePath ?? result?.path ?? "未返回路径"}
       </p>
+
+      {status === "expired" ? (
+        <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">
+          应用重启后完整补丁内容已失效，请点击“重新生成”后再审阅。
+        </p>
+      ) : null}
 
       {failed.length ? (
         <div className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">

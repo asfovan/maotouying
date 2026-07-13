@@ -15,25 +15,42 @@ export function PreviewPanel() {
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
 
   useEffect(() => {
+    let cancelled = false
+
     if (!selectedFile) {
       setFileContent("")
-      return
+      return () => {
+        cancelled = true
+      }
     }
 
     const category = getFileCategory(selectedFile)
 
     if (isBinary(category)) {
       setFileContent("")
-      return
+      return () => {
+        cancelled = true
+      }
     }
 
     readFile(selectedFile)
-      .then(setFileContent)
+      .then((content) => {
+        if (!cancelled && useAppStore.getState().selectedFile === selectedFile) {
+          setFileContent(content)
+        }
+      })
       .catch((err) => {
+        if (cancelled || useAppStore.getState().selectedFile !== selectedFile) {
+          return
+        }
         const appError = toAppError(err)
         const hintLine = appError.hint ? `\n${appError.hint}` : ""
         setFileContent(`${appError.title}\n${appError.detail}${hintLine}`)
       })
+
+    return () => {
+      cancelled = true
+    }
   }, [selectedFile, setFileContent])
 
   if (!selectedFile) {

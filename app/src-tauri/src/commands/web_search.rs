@@ -47,7 +47,9 @@ struct GlmSearchResponse {
 }
 
 fn clamp_max_results(value: Option<u32>) -> u32 {
-    value.unwrap_or(DEFAULT_MAX_RESULTS).clamp(1, HARD_MAX_RESULTS)
+    value
+        .unwrap_or(DEFAULT_MAX_RESULTS)
+        .clamp(1, HARD_MAX_RESULTS)
 }
 
 /// 调用智谱 GLM 的网络搜索 Tool API。

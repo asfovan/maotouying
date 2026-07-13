@@ -29,4 +29,5 @@ export type MessagePart =
       resultId: string
       analysisType: AnalysisType
       summary: string
+      payload?: unknown
     }

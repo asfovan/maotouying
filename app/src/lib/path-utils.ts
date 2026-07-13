@@ -8,6 +8,21 @@ export function normalizePath(p: string): string {
 
 export function resolvePath(p: string): string {
   const normalized = normalizePath(p)
+  const uncMatch = normalized.match(/^\/\/([^/]+)\/([^/]+)(?:\/(.*))?$/)
+  if (uncMatch) {
+    const [, server = "", share = "", rest = ""] = uncMatch
+    const resolved: string[] = []
+    for (const segment of rest.split("/")) {
+      if (!segment || segment === ".") continue
+      if (segment === "..") {
+        resolved.pop()
+      } else {
+        resolved.push(segment)
+      }
+    }
+    const suffix = resolved.length ? `/${resolved.join("/")}` : ""
+    return `//${server}/${share}${suffix}`
+  }
   const match = normalized.match(/^([A-Za-z]:)?(\/?)(.*)$/)
 
   if (!match) {
@@ -53,10 +68,12 @@ export function resolvePath(p: string): string {
  * Join path segments with forward slashes.
  */
 export function joinPath(...segments: string[]): string {
-  return segments
+  const combined = segments
     .map((s) => s.replace(/\\/g, "/"))
     .join("/")
-    .replace(/\/+/g, "/")
+  const isUnc = combined.startsWith("//")
+  const collapsed = combined.replace(/\/+/g, "/")
+  return isUnc ? `/${collapsed}` : collapsed
 }
 
 /**

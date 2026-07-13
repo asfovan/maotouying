@@ -1,0 +1,76 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  windows-quality-gate:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install frontend dependencies
+        working-directory: app
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: app
+        run: npm run typecheck
+
+      - name: Test frontend
+        working-directory: app
+        run: npm test
+
+      - name: Build frontend
+        working-directory: app
+        run: npm run build
+
+      - name: Audit npm dependencies
+        working-directory: app
+        run: npm audit --audit-level=moderate
+
+      - name: Check Rust formatting
+        working-directory: app/src-tauri
+        run: cargo fmt --all -- --check
+
+      - name: Check Rust
+        working-directory: app/src-tauri
+        run: cargo check --all-targets
+
+      - name: Test Rust
+        working-directory: app/src-tauri
+        run: cargo test --all-targets
+
+      - name: Lint Rust
+        working-directory: app/src-tauri
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: Static release preflight
+        working-directory: app
+        run: npm run release:preflight -- --skip-env --skip-tools
+
+      - uses: rustsec/audit-check@v2.0.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          working-directory: app/src-tauri

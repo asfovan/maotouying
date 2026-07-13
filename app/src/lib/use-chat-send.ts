@@ -1,7 +1,7 @@
 import { useCallback } from "react"
 import { listDirectory } from "@/commands/fs"
 import { buildMentionContext, createToolCallRecords, executeToolCall, getAiToolDefinitions } from "@/lib/ai-tools"
-import { runConversation } from "@/lib/ai-tool-runner"
+import { HARD_TOOL_ROUND_LIMIT, runConversation } from "@/lib/ai-tool-runner"
 import { ApiError } from "@/lib/api-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { friendlyChatErrorMessage, isRemoteKeyRotatedMessage } from "@/lib/llm-errors"
@@ -16,6 +16,7 @@ import { getRegisteredAiTool } from "@/lib/ai-tools/registry"
 import type { PermissionTag } from "@/lib/permissions"
 import { registerToolResultRef } from "@/lib/tool-result-refs"
 import { useAppStore } from "@/stores/app-store"
+import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { showToast } from "@/stores/toast-store"
 import {
   createPermissionDeniedToolResult,
@@ -114,6 +115,8 @@ export function formatToolStatusLabel(toolName: string, argumentsJson: string): 
       return fileName ? `正在审查 ${fileName}` : "正在执行合同审查"
     case "run_timeline_extraction":
       return fileName ? `正在提取 ${fileName} 的时间线` : "正在提取时间线"
+    case "run_batch_analysis":
+      return fileName ? `正在批量分析 ${fileName}` : "正在批量分析案件材料"
     default:
       return `正在 ${toolName}`
   }
@@ -139,6 +142,8 @@ export function formatToolPreparingStatusLabel(toolName: string, argumentsJson: 
       return fileName ? `正在准备审查 ${fileName}` : "正在准备合同审查"
     case "run_timeline_extraction":
       return fileName ? `正在准备提取 ${fileName} 的时间线` : "正在准备时间线提取"
+    case "run_batch_analysis":
+      return fileName ? `正在准备批量分析 ${fileName}` : "正在准备批量材料分析"
     default:
       return `正在准备 ${toolName}`
   }
@@ -473,6 +478,7 @@ function appendArtifactPartForToolResult(
         resultId: artifact.resultId,
         analysisType: "contract_review",
         summary: typeof artifact.summary === "string" ? artifact.summary : "合同审查已完成",
+        payload: useAnalysisResultStore.getState().get(artifact.resultId)?.data,
       },
     ]
   }
@@ -494,6 +500,7 @@ function appendArtifactPartForToolResult(
         resultId: artifact.resultId,
         analysisType: "timeline_extraction",
         summary: typeof artifact.summary === "string" ? artifact.summary : "时间线提取已完成",
+        payload: useAnalysisResultStore.getState().get(artifact.resultId)?.data,
       },
     ]
   }
@@ -532,6 +539,7 @@ export async function buildSystemMessages(params: {
     "- 不要误用 run_contract_review：用户只说“看一下这份合同”“讲讲合同内容”“概览一下”，或只问“合同里的违约金条款是什么意思？”“这条款是不是不合法？”这类模糊浏览、概览或单点问答时，先 read_file 后直接回答。",
     "- 仅当用户明确表达“审查 / 风险分析 / 找问题 / 全面检查”等审查意图时调用 run_contract_review。",
     "- 当用户明确要求“梳理时间线 / 生成时间线 / 整理时间线 / 提取时间事件 / 按时间排序材料”等会增量产生时间事件的任务时，首选 run_timeline_extraction，而不是 read_file 后自己生成事件列表。run_timeline_extraction 会扫描材料并把事件持久化到案件时间线。",
+    "- 当用户要求对一个目录或整个案件做逐份摘要、批量分类、跨文件比较、信息抽取、矛盾核对等通用多文件任务时，首选 run_batch_analysis；不要逐文件反复 read_file。若返回 partial，保留 taskId，并在预算允许时用 resume_task_id 继续。",
     "- run_timeline_extraction 的 scope 选择：用户没指定具体文件或说“整个案件”时用 case；用户指定某个文件或 @某文件时用 file 并填写 path；用户指定 materials、evidence 等子目录时用 directory 并填写 path。",
     "- 不要误用 run_timeline_extraction：用户问“这件事是什么时候发生的？”“X 是哪天签的合同？”属于单点查询，先 read_file 后直接回答；用户问“案件的时间线是什么样？”属于查询已有时间线，不要生成新事件。",
     "- 仅当用户明确表达“提取 / 生成 / 整理 / 梳理”等新增时间线事件的意图时调用 run_timeline_extraction。",
@@ -570,11 +578,13 @@ export async function buildSystemMessages(params: {
     "- run_contract_review(path, reviewProfile?, focusClauses?)：运行合同审查并返回结构化风险清单",
     "- run_document_desensitization(path, configOverride?, outputMode?)：运行文档脱敏流水线",
     "- run_timeline_extraction(scope, path?)：提取时间事件并增量合并到案件时间线",
+    "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?)：确定性批量处理文件并持久化 checkpoint",
     "调用原则：",
     "1. 如果用户指向具体文件（@file），先 read_file 读该文件再回答",
     "2. 如果用户指向文件夹（@folder/）且问题是“有没有/哪些/检索类”，优先 search_in_directory",
-    "3. 文件夹问题是“总览/概括类”，先 list_directory 再挑关键文件 read_file",
-    "4. 工具调用有 5 轮软上限，必要时可按系统提示申请追加，但必须控制成本并规划好每一轮目标",
+    "3. 文件夹问题是少量文件的快速概览时可 list_directory + read_file；要求覆盖全部或文件较多时直接 run_batch_analysis",
+    `4. 工具调用最多 ${HARD_TOOL_ROUND_LIMIT} 轮，系统会自动续轮；先清点文件并维护已处理清单，同一轮尽量并行读取多个文件，不要一轮只读一个文件`,
+    "5. 大量文件必须分批处理并在最终答复中明确已处理、失败、跳过和未处理的文件范围；目录结果被截断时不得声称已经覆盖全部材料",
   )
 
   if (params.webSearchEnabled) {
@@ -640,7 +650,7 @@ export function useChatSend() {
 
   const finalizeAssistantResponse = useCallback(
     async (content: string, options: SendMessageOptions, conversationId?: string | null) => {
-      const displayContent = content.replace(/^\s*\[REQUEST_MORE_ROUNDS\]\s*/, "")
+      const displayContent = content
       finalizeStream(
         displayContent,
         {
@@ -925,7 +935,7 @@ export function useChatSend() {
             })
             updateMessageParts(messageId, (parts) => updateToolPartStatus(parts, call.id, "error"))
           },
-          onToolCallLimitExceeded: () => {
+          onToolCallLimitExceeded: ({ hardLimit }) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
@@ -935,13 +945,13 @@ export function useChatSend() {
             clearStreamingThinkingBlocks()
             finalContent = ""
             finalThinkingBlocks = []
-            showToast("工具调用超过上限，已强制结束工具链路", "error")
+            showToast(`已达到 ${hardLimit} 轮工具预算，正在基于已获取材料生成部分结果`, "warning")
           },
-          onRoundComplete: (round) => {
+          onRoundComplete: (round, hardLimit) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
-            setStreamingStatusText(`已用 ${round} / 5 轮工具调用`)
+            setStreamingStatusText(`已用 ${Math.min(round, hardLimit)} / ${hardLimit} 轮工具调用`)
           },
         })
 
@@ -983,7 +993,7 @@ export function useChatSend() {
           clearStreamingContent()
           setStreaming(false)
           if (toolLimitExceeded) {
-            addMessage("system", "工具调用超过上限，模型未返回最终文本。")
+            addMessage("system", "已达到工具硬预算，但模型未返回最终文本；当前任务未完整完成。")
           }
         }
       } catch (error) {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo } from "react"
 import { AlertCircle, Download, LoaderCircle, RefreshCw } from "lucide-react"
 import ReactMarkdown from "react-markdown"
 import remarkBreaks from "remark-breaks"
+import { openExternalUrl } from "@/lib/open-external-url"
 import remarkGfm from "remark-gfm"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -190,7 +191,24 @@ function ReleaseNotes({ body }: { body?: string }) {
 
   return (
     <div className="flex-1 overflow-auto rounded-md border bg-muted/20 p-3 text-sm leading-7">
-      <ReactMarkdown remarkPlugins={[remarkGfm, remarkBreaks]}>
+      <ReactMarkdown
+        remarkPlugins={[remarkGfm, remarkBreaks]}
+        components={{
+          a: ({ children, href, ...props }) => (
+            <a
+              className="text-primary underline underline-offset-4"
+              href={href}
+              onClick={(event) => {
+                event.preventDefault()
+                if (href) void openExternalUrl(href)
+              }}
+              {...props}
+            >
+              {children}
+            </a>
+          ),
+        }}
+      >
         {content}
       </ReactMarkdown>
     </div>

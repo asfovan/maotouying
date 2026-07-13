@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import type { Case, CaseMetadata, FileNode } from "@/types/case"
 import type { CaseImportTarget } from "@/lib/material-import"
-import { createAppError } from "@/lib/app-error"
+import { createAppError, isFileNotFoundError } from "@/lib/app-error"
 import { basename, dirname, joinPath, normalizePath } from "@/lib/path-utils"
 
 export async function readFile(path: string): Promise<string> {
@@ -27,6 +27,48 @@ export async function writeFile(path: string, contents: string): Promise<void> {
 
 export async function writeFileBytes(path: string, data: string): Promise<void> {
   return invoke<void>("write_file_bytes", { path, data })
+}
+
+export async function writeCaseFile(
+  casePath: string,
+  path: string,
+  contents: string,
+  overwrite = false,
+): Promise<void> {
+  return invoke<void>("write_case_file", {
+    case_path: casePath,
+    path,
+    contents,
+    overwrite,
+  })
+}
+
+export async function writeCaseFileIfFingerprint(
+  casePath: string,
+  path: string,
+  contents: string,
+  expected: FileFingerprint,
+): Promise<FileFingerprint> {
+  return invoke<FileFingerprint>("write_case_file_if_fingerprint", {
+    case_path: casePath,
+    path,
+    contents,
+    expected,
+  })
+}
+
+export async function writeCaseFileBytes(
+  casePath: string,
+  path: string,
+  data: string,
+  overwrite = false,
+): Promise<void> {
+  return invoke<void>("write_case_file_bytes", {
+    case_path: casePath,
+    path,
+    data,
+    overwrite,
+  })
 }
 
 export async function listDirectory(path: string): Promise<FileNode[]> {
@@ -61,10 +103,24 @@ export async function canonicalizePath(path: string): Promise<string> {
   return invoke<string>("canonicalize_path", { path })
 }
 
+export async function authorizeCaseAssets(casePath: string): Promise<void> {
+  return invoke<void>("authorize_case_assets", { casePath })
+}
+
 export interface TextFileRangeResult {
   text: string
   totalBytes: number
   nextOffset: number
+}
+
+export interface FileFingerprint {
+  sizeBytes: number
+  modifiedNs: string
+  sha256: string
+}
+
+export async function getFileFingerprint(path: string): Promise<FileFingerprint> {
+  return invoke<FileFingerprint>("get_file_fingerprint", { path })
 }
 
 export async function readTextFileRange(
@@ -228,6 +284,57 @@ function hasCaseWorkspaceMarkers(entries: FileNode[]): boolean {
   return CASE_WORKSPACE_MARKER_DIRS.every((dirName) => directoryNames.has(dirName))
 }
 
+function parseCaseMetadata(raw: string, metadataPath: string): CaseMetadata {
+  let metadata: Partial<CaseMetadata> | null
+  try {
+    metadata = JSON.parse(raw) as Partial<CaseMetadata> | null
+  } catch (error) {
+    throw createAppError(
+      "JSON_PARSE",
+      `案件元数据无法解析：${metadataPath}。原文件和 .bak 备份均已保留。`,
+      {
+        hint: "请从 case.json.bak 恢复，或联系技术支持。",
+        cause: error,
+      },
+    )
+  }
+
+  if (
+    !metadata
+    || typeof metadata.name !== "string"
+    || !metadata.name.trim()
+    || typeof metadata.created_at !== "string"
+  ) {
+    throw createAppError(
+      "JSON_PARSE",
+      `案件元数据结构无效：${metadataPath}。`,
+      { hint: "请从 case.json.bak 恢复，或联系技术支持。" },
+    )
+  }
+
+  return {
+    name: metadata.name,
+    case_number: typeof metadata.case_number === "string" ? metadata.case_number : undefined,
+    case_type: typeof metadata.case_type === "string" ? metadata.case_type : undefined,
+    created_at: metadata.created_at,
+    updated_at: typeof metadata.updated_at === "string" ? metadata.updated_at : metadata.created_at,
+    version: typeof metadata.version === "number" ? metadata.version : 1,
+  }
+}
+
+async function readCaseMetadata(metadataPath: string): Promise<CaseMetadata | null> {
+  let raw: string
+  try {
+    raw = await readFile(metadataPath)
+  } catch (error) {
+    if (isFileNotFoundError(error)) {
+      return null
+    }
+    throw error
+  }
+  return parseCaseMetadata(raw, metadataPath)
+}
+
 export async function ensureCaseSubdirs(casePath: string): Promise<void> {
   const p = normalizeCasePath(casePath)
   await Promise.all([
@@ -242,42 +349,24 @@ export async function createCase(
   caseNumber?: string,
   caseType?: string,
 ): Promise<Case> {
-  const casePath = normalizeCasePath(`${parentDir}/${name}`)
-
-  await createDirectory(casePath)
-  await ensureCaseSubdirs(casePath)
-
-  const now = new Date().toISOString()
-  const metadata: CaseMetadata = {
+  const created = await invoke<Case>("create_case", {
+    parent_dir: parentDir,
     name,
-    case_number: caseNumber || undefined,
-    case_type: caseType || undefined,
-    created_at: now,
-    updated_at: now,
-    version: 1,
-  }
-
-  await writeFile(
-    `${casePath}/.zhenguo/case.json`,
-    JSON.stringify(metadata, null, 2),
-  )
-
-  return {
-    name,
-    path: casePath,
-    caseNumber: caseNumber || undefined,
-    caseType: caseType || undefined,
-    createdAt: now,
-  }
+    case_number: caseNumber,
+    case_type: caseType,
+  })
+  await authorizeCaseAssets(created.path)
+  return created
 }
 
 export async function openCase(path: string): Promise<Case> {
   const normalizedPath = normalizeCasePath(path)
   const entries = await listDirectory(normalizedPath)
+  const metadataPath = `${normalizedPath}/.zhenguo/case.json`
+  const metadata = await readCaseMetadata(metadataPath)
 
-  try {
-    const raw = await readFile(`${normalizedPath}/.zhenguo/case.json`)
-    const metadata = JSON.parse(raw) as CaseMetadata
+  if (metadata) {
+    await authorizeCaseAssets(normalizedPath)
     return {
       name: metadata.name,
       path: normalizedPath,
@@ -285,24 +374,25 @@ export async function openCase(path: string): Promise<Case> {
       caseType: metadata.case_type,
       createdAt: metadata.created_at,
     }
-  } catch {
-    if (!hasCaseWorkspaceMarkers(entries)) {
-      throw createAppError(
-        "FILE_IO",
-        `所选目录不是猫头鹰案件目录：${normalizedPath}。`,
-        {
-          hint:
-            "猫头鹰案件目录需要同时包含 drafts/ 和 evidence/ 子目录；"
-            + "新文件夹请回到欢迎页使用「新建案件」初始化。",
-        },
-      )
-    }
+  }
 
-    return {
-      name: basename(normalizedPath),
-      path: normalizedPath,
-      createdAt: new Date().toISOString(),
-    }
+  if (!hasCaseWorkspaceMarkers(entries)) {
+    throw createAppError(
+      "FILE_IO",
+      `所选目录不是猫头鹰案件目录：${normalizedPath}。`,
+      {
+        hint:
+          "猫头鹰案件目录需要同时包含 drafts/ 和 evidence/ 子目录；"
+          + "新文件夹请回到欢迎页使用「新建案件」初始化。",
+      },
+    )
+  }
+
+  await authorizeCaseAssets(normalizedPath)
+  return {
+    name: basename(normalizedPath),
+    path: normalizedPath,
+    createdAt: new Date().toISOString(),
   }
 }
 
@@ -314,14 +404,7 @@ export async function updateCaseMetadata(
   const metadataPath = `${normalizedPath}/.zhenguo/case.json`
   const now = new Date().toISOString()
 
-  let existingMetadata: CaseMetadata | null = null
-
-  try {
-    const raw = await readFile(metadataPath)
-    existingMetadata = JSON.parse(raw) as CaseMetadata
-  } catch {
-    existingMetadata = null
-  }
+  const existingMetadata = await readCaseMetadata(metadataPath)
 
   const nextMetadata: CaseMetadata = {
     name: existingMetadata?.name ?? basename(normalizedPath),
@@ -338,7 +421,12 @@ export async function updateCaseMetadata(
     version: (existingMetadata?.version ?? 0) + 1,
   }
 
-  await writeFile(metadataPath, JSON.stringify(nextMetadata, null, 2))
+  await writeCaseFile(
+    normalizedPath,
+    metadataPath,
+    JSON.stringify(nextMetadata, null, 2),
+    existingMetadata !== null,
+  )
 
   return {
     name: nextMetadata.name,

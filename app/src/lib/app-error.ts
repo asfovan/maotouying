@@ -16,6 +16,13 @@ export type AppErrorCode =
   | "MISSING_CONFIG"
   | "INPUT_TOO_HEAVY"
   | "UPSTREAM_FAILURE"
+  | "FILE_NOT_FOUND"
+  | "PERMISSION_DENIED"
+  | "FILE_EXISTS"
+  | "FILE_CONFLICT"
+  | "JSON_PARSE"
+  | "INVALID_CASE_NAME"
+  | "PATH_OUT_OF_CASE"
   | "FILE_IO"
   | "ABORTED"
   | "UNKNOWN"
@@ -40,6 +47,13 @@ const DEFAULT_TITLES: Record<AppErrorCode, string> = {
   MISSING_CONFIG: "需要先完成设置",
   INPUT_TOO_HEAVY: "任务过重",
   UPSTREAM_FAILURE: "外部服务暂时不可用",
+  FILE_NOT_FOUND: "文件不存在",
+  PERMISSION_DENIED: "没有文件权限",
+  FILE_EXISTS: "目标已存在",
+  FILE_CONFLICT: "文件已在外部修改",
+  JSON_PARSE: "案件数据已损坏",
+  INVALID_CASE_NAME: "案件名称无效",
+  PATH_OUT_OF_CASE: "路径超出案件范围",
   FILE_IO: "文件读取失败",
   ABORTED: "已取消",
   UNKNOWN: "操作失败",
@@ -51,6 +65,13 @@ const KNOWN_CODES: Set<AppErrorCode> = new Set([
   "MISSING_CONFIG",
   "INPUT_TOO_HEAVY",
   "UPSTREAM_FAILURE",
+  "FILE_NOT_FOUND",
+  "PERMISSION_DENIED",
+  "FILE_EXISTS",
+  "FILE_CONFLICT",
+  "JSON_PARSE",
+  "INVALID_CASE_NAME",
+  "PATH_OUT_OF_CASE",
   "FILE_IO",
   "ABORTED",
   "UNKNOWN",
@@ -143,6 +164,14 @@ export function toAppError(error: unknown): AppError {
 
 export function formatAppErrorDetail(error: AppError): string {
   return error.hint ? `${error.detail}（${error.hint}）` : error.detail
+}
+
+export function isFileNotFoundError(error: unknown): boolean {
+  const appError = toAppError(error)
+  return (
+    appError.code === "FILE_NOT_FOUND"
+    || /\b(?:not found|does not exist|no such file|missing metadata)\b/i.test(appError.detail)
+  )
 }
 
 /**

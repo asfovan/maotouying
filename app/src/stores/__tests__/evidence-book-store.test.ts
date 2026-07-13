@@ -330,9 +330,13 @@ describe("evidence-book-store", () => {
 
     await useEvidenceBookStore.getState().startOcr("/cases/demo", { mode: "incremental" })
 
-    expect(ocrCacheMocks.filterUncachedFiles).toHaveBeenCalledWith(evidenceFiles, "/cases/demo")
+    expect(ocrCacheMocks.filterUncachedFiles).toHaveBeenCalledWith(
+      evidenceFiles,
+      "/cases/demo",
+      expect.objectContaining({ model: "glm-ocr" }),
+    )
     expect(ocrCacheMocks.ensureSharedOcrText).toHaveBeenCalledTimes(1)
-    expect(ocrCacheMocks.ensureSharedOcrText).toHaveBeenCalledWith({
+    expect(ocrCacheMocks.ensureSharedOcrText).toHaveBeenCalledWith(expect.objectContaining({
       absoluteFilePath: "/cases/demo/evidence/证据2.jpg",
       batch: expect.anything(),
       casePath: "/cases/demo",
@@ -341,7 +345,8 @@ describe("evidence-book-store", () => {
       ocrConfig: expect.any(Object),
       onProgress: expect.any(Function),
       owner: "evidence-book",
-    })
+      signal: expect.any(AbortSignal),
+    }))
     expect(fsMocks.writeFile).not.toHaveBeenCalled()
     expect(useEvidenceBookStore.getState()).toMatchObject({
       phase: "ocr_done",
@@ -447,6 +452,7 @@ describe("evidence-book-store", () => {
     expect(ocrCacheMocks.readGlobalOcrCache).toHaveBeenCalledWith(
       "/cases/demo",
       "/cases/demo/evidence/付款记录.pdf",
+      { ocrModel: "glm-ocr" },
     )
     expect(fsMocks.readFile).not.toHaveBeenCalled()
     expect(matchingMocks.matchProofItem).not.toHaveBeenCalled()
@@ -657,5 +663,66 @@ describe("evidence-book-store", () => {
       "evidence/付款记录1.jpg": 1,
     })
     expect(bookStoreMocks.applyPageMap).toHaveBeenCalledWith("/cases/demo")
+  })
+
+  it("keeps page maps when another evidence entry still references the unbound file", async () => {
+    const sharedPath = "evidence/共享证据.pdf"
+    const bookWithSharedReference: EvidenceBook = {
+      ...bookWithBoundFiles,
+      groups: [
+        {
+          ...bookWithBoundFiles.groups[0]!,
+          tableEntries: [
+            {
+              ...bookWithBoundFiles.groups[0]!.tableEntries[0]!,
+              id: "entry-1",
+              filePaths: [sharedPath],
+            },
+            {
+              ...bookWithBoundFiles.groups[0]!.tableEntries[0]!,
+              id: "entry-2",
+              number: "1.2",
+              filePaths: [sharedPath],
+            },
+          ],
+        },
+      ],
+    }
+    const updatedEntry = {
+      ...bookWithSharedReference.groups[0]!.tableEntries[0]!,
+      filePaths: [],
+    }
+    const latestBook: EvidenceBook = {
+      ...bookWithSharedReference,
+      groups: [
+        {
+          ...bookWithSharedReference.groups[0]!,
+          tableEntries: [updatedEntry, bookWithSharedReference.groups[0]!.tableEntries[1]!],
+        },
+      ],
+    }
+
+    useEvidenceBookStore.setState({ book: bookWithSharedReference })
+    bookStoreMocks.updateTableEntry.mockResolvedValue(updatedEntry)
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(latestBook)
+    bookStoreMocks.readPageMap.mockResolvedValue({ [sharedPath]: 16 })
+    bookStoreMocks.readPageCountMap.mockResolvedValue({ [sharedPath]: 2 })
+    paginationMocks.collectEvidencePathsFromBook.mockReturnValue([sharedPath])
+
+    await useEvidenceBookStore.getState().updateTableEntry(
+      "/cases/demo",
+      "group-1",
+      "entry-1",
+      { filePaths: [] },
+    )
+
+    expect(bookStoreMocks.writePageMap).toHaveBeenCalledWith(
+      "/cases/demo",
+      { [sharedPath]: 16 },
+    )
+    expect(bookStoreMocks.writePageCountMap).toHaveBeenCalledWith(
+      "/cases/demo",
+      { [sharedPath]: 2 },
+    )
   })
 })

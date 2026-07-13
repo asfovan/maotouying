@@ -1,4 +1,6 @@
-import { writeFile, readFile, createDirectory } from "@/commands/fs"
+import { createDirectory, deleteFile } from "@/commands/fs"
+import { createAppError, toAppError } from "@/lib/app-error"
+import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import type {
   DisplayMessage,
   Conversation,
@@ -6,20 +8,50 @@ import type {
   SkillExecutionMeta,
   ToolCallRecord,
 } from "@/stores/chat-store"
+import type { MessagePart } from "@/lib/message-parts"
 import { normalizePath } from "@/lib/path-utils"
 import {
   compactToolResultForBudget,
   TOOL_RESULT_PERSIST_MAX_BYTES,
 } from "@/lib/tool-result-budget"
 
-async function ensureDir(casePath: string): Promise<void> {
-  await createDirectory(`${casePath}/.zhenguo`).catch(() => {})
-  await createDirectory(`${casePath}/.zhenguo/chats`).catch(() => {})
+async function prepareSnapshotDir(casePath: string, revision: ChatSnapshotRevision): Promise<string> {
+  const snapshotDir = `${casePath}/.zhenguo/chats/${revision}`
+  try {
+    await deleteFile(snapshotDir)
+  } catch (error) {
+    if (toAppError(error).code !== "FILE_NOT_FOUND") {
+      throw error
+    }
+  }
+  await createDirectory(snapshotDir)
+  return snapshotDir
 }
 
 interface PersistedChatData {
   conversations: Conversation[]
   messages: DisplayMessage[]
+}
+
+const ANALYSIS_PAYLOAD_MAX_BYTES = 256 * 1024
+const ANALYSIS_PAYLOAD_MESSAGE_TOTAL_MAX_BYTES = 384 * 1024
+
+type ChatSnapshotRevision = "a" | "b"
+
+interface ChatManifestV2 {
+  schemaVersion: 2
+  revision: ChatSnapshotRevision
+  conversations: Conversation[]
+}
+
+function isChatManifestV2(value: unknown): value is ChatManifestV2 {
+  const manifest = value as Partial<ChatManifestV2> | null
+  return Boolean(
+    manifest
+    && manifest.schemaVersion === 2
+    && (manifest.revision === "a" || manifest.revision === "b")
+    && Array.isArray(manifest.conversations),
+  )
 }
 
 function normalizeReference(reference: MessageReference): MessageReference {
@@ -64,6 +96,30 @@ function normalizeSkillMeta(skillMeta?: SkillExecutionMeta): SkillExecutionMeta 
   return skillMeta
 }
 
+function normalizeMessageParts(parts?: MessagePart[]): MessagePart[] | undefined {
+  if (!parts) {
+    return undefined
+  }
+  let remaining = ANALYSIS_PAYLOAD_MESSAGE_TOTAL_MAX_BYTES
+  return parts.map((part) => {
+    if (part.type !== "analysis_result" || part.payload === undefined) {
+      return part
+    }
+    try {
+      const bytes = new TextEncoder().encode(JSON.stringify(part.payload)).length
+      if (bytes > ANALYSIS_PAYLOAD_MAX_BYTES || bytes > remaining) {
+        const { payload: _payload, ...withoutPayload } = part
+        return withoutPayload
+      }
+      remaining -= bytes
+      return part
+    } catch {
+      const { payload: _payload, ...withoutPayload } = part
+      return withoutPayload
+    }
+  })
+}
+
 function normalizeMessage(message: DisplayMessage): DisplayMessage {
   return {
     ...message,
@@ -72,6 +128,7 @@ function normalizeMessage(message: DisplayMessage): DisplayMessage {
     mentionedFiles: message.mentionedFiles?.map(normalizeReference),
     toolCalls: message.toolCalls?.map(normalizeToolCall),
     skillMeta: normalizeSkillMeta(message.skillMeta),
+    parts: normalizeMessageParts(message.parts),
   }
 }
 
@@ -81,15 +138,17 @@ export async function saveChatHistory(
   messages: DisplayMessage[]
 ): Promise<void> {
   const pp = normalizePath(casePath)
-  await ensureDir(pp)
-
-  // Save conversation list
-  await writeFile(
-    `${pp}/.zhenguo/conversations.json`,
-    JSON.stringify(conversations, null, 2)
+  const manifestPath = `${pp}/.zhenguo/conversations.json`
+  const currentManifest = await readJsonFile<Conversation[] | ChatManifestV2 | null>(
+    manifestPath,
+    null,
   )
+  const currentRevision = isChatManifestV2(currentManifest)
+    ? currentManifest.revision
+    : null
+  const revision: ChatSnapshotRevision = currentRevision === "a" ? "b" : "a"
+  const snapshotDir = await prepareSnapshotDir(pp, revision)
 
-  // Save each conversation's messages separately
   const byConversation = new Map<string, DisplayMessage[]>()
   for (const msg of messages) {
     const list = byConversation.get(msg.conversationId) ?? []
@@ -97,35 +156,62 @@ export async function saveChatHistory(
     byConversation.set(msg.conversationId, list)
   }
 
-  for (const [convId, msgs] of byConversation) {
-    // Keep last 100 messages per conversation
-    const toSave = msgs.slice(-100).map(normalizeMessage)
-    await writeFile(
-      `${pp}/.zhenguo/chats/${convId}.json`,
-      JSON.stringify(toSave, null, 2)
-    )
+  for (const conversation of conversations) {
+    const toSave = (byConversation.get(conversation.id) ?? [])
+      .slice(-100)
+      .map(normalizeMessage)
+    await writeJsonFile(`${snapshotDir}/${conversation.id}.json`, toSave)
   }
+
+  const nextManifest: ChatManifestV2 = {
+    schemaVersion: 2,
+    revision,
+    conversations,
+  }
+  await writeJsonFile(manifestPath, nextManifest)
 }
 
 export async function loadChatHistory(casePath: string): Promise<PersistedChatData> {
   const pp = normalizePath(casePath)
-  try {
-    const convContent = await readFile(`${pp}/.zhenguo/conversations.json`)
-    const conversations = JSON.parse(convContent) as Conversation[]
-
-    const allMessages: DisplayMessage[] = []
-    for (const conv of conversations) {
-      try {
-        const msgContent = await readFile(`${pp}/.zhenguo/chats/${conv.id}.json`)
-        const msgs = JSON.parse(msgContent) as DisplayMessage[]
-        allMessages.push(...msgs.map(normalizeMessage))
-      } catch {
-        // Ignore missing conversation files.
-      }
-    }
-
-    return { conversations, messages: allMessages }
-  } catch {
+  const manifest = await readJsonFile<Conversation[] | ChatManifestV2 | null>(
+    `${pp}/.zhenguo/conversations.json`,
+    null,
+  )
+  if (manifest === null) {
     return { conversations: [], messages: [] }
   }
+
+  const isV2 = isChatManifestV2(manifest)
+  const conversations = Array.isArray(manifest)
+    ? manifest
+    : isV2
+      ? manifest.conversations
+      : null
+  if (!conversations) {
+    throw createAppError("JSON_PARSE", "聊天清单结构无效，已停止加载以避免覆盖原数据。")
+  }
+
+  const allMessages: DisplayMessage[] = []
+  for (const conversation of conversations) {
+    const messagePath = isV2
+      ? `${pp}/.zhenguo/chats/${manifest.revision}/${conversation.id}.json`
+      : `${pp}/.zhenguo/chats/${conversation.id}.json`
+    const messages = await readJsonFile<DisplayMessage[] | null>(messagePath, null)
+    if (messages === null) {
+      if (isV2) {
+        throw createAppError(
+          "FILE_IO",
+          `聊天快照不完整：缺少会话 ${conversation.id} 的消息文件。`,
+          { hint: "请从 conversations.json.bak 恢复上一份完整快照。" },
+        )
+      }
+      continue
+    }
+    if (!Array.isArray(messages)) {
+      throw createAppError("JSON_PARSE", `聊天消息文件结构无效：${messagePath}`)
+    }
+    allMessages.push(...messages.map(normalizeMessage))
+  }
+
+  return { conversations, messages: allMessages }
 }

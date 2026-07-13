@@ -23,6 +23,7 @@ export type AuthKeyRotatedEventDetail = {
 }
 
 interface AuthState {
+  generation: number
   status: AuthStatus
   accessToken: string | null
   refreshToken: string | null
@@ -42,11 +43,16 @@ interface AuthState {
   syncActiveKey: () => Promise<void>
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>
   logout: () => Promise<void>
-  setSession: (tokens: AuthTokens, user: AuthUser | null) => Promise<void>
+  setSession: (
+    tokens: AuthTokens,
+    user: AuthUser | null,
+    guard?: { generation: number; refreshToken: string },
+  ) => Promise<boolean>
   clearSession: () => Promise<void>
 }
 
 const INITIAL_AUTH_STATE = {
+  generation: 0,
   status: "idle" as AuthStatus,
   accessToken: null,
   refreshToken: null,
@@ -121,15 +127,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   hydrate: async () => {
-    set({ status: "authenticating", error: null })
+    const generation = get().generation + 1
+    set({ generation, status: "authenticating", error: null })
 
     const [tokens, cachedUser] = await Promise.all([
       accountStore.getAuthTokens(),
       accountStore.getAuthUser(),
     ])
 
+    if (get().generation !== generation) {
+      return
+    }
+
     if (!tokens) {
-      set({ ...INITIAL_AUTH_STATE, status: "unauthenticated" })
+      set({ ...INITIAL_AUTH_STATE, generation, status: "unauthenticated" })
       return
     }
 
@@ -145,6 +156,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     try {
       const user = await authApi.me()
+      if (get().generation !== generation) {
+        return
+      }
       const current = get()
       const activeTokens =
         current.accessToken && current.refreshToken && current.expiresAt
@@ -155,6 +169,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           }
           : tokens
       await persistSession(activeTokens, user)
+      if (get().generation !== generation) {
+        await accountStore.clearAccount()
+        return
+      }
       set({
         status: "authenticating",
         accessToken: activeTokens.accessToken,
@@ -213,7 +231,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   login: async (email, password, turnstileToken) => {
-    set({ status: "authenticating", profile: null, error: null })
+    const generation = get().generation + 1
+    set({ generation, status: "authenticating", profile: null, error: null })
 
     try {
       const response = await authApi.login({
@@ -228,6 +247,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const tokens = authApi.tokensFromLoginResponse(response)
       await persistSession(tokens, response.user)
+      if (get().generation !== generation) {
+        await accountStore.clearAccount()
+        return
+      }
       set({
         status: "authenticating",
         accessToken: tokens.accessToken,
@@ -252,12 +275,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   register: async (req) => {
-    set({ status: "authenticating", profile: null, error: null })
+    const generation = get().generation + 1
+    set({ generation, status: "authenticating", profile: null, error: null })
 
     try {
       const response = await authApi.register(req)
       const tokens = authApi.tokensFromLoginResponse(response)
       await persistSession(tokens, response.user)
+      if (get().generation !== generation) {
+        await accountStore.clearAccount()
+        return
+      }
       set({
         status: "authenticating",
         accessToken: tokens.accessToken,
@@ -298,16 +326,39 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   logout: async () => {
     const refreshToken = get().refreshToken
+    await get().clearSession()
     try {
       await authApi.logout(refreshToken ?? undefined)
     } catch {
       // Local logout must complete even if the server cannot be reached.
     }
-    await get().clearSession()
   },
 
-  setSession: async (tokens, user) => {
-    await persistSession(tokens, user)
+  setSession: async (tokens, user, guard) => {
+    const isCurrent = () => (
+      !guard || (
+        get().generation === guard.generation &&
+        get().refreshToken === guard.refreshToken &&
+        get().status !== "unauthenticated"
+      )
+    )
+    if (!isCurrent()) {
+      return false
+    }
+
+    const committed = await enqueueAuthPersistence(async () => {
+      if (!isCurrent()) {
+        return false
+      }
+      await persistSession(tokens, user)
+      if (!isCurrent()) {
+        return false
+      }
+      return true
+    })
+    if (!committed || !isCurrent()) {
+      return false
+    }
 
     set({
       status: get().status === "authenticating" ? "authenticating" : "authenticated",
@@ -317,12 +368,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       user,
       error: null,
     })
+    return true
   },
 
   clearSession: async () => {
-    await accountStore.clearAccount()
+    const generation = get().generation + 1
+    set({
+      ...INITIAL_AUTH_STATE,
+      generation,
+      status: "unauthenticated",
+      loginDialogOpen: false,
+    })
+    await enqueueAuthPersistence(() => accountStore.clearAccount())
     await clearManagedGatewayKeys()
-    set({ ...INITIAL_AUTH_STATE, status: "unauthenticated", loginDialogOpen: false })
   },
 }))
 
@@ -343,6 +401,14 @@ async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promis
 
 async function persistUser(user: AuthUser): Promise<void> {
   await accountStore.setAuthUser(user)
+}
+
+let authPersistenceQueue = Promise.resolve()
+
+function enqueueAuthPersistence<T>(operation: () => Promise<T>): Promise<T> {
+  const result = authPersistenceQueue.catch(() => {}).then(operation)
+  authPersistenceQueue = result.then(() => undefined, () => undefined)
+  return result
 }
 
 function waitUntilAuthSettled(): Promise<void> {

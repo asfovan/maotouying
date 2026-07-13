@@ -212,6 +212,9 @@ export function ContractReviewPanel() {
       }
 
       reviewStore.setResult(taskResult.reviewResult, new Date(taskResult.reviewedAt))
+      if (taskResult.warnings?.length) {
+        showToast(taskResult.warnings.join("\n"), "warning")
+      }
     } catch (reviewError) {
       const appError = toAppError(reviewError)
       if (appError.code !== "ABORTED") {

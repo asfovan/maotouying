@@ -10,6 +10,8 @@ const mocks = vi.hoisted(() => ({
   readFile: vi.fn(),
   readTextFileRange: vi.fn(),
   searchInDirectory: vi.fn(),
+  writeCaseFile: vi.fn(),
+  writeCaseFileBytes: vi.fn(),
   writeFile: vi.fn(),
   getLlmConfigForOcr: vi.fn(),
 }))
@@ -23,6 +25,8 @@ vi.mock("@/commands/fs", () => ({
   readFile: mocks.readFile,
   readTextFileRange: mocks.readTextFileRange,
   searchInDirectory: mocks.searchInDirectory,
+  writeCaseFile: mocks.writeCaseFile,
+  writeCaseFileBytes: mocks.writeCaseFileBytes,
   writeFile: mocks.writeFile,
 }))
 
@@ -66,6 +70,8 @@ describe("ai-tools", () => {
     mocks.createDirectory.mockResolvedValue(undefined)
     mocks.listDirectory.mockResolvedValue([])
     mocks.writeFile.mockResolvedValue(undefined)
+    mocks.writeCaseFile.mockResolvedValue(undefined)
+    mocks.writeCaseFileBytes.mockResolvedValue(undefined)
     mocks.readFile.mockResolvedValue("plain file")
     mocks.readTextFileRange.mockResolvedValue({
       text: "hello",
@@ -678,7 +684,12 @@ describe("ai-tools", () => {
       bytesWritten: 19,
       sha256After: await sha256Text("第一行\n第二行"),
     })
-    expect(mocks.writeFile).toHaveBeenCalledWith("/cases/demo/drafts/摘要.md", "第一行\n第二行")
+    expect(mocks.writeCaseFile).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/drafts/摘要.md",
+      "第一行\n第二行",
+      false,
+    )
   })
 
   it("rejects write_text_file targets outside drafts and notes for create_draft", async () => {
@@ -746,6 +757,27 @@ describe("ai-tools", () => {
       status: "pending",
       summary: "脱敏合同姓名",
     })
+  })
+
+  it("rejects text patches for binary document containers", async () => {
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "propose_text_patch",
+            arguments: JSON.stringify({
+              path: "materials/合同.pdf",
+              baseSha256: "auto",
+              replacements: [{ original: "甲方", replacement: "乙方" }],
+              summary: "错误地修改 PDF",
+            }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).rejects.toThrow("文本补丁只允许纯文本文件")
+
+    expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
   it("writes a patch record when applying a pending patch", async () => {

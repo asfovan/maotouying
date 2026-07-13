@@ -1,6 +1,13 @@
 import { useEffect, useRef } from "react"
 import { Loader2 } from "lucide-react"
-import { Crepe } from "@milkdown/crepe"
+import { CrepeBuilder } from "@milkdown/crepe/builder"
+import { blockEdit } from "@milkdown/crepe/feature/block-edit"
+import { cursor } from "@milkdown/crepe/feature/cursor"
+import { linkTooltip } from "@milkdown/crepe/feature/link-tooltip"
+import { listItem } from "@milkdown/crepe/feature/list-item"
+import { placeholder } from "@milkdown/crepe/feature/placeholder"
+import { table } from "@milkdown/crepe/feature/table"
+import { topBar } from "@milkdown/crepe/feature/top-bar"
 import "@milkdown/crepe/theme/common/style.css"
 import "@milkdown/crepe/theme/frame.css"
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react"
@@ -47,7 +54,7 @@ function MilkdownEditorInner({
   const onErrorRef = useRef(onError)
   const onReadyRef = useRef(onReady)
   const reportedErrorRef = useRef(false)
-  const crepeRef = useRef<Crepe | null>(null)
+  const crepeRef = useRef<CrepeBuilder | null>(null)
 
   useEffect(() => {
     onChangeRef.current = onChange
@@ -67,94 +74,83 @@ function MilkdownEditorInner({
 
   const { get, loading } = useEditor(
     (root) => {
-      const crepe = new Crepe({
+      const crepe = new CrepeBuilder({
         root,
         defaultValue: initialValue,
-        features: {
-          [Crepe.Feature.Cursor]: true,
-          [Crepe.Feature.ListItem]: true,
-          [Crepe.Feature.LinkTooltip]: true,
-          [Crepe.Feature.ImageBlock]: false,
-          [Crepe.Feature.BlockEdit]: true,
-          [Crepe.Feature.Toolbar]: false,
-          [Crepe.Feature.Placeholder]: true,
-          [Crepe.Feature.CodeMirror]: false,
-          [Crepe.Feature.Table]: true,
-          [Crepe.Feature.Latex]: false,
-          [Crepe.Feature.TopBar]: true,
-        },
-        featureConfigs: {
-          [Crepe.Feature.Placeholder]: {
-            text: "输入正文，使用 / 插入标题、列表、表格等块",
-          },
-          [Crepe.Feature.BlockEdit]: {
-            textGroup: {
-              label: "文本",
-              text: {
-                label: "正文",
-              },
-              h1: {
-                label: "一级标题",
-              },
-              h2: {
-                label: "二级标题",
-              },
-              h3: {
-                label: "三级标题",
-              },
-              h4: {
-                label: "四级标题",
-              },
-              h5: {
-                label: "五级标题",
-              },
-              h6: {
-                label: "六级标题",
-              },
-              quote: {
-                label: "引用",
-              },
-              divider: {
-                label: "分隔线",
-              },
-            },
-            listGroup: {
-              label: "列表",
-              bulletList: {
-                label: "无序列表",
-              },
-              orderedList: {
-                label: "有序列表",
-              },
-              taskList: {
-                label: "任务列表",
-              },
-            },
-            advancedGroup: {
-              label: "高级",
-              image: null,
-              codeBlock: {
-                label: "代码块",
-              },
-              table: {
-                label: "表格",
-              },
-              math: null,
-            },
-          },
-          [Crepe.Feature.TopBar]: {
-            headingOptions: [
-              { label: "正文", level: null },
-              { label: "一级标题", level: 1 },
-              { label: "二级标题", level: 2 },
-              { label: "三级标题", level: 3 },
-              { label: "四级标题", level: 4 },
-              { label: "五级标题", level: 5 },
-              { label: "六级标题", level: 6 },
-            ],
-          },
-        },
       })
+        .addFeature(cursor)
+        .addFeature(listItem)
+        .addFeature(linkTooltip)
+        .addFeature(blockEdit, {
+          textGroup: {
+            label: "文本",
+            text: {
+              label: "正文",
+            },
+            h1: {
+              label: "一级标题",
+            },
+            h2: {
+              label: "二级标题",
+            },
+            h3: {
+              label: "三级标题",
+            },
+            h4: {
+              label: "四级标题",
+            },
+            h5: {
+              label: "五级标题",
+            },
+            h6: {
+              label: "六级标题",
+            },
+            quote: {
+              label: "引用",
+            },
+            divider: {
+              label: "分隔线",
+            },
+          },
+          listGroup: {
+            label: "列表",
+            bulletList: {
+              label: "无序列表",
+            },
+            orderedList: {
+              label: "有序列表",
+            },
+            taskList: {
+              label: "任务列表",
+            },
+          },
+          advancedGroup: {
+            label: "高级",
+            image: null,
+            codeBlock: {
+              label: "代码块",
+            },
+            table: {
+              label: "表格",
+            },
+            math: null,
+          },
+        })
+        .addFeature(placeholder, {
+          text: "输入正文，使用 / 插入标题、列表、表格等块",
+        })
+        .addFeature(table)
+        .addFeature(topBar, {
+          headingOptions: [
+            { label: "正文", level: null },
+            { label: "一级标题", level: 1 },
+            { label: "二级标题", level: 2 },
+            { label: "三级标题", level: 3 },
+            { label: "四级标题", level: 4 },
+            { label: "五级标题", level: 5 },
+            { label: "六级标题", level: 6 },
+          ],
+        })
       crepeRef.current = crepe
 
       crepe.on((listener) => {

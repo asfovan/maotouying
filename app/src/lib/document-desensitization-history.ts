@@ -1,8 +1,8 @@
-import { createDirectory, readFile, writeFile } from "@/commands/fs"
 import type {
   DocumentDesensitizationConfig,
   DocumentDesensitizationResult,
 } from "@/lib/document-desensitization-prompts"
+import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 
 const DOCUMENT_DESENSITIZATION_INDEX_FILE = ".zhenguo/document-desensitization-index.json"
@@ -28,10 +28,6 @@ export interface DocumentDesensitizationIndex {
   records: DocumentDesensitizationHistoryRecord[]
 }
 
-function getIndexDirPath(casePath: string): string {
-  return normalizePath(joinPath(casePath, ".zhenguo"))
-}
-
 function getIndexFilePath(casePath: string): string {
   return normalizePath(joinPath(casePath, DOCUMENT_DESENSITIZATION_INDEX_FILE))
 }
@@ -53,17 +49,14 @@ function isValidRecord(value: unknown): value is DocumentDesensitizationHistoryR
 export async function readDocumentDesensitizationHistory(
   casePath: string,
 ): Promise<DocumentDesensitizationIndex> {
-  try {
-    const raw = await readFile(getIndexFilePath(casePath))
-    const parsed = JSON.parse(raw) as Partial<DocumentDesensitizationIndex> | null
-
-    return {
-      records: Array.isArray(parsed?.records)
-        ? parsed.records.filter(isValidRecord)
-        : [],
-    }
-  } catch {
-    return { records: [] }
+  const parsed = await readJsonFile<Partial<DocumentDesensitizationIndex> | null>(
+    getIndexFilePath(casePath),
+    null,
+  )
+  return {
+    records: Array.isArray(parsed?.records)
+      ? parsed.records.filter(isValidRecord)
+      : [],
   }
 }
 
@@ -74,8 +67,7 @@ export async function appendDocumentDesensitizationRecord(
   const index = await readDocumentDesensitizationHistory(casePath)
   index.records.push(record)
 
-  await createDirectory(getIndexDirPath(casePath))
-  await writeFile(getIndexFilePath(casePath), JSON.stringify(index, null, 2))
+  await writeJsonFile(getIndexFilePath(casePath), index)
 }
 
 export async function deleteDocumentDesensitizationRecord(
@@ -84,15 +76,7 @@ export async function deleteDocumentDesensitizationRecord(
 ): Promise<void> {
   const index = await readDocumentDesensitizationHistory(casePath)
 
-  await createDirectory(getIndexDirPath(casePath))
-  await writeFile(
-    getIndexFilePath(casePath),
-    JSON.stringify(
-      {
-        records: index.records.filter((record) => record.id !== id),
-      },
-      null,
-      2,
-    ),
-  )
+  await writeJsonFile(getIndexFilePath(casePath), {
+    records: index.records.filter((record) => record.id !== id),
+  })
 }

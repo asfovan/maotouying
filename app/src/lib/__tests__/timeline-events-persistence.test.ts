@@ -106,6 +106,13 @@ describe("timeline-events-persistence", () => {
 
     await mergeGeneratedTimelineEvents("/cases/demo", [
       { date: "2024-01-01", event: "签订合同", source: "materials/合同.pdf" },
+      {
+        date: "2024-01-01",
+        event: "签订合同",
+        source: "evidence/签约照片.jpg",
+        sourceLocation: "evidence/签约照片.jpg#chars=11200-23200",
+        excerpt: "双方于2024年1月1日签订合同",
+      },
       { date: "2024-01", event: "支付首付款", source: "materials/付款凭证.pdf" },
       { date: "unknown", event: "双方口头沟通", source: "notes/会议纪要.md" },
     ])
@@ -126,6 +133,8 @@ describe("timeline-events-persistence", () => {
         id: "existing-id",
         date: "2024-01-01",
         event: "签订合同",
+        refs: ["materials/合同.pdf", "evidence/签约照片.jpg"],
+        notes: expect.stringContaining("#chars=11200-23200"),
       }),
       expect.objectContaining({
         date: "unknown",

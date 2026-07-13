@@ -120,7 +120,7 @@ describe("ai-tool-runner", () => {
     expect(maxActive).toBeLessThanOrEqual(4)
   })
 
-  it("allows five more rounds when the model explicitly requests them", async () => {
+  it("continues automatically after the five-round soft boundary", async () => {
     let round = 0
     const executeToolCall = vi.fn(async () => "ok")
     const onToolCallLimitExceeded = vi.fn()
@@ -128,15 +128,8 @@ describe("ai-tool-runner", () => {
     mocks.streamChat.mockImplementation(
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
         round += 1
-        if (round <= 5) {
+        if (round <= 6) {
           callbacks.onToolCalls?.([readCall(`call-${round}`, `materials/${round}.md`)])
-          callbacks.onDone()
-          return
-        }
-
-        if (round === 6) {
-          callbacks.onToken("[REQUEST_MORE_ROUNDS]\n")
-          callbacks.onToolCalls?.([readCall("call-6", "materials/6.md")])
           callbacks.onDone()
           return
         }
@@ -158,7 +151,7 @@ describe("ai-tool-runner", () => {
     expect(onToolCallLimitExceeded).not.toHaveBeenCalled()
   })
 
-  it("forces a final no-tool answer when the model keeps calling tools after the limit", async () => {
+  it("executes fifteen tool rounds and then forces a final no-tool answer", async () => {
     let round = 0
     const content: string[] = []
     const toolChoices: Array<unknown> = []
@@ -169,7 +162,7 @@ describe("ai-tool-runner", () => {
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks, options?: { toolChoice?: string }) => {
         toolChoices.push(options?.toolChoice)
         round += 1
-        if (round <= 6) {
+        if (round <= 15) {
           callbacks.onToolCalls?.([readCall(`call-${round}`, `materials/${round}.md`)])
           callbacks.onDone()
           return
@@ -191,9 +184,39 @@ describe("ai-tool-runner", () => {
       onToolCallLimitExceeded,
     })
 
-    expect(executeToolCall).toHaveBeenCalledTimes(5)
+    expect(executeToolCall).toHaveBeenCalledTimes(15)
     expect(onToolCallLimitExceeded).toHaveBeenCalledTimes(1)
     expect(toolChoices.at(-1)).toBe("none")
     expect(content.join("")).toBe("基于已读取材料给出结论。")
+  })
+
+  it("compacts large tool results before the next round", async () => {
+    let round = 0
+    let nextRoundToolContent = ""
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, messages: Array<{ role: string; content: string }>, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([readCall("large-call", "materials/large.md")])
+          callbacks.onDone()
+          return
+        }
+
+        nextRoundToolContent = [...messages].reverse().find((message) => message.role === "tool")?.content ?? ""
+        callbacks.onToken("done")
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "读取大文件" }],
+      tools: [],
+      executeToolCall: async () => "案情".repeat(100_000),
+    })
+
+    expect(nextRoundToolContent.length).toBeLessThan(100_000)
+    expect(nextRoundToolContent).toContain('"truncated": true')
   })
 })

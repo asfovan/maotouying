@@ -139,6 +139,7 @@ function buildSuccessToolResult(result: ContractReviewTaskResult, resultId: stri
         value: trimForToolResult(term.value, 80),
       })),
       reviewedAt: result.reviewedAt,
+      warnings: result.warnings ?? [],
     },
     null,
     2,
