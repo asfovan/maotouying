@@ -25,10 +25,10 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }))
 
 vi.mock("@/lib/secure-credential-store", () => ({
-  isSecureCredentialStoreAvailable: mocks.available,
-  getSecureCredential: mocks.getSecure,
-  setSecureCredential: mocks.setSecure,
-  deleteSecureCredential: mocks.deleteSecure,
+  isCredentialStoreAvailable: mocks.available,
+  getCredential: mocks.getSecure,
+  setCredential: mocks.setSecure,
+  deleteCredential: mocks.deleteSecure,
 }))
 
 import { getAuthTokens, setAuthTokens } from "@/lib/account-store"
@@ -76,6 +76,20 @@ describe("system secure credential migration", () => {
     expect(mocks.setSecure).toHaveBeenCalledWith("auth.tokens", JSON.stringify(tokens))
     expect(mocks.delete).toHaveBeenCalledWith("authTokens")
     expect(mocks.set).not.toHaveBeenCalledWith("authTokens", expect.anything())
+  })
+
+  it("stores auth tokens in the local Store when secure storage is unavailable", async () => {
+    const tokens = {
+      accessToken: "dev-access-token",
+      refreshToken: "dev-refresh-token",
+      expiresAt: 1_900_000_000_000,
+    }
+    mocks.available.mockResolvedValue(false)
+
+    await setAuthTokens(tokens)
+
+    expect(mocks.setSecure).not.toHaveBeenCalled()
+    expect(mocks.values.get("authTokens")).toEqual(tokens)
   })
 
   it("keeps legacy auth tokens when secure migration is denied", async () => {
@@ -147,6 +161,33 @@ describe("system secure credential migration", () => {
       selectedModel: "gpt-5.6-luna",
     }))
     expect(persisted).not.toHaveProperty("apiKeys")
+  })
+
+  it("keeps provider keys in the local Store when secure storage is unavailable", async () => {
+    const config = {
+      apiKeys: {
+        openai: "dev-openai-secret",
+        anthropic: "",
+        glm: "",
+        minimax: "",
+        deepseek: "",
+      },
+      selectedProvider: "openai",
+      selectedModel: "gpt-5.6-luna",
+      thinkingLevel: "off",
+      maxContextSize: 204800,
+      ocrApiUrl: "",
+      ocrModel: "",
+      webSearchEnabled: false,
+    } as LlmConfig
+    mocks.available.mockResolvedValue(false)
+
+    await saveLlmConfig(config)
+
+    expect(mocks.setSecure).not.toHaveBeenCalled()
+    expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+      apiKeys: expect.objectContaining({ openai: "dev-openai-secret" }),
+    }))
   })
 
   it("does not erase plaintext provider keys when secure migration fails", async () => {

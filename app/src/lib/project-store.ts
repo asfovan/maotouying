@@ -15,10 +15,10 @@ import {
   type ProviderId,
 } from "@/lib/zhenguo-models"
 import {
-  deleteSecureCredential,
-  getSecureCredential,
-  isSecureCredentialStoreAvailable,
-  setSecureCredential,
+  deleteCredential,
+  getCredential,
+  isCredentialStoreAvailable,
+  setCredential,
 } from "@/lib/secure-credential-store"
 
 const STORE_NAME = "app-state.json"
@@ -119,13 +119,13 @@ function llmConfigWithoutSecrets(config: LlmConfig) {
 export async function saveLlmConfig(config: LlmConfig): Promise<void> {
   const store = await getStore()
   const apiKeys = normalizeProviderApiKeys(config.apiKeys)
-  if (await isSecureCredentialStoreAvailable()) {
+  if (await isCredentialStoreAvailable()) {
     for (const provider of PROVIDERS) {
       const key = apiKeys[provider.id].trim()
       if (key) {
-        await setSecureCredential(providerCredentialKey(provider.id), key)
+        await setCredential(providerCredentialKey(provider.id), key)
       } else {
-        await deleteSecureCredential(providerCredentialKey(provider.id))
+        await deleteCredential(providerCredentialKey(provider.id))
       }
     }
     await store.set(LLM_CONFIG_KEY, llmConfigWithoutSecrets(config))
@@ -211,7 +211,7 @@ export async function loadLlmConfig(): Promise<LlmConfig | null> {
   const store = await getStore()
   const raw = await store.get(LLM_CONFIG_KEY)
   const normalized = normalizeLlmConfig(raw)
-  if (!normalized || !(await isSecureCredentialStoreAvailable())) {
+  if (!normalized || !(await isCredentialStoreAvailable())) {
     return normalized
   }
 
@@ -224,14 +224,14 @@ export async function loadLlmConfig(): Promise<LlmConfig | null> {
   let migratedLegacyKey = false
   for (const provider of PROVIDERS) {
     const credentialKey = providerCredentialKey(provider.id)
-    const secureValue = await getSecureCredential(credentialKey)
+    const secureValue = await getCredential(credentialKey)
     if (secureValue) {
       apiKeys[provider.id] = secureValue
       continue
     }
     const legacyValue = legacyKeys[provider.id].trim()
     if (legacyValue) {
-      await setSecureCredential(credentialKey, legacyValue)
+      await setCredential(credentialKey, legacyValue)
       apiKeys[provider.id] = legacyValue
       migratedLegacyKey = true
     }

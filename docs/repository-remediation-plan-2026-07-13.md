@@ -15,11 +15,11 @@
 - P3 共 3 项：全部完成。
 - 前端回归为 71 个测试文件、344 项测试全部通过；Windows Rust 14 项测试全部通过。
 - `npm audit` 与 `npm audit --omit=dev` 均为 0 漏洞。
-- 生产构建最大 JavaScript chunk 为约 358.93 KB，评估时的 821 KB/919 KB 级大 chunk 和大 chunk 警告已消除。
+- 当前生产构建最大应用 JavaScript chunk 为约 453.12 KB（按需加载的 PDF.js legacy 预览层），另有约 1.10 MB 的独立 PDF.js legacy worker 仅在进入 PDF 预览时加载；评估时的 821 KB/919 KB 级主应用大 chunk 和警告已消除。
 
 2026-07-14 的 macOS 实机诊断新增两项高优先级未解决问题：WebKit 原生 PDF 插件会在证据装册/目录预览时崩溃并导致应用回到案件总览；装册页与页码计算使用不同的目录扫描方式，会静默漏掉 `evidence/` 子目录中的已绑定 PDF。因此，本文原有 Windows/通用修复结论不应解读为证据装册工作流已经完成跨平台验收。
 
-2026-07-15 已完成对应代码修复：macOS 所有 PDF 入口不再挂载 WebKit 原生 PDFPlugin，改为系统应用打开/Finder 定位；页码计算、装册和目录预检统一使用递归候选集并保留完整案件相对路径；任何缺失、不支持、非法引用或解析失败的输入都会阻断生成，Rust 合并器不再静默跳过并以原子写保留旧完整输出。前端 73 个测试文件、357 项测试、生产构建，以及 macOS Rust 17 项测试、fmt/check/clippy 均通过。跨平台安装包与 20 次真实操作循环仍待人工验收。
+2026-07-15 已完成对应代码修复：普通材料、证据目录和装册 PDF 均改由按需加载的 PDF.js Canvas 在应用内分页渲染，不再依赖 WebKit PDFPlugin，系统应用打开仅作为加载失败兜底。PDF 文件通过受已打开案件规范化根目录限制的 Tauri 原始二进制 IPC 传入；PDF.js legacy 主线程、worker、CMap、标准字体和 wasm 均随安装包发布，可兼容 macOS 14.3 WebKit，以及未嵌入 `STSong-Light`、依赖 `UniGB-UCS2-H` 的合法 PDF。页码计算、装册和目录预检统一使用递归候选集并保留完整案件相对路径；任何缺失、不支持、非法引用或解析失败的输入都会阻断生成，Rust 合并器不再静默跳过并以原子写保留旧完整输出。macOS debug 构建默认不访问 Keychain，避免每次重编译后对多个凭据项连续弹授权框；release 仍使用 Keychain。前端 73 个测试文件、364 项测试、生产构建，以及 macOS Rust 20 项测试、fmt/check/clippy 均通过；演示案件的目录与装册 PDF 已完成一次应用内实机预览。跨平台安装包与 20 次真实操作循环仍待人工验收。
 
 本轮最重要的结果是建立了四条统一底座：
 
@@ -150,13 +150,18 @@ Codex 不受本应用 `ai-tool-runner.ts` 的 5/15 轮配置约束，但同样�
 | 文件哈希 | RustCrypto/hashes `sha2`（约 2,242 stars，MIT/Apache-2.0）、`ring`（约 4,098，Apache-2.0 + ISC）、BLAKE3（约 6,321，多许可证） | SHA-256 与现有 fingerprint/缓存语义最通用；`ring` 过重，BLAKE3 性能更好但会引入不同摘要语义 | `sha2 0.10.9` |
 | 前端任务队列 | `p-queue`（约 4,237 stars，MIT）、Bottleneck（约 1,996，MIT）、BullMQ（约 9,095，MIT） | `p-queue` 是浏览器/ESM 友好的进程内 Promise 队列；Bottleneck 偏限流；BullMQ 需要 Redis/Node 服务，不适合本地桌面端 | `p-queue 9.3.1` |
 | Windows 凭据 | keyring-rs（约 747 stars，MIT/Apache-2.0）、windows-rs（约 12,557，Apache-2.0）、Vanara（约 2,075，MIT） | keyring-rs 提供跨平台抽象且直接覆盖 Windows Credential Manager；windows-rs 需要自行处理底层 API；Vanara 是 C# 生态 | target-specific `keyring 4.1.4` |
+| 应用内 PDF 预览 | Mozilla `pdf.js`（约 53,568 stars，Apache-2.0）、`react-pdf`（约 11,124，MIT）、`@react-pdf-viewer/core`（约 2,610，许可元数据不明确） | `react-pdf` 是 PDF.js 的活跃 React 薄封装，10.4.1 明确支持 React 19；直接使用 PDF.js 需要自行维护更多渲染生命周期，React PDF Viewer 最新 npm 版本停在 2023 | `react-pdf 10.4.1` / `pdfjs-dist 5.4.296` |
+| Vite 静态资源复制 | `vite-plugin-static-copy` 4.1.1、`rollup-plugin-copy` 3.5.0、`vite-plugin-cp` 6.0.3（均 MIT） | `vite-plugin-static-copy` 直接支持 Vite 8、开发服务器和生产构建，2026-06 仍更新；rollup-plugin-copy 停在 2023，vite-plugin-cp 更偏通用插件集合 | `vite-plugin-static-copy 4.1.1` |
 
 基于上游的本仓库改造点：
 
 - `tempfile`：封装为同目录临时文件、flush/sync、原子 persist；JSON 在替换前维护完整 `.bak`。
 - `sha2`：流式计算 SHA-256，并与 size、纳秒 mtime 一起组成 fingerprint；未仅依赖 mtime。
 - `p-queue`：fingerprint 并发 4、文件分析并发 2；checkpoint 另用串行 write chain，避免并发写坏 JSON。
-- `keyring`：仅在 Windows target 编译；固定 service 为 `com.maotouying.desktop`，限制 credential key 字符集/长度，迁移成功后删除 Tauri Store 明文。
+- `keyring`：仅在 Windows/macOS target 编译；固定 service 为 `com.maotouying.desktop`，限制 credential key 字符集/长度，迁移成功后删除 Tauri Store 明文。
+- macOS `tauri dev`：debug 二进制每次重编译会改变 Keychain 访问身份，因此默认使用独立的 `development-credentials.json` 保存开发凭据；首次可显式把已有 Keychain token/API Key 导入一次，设置 `MAOTOUYING_DEV_KEYCHAIN=1` 可专门测试 Keychain。release 构建始终使用 Keychain。
+- `react-pdf`：所有 PDF 预览统一动态加载 Canvas 查看器，完全绕开 WebKit PDFPlugin。主线程与 worker 均绑定 PDF.js legacy 构建并随应用发布，不依赖 CDN；主线程在加载模块前补齐 macOS 14.3 WebKit 缺少的 `Promise.withResolvers`、`URL.parse`、`AbortSignal.any`；提供分页、缩放、真实错误详情、重试和系统应用兜底。
+- `vite-plugin-static-copy`：把 PDF.js legacy worker、CMap、standard fonts 和 wasm 共 193 项原样复制到构建产物；PDF 通过受已打开案件规范化根目录校验的 64 MB 上限原始二进制 IPC 传入，既避免 PDF.js fetch Tauri 自定义 asset protocol，也不会被 Unix 隐藏目录 glob 排除 `.zhenguo`，符号链接逃逸仍被拒绝。
 
 ## 6. 关键实现位置
 
@@ -168,6 +173,7 @@ Codex 不受本应用 `ai-tool-runner.ts` 的 5/15 轮配置约束，但同样�
 | 工具链与批处理 | `app/src/lib/ai-tool-runner.ts`、`app/src/lib/ai-tools/run-batch-analysis.ts`、`app/src/lib/use-chat-send.ts` |
 | 持久化与 dirty/CAS | `app/src/lib/json-file-store.ts`、`persist.ts`、`editor-file-session.ts`、`app/src/stores/editor-session-store.ts` |
 | 认证和凭据 | `app/src/stores/auth-store.ts`、`app/src/lib/account-store.ts`、`project-store.ts`、`secure-credential-store.ts`、`app/src-tauri/src/commands/system.rs` |
+| 应用内 PDF 预览 | `app/src/components/editor/safe-pdf-preview.tsx`、`pdf-canvas-preview.tsx`、`app/src-tauri/src/commands/fs.rs` |
 | 网络和外链边界 | `app/src/lib/open-external-url.ts`、`app/src-tauri/tauri.conf.json` |
 | CI 与依赖治理 | `.github/workflows/ci.yml`、`.github/dependabot.yml`、`app/package.json` |
 
@@ -241,16 +247,17 @@ Tauri asset scope 初始为空，打开案件后按需授权；但本进程打�
 
 建议修复：
 
-1. 不再在 macOS 上自动挂载原生 `<object>` PDF 预览；短期可显示生成成功状态、文件路径和“使用系统应用打开/导出”操作，确保预览失败不影响装册结果。
-2. 中期改用跨平台、可测试的 PDF.js 预览层，或由受控 Rust 命令提供分页渲染/字节读取；避免继续依赖 WebKit PDFPlugin 对 Tauri asset protocol 的 byte-range 行为。
+1. 普通材料、证据目录和装册 PDF 均不再挂载原生 `<object>`，统一走跨平台、可测试的 PDF.js Canvas 预览层。
+2. PDF.js 不直接 fetch Tauri asset protocol；Rust 校验目标位于已打开案件的规范化根目录内，并检查 PDF 扩展名和 64 MB 上限后，通过原始二进制 IPC 返回文件内容。
 3. 将“生成 PDF”和“预览 PDF”拆成独立状态。预览加载失败不得重置案件、活动视图、页码或已生成文件状态。
 4. 对普通材料 PDF 预览、已有缓存装册 PDF 进入页面、生成后首次预览、目录 PDF 预览分别增加 macOS 实机回归。
 
 实际落地：
 
-- 新增 Rust `get_runtime_platform`，前端平台确认前不挂载 PDF `<object>`；macOS 和未知平台统一使用系统应用打开/Finder 定位降级，Windows/Linux 保留原生内嵌预览。
-- 普通材料、装册 PDF、目录 PDF 共用 `SafePdfPreview`，生成状态与预览能力保持独立。
-- `runtime-platform.test.ts` 覆盖 macOS、未知平台和检测前状态均不得创建原生 PDFPlugin。
+- 普通材料、证据装册和目录 PDF 共用按需加载的 `react-pdf`/PDF.js Canvas 预览，支持分页、缩放和文本层，完全绕开 WebKit PDFPlugin；加载失败时才显示系统应用/Finder 操作。
+- PDF.js legacy 主线程、worker、CMap、standard fonts 和 wasm 随安装包本地发布，不依赖外部 CDN；`UniGB-UCS2-H` 等中文 CMap 有专项解析验证。
+- 新增受已打开案件规范化根目录限制的 `read_pdf_file_bytes` 原始二进制命令，拒绝未授权路径、符号链接逃逸、非 PDF 和超过 64 MB 的文件，不再依赖 PDF.js 对 asset protocol 的 fetch 支持。该独立授权同时解决了 Unix asset glob 默认不匹配 `.zhenguo` 隐藏目录的问题。
+- 自动化覆盖旧 WebKit API 兼容层、IPC ArrayBuffer/数组返回和 PDF 二进制扩展名校验。
 
 验收标准：
 
@@ -293,7 +300,7 @@ Tauri asset scope 初始为空，打开案件后按需授权；但本进程打�
 | `kornelski/rust-security-framework` 3.7.0 | macOS 原生 Security.framework 绑定，MIT/Apache-2.0，约 301 stars，2026-02 仍活跃 | 能力完整但层级过低，会重复封装凭据语义 |
 | `lindongchen/tauri-plugin-keychain` 2.0.2 | Tauri 插件，MIT/Apache-2.0，约 12 stars，最后更新 2024-11 | 社区和维护活跃度不足，不替换现有链路 |
 
-实际落地基于 `keyring-rs 4.1.4` 的 `v1` feature，macOS 依赖链为 `apple-native-keyring-store 1.0.1 -> security-framework 3.7.0`。`secure_credential_store_available` 已对 macOS 开放，沿用现有 token/API Key 明文迁移、覆盖、读取和删除逻辑；自动化测试确认系统凭据写入被拒绝时不会删除旧 Store 数据。
+实际落地基于 `keyring-rs 4.1.4` 的 `v1` feature，macOS 依赖链为 `apple-native-keyring-store 1.0.1 -> security-framework 3.7.0`。签名 release 构建开放系统凭据后端，沿用现有 token/API Key 明文迁移、覆盖、读取和删除逻辑；自动化测试确认系统凭据写入被拒绝时不会删除旧 Store 数据。由于 `target/debug/zhenguo` 每次重编译都会改变 Keychain 识别的访问身份并对每个凭据连续弹窗，macOS debug 默认改用独立的 `development-credentials.json`，首次启动可在用户确认后把已有 Keychain 凭据导入一次；仅当显式设置 `MAOTOUYING_DEV_KEYCHAIN=1` 时才直接测试真实 Keychain。
 
 macOS 关闭主窗口仍遵循平台习惯隐藏应用；通过菜单或 `Cmd+Q` 真正退出时，如存在 dirty document，会显示放弃修改确认并允许取消退出。
 
@@ -315,7 +322,7 @@ macOS 关闭主窗口仍遵循平台习惯隐藏应用；通过菜单或 `Cmd+Q`
 5. 重点验证 POSIX symlink、大小写敏感卷、Unicode 文件名、`/Volumes/...`、Finder alias、同目录 atomic rename 和父目录 fsync 语义。
 6. [x] 补齐 macOS 应用退出时 dirty document 提示；关闭窗口继续隐藏，不丢失进程内状态。
 7. [x] 静态验证 opener、CSP、OCR URL 和按案件 asset scope；真实支付/验证页面仍需手测。
-8. [x] 按第 8.4 节移除 macOS PDFPlugin 触发路径；普通 PDF、装册 PDF、目录 PDF 和缓存 PDF 的 20 次实机循环仍待执行。
+8. [x] 按第 8.4 节从全部 PDF 入口移除 PDFPlugin，改为受控二进制 IPC + 应用内 PDF.js 预览；普通 PDF、装册 PDF、目录 PDF 和缓存 PDF 的 20 次实机循环仍待执行。
 9. [x] 按第 8.5 节统一递归证据候选集并增加子目录自动化样例；Windows/macOS 安装包端到端仍待执行。
 10. 按 `docs/macos-signing-notarization.md` 执行签名、公证、staple、DMG 挂载和 Gatekeeper 验证；按 `docs/release-runbook.md` 完成发布检查。
 11. 将 macOS 专属修改与验证结果追加到本文；只有需要长期强制的规则才回写 `AGENTS.md`。
@@ -328,5 +335,5 @@ macOS 关闭主窗口仍遵循平台习惯隐藏应用；通过菜单或 `Cmd+Q`
 | 2026-07-13 | 完成 P1/P2/P3 Windows/通用代码修复、批处理器、凭据迁移、CI 与依赖治理 | 完成 |
 | 2026-07-13 | 完成前端、Windows Rust、审计、构建和静态发布预检 | 全部通过 |
 | 2026-07-14 | 补充 macOS 实机诊断：证据装册/目录原生 PDF 预览触发 WebKit 崩溃；子目录已绑定 PDF 被装册流程静默遗漏 | 新增 P1，待修复 |
-| 2026-07-15 | 完成 macOS PDF 安全降级、递归证据完整性校验、Keychain、退出保护与原子装册输出 | 前端 357 项、macOS Rust 17 项、build/fmt/check/clippy 全部通过 |
+| 2026-07-15 | 全部 PDF 入口改为按需 PDF.js legacy Canvas，接入受已打开案件根目录限制的二进制 IPC 和本地 worker/CMap/字体/wasm；macOS debug 使用独立凭据存储并支持一次性 Keychain 导入；完成递归证据完整性校验、退出保护与原子装册输出 | 前端 364 项、macOS Rust 20 项、build/fmt/check/clippy 全部通过；演示案件目录/装册已实机预览 |
 | 后续 | 20 次 PDF 工作流实机循环、安装包端到端、签名公证/staple/Gatekeeper | 发布负责人执行 |

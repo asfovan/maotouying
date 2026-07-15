@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: mocks.listen,
 }))
 
-import { openCase } from "@/commands/fs"
+import { openCase, readPdfFileBytes } from "@/commands/fs"
 
 function dir(name: string, parent = "/cases/demo"): FileNode {
   return {
@@ -120,5 +120,46 @@ describe("commands/fs openCase", () => {
 
     await expect(openCase("E:/cases/demo")).rejects.toThrow("案件元数据无法解析")
     expect(mocks.invoke).not.toHaveBeenCalledWith("authorize_case_assets", expect.anything())
+  })
+})
+
+describe("commands/fs PDF bytes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("normalizes a raw IPC ArrayBuffer to Uint8Array", async () => {
+    mocks.invoke.mockResolvedValueOnce(Uint8Array.from([37, 80, 68, 70, 45]).buffer)
+
+    await expect(readPdfFileBytes("/cases/demo/evidence/a.pdf")).resolves.toEqual(
+      Uint8Array.from([37, 80, 68, 70, 45]),
+    )
+    expect(mocks.invoke).toHaveBeenCalledWith("read_pdf_file_bytes", {
+      path: "/cases/demo/evidence/a.pdf",
+    })
+  })
+
+  it("normalizes the JSON-array fallback used by non-raw IPC mocks", async () => {
+    mocks.invoke.mockResolvedValueOnce([37, 80, 68, 70, 45])
+
+    await expect(readPdfFileBytes("C:/cases/demo/evidence/a.pdf")).resolves.toEqual(
+      Uint8Array.from([37, 80, 68, 70, 45]),
+    )
+  })
+
+  it("normalizes a Uint8Array returned by WebKit raw IPC", async () => {
+    mocks.invoke.mockResolvedValueOnce(Uint8Array.from([37, 80, 68, 70, 45]))
+
+    await expect(readPdfFileBytes("/cases/demo/.zhenguo/catalog.pdf")).resolves.toEqual(
+      Uint8Array.from([37, 80, 68, 70, 45]),
+    )
+  })
+
+  it("rejects an unexpected raw IPC response instead of passing empty data to PDF.js", async () => {
+    mocks.invoke.mockResolvedValueOnce({})
+
+    await expect(readPdfFileBytes("/cases/demo/.zhenguo/catalog.pdf")).rejects.toThrow(
+      "无法识别的数据类型",
+    )
   })
 })

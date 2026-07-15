@@ -1,32 +1,114 @@
 import { invoke } from "@tauri-apps/api/core"
+import { load, type Store } from "@tauri-apps/plugin-store"
 
-let availabilityPromise: Promise<boolean> | null = null
+const DEVELOPMENT_STORE_NAME = "development-credentials.json"
+const DEVELOPMENT_IMPORT_MARKER_KEY = "migration.keychain.v1"
 
-export async function isSecureCredentialStoreAvailable(): Promise<boolean> {
-  if (!availabilityPromise) {
-    availabilityPromise = invoke<boolean>("secure_credential_store_available")
-      .catch(() => false)
-  }
-  return availabilityPromise
+export type CredentialStorageMode = "secure" | "development_local" | "local"
+
+export type DevelopmentCredentialImport = {
+  values: Record<string, string>
+  failedKeys: string[]
 }
 
-export async function getSecureCredential(key: string): Promise<string | null> {
-  if (!(await isSecureCredentialStoreAvailable())) {
+let storageModePromise: Promise<CredentialStorageMode> | null = null
+let developmentStorePromise: Promise<Store> | null = null
+
+export async function getCredentialStorageMode(): Promise<CredentialStorageMode> {
+  if (!storageModePromise) {
+    storageModePromise = invoke<CredentialStorageMode>("credential_storage_mode")
+      .catch(() => "local")
+  }
+  return storageModePromise
+}
+
+async function getDevelopmentStore(): Promise<Store> {
+  if (!developmentStorePromise) {
+    developmentStorePromise = load(DEVELOPMENT_STORE_NAME, { defaults: {}, autoSave: true })
+      .catch((error) => {
+        developmentStorePromise = null
+        throw error
+      })
+  }
+  return developmentStorePromise
+}
+
+export async function isSecureCredentialStoreAvailable(): Promise<boolean> {
+  return (await getCredentialStorageMode()) === "secure"
+}
+
+export async function isCredentialStoreAvailable(): Promise<boolean> {
+  return (await getCredentialStorageMode()) !== "local"
+}
+
+export async function getCredential(key: string): Promise<string | null> {
+  const mode = await getCredentialStorageMode()
+  if (mode === "development_local") {
+    return (await getDevelopmentStore()).get<string>(key).then((value) => value ?? null)
+  }
+  if (mode !== "secure") {
     return null
   }
   return invoke<string | null>("get_secure_credential", { key })
 }
 
-export async function setSecureCredential(key: string, value: string): Promise<void> {
-  if (!(await isSecureCredentialStoreAvailable())) {
-    throw new Error("UNSUPPORTED_PLATFORM: secure credential store unavailable")
+export async function setCredential(key: string, value: string): Promise<void> {
+  const mode = await getCredentialStorageMode()
+  if (mode === "development_local") {
+    const store = await getDevelopmentStore()
+    if (value) {
+      await store.set(key, value)
+    } else {
+      await store.delete(key)
+    }
+    return
+  }
+  if (mode !== "secure") {
+    throw new Error("UNSUPPORTED_PLATFORM: credential store unavailable")
   }
   await invoke<void>("set_secure_credential", { key, value })
 }
 
-export async function deleteSecureCredential(key: string): Promise<void> {
-  if (!(await isSecureCredentialStoreAvailable())) {
+export async function deleteCredential(key: string): Promise<void> {
+  const mode = await getCredentialStorageMode()
+  if (mode === "development_local") {
+    await (await getDevelopmentStore()).delete(key)
+    return
+  }
+  if (mode !== "secure") {
     return
   }
   await invoke<void>("delete_secure_credential", { key })
+}
+
+export async function getDevelopmentCredentialImportMarker(): Promise<string | null> {
+  if ((await getCredentialStorageMode()) !== "development_local") {
+    return null
+  }
+  return (await getDevelopmentStore()).get<string>(DEVELOPMENT_IMPORT_MARKER_KEY)
+    .then((value) => value ?? null)
+}
+
+export async function setDevelopmentCredentialImportMarker(value: string): Promise<void> {
+  if ((await getCredentialStorageMode()) !== "development_local") {
+    return
+  }
+  await (await getDevelopmentStore()).set(DEVELOPMENT_IMPORT_MARKER_KEY, value)
+}
+
+export async function importDevelopmentKeychainCredentials(): Promise<DevelopmentCredentialImport> {
+  if ((await getCredentialStorageMode()) !== "development_local") {
+    return { values: {}, failedKeys: [] }
+  }
+
+  const imported = await invoke<DevelopmentCredentialImport>(
+    "import_development_keychain_credentials",
+  )
+  const store = await getDevelopmentStore()
+  for (const [key, value] of Object.entries(imported.values)) {
+    if (value) {
+      await store.set(key, value)
+    }
+  }
+  return imported
 }

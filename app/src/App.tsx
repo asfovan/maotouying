@@ -41,6 +41,7 @@ import { checkForUpdate } from "@/lib/updater"
 import { useUpdateStore } from "@/stores/update-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
+import { prepareDevelopmentCredentials } from "@/lib/development-credential-migration"
 import type { Case } from "@/types/case"
 
 const INIT_TIMEOUT_MS = 3000
@@ -420,6 +421,36 @@ function AuthenticatedApp() {
 }
 
 function App() {
+  const [developmentCredentialsReady, setDevelopmentCredentialsReady] = useState(false)
+
+  useEffect(() => {
+    let cancelled = false
+    void prepareDevelopmentCredentials()
+      .then((result) => {
+        if (cancelled) return
+        if (result.kind === "restored") {
+          if (result.failedCount === 0) {
+            showToast(`已恢复 ${result.restoredCount} 项开发凭据`, "success")
+          } else {
+            showToast(
+              `已恢复 ${result.restoredCount} 项开发凭据，${result.failedCount} 项未获钥匙串授权`,
+              "warning",
+            )
+          }
+        } else if (result.kind === "failed") {
+          showToast(`开发凭据恢复失败：${result.message}`, "warning")
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setDevelopmentCredentialsReady(true)
+        }
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
   useEffect(() => {
     function onKeyRotated(event: Event) {
       const detail = (event as CustomEvent<{ source?: "local" | "remote" }>).detail
@@ -483,6 +514,14 @@ function App() {
       window.clearTimeout(timer)
     }
   }, [])
+
+  if (!developmentCredentialsReady) {
+    return (
+      <div className="flex h-screen items-center justify-center bg-background text-muted-foreground">
+        正在准备开发环境...
+      </div>
+    )
+  }
 
   return (
     <>

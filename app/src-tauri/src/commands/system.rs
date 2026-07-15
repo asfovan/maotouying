@@ -1,7 +1,17 @@
 use dirs::home_dir;
+use serde::Serialize;
+use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 const CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
+const DEVELOPMENT_IMPORT_KEYS: [&str; 6] = [
+    "auth.tokens",
+    "llm.api_key.openai",
+    "llm.api_key.anthropic",
+    "llm.api_key.glm",
+    "llm.api_key.minimax",
+    "llm.api_key.deepseek",
+];
 
 #[derive(Default)]
 pub struct UnsavedDocumentState {
@@ -19,11 +29,6 @@ pub fn get_user_home() -> Result<String, String> {
     let path = home_dir().ok_or_else(|| "Failed to resolve user home directory".to_string())?;
 
     Ok(path.to_string_lossy().replace('\\', "/"))
-}
-
-#[tauri::command]
-pub fn get_runtime_platform() -> &'static str {
-    std::env::consts::OS
 }
 
 #[tauri::command]
@@ -53,8 +58,24 @@ fn validate_credential_key(key: &str) -> Result<&str, String> {
 }
 
 #[tauri::command]
+pub fn credential_storage_mode() -> &'static str {
+    if cfg!(target_os = "windows") || cfg!(all(target_os = "macos", not(debug_assertions))) {
+        return "secure";
+    }
+
+    if cfg!(all(target_os = "macos", debug_assertions)) {
+        if std::env::var("MAOTOUYING_DEV_KEYCHAIN").as_deref() == Ok("1") {
+            return "secure";
+        }
+        return "development_local";
+    }
+
+    "local"
+}
+
+#[tauri::command]
 pub fn secure_credential_store_available() -> bool {
-    cfg!(any(target_os = "windows", target_os = "macos"))
+    credential_storage_mode() == "secure"
 }
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
@@ -114,13 +135,64 @@ pub fn delete_secure_credential(key: String) -> Result<(), String> {
     Err("UNSUPPORTED_PLATFORM: 当前平台尚未接入系统凭据存储".to_string())
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DevelopmentCredentialImport {
+    values: BTreeMap<String, String>,
+    failed_keys: Vec<String>,
+}
+
+#[tauri::command]
+pub fn import_development_keychain_credentials() -> Result<DevelopmentCredentialImport, String> {
+    #[cfg(all(target_os = "macos", debug_assertions))]
+    {
+        if credential_storage_mode() != "development_local" {
+            return Err("UNSUPPORTED_PLATFORM: 当前开发进程未启用本地凭据回退".to_string());
+        }
+
+        let mut values = BTreeMap::new();
+        let mut failed_keys = Vec::new();
+        for key in DEVELOPMENT_IMPORT_KEYS {
+            match credential_entry(key)?.get_password() {
+                Ok(value) => {
+                    values.insert(key.to_string(), value);
+                }
+                Err(keyring::Error::NoEntry) => {}
+                Err(_) => failed_keys.push(key.to_string()),
+            }
+        }
+        Ok(DevelopmentCredentialImport {
+            values,
+            failed_keys,
+        })
+    }
+
+    #[cfg(not(all(target_os = "macos", debug_assertions)))]
+    Err("UNSUPPORTED_PLATFORM: 仅 macOS debug 构建支持开发凭据导入".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn runtime_platform_matches_compile_target() {
-        assert_eq!(get_runtime_platform(), std::env::consts::OS);
+    fn secure_store_is_opt_in_for_macos_debug_builds() {
+        let expected_mode = if cfg!(target_os = "windows")
+            || cfg!(all(target_os = "macos", not(debug_assertions)))
+            || (cfg!(all(target_os = "macos", debug_assertions))
+                && std::env::var("MAOTOUYING_DEV_KEYCHAIN").as_deref() == Ok("1"))
+        {
+            "secure"
+        } else if cfg!(all(target_os = "macos", debug_assertions)) {
+            "development_local"
+        } else {
+            "local"
+        };
+        assert_eq!(credential_storage_mode(), expected_mode);
+        assert_eq!(
+            secure_credential_store_available(),
+            expected_mode == "secure"
+        );
     }
 
     #[test]

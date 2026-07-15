@@ -1,4 +1,4 @@
-use std::collections::hash_map::DefaultHasher;
+use std::collections::{hash_map::DefaultHasher, HashSet};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read as IoRead, Seek, SeekFrom, Write as IoWrite};
@@ -46,6 +46,30 @@ const MAX_SPREADSHEET_ROWS: usize = 100_000;
 const MAX_SPREADSHEET_CELLS: usize = 2_000_000;
 const MAX_EXTRACTED_TEXT_BYTES: usize = 64 * 1024 * 1024;
 static PDF_EXTRACT_PANIC_HOOK_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Default)]
+pub struct AuthorizedCaseRoots {
+    roots: Mutex<HashSet<PathBuf>>,
+}
+
+impl AuthorizedCaseRoots {
+    fn allow(&self, root: PathBuf) -> Result<(), String> {
+        self.roots
+            .lock()
+            .map_err(|_| "FILE_IO: 案件路径授权状态锁已损坏".to_string())?
+            .insert(root);
+        Ok(())
+    }
+
+    fn contains(&self, path: &Path) -> Result<bool, String> {
+        Ok(self
+            .roots
+            .lock()
+            .map_err(|_| "FILE_IO: 案件路径授权状态锁已损坏".to_string())?
+            .iter()
+            .any(|root| path.starts_with(root)))
+    }
+}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -405,7 +429,11 @@ pub fn get_file_fingerprint(path: String) -> Result<FileFingerprint, String> {
 }
 
 #[tauri::command]
-pub fn authorize_case_assets(app: tauri::AppHandle, case_path: String) -> Result<(), String> {
+pub fn authorize_case_assets(
+    app: tauri::AppHandle,
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    case_path: String,
+) -> Result<(), String> {
     let case_root = fs::canonicalize(&case_path).map_err(|error| {
         format_io_error(
             "Failed to canonicalize case directory",
@@ -437,7 +465,8 @@ pub fn authorize_case_assets(app: tauri::AppHandle, case_path: String) -> Result
                 case_root.display(),
                 error
             )
-        })
+        })?;
+    authorized_roots.allow(case_root)
 }
 
 fn ensure_path_within(root: &Path, target: &Path) -> Result<(), String> {
@@ -810,6 +839,45 @@ pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
         .map_err(|e| format!("FILE_IO: Failed to read DOCX '{}': {}", path, e))
 }
 
+#[tauri::command]
+pub fn read_pdf_file_bytes(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<tauri::ipc::Response, String> {
+    let requested_path = Path::new(&path);
+    let canonical_path = fs::canonicalize(requested_path)
+        .map_err(|error| format_io_error("Failed to resolve PDF", requested_path, &error))?;
+    if !authorized_roots.contains(&canonical_path)? {
+        return Err(format!(
+            "PATH_OUT_OF_CASE: PDF 文件未获得当前案件访问授权：'{}'",
+            canonical_path.display()
+        ));
+    }
+
+    read_pdf_bytes(&canonical_path).map(tauri::ipc::Response::new)
+}
+
+fn read_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    let metadata = fs::metadata(path)
+        .map_err(|error| format_io_error("Failed to inspect PDF", path, &error))?;
+    if !metadata.is_file() {
+        return Err(format!("FILE_IO: Path is not a file: '{}'", path.display()));
+    }
+    let extension = path
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("");
+    if !extension.eq_ignore_ascii_case("pdf") {
+        return Err(format!(
+            "FILE_IO: Path is not a PDF file: '{}'",
+            path.display()
+        ));
+    }
+    ensure_file_size_within(path, MAX_PDF_BYTES, "PDF 文件")?;
+
+    fs::read(path).map_err(|error| format_io_error("Failed to read PDF", path, &error))
+}
+
 pub(crate) fn decode_text_file(path: &str) -> Result<String, String> {
     ensure_file_size_within(Path::new(path), MAX_DIRECT_TEXT_BYTES, "文本文件")?;
     let bytes =
@@ -1123,6 +1191,71 @@ mod tests {
         let b = cache_path_for(Path::new("E:/cases/demo/evidence/contract.pdf"));
 
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn pdf_binary_reader_accepts_pdf_and_rejects_other_extensions() {
+        let directory = tempdir().expect("temp dir");
+        let pdf_path = directory.path().join("document.PDF");
+        let text_path = directory.path().join("document.txt");
+        fs::write(&pdf_path, b"%PDF-1.4\n%%EOF").expect("seed PDF");
+        fs::write(&text_path, b"not a PDF").expect("seed text");
+
+        assert_eq!(
+            read_pdf_bytes(&pdf_path).expect("PDF bytes"),
+            b"%PDF-1.4\n%%EOF"
+        );
+        assert!(read_pdf_bytes(&text_path)
+            .expect_err("non-PDF should fail")
+            .contains("not a PDF file"));
+    }
+
+    #[test]
+    fn authorized_case_roots_include_hidden_internal_pdfs_but_not_outside_files() {
+        let case_directory = tempdir().expect("case dir");
+        let outside_directory = tempdir().expect("outside dir");
+        let internal_directory = case_directory.path().join(".zhenguo");
+        fs::create_dir_all(&internal_directory).expect("internal dir");
+        let catalog_path = internal_directory.join("evidence-book-catalog.pdf");
+        let outside_path = outside_directory.path().join("outside.pdf");
+        fs::write(&catalog_path, b"%PDF-1.7\n%%EOF").expect("catalog PDF");
+        fs::write(&outside_path, b"%PDF-1.7\n%%EOF").expect("outside PDF");
+
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow(fs::canonicalize(case_directory.path()).expect("canonical case"))
+            .expect("authorize case");
+
+        assert!(roots
+            .contains(&fs::canonicalize(&catalog_path).expect("canonical catalog"))
+            .expect("check catalog"));
+        assert!(!roots
+            .contains(&fs::canonicalize(&outside_path).expect("canonical outside"))
+            .expect("check outside"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn authorized_case_roots_reject_internal_symlinks_that_escape_the_case() {
+        use std::os::unix::fs::symlink;
+
+        let case_directory = tempdir().expect("case dir");
+        let outside_directory = tempdir().expect("outside dir");
+        let internal_directory = case_directory.path().join(".zhenguo");
+        fs::create_dir_all(&internal_directory).expect("internal dir");
+        let outside_path = outside_directory.path().join("outside.pdf");
+        let link_path = internal_directory.join("evidence-book-catalog.pdf");
+        fs::write(&outside_path, b"%PDF-1.7\n%%EOF").expect("outside PDF");
+        symlink(&outside_path, &link_path).expect("catalog symlink");
+
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow(fs::canonicalize(case_directory.path()).expect("canonical case"))
+            .expect("authorize case");
+
+        assert!(!roots
+            .contains(&fs::canonicalize(&link_path).expect("canonical link target"))
+            .expect("check link target"));
     }
 
     #[test]

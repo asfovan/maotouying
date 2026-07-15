@@ -21,6 +21,35 @@ export async function readDocxFileBytes(path: string): Promise<ArrayBuffer> {
   return bytes.buffer
 }
 
+export async function readPdfFileBytes(path: string): Promise<Uint8Array> {
+  const response = await invoke<ArrayBuffer | ArrayBufferView | number[]>(
+    "read_pdf_file_bytes",
+    { path },
+  )
+  let bytes: Uint8Array
+  if (response instanceof ArrayBuffer) {
+    bytes = new Uint8Array(response)
+  } else if (ArrayBuffer.isView(response)) {
+    bytes = new Uint8Array(response.buffer, response.byteOffset, response.byteLength)
+  } else if (Array.isArray(response)) {
+    bytes = Uint8Array.from(response)
+  } else {
+    throw new TypeError("PDF 二进制 IPC 返回了无法识别的数据类型")
+  }
+
+  if (
+    bytes.length < 5
+    || bytes[0] !== 0x25
+    || bytes[1] !== 0x50
+    || bytes[2] !== 0x44
+    || bytes[3] !== 0x46
+    || bytes[4] !== 0x2d
+  ) {
+    throw new TypeError("读取结果不是有效的 PDF 二进制数据")
+  }
+  return bytes
+}
+
 export async function writeFile(path: string, contents: string): Promise<void> {
   return invoke<void>("write_file", { path, contents })
 }

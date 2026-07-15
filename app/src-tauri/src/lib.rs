@@ -16,6 +16,7 @@ pub fn run() {
     builder
         .manage(commands::documents::DocumentCancelState::default())
         .manage(commands::search::SearchCancelState::default())
+        .manage(commands::fs::AuthorizedCaseRoots::default())
         .manage(commands::system::UnsavedDocumentState::default())
         .invoke_handler(tauri::generate_handler![
             commands::account_api::account_api_request,
@@ -30,6 +31,7 @@ pub fn run() {
             commands::fts::fts_get_index_status,
             commands::fs::read_file,
             commands::fs::read_docx_file_bytes,
+            commands::fs::read_pdf_file_bytes,
             commands::fs::create_case,
             commands::fs::write_file,
             commands::fs::write_file_bytes,
@@ -51,14 +53,15 @@ pub fn run() {
             commands::search::cancel_search_request,
             commands::system::get_user_home,
             commands::system::set_unsaved_document_count,
+            commands::system::credential_storage_mode,
             commands::system::secure_credential_store_available,
             commands::system::set_secure_credential,
             commands::system::get_secure_credential,
             commands::system::delete_secure_credential,
+            commands::system::import_development_keychain_credentials,
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,
             commands::web_search::glm_web_search,
-            commands::system::get_runtime_platform,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

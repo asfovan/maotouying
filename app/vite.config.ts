@@ -1,19 +1,54 @@
 import path from "path"
-import { defineConfig } from "vite"
+import { defineConfig, normalizePath } from "vite"
 import react from "@vitejs/plugin-react"
 import tailwindcss from "@tailwindcss/vite"
+import { viteStaticCopy } from "vite-plugin-static-copy"
 
 const tauriDevHost = process.env.TAURI_DEV_HOST
 const serverHost = tauriDevHost || "127.0.0.1"
+const pdfJsDistPath = path.resolve(__dirname, "node_modules/pdfjs-dist")
 
 // https://vitejs.dev/config/
 export default defineConfig(async () => ({
   base: "./",
 
-  plugins: [react(), tailwindcss()],
+  plugins: [
+    react(),
+    tailwindcss(),
+    viteStaticCopy({
+      targets: [
+        {
+          src: normalizePath(path.join(pdfJsDistPath, "cmaps/*")),
+          dest: "pdfjs/cmaps",
+          rename: { stripBase: true },
+        },
+        {
+          src: normalizePath(path.join(pdfJsDistPath, "standard_fonts/*")),
+          dest: "pdfjs/standard_fonts",
+          rename: { stripBase: true },
+        },
+        {
+          src: normalizePath(path.join(pdfJsDistPath, "wasm/*")),
+          dest: "pdfjs/wasm",
+          rename: { stripBase: true },
+        },
+        {
+          src: normalizePath(path.join(pdfJsDistPath, "legacy/build/pdf.worker.min.mjs")),
+          dest: "pdfjs",
+          rename: { stripBase: true },
+        },
+      ],
+    }),
+  ],
 
   resolve: {
-    alias: { "@": path.resolve(__dirname, "./src") },
+    alias: [
+      { find: "@", replacement: path.resolve(__dirname, "./src") },
+      {
+        find: /^pdfjs-dist$/,
+        replacement: path.join(pdfJsDistPath, "legacy/build/pdf.mjs"),
+      },
+    ],
   },
 
   // Vite options tailored for Tauri development and only applied in `tauri dev` or `tauri build`
