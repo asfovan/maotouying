@@ -45,7 +45,7 @@
     "react-markdown": "^10.1.0",
     "react-pdf": "^10.4.1",
     "react-resizable-panels": "^4.9.0",
-    "recharts": "^2.15.4",
+    "recharts": "^3.9.2",
     "remark-breaks": "^4.0.0",
     "remark-gfm": "^4.0.1",
     "tailwind-merge": "^3.5.0",
