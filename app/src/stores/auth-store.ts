@@ -168,9 +168,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
               expiresAt: current.expiresAt,
           }
           : tokens
-      await persistSession(activeTokens, user)
-      if (get().generation !== generation) {
-        await accountStore.clearAccount()
+      if (!(await persistSessionIfCurrent(activeTokens, user, generation))) {
         return
       }
       set({
@@ -183,8 +181,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         error: null,
       })
       await get().syncActiveKey()
+      if (get().generation !== generation) {
+        return
+      }
       set({ status: "authenticated", error: null })
     } catch (error) {
+      if (get().generation !== generation) {
+        return
+      }
       if (error instanceof ApiError && error.status === 401) {
         await get().clearSession()
         return
@@ -246,9 +250,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       const tokens = authApi.tokensFromLoginResponse(response)
-      await persistSession(tokens, response.user)
-      if (get().generation !== generation) {
-        await accountStore.clearAccount()
+      if (!(await persistSessionIfCurrent(tokens, response.user, generation))) {
         return
       }
       set({
@@ -261,15 +263,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         error: null,
       })
       await get().syncActiveKey()
+      if (get().generation !== generation) {
+        return
+      }
       set({ status: "authenticated", error: null })
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Login failed:", error)
       }
-      set({
-        status: "unauthenticated",
-        error: getErrorMessage(error),
-      })
+      if (get().generation === generation) {
+        set({
+          status: "unauthenticated",
+          error: getErrorMessage(error),
+        })
+      }
       throw error
     }
   },
@@ -281,9 +288,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const response = await authApi.register(req)
       const tokens = authApi.tokensFromLoginResponse(response)
-      await persistSession(tokens, response.user)
-      if (get().generation !== generation) {
-        await accountStore.clearAccount()
+      if (!(await persistSessionIfCurrent(tokens, response.user, generation))) {
         return
       }
       set({
@@ -296,15 +301,20 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         error: null,
       })
       await get().syncActiveKey()
+      if (get().generation !== generation) {
+        return
+      }
       set({ status: "authenticated", error: null })
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Register failed:", error)
       }
-      set({
-        status: "unauthenticated",
-        error: getErrorMessage(error),
-      })
+      if (get().generation === generation) {
+        set({
+          status: "unauthenticated",
+          error: getErrorMessage(error),
+        })
+      }
       throw error
     }
   },
@@ -380,7 +390,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       loginDialogOpen: false,
     })
     await enqueueAuthPersistence(() => accountStore.clearAccount())
-    await clearManagedGatewayKeys()
+    if (get().generation === generation) {
+      await clearManagedGatewayKeys()
+    }
   },
 }))
 
@@ -397,6 +409,20 @@ async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promis
   if (user) {
     await persistUser(user)
   }
+}
+
+async function persistSessionIfCurrent(
+  tokens: AuthTokens,
+  user: AuthUser | null,
+  generation: number,
+): Promise<boolean> {
+  return enqueueAuthPersistence(async () => {
+    if (useAuthStore.getState().generation !== generation) {
+      return false
+    }
+    await persistSession(tokens, user)
+    return useAuthStore.getState().generation === generation
+  })
 }
 
 async function persistUser(user: AuthUser): Promise<void> {

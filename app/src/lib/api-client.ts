@@ -184,6 +184,9 @@ async function request<T>(
           if (error instanceof ApiError && error.code === "AUTH_STATE_CHANGED") {
             throw error
           }
+          if (!shouldClearSessionAfterRefreshFailure(error)) {
+            throw error
+          }
           await useAuthStore.getState().clearSession()
         }
       } else if (authState.status === "authenticated" || authState.accessToken) {
@@ -217,6 +220,10 @@ async function request<T>(
       message: "网络不可用,请检查连接",
     })
   }
+}
+
+function shouldClearSessionAfterRefreshFailure(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401
 }
 
 async function doFetch(

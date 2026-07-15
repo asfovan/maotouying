@@ -3,6 +3,7 @@ import { load, type Store } from "@tauri-apps/plugin-store"
 
 const DEVELOPMENT_STORE_NAME = "development-credentials.json"
 const DEVELOPMENT_IMPORT_MARKER_KEY = "migration.keychain.v1"
+const STORAGE_MODE_RETRY_DELAYS_MS = [50, 150] as const
 
 export type CredentialStorageMode = "secure" | "development_local" | "local"
 
@@ -16,10 +17,31 @@ let developmentStorePromise: Promise<Store> | null = null
 
 export async function getCredentialStorageMode(): Promise<CredentialStorageMode> {
   if (!storageModePromise) {
-    storageModePromise = invoke<CredentialStorageMode>("credential_storage_mode")
-      .catch(() => "local")
+    const pending = resolveCredentialStorageMode().catch((error) => {
+      if (storageModePromise === pending) {
+        storageModePromise = null
+      }
+      throw error
+    })
+    storageModePromise = pending
   }
   return storageModePromise
+}
+
+async function resolveCredentialStorageMode(): Promise<CredentialStorageMode> {
+  let lastError: unknown
+  for (let attempt = 0; attempt <= STORAGE_MODE_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await invoke<CredentialStorageMode>("credential_storage_mode")
+    } catch (error) {
+      lastError = error
+      const delayMs = STORAGE_MODE_RETRY_DELAYS_MS[attempt]
+      if (delayMs !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+  throw lastError
 }
 
 async function getDevelopmentStore(): Promise<Store> {

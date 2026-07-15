@@ -8,13 +8,29 @@ type AuthGateProps = {
 }
 
 let hydratePromise: Promise<void> | null = null
+const HYDRATE_RETRY_DELAYS_MS = [250, 1_000] as const
+
+async function hydrateAuthSession(): Promise<void> {
+  let lastError: unknown
+  for (let attempt = 0; attempt <= HYDRATE_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      await useAuthStore.getState().hydrate()
+      return
+    } catch (error) {
+      lastError = error
+      const delayMs = HYDRATE_RETRY_DELAYS_MS[attempt]
+      if (delayMs !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+  throw lastError
+}
 
 export function AuthGate({ children }: AuthGateProps) {
   useEffect(() => {
     if (!hydratePromise) {
-      hydratePromise = useAuthStore
-        .getState()
-        .hydrate()
+      const pending = hydrateAuthSession()
         .catch((error) => {
           console.error("Failed to hydrate auth session:", error)
           const message = getErrorMessage(error)
@@ -24,6 +40,12 @@ export function AuthGate({ children }: AuthGateProps) {
           })
           showToast(message, "warning")
         })
+        .finally(() => {
+          if (hydratePromise === pending) {
+            hydratePromise = null
+          }
+        })
+      hydratePromise = pending
     }
   }, [])
 

@@ -46,6 +46,7 @@ import type { Case } from "@/types/case"
 
 const INIT_TIMEOUT_MS = 3000
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
+const LLM_CONFIG_RETRY_DELAYS_MS = [250, 1_000] as const
 
 const AppLayout = lazy(() =>
   import("@/components/layout/app-layout").then((module) => ({
@@ -72,6 +73,22 @@ async function withTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = INIT
       clearTimeout(timeoutId)
     }
   }
+}
+
+async function loadLlmConfigWithRetry() {
+  let lastError: unknown
+  for (let attempt = 0; attempt <= LLM_CONFIG_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      return await loadLlmConfig()
+    } catch (error) {
+      lastError = error
+      const delayMs = LLM_CONFIG_RETRY_DELAYS_MS[attempt]
+      if (delayMs !== undefined) {
+        await new Promise((resolve) => setTimeout(resolve, delayMs))
+      }
+    }
+  }
+  throw lastError
 }
 
 function AuthenticatedApp() {
@@ -195,7 +212,12 @@ function AuthenticatedApp() {
       setLoading(true)
       try {
         const [savedConfig, savedLeftPanelCollapsed, savedRightPanelCollapsed, lastCase] = await Promise.all([
-          withTimeout(loadLlmConfig(), null),
+          loadLlmConfigWithRetry().catch((error) => {
+            if (!cancelled) {
+              showErrorToast(error, { operation: "加载 API 配置" })
+            }
+            return null
+          }),
           withTimeout(loadLeftPanelCollapsed(), null),
           withTimeout(loadRightPanelCollapsed(), null),
           withTimeout(getLastCase(), null),

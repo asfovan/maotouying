@@ -3,7 +3,13 @@ use serde::Serialize;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-const CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
+#[cfg(target_os = "windows")]
+const WINDOWS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
+#[cfg(target_os = "macos")]
+const MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop.credentials.v2";
+#[cfg(target_os = "macos")]
+const LEGACY_MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
+#[cfg(all(target_os = "macos", debug_assertions))]
 const DEVELOPMENT_IMPORT_KEYS: [&str; 6] = [
     "auth.tokens",
     "llm.api_key.openai",
@@ -78,10 +84,92 @@ pub fn secure_credential_store_available() -> bool {
     credential_storage_mode() == "secure"
 }
 
-#[cfg(any(target_os = "windows", target_os = "macos"))]
+#[cfg(target_os = "windows")]
 fn credential_entry(key: &str) -> Result<keyring::Entry, String> {
-    keyring::Entry::new(CREDENTIAL_SERVICE, key)
+    keyring::Entry::new(WINDOWS_CREDENTIAL_SERVICE, key)
         .map_err(|error| format!("FILE_IO: 创建系统凭据项失败：{}", error))
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_noninteractive_miss(error: security_framework::base::Error) -> bool {
+    matches!(error.code(), -25_300 | -25_308 | -25_293 | -128)
+}
+
+#[cfg(target_os = "macos")]
+fn read_macos_credential_without_ui(service: &str, key: &str) -> Result<Option<String>, String> {
+    use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
+
+    let mut search = ItemSearchOptions::new();
+    search
+        .class(ItemClass::generic_password())
+        .service(service)
+        .account(key)
+        .load_data(true)
+        .skip_authenticated_items(true);
+
+    match search.search() {
+        Ok(results) => results
+            .into_iter()
+            .find_map(|result| match result {
+                SearchResult::Data(value) => Some(value),
+                _ => None,
+            })
+            .map(String::from_utf8)
+            .transpose()
+            .map_err(|error| format!("FILE_IO: 系统凭据内容不是有效 UTF-8：{}", error)),
+        Err(error) if is_macos_noninteractive_miss(error) => Ok(None),
+        Err(error) => Err(format!("FILE_IO: 读取系统凭据存储失败：{}", error)),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn write_macos_credential(key: &str, value: &str) -> Result<(), String> {
+    security_framework::passwords::set_generic_password(
+        MACOS_CREDENTIAL_SERVICE,
+        key,
+        value.as_bytes(),
+    )
+    .map_err(|error| format!("FILE_IO: 写入系统凭据存储失败：{}", error))
+}
+
+#[cfg(target_os = "macos")]
+fn delete_macos_credential_without_ui(service: &str, key: &str) -> Result<(), String> {
+    use security_framework::item::{ItemClass, ItemSearchOptions};
+
+    let mut search = ItemSearchOptions::new();
+    search
+        .class(ItemClass::generic_password())
+        .service(service)
+        .account(key)
+        .skip_authenticated_items(true);
+
+    match search.delete() {
+        Ok(()) => Ok(()),
+        Err(error) if is_macos_noninteractive_miss(error) => Ok(()),
+        Err(error) => Err(format!("FILE_IO: 删除系统凭据失败：{}", error)),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn get_macos_credential(key: &str) -> Result<Option<String>, String> {
+    if let Some(value) = read_macos_credential_without_ui(MACOS_CREDENTIAL_SERVICE, key)? {
+        return Ok(Some(value));
+    }
+
+    let legacy = match read_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("[credentials] skipped legacy macOS credential {key}: {error}");
+            None
+        }
+    };
+    let Some(value) = legacy else {
+        return Ok(None);
+    };
+
+    write_macos_credential(key, &value)?;
+    let _ = delete_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key);
+    Ok(Some(value))
 }
 
 #[tauri::command]
@@ -91,11 +179,18 @@ pub fn set_secure_credential(key: String, value: String) -> Result<(), String> {
         return delete_secure_credential(key.to_string());
     }
 
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         credential_entry(key)?
             .set_password(&value)
             .map_err(|error| format!("FILE_IO: 写入系统凭据存储失败：{}", error))
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        write_macos_credential(key, &value)?;
+        let _ = delete_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key);
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -106,13 +201,18 @@ pub fn set_secure_credential(key: String, value: String) -> Result<(), String> {
 pub fn get_secure_credential(key: String) -> Result<Option<String>, String> {
     let key = validate_credential_key(&key)?;
 
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         match credential_entry(key)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(format!("FILE_IO: 读取系统凭据存储失败：{}", error)),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        get_macos_credential(key)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -123,12 +223,18 @@ pub fn get_secure_credential(key: String) -> Result<Option<String>, String> {
 pub fn delete_secure_credential(key: String) -> Result<(), String> {
     let key = validate_credential_key(&key)?;
 
-    #[cfg(any(target_os = "windows", target_os = "macos"))]
+    #[cfg(target_os = "windows")]
     {
         match credential_entry(key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(format!("FILE_IO: 删除系统凭据失败：{}", error)),
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    {
+        delete_macos_credential_without_ui(MACOS_CREDENTIAL_SERVICE, key)?;
+        delete_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -153,11 +259,13 @@ pub fn import_development_keychain_credentials() -> Result<DevelopmentCredential
         let mut values = BTreeMap::new();
         let mut failed_keys = Vec::new();
         for key in DEVELOPMENT_IMPORT_KEYS {
-            match credential_entry(key)?.get_password() {
-                Ok(value) => {
+            let current = read_macos_credential_without_ui(MACOS_CREDENTIAL_SERVICE, key);
+            let legacy = || read_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key);
+            match current.and_then(|value| value.map_or_else(legacy, |value| Ok(Some(value)))) {
+                Ok(Some(value)) => {
                     values.insert(key.to_string(), value);
                 }
-                Err(keyring::Error::NoEntry) => {}
+                Ok(None) => {}
                 Err(_) => failed_keys.push(key.to_string()),
             }
         }
@@ -201,5 +309,11 @@ mod tests {
         assert!(validate_credential_key("llm.api_key.openai").is_ok());
         assert!(validate_credential_key("").is_err());
         assert!(validate_credential_key("contains spaces").is_err());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_production_credentials_use_a_separate_service() {
+        assert_ne!(MACOS_CREDENTIAL_SERVICE, LEGACY_MACOS_CREDENTIAL_SERVICE);
     }
 }

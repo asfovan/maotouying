@@ -15,7 +15,10 @@ let preparationPromise: Promise<DevelopmentCredentialMigrationResult> | null = n
 
 export function prepareDevelopmentCredentials(): Promise<DevelopmentCredentialMigrationResult> {
   if (!preparationPromise) {
-    preparationPromise = prepareDevelopmentCredentialsOnce()
+    preparationPromise = prepareDevelopmentCredentialsOnce().catch((error) => ({
+      kind: "failed",
+      message: error instanceof Error ? error.message : String(error),
+    }))
   }
   return preparationPromise
 }
@@ -30,7 +33,7 @@ async function prepareDevelopmentCredentialsOnce(): Promise<DevelopmentCredentia
   }
 
   const shouldRestore = await confirm(
-    "检测到 macOS 开发版已改用独立的本地凭据存储。是否从钥匙串恢复此前的登录状态和 API 配置？\n\n恢复只执行一次；macOS 可能会对每个已有凭据分别请求授权。完成后，后续 dev 重编译不会再读取钥匙串。",
+    "检测到 macOS 开发版已改用独立的本地凭据存储。是否无提示恢复当前进程已有权限读取的登录状态和 API 配置？\n\n恢复只执行一次；由旧 debug 签名创建、需要系统密码授权的条目会被跳过，不会弹出钥匙串密码框。",
     {
       title: "恢复开发版登录与 API 配置",
       kind: "info",

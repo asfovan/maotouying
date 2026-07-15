@@ -270,6 +270,58 @@ describe("api-client refresh handling", () => {
     ).toBe(true)
   })
 
+  it("preserves the session when refresh fails because the network is unavailable", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/auth/refresh")) {
+        throw new TypeError("network unavailable")
+      }
+      return jsonResponse(
+        { code: "TOKEN_EXPIRED", message: "expired" },
+        401,
+        "Unauthorized",
+      )
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { apiGet } = await import("@/lib/api-client")
+    await expect(apiGet("/user/profile")).rejects.toMatchObject({
+      status: 0,
+      code: "NETWORK_ERROR",
+    })
+    expect(mocks.authState.clearSession).not.toHaveBeenCalled()
+    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
+    expect(mocks.authState.refreshToken).toBe("refresh-token")
+  })
+
+  it("preserves the session when the refresh endpoint has a server error", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/auth/refresh")) {
+        return jsonResponse(
+          { code: "MAINTENANCE", message: "temporarily unavailable" },
+          503,
+          "Service Unavailable",
+        )
+      }
+      return jsonResponse(
+        { code: "TOKEN_EXPIRED", message: "expired" },
+        401,
+        "Unauthorized",
+      )
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { apiGet } = await import("@/lib/api-client")
+    await expect(apiGet("/user/profile")).rejects.toMatchObject({
+      status: 503,
+      code: "MAINTENANCE",
+    })
+    expect(mocks.authState.clearSession).not.toHaveBeenCalled()
+    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
+    expect(mocks.authState.refreshToken).toBe("refresh-token")
+  })
+
   it("prompts anonymous users on 401 and replays after login", async () => {
     mocks.authState.status = "unauthenticated"
     mocks.authState.accessToken = null
