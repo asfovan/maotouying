@@ -18,6 +18,20 @@ export interface EvidencePaginationResult {
   totalPages: number
 }
 
+export interface EvidenceSourceAnalysis {
+  boundPaths: string[]
+  availablePaths: string[]
+  printablePaths: string[]
+  missingPaths: string[]
+  unsupportedPaths: string[]
+  invalidPaths: string[]
+}
+
+export interface EvidenceSourceIssue {
+  filePath: string
+  reason: string
+}
+
 export function getEvidenceSourceExtension(filePath: string) {
   const fileName = getFileName(filePath)
   const lastDot = fileName.lastIndexOf(".")
@@ -33,16 +47,101 @@ export function isEvidencePrintablePath(filePath: string) {
 }
 
 export function normalizeEvidencePathForOrdering(filePath: string) {
-  const normalized = normalizePath(filePath.trim().replace(/^\.\//, "")).replace(/^\/+/, "")
-  if (!normalized) {
+  const normalized = normalizePath(filePath.trim())
+  if (
+    !normalized ||
+    normalized.includes("\0") ||
+    normalized.startsWith("/") ||
+    /^[A-Za-z]:/.test(normalized)
+  ) {
     return ""
   }
 
-  return normalized.startsWith("evidence/") ? normalized : normalizePath(`evidence/${getFileName(normalized)}`)
+  const segments = normalized.split("/").filter((segment) => segment && segment !== ".")
+  if (segments.length === 0 || segments.some((segment) => segment === "..")) {
+    return ""
+  }
+
+  if (segments[0]?.toLowerCase() === "evidence") {
+    segments[0] = "evidence"
+    return segments.join("/")
+  }
+
+  return `evidence/${segments.join("/")}`
 }
 
 export function collectEvidencePathsFromBook(book: EvidenceBook) {
   return book.groups.flatMap((group) => group.tableEntries.flatMap((entry) => entry.filePaths))
+}
+
+function normalizeUniqueEvidencePaths(filePaths: string[]) {
+  const seen = new Set<string>()
+  return filePaths
+    .map(normalizeEvidencePathForOrdering)
+    .filter((filePath) => {
+      if (!filePath || seen.has(filePath)) {
+        return false
+      }
+      seen.add(filePath)
+      return true
+    })
+}
+
+function collectInvalidEvidencePaths(filePaths: string[]) {
+  const seen = new Set<string>()
+  return filePaths
+    .map((filePath) => normalizePath(filePath.trim()))
+    .filter((filePath) => {
+      if (!filePath || normalizeEvidencePathForOrdering(filePath) || seen.has(filePath)) {
+        return false
+      }
+      seen.add(filePath)
+      return true
+    })
+}
+
+export function analyzeEvidenceSources(
+  book: EvidenceBook,
+  availablePaths: string[],
+): EvidenceSourceAnalysis {
+  const referencedPaths = collectEvidencePathsFromBook(book)
+  const boundPaths = normalizeUniqueEvidencePaths(referencedPaths)
+  const invalidPaths = collectInvalidEvidencePaths(referencedPaths)
+  const normalizedAvailablePaths = normalizeUniqueEvidencePaths(availablePaths)
+  const availableSet = new Set(normalizedAvailablePaths)
+  const boundSet = new Set(boundPaths)
+
+  return {
+    boundPaths,
+    availablePaths: normalizedAvailablePaths,
+    printablePaths: normalizedAvailablePaths.filter(
+      (filePath) => boundSet.has(filePath) && isEvidencePrintablePath(filePath),
+    ),
+    missingPaths: boundPaths.filter((filePath) => !availableSet.has(filePath)),
+    unsupportedPaths: boundPaths.filter(
+      (filePath) => availableSet.has(filePath) && !isEvidencePrintablePath(filePath),
+    ),
+    invalidPaths,
+  }
+}
+
+export function getEvidenceSourceIssues(
+  analysis: EvidenceSourceAnalysis,
+): EvidenceSourceIssue[] {
+  return [
+    ...analysis.invalidPaths.map((filePath) => ({
+      filePath,
+      reason: "引用路径非法或超出 evidence 目录",
+    })),
+    ...analysis.missingPaths.map((filePath) => ({
+      filePath,
+      reason: "文件不存在或不可读取",
+    })),
+    ...analysis.unsupportedPaths.map((filePath) => ({
+      filePath,
+      reason: "暂不支持直接装册",
+    })),
+  ]
 }
 
 export function collectReferencedAvailableEvidencePaths(book: EvidenceBook, availablePaths: string[]) {

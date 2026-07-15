@@ -4,18 +4,22 @@
 > 评估输入：`docs/repository-deep-assessment-2026-07-13.md`
 > 修复基线：`main` / `f49aba4` / 应用版本 `0.2.8`
 > 执行环境：WSL 编辑，Windows 原生 Rust/Tauri 工具链验证
-> macOS 边界：本轮未做 macOS 平台专属实现、构建、签名、公证或运行验证；后续操作见第 9 节
+> macOS 边界：本轮原修复未包含 macOS 平台专属实现；2026-07-14 补充实机问题诊断，2026-07-15 完成第 8.4、8.5 节代码修复、macOS Keychain 接入和本机自动化验证。签名公证与 20 次实机循环仍需按第 9 节人工执行
 
 ## 1. 实施结论
 
 本轮已完成评估报告中 Windows 侧和通用代码可直接落地的高风险修复：
 
 - P1 共 13 项：全部完成代码修复和最低必要回归测试。
-- P2 共 15 项：12 项完成；P2-01、P2-08 已阻断主要风险但仍有架构残项；P2-07 已完成 Windows Credential Manager，macOS Keychain 留给 macOS 代理。
+- P2 共 15 项：13 项完成；P2-01、P2-08 已阻断主要风险但仍有架构残项；P2-07 已完成 Windows Credential Manager 与 macOS Keychain。
 - P3 共 3 项：全部完成。
 - 前端回归为 71 个测试文件、344 项测试全部通过；Windows Rust 14 项测试全部通过。
 - `npm audit` 与 `npm audit --omit=dev` 均为 0 漏洞。
 - 生产构建最大 JavaScript chunk 为约 358.93 KB，评估时的 821 KB/919 KB 级大 chunk 和大 chunk 警告已消除。
+
+2026-07-14 的 macOS 实机诊断新增两项高优先级未解决问题：WebKit 原生 PDF 插件会在证据装册/目录预览时崩溃并导致应用回到案件总览；装册页与页码计算使用不同的目录扫描方式，会静默漏掉 `evidence/` 子目录中的已绑定 PDF。因此，本文原有 Windows/通用修复结论不应解读为证据装册工作流已经完成跨平台验收。
+
+2026-07-15 已完成对应代码修复：macOS 所有 PDF 入口不再挂载 WebKit 原生 PDFPlugin，改为系统应用打开/Finder 定位；页码计算、装册和目录预检统一使用递归候选集并保留完整案件相对路径；任何缺失、不支持、非法引用或解析失败的输入都会阻断生成，Rust 合并器不再静默跳过并以原子写保留旧完整输出。前端 73 个测试文件、357 项测试、生产构建，以及 macOS Rust 17 项测试、fmt/check/clippy 均通过。跨平台安装包与 20 次真实操作循环仍待人工验收。
 
 本轮最重要的结果是建立了四条统一底座：
 
@@ -28,7 +32,7 @@
 
 - `已修复`：实现与最低必要自动化验证均完成。
 - `已缓解`：高风险路径已被阻断，但完整架构迁移仍需后续工作。
-- `Windows 已修复 / macOS 后续`：Windows 实现和验证完成，macOS 平台能力未在本轮接入。
+- `代码已修复 / 实机待验收`：实现和自动化验证完成，但仍需真实安装包或重复操作验收。
 
 ## 2. P1 修复矩阵
 
@@ -58,7 +62,7 @@
 | P2-04 | 每批证据匹配结果、proof item 状态和 table entries 写入同一 JSON checkpoint | 已修复 |
 | P2-05 | FTS freshness key 使用 size、纳秒 mtime 和 parser schema；failed 可重试；扩展名集合补齐 | 已修复 |
 | P2-06 | 重启后缺少内存 patch 的历史卡片显示为失效并禁用应用按钮，不再伪装为可执行 | 已修复 |
-| P2-07 | Windows 使用 `keyring 4.1.4` 接入 Credential Manager；auth token 和供应商 API Key 会从明文 Store 自动迁移并删除旧值。非 Windows 当前仍使用原存储路径 | Windows 已修复 / macOS 后续 |
+| P2-07 | Windows/macOS 使用 `keyring 4.1.4` 分别接入 Credential Manager 和 Keychain；auth token 与供应商 API Key 从明文 Store 成功写入系统凭据后才删除旧值，拒绝授权或迁移失败时保留旧数据 | 已修复 |
 | P2-08 | OCR URL 只允许受控 HTTPS/本地开发地址；CSP 从任意 `http:/https:` 收紧到必要域；asset 初始 scope 改为空并按案件授权；AI 写入已走 case-root 安全命令。通用 Tauri `read_file/write_file/delete_file` 仍接受绝对路径，打开过的案件 asset 授权也会累计到进程退出，完整 command 迁移仍待后续 | 已缓解 |
 | P2-09 | Markdown、更新说明、设置页等外链统一经过 HTTPS 校验后交给 Tauri opener | 已修复 |
 | P2-10 | 合同审查改为 12,000/800 分块 map/reduce，风险、摘要消费归并后的结构化内容；全文上限 480,000 字符 | 已修复 |
@@ -216,19 +220,105 @@ Codex 不受本应用 `ai-tool-runner.ts` 的 5/15 轮配置约束，但同样�
 
 Tauri asset scope 初始为空，打开案件后按需授权；但本进程打开过的案件会累计授权至进程退出。后续应评估 Tauri scope 的安全撤销/重建方式，或改为由 Rust 命令读取并返回受控资源，不在未验证的情况下强行 revoke 导致当前案件预览失效。
 
+### 8.4 macOS WebKit 内嵌 PDF 预览崩溃
+
+**优先级：新增 P1 / macOS 核心工作流阻断；状态：代码已修复 / 实机待验收。**
+
+在 macOS 14.3.1、应用 0.2.8 上，证据装册 PDF 和证据目录 PDF 的后端生成均成功，但页面随后通过 `convertFileSrc(...)` 和 `<object type="application/pdf">` 自动加载本地 PDF，触发 `com.apple.WebKit.WebContent` 内容进程崩溃。内容进程恢复后，应用重新打开最近案件，并由 `AuthenticatedApp.handleCaseOpened` 执行 `setActiveView("overview")`，用户侧表现为点击“装册”或生成目录后直接跳回首页，误以为文件没有生成。
+
+实机证据：
+
+- `.zhenguo/evidence-book-print.pdf` 于 2026-07-13 16:10:35 生成，16:10:37 出现对应 WebKit 崩溃。
+- `.zhenguo/evidence-book-catalog.pdf` 于 2026-07-13 16:12:57 生成，16:12:58 再次出现对应 WebKit 崩溃。
+- 崩溃报告的 `coalitionName` 为 `com.maotouying.desktop`，`responsibleProc` 为 `zhenguo`，异常为 `EXC_BAD_ACCESS`，主线程栈落在 `WebKit::PDFPlugin::ByteRangeRequest::completeWithBytes`；同时存在 `PDF document thread` 和 PDFKit 调用栈。
+- 同一时段共出现多次同类 WebKit WebContent 崩溃。Windows 使用 Edge WebView2，当前未复现该问题；这说明触发点具有平台特异性，但应用仍需提供可控降级，不能把核心工作流可用性依赖于系统原生 PDF 插件。
+
+受影响位置至少包括：
+
+- `app/src/components/evidence/evidence-book-pages.tsx`
+- `app/src/components/evidence/evidence-book-catalog.tsx`
+- `app/src/components/editor/file-preview.tsx` 中的 `PdfNativePreview`
+
+建议修复：
+
+1. 不再在 macOS 上自动挂载原生 `<object>` PDF 预览；短期可显示生成成功状态、文件路径和“使用系统应用打开/导出”操作，确保预览失败不影响装册结果。
+2. 中期改用跨平台、可测试的 PDF.js 预览层，或由受控 Rust 命令提供分页渲染/字节读取；避免继续依赖 WebKit PDFPlugin 对 Tauri asset protocol 的 byte-range 行为。
+3. 将“生成 PDF”和“预览 PDF”拆成独立状态。预览加载失败不得重置案件、活动视图、页码或已生成文件状态。
+4. 对普通材料 PDF 预览、已有缓存装册 PDF 进入页面、生成后首次预览、目录 PDF 预览分别增加 macOS 实机回归。
+
+实际落地：
+
+- 新增 Rust `get_runtime_platform`，前端平台确认前不挂载 PDF `<object>`；macOS 和未知平台统一使用系统应用打开/Finder 定位降级，Windows/Linux 保留原生内嵌预览。
+- 普通材料、装册 PDF、目录 PDF 共用 `SafePdfPreview`，生成状态与预览能力保持独立。
+- `runtime-platform.test.ts` 覆盖 macOS、未知平台和检测前状态均不得创建原生 PDFPlugin。
+
+验收标准：
+
+- macOS 连续进入“目录”“装册”并生成/重新生成 PDF 20 次，WebKit WebContent 不崩溃，活动页面不跳回案件总览。
+- 即使预览器显式返回失败，装册/目录生成成功状态、输出路径和导出操作仍然可用。
+- Windows WebView2 行为不回归；两端生成的 PDF 可由系统 PDF 阅读器正常打开。
+
+### 8.5 装册子目录材料漏装及页码不一致
+
+**优先级：新增 P1 / 跨平台证据完整性风险；状态：已修复。**
+
+`EvidenceBookPages.loadPaginationSnapshot` 直接调用 `listDirectory(evidenceDir)`，只把 `evidence/` 第一层的文件转换为 `availablePaths`；`computePageNumbers` 则通过 `listEvidenceFiles -> listOcrCandidates -> flattenFileTree` 递归收集文件。两个阶段使用不同的候选集，导致子目录中的已绑定材料可能进入 `page-map.json`、证据表页码和证据目录，却不进入最终装册 PDF。
+
+本次案件中，`evidence/ocr-images/08-催告函.docx.pdf` 已绑定且页码映射包含该文件，但最终 `.zhenguo/evidence-book-print.pdf` 只有 6 页而不是预期的 7 页。该问题与 macOS WebKit 崩溃无关，在 Windows 上同样可能发生，并且属于静默遗漏证据的高风险缺陷。
+
+建议修复：
+
+1. 页码计算、手工排序、装册合并和目录生成统一使用一个递归、案件相对路径规范化的证据文件收集器。
+2. 候选集必须以证据表绑定路径为准，并验证文件真实存在；子目录层级不得通过 basename 扁平化。
+3. 生成前比较“已绑定文件集合、页码映射集合、实际合并集合”，存在差异时阻断生成并列出遗漏/失效/不支持文件，禁止静默跳过。
+4. 明确区分“不支持格式”和“文件不可读取”；只有用户确认后才允许生成不完整装册，并在结果中保存 skipped manifest。
+
+实际落地：
+
+- `EvidenceBookPages`、页码计算和目录预检统一调用递归 `listOcrCandidates`，候选集始终使用案件相对路径。
+- `normalizeEvidencePathForOrdering` 和手工绑定不再按 basename 扁平化，完整保留 `evidence/ocr-images/...` 等多级目录；绝对路径、`..` 越界引用和案件外绑定会被拒绝并阻断生成。
+- 新增已绑定、实际存在、可打印三集合分析；缺失、不支持或 PDF 解析失败会在 UI 列出文件和原因并阻断生成。
+- Rust 合并器发现任一输入失败即整体返回错误，不再写出部分成功文件；成功结果通过现有同目录临时文件和原子替换落盘，失败时保留旧完整输出。
+- 单元测试覆盖 `evidence/ocr-images/08-催告函.docx.pdf`、重复引用去重、迁移失败保留旧凭据和部分装册不得覆盖旧输出。
+
+### 8.6 macOS Keychain 与退出保护
+
+**状态：已修复。**
+
+凭据方案比较：
+
+| 候选 | 兼容性与维护状态 | 结论 |
+| --- | --- | --- |
+| `open-source-cooperative/keyring-rs` 4.1.4 | 跨 Windows/macOS/Linux，MIT/Apache-2.0，约 750 stars，2026-07-13 仍活跃；项目已在 Windows 使用 | 采用；最小改造启用 Apple native backend |
+| `kornelski/rust-security-framework` 3.7.0 | macOS 原生 Security.framework 绑定，MIT/Apache-2.0，约 301 stars，2026-02 仍活跃 | 能力完整但层级过低，会重复封装凭据语义 |
+| `lindongchen/tauri-plugin-keychain` 2.0.2 | Tauri 插件，MIT/Apache-2.0，约 12 stars，最后更新 2024-11 | 社区和维护活跃度不足，不替换现有链路 |
+
+实际落地基于 `keyring-rs 4.1.4` 的 `v1` feature，macOS 依赖链为 `apple-native-keyring-store 1.0.1 -> security-framework 3.7.0`。`secure_credential_store_available` 已对 macOS 开放，沿用现有 token/API Key 明文迁移、覆盖、读取和删除逻辑；自动化测试确认系统凭据写入被拒绝时不会删除旧 Store 数据。
+
+macOS 关闭主窗口仍遵循平台习惯隐藏应用；通过菜单或 `Cmd+Q` 真正退出时，如存在 dirty document，会显示放弃修改确认并允许取消退出。
+
+验收标准：
+
+- 根目录和多级子目录中的 PDF/图片均能按绑定顺序各纳入一次，重复引用不会重复装册。
+- `page-map.json`、`page-count.json`、证据表页码、证据目录页码和最终正文实际页数保持一致。
+- 子目录文件缺失、损坏或格式不支持时，界面明确列出文件和原因，不生成看似成功但缺页的最终结果。
+- 增加包含 `evidence/ocr-images/...pdf` 的前端单元测试和 Windows/macOS 端到端样例。
+
 ## 9. macOS 代理后续清单
 
-本节只提供交接说明，本轮未执行。
+2026-07-15 执行结果如下；未勾选项仍需人工或发布流程完成。
 
-1. 拉取 Windows 修复提交，不要重复实现已经落地的通用 TS/Rust 逻辑。
-2. 先运行 `npm install`、`npm run typecheck`、`npm test`、`npm run build`。
-3. 运行 macOS 原生 `cargo fmt --all -- --check`、`cargo check --all-targets`、`cargo test --all-targets`、`cargo clippy --all-targets -- -D warnings`。
-4. 对凭据存储重新做 2–3 个成熟开源候选比较；优先验证当前 keyring-rs 是否能以最小改造接入 macOS Keychain。完成 token/API Key 明文迁移、读取、覆盖、删除、拒绝授权和升级回滚测试后，再把 `secure_credential_store_available` 对 macOS 打开。
+1. [x] 拉取 Windows 修复提交，不重复实现已落地的通用 TS/Rust 逻辑。
+2. [x] 运行 `npm install`、`npm run typecheck`、`npm test`、`npm run build`。
+3. [x] 运行 macOS 原生 `cargo fmt --all -- --check`、`cargo check --all-targets`、`cargo test --all-targets`、`cargo clippy --all-targets -- -D warnings`。
+4. [x] 比较 3 个凭据候选并以最小改造接入 `keyring-rs` macOS Keychain backend；完成迁移成功与拒绝授权不删旧数据测试。
 5. 重点验证 POSIX symlink、大小写敏感卷、Unicode 文件名、`/Volumes/...`、Finder alias、同目录 atomic rename 和父目录 fsync 语义。
-6. 验证关闭窗口、切案件、应用退出时 dirty document 提示；确认通用窗口事件逻辑没有 Windows 专属假设。
-7. 验证 opener、CSP、OCR URL 和按案件 asset scope 不影响预览、支付/验证页面和正常外链。
-8. 按 `docs/macos-signing-notarization.md` 执行签名、公证、staple、DMG 挂载和 Gatekeeper 验证；按 `docs/release-runbook.md` 完成发布检查。
-9. 将 macOS 专属修改与验证结果追加到本文；只有需要长期强制的规则才回写 `AGENTS.md`。
+6. [x] 补齐 macOS 应用退出时 dirty document 提示；关闭窗口继续隐藏，不丢失进程内状态。
+7. [x] 静态验证 opener、CSP、OCR URL 和按案件 asset scope；真实支付/验证页面仍需手测。
+8. [x] 按第 8.4 节移除 macOS PDFPlugin 触发路径；普通 PDF、装册 PDF、目录 PDF 和缓存 PDF 的 20 次实机循环仍待执行。
+9. [x] 按第 8.5 节统一递归证据候选集并增加子目录自动化样例；Windows/macOS 安装包端到端仍待执行。
+10. 按 `docs/macos-signing-notarization.md` 执行签名、公证、staple、DMG 挂载和 Gatekeeper 验证；按 `docs/release-runbook.md` 完成发布检查。
+11. 将 macOS 专属修改与验证结果追加到本文；只有需要长期强制的规则才回写 `AGENTS.md`。
 
 ## 10. 实施记录
 
@@ -237,4 +327,6 @@ Tauri asset scope 初始为空，打开案件后按需授权；但本进程打�
 | 2026-07-13 | 建立评估修复计划 | 完成 |
 | 2026-07-13 | 完成 P1/P2/P3 Windows/通用代码修复、批处理器、凭据迁移、CI 与依赖治理 | 完成 |
 | 2026-07-13 | 完成前端、Windows Rust、审计、构建和静态发布预检 | 全部通过 |
-| 后续 | macOS Keychain、平台语义、签名公证和实机验证 | macOS 代理执行 |
+| 2026-07-14 | 补充 macOS 实机诊断：证据装册/目录原生 PDF 预览触发 WebKit 崩溃；子目录已绑定 PDF 被装册流程静默遗漏 | 新增 P1，待修复 |
+| 2026-07-15 | 完成 macOS PDF 安全降级、递归证据完整性校验、Keychain、退出保护与原子装册输出 | 前端 357 项、macOS Rust 17 项、build/fmt/check/clippy 全部通过 |
+| 后续 | 20 次 PDF 工作流实机循环、安装包端到端、签名公证/staple/Gatekeeper | 发布负责人执行 |

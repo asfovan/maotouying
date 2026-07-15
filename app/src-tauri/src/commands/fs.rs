@@ -243,7 +243,7 @@ fn create_atomic_backup(path: &Path) -> Result<(), String> {
     persist_temp_file(temp_file, &backup, false)
 }
 
-fn atomic_write_bytes(
+pub(crate) fn atomic_write_bytes(
     path: &Path,
     bytes: &[u8],
     create_new: bool,
@@ -1583,19 +1583,17 @@ fn extract_docx_markdown(archive: &mut zip::ZipArchive<fs::File>) -> Result<Stri
                 "w:tr" if !is_closing => {
                     table_row.clear();
                 }
-                "w:tr" if is_closing => {
-                    if !table_row.is_empty() {
-                        result.push_str("| ");
-                        result.push_str(&table_row.join(" | "));
-                        result.push_str(" |\n");
-                        if is_first_table_row {
-                            result.push('|');
-                            for _ in &table_row {
-                                result.push_str(" --- |");
-                            }
-                            result.push('\n');
-                            is_first_table_row = false;
+                "w:tr" if is_closing && !table_row.is_empty() => {
+                    result.push_str("| ");
+                    result.push_str(&table_row.join(" | "));
+                    result.push_str(" |\n");
+                    if is_first_table_row {
+                        result.push('|');
+                        for _ in &table_row {
+                            result.push_str(" --- |");
                         }
+                        result.push('\n');
+                        is_first_table_row = false;
                     }
                 }
                 "w:tc" if !is_closing => {

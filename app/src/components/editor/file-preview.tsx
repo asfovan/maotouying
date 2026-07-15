@@ -14,6 +14,7 @@ import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
 import { createAppError, getLegacyOfficeHint, isLegacyOfficeExtension } from "@/lib/app-error"
 import { DocxPreview } from "@/components/editor/docx-preview"
+import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
@@ -205,7 +206,13 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
       previewContent = <AudioPreview filePath={filePath} fileName={fileName} />
       break
     case "pdf":
-      previewContent = <PdfNativePreview filePath={filePath} fileName={fileName} />
+      previewContent = (
+        <SafePdfPreview
+          filePath={filePath}
+          fileName={fileName}
+          title={fileName}
+        />
+      )
       break
     case "markdown":
       previewContent = (
@@ -397,27 +404,6 @@ function PlainTextContent({ content }: { content: string }) {
   return (
     <div className="max-w-none text-sm leading-7 text-foreground">
       <p className="whitespace-pre-wrap break-words">{content}</p>
-    </div>
-  )
-}
-
-function PdfNativePreview({ filePath, fileName }: { filePath: string; fileName: string }) {
-  const src = convertFileSrc(filePath)
-  return (
-    <div className="flex h-full flex-col">
-      <object
-        data={src}
-        type="application/pdf"
-        className="flex-1 w-full"
-        title={fileName}
-      >
-        <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-          <FileText className="h-12 w-12 text-muted-foreground/30" />
-          <p className="text-sm font-medium">{fileName}</p>
-          <p className="text-sm text-muted-foreground">浏览器无法内嵌预览此 PDF</p>
-          <p className="text-xs text-muted-foreground/60">点击上方"提取正文"按钮可读取或生成正文缓存</p>
-        </div>
-      </object>
     </div>
   )
 }

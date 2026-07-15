@@ -2,30 +2,32 @@ import { useEffect, useMemo, useState } from "react"
 import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core"
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
-import { convertFileSrc } from "@tauri-apps/api/core"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import { Download, Eye, GripVertical, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
 import { buildEvidencePrintPdf, getPdfPageCount, type BuildEvidencePrintPdfSkippedFile } from "@/commands/documents"
-import { copyFile, fileExists, listDirectory } from "@/commands/fs"
+import { copyFile, fileExists } from "@/commands/fs"
+import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import {
+  analyzeEvidenceSources,
   buildEvidencePagination,
   collectEvidencePathsFromBook,
-  collectReferencedAvailableEvidencePaths,
   getEvidenceSourceExtension,
+  getEvidenceSourceIssues,
   isEvidencePrintablePath,
-  isEvidenceSourcePath,
   mergeManualPageOrder,
+  type EvidenceSourceIssue,
   type EvidencePaginationItem,
 } from "@/lib/evidence-pagination"
 import { readPageOrder } from "@/lib/evidence-book-store"
 import { cn } from "@/lib/utils"
-import { getFileName, joinPath, normalizePath, relativePath } from "@/lib/path-utils"
+import { listOcrCandidates } from "@/lib/ocr-cache"
+import { getFileName, joinPath, relativePath } from "@/lib/path-utils"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
-import { toAppError } from "@/lib/app-error"
+import { createAppError, toAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
 
 interface EvidenceBookPagesProps {
@@ -197,6 +199,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   const [mergedPdfPath, setMergedPdfPath] = useState<string | null>(null)
   const [mergedPdfPages, setMergedPdfPages] = useState(0)
   const [buildSkippedFiles, setBuildSkippedFiles] = useState<BuildEvidencePrintPdfSkippedFile[]>([])
+  const [sourceIssues, setSourceIssues] = useState<EvidenceSourceIssue[]>([])
+  const [boundFileCount, setBoundFileCount] = useState(0)
   const [loading, setLoading] = useState(true)
   const [building, setBuilding] = useState(false)
   const [savingTarget, setSavingTarget] = useState<"exports" | "save-as" | null>(null)
@@ -208,31 +212,45 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
 
   async function loadPaginationSnapshot() {
     const evidenceDir = joinPath(casePath, "evidence")
-    const entries = await listDirectory(evidenceDir).catch(() => [])
-    const availablePaths = entries
-      .filter((entry) => !entry.is_dir && isEvidenceSourcePath(entry.path))
-      .map((entry) => normalizePath(`evidence/${entry.name}`))
-    const referencedAvailablePaths = collectReferencedAvailableEvidencePaths(book, availablePaths)
+    const availablePaths = (
+      await listOcrCandidates(evidenceDir, casePath).catch(() => [])
+    ).map((entry) => entry.relativePath)
+    const sourceAnalysis = analyzeEvidenceSources(book, availablePaths)
 
     const manualOrder = await readPageOrder(casePath)
     const automaticPaths = mergeManualPageOrder(
       null,
-      referencedAvailablePaths,
+      sourceAnalysis.printablePaths,
       collectEvidencePathsFromBook(book),
     )
     const orderedPaths = mergeManualPageOrder(
       manualOrder,
-      referencedAvailablePaths,
+      sourceAnalysis.printablePaths,
       collectEvidencePathsFromBook(book),
     )
 
+    const pageCountResults = await Promise.all(
+      orderedPaths.map(async (filePath) => {
+        try {
+          return {
+            filePath,
+            pageCount: await getPdfPageCount(joinPath(casePath, filePath)),
+            issue: null,
+          }
+        } catch (pageCountError) {
+          return {
+            filePath,
+            pageCount: 1,
+            issue: {
+              filePath,
+              reason: pageCountError instanceof Error ? pageCountError.message : String(pageCountError),
+            } satisfies EvidenceSourceIssue,
+          }
+        }
+      }),
+    )
     const pageCounts = Object.fromEntries(
-      await Promise.all(
-        orderedPaths.map(async (filePath) => [
-          filePath,
-          await getPdfPageCount(joinPath(casePath, filePath)).catch(() => 1),
-        ]),
-      ),
+      pageCountResults.map((result) => [result.filePath, result.pageCount]),
     )
     const pagination = buildEvidencePagination(orderedPaths, pageCounts)
     let mergedPdfPath: string | null = null
@@ -247,6 +265,13 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     return {
       automaticPaths,
       pagination,
+      boundFileCount: sourceAnalysis.boundPaths.length,
+      sourceIssues: [
+        ...getEvidenceSourceIssues(sourceAnalysis),
+        ...pageCountResults
+          .map((result) => result.issue)
+          .filter((issue): issue is EvidenceSourceIssue => issue !== null),
+      ],
       mergedPdfPath,
       mergedPdfPages,
     }
@@ -263,6 +288,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
       setMergedPdfPath(null)
       setMergedPdfPages(0)
       setBuildSkippedFiles([])
+      setSourceIssues([])
+      setBoundFileCount(0)
       setBuiltOrderSignature(null)
       setError(null)
       setLoading(false)
@@ -290,6 +317,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
         setMergedPdfPath(snapshot.mergedPdfPath)
         setMergedPdfPages(snapshot.mergedPdfPages)
         setBuildSkippedFiles([])
+        setSourceIssues(snapshot.sourceIssues)
+        setBoundFileCount(snapshot.boundFileCount)
         setPreviewVersion(Date.now())
         setDefaultOrderSignature(automaticSignature)
         if (snapshot.mergedPdfPath) {
@@ -306,6 +335,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
         setMergedPdfPath(null)
         setMergedPdfPages(0)
         setBuildSkippedFiles([])
+        setSourceIssues([])
+        setBoundFileCount(0)
         setBuiltOrderSignature(null)
         setDefaultOrderSignature(null)
         setError(loadError instanceof Error ? loadError.message : String(loadError))
@@ -323,25 +354,6 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     }
   }, [book, casePath, hasTableEntries, reloadKey])
 
-  const unsupportedFiles = useMemo(
-    () =>
-      items
-        .filter((item) => !isEvidencePrintablePath(item.filePath))
-        .map((item) => ({
-          path: joinPath(casePath, item.filePath),
-          reason: "暂不支持该类型直接装册。",
-        })),
-    [casePath, items],
-  )
-  const unsupportedPathSet = useMemo(
-    () =>
-      new Set(
-        unsupportedFiles
-          .map((file) => relativePath(casePath, file.path))
-          .filter((filePath): filePath is string => Boolean(filePath)),
-      ),
-    [casePath, unsupportedFiles],
-  )
   const buildSkippedPathSet = useMemo(
     () =>
       new Set(
@@ -355,7 +367,6 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     () => items.filter((item) => isEvidencePrintablePath(item.filePath)).length,
     [items],
   )
-  const mergedPdfSrc = mergedPdfPath ? `${convertFileSrc(mergedPdfPath)}?v=${previewVersion}` : null
   const orderedTotalPages = items.length > 0 ? (items[items.length - 1]?.endPage ?? 0) : 0
   const currentOrderSignature = useMemo(
     () => buildOrderSignature(items.map((item) => item.filePath)),
@@ -367,8 +378,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
   )
   const previewNeedsRefresh = Boolean(
     mergedPdfPath &&
-    builtOrderSignature &&
-    currentOrderSignature !== builtOrderSignature,
+    (sourceIssues.length > 0 ||
+      (builtOrderSignature && currentOrderSignature !== builtOrderSignature)),
   )
   const exportBaseName = `evidence-book-print-${formatDateStamp()}`
 
@@ -386,6 +397,17 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     setError(null)
     setBuildSkippedFiles([])
     try {
+      const preflightSnapshot = await loadPaginationSnapshot()
+      setSourceIssues(preflightSnapshot.sourceIssues)
+      setBoundFileCount(preflightSnapshot.boundFileCount)
+      if (preflightSnapshot.sourceIssues.length > 0) {
+        throw createAppError("FILE_IO", "证据材料预检未通过，未生成装册 PDF。", {
+          hint: preflightSnapshot.sourceIssues
+            .slice(0, 8)
+            .map((issue) => `${issue.filePath}（${issue.reason}）`)
+            .join("；"),
+        })
+      }
       await computePageNumbers(casePath, { silent: true })
       const snapshot = await loadPaginationSnapshot()
       setItems(snapshot.pagination.items)
@@ -396,6 +418,8 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
       setMergedPdfPath(buildResult.outputPath)
       setMergedPdfPages(buildResult.totalPages)
       setBuildSkippedFiles(buildResult.skippedFiles)
+      setSourceIssues(snapshot.sourceIssues)
+      setBoundFileCount(snapshot.boundFileCount)
       setPreviewVersion(Date.now())
       setBuiltOrderSignature(
         buildOrderSignature(snapshot.pagination.items.map((item) => item.filePath)),
@@ -518,7 +542,16 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
             </div>
           ) : items.length === 0 ? (
             <div className="rounded-2xl border bg-card p-10 text-center text-sm text-muted-foreground shadow-sm">
-              证据表里还没有绑定可参与装册的文件。请先在证据表中把文件绑定到对应条目。
+              <p>证据表里还没有可参与装册的 PDF 或图片。</p>
+              {sourceIssues.length > 0 ? (
+                <div className="mx-auto mt-4 max-w-2xl space-y-1 text-left text-xs text-amber-700">
+                  {sourceIssues.slice(0, 8).map((issue) => (
+                    <div key={`${issue.filePath}:${issue.reason}`} className="break-all">
+                      {issue.filePath}：{issue.reason}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="grid min-h-[72vh] gap-6 xl:grid-cols-[420px_minmax(0,1fr)]">
@@ -553,9 +586,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
                             key={item.filePath}
                             item={item}
                             status={
-                              unsupportedPathSet.has(item.filePath)
-                                ? "unsupported"
-                                : !mergedPdfPath || previewNeedsRefresh
+                              !mergedPdfPath || previewNeedsRefresh
                                   ? "ready"
                                   : buildSkippedPathSet.has(item.filePath)
                                     ? "skipped"
@@ -581,7 +612,7 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
                         </p>
                       </div>
                       <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                        <Badge variant="muted" size="md">已绑定文件 {items.length}</Badge>
+                        <Badge variant="muted" size="md">已绑定文件 {boundFileCount}</Badge>
                         <Badge variant="muted" size="md">顺序页数 {orderedTotalPages}</Badge>
                         <Badge variant="muted" size="md">可装册 {printableCount}</Badge>
                         <Badge variant="muted" size="md">装册 PDF {mergedPdfPages}</Badge>
@@ -627,14 +658,16 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
                       </div>
                     ) : null}
 
-                    {unsupportedFiles.length > 0 ? (
+                    {sourceIssues.length > 0 ? (
                       <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
                         <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
                         <div className="space-y-1">
-                          <div>有 {unsupportedFiles.length} 个已绑定文件当前不支持直接装册，生成装册 PDF 时会自动跳过。</div>
-                          <div className="text-xs text-amber-700">
-                            当前仅支持 PDF 和图片直接进入装册 PDF；DOCX 仍可保留在证据表中，但不会并入装册 PDF。
-                          </div>
+                          <div>有 {sourceIssues.length} 个已绑定文件未通过装册预检，修复前不会生成不完整 PDF。</div>
+                          {sourceIssues.slice(0, 8).map((issue) => (
+                            <div key={`${issue.filePath}:${issue.reason}`} className="break-all text-xs text-amber-700">
+                              {issue.filePath}：{issue.reason}
+                            </div>
+                          ))}
                         </div>
                       </div>
                     ) : null}
@@ -654,20 +687,14 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
                 </div>
 
                 <div className="h-[72vh]">
-                  {mergedPdfSrc ? (
-                    <object
-                      key={mergedPdfSrc}
-                      data={mergedPdfSrc}
-                      type="application/pdf"
-                      className="h-full w-full rounded-b-2xl"
+                  {mergedPdfPath ? (
+                    <SafePdfPreview
+                      filePath={mergedPdfPath}
+                      fileName={getFileName(mergedPdfPath)}
                       title="装册 PDF 预览"
-                    >
-                      <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                        <TriangleAlert className="h-10 w-10 text-muted-foreground/40" />
-                        <p className="text-sm font-medium">浏览器无法内嵌预览该 PDF</p>
-                        <p className="text-sm text-muted-foreground">请使用上方“导出到 exports”或“另存为”。</p>
-                      </div>
-                    </object>
+                      version={previewVersion}
+                      className="rounded-b-2xl"
+                    />
                   ) : (
                     <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
                       <TriangleAlert className="h-10 w-10 text-muted-foreground/40" />

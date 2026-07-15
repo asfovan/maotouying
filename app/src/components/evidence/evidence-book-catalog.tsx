@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react"
-import { convertFileSrc } from "@tauri-apps/api/core"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import { Download, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
 import { buildEvidenceCatalogPdf, getPdfPageCount } from "@/commands/documents"
 import { copyFile, fileExists, readFile, writeFile } from "@/commands/fs"
+import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -14,9 +14,15 @@ import {
   getEvidenceCatalogSignaturePath,
 } from "@/lib/evidence-catalog"
 import { cn } from "@/lib/utils"
-import { joinPath } from "@/lib/path-utils"
+import {
+  analyzeEvidenceSources,
+  getEvidenceSourceIssues,
+  type EvidenceSourceIssue,
+} from "@/lib/evidence-pagination"
+import { listOcrCandidates } from "@/lib/ocr-cache"
+import { getFileName, joinPath } from "@/lib/path-utils"
 import { showErrorToast, showToast } from "@/stores/toast-store"
-import { toAppError } from "@/lib/app-error"
+import { createAppError, toAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
 
 interface EvidenceBookCatalogProps {
@@ -72,19 +78,28 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
   const [error, setError] = useState<string | null>(null)
   const [previewVersion, setPreviewVersion] = useState(0)
   const [builtSignature, setBuiltSignature] = useState<string | null>(null)
+  const [sourceIssues, setSourceIssues] = useState<EvidenceSourceIssue[]>([])
 
   const totalEntries = useMemo(() => countEvidenceCatalogEntries(book), [book])
   const missingPageEntries = useMemo(() => countEvidenceCatalogMissingPages(book), [book])
   const currentSignature = useMemo(() => buildEvidenceCatalogSignature(book), [book])
   const previewNeedsRefresh = Boolean(catalogPdfPath && builtSignature && builtSignature !== currentSignature)
-  const catalogPdfSrc = catalogPdfPath ? `${convertFileSrc(catalogPdfPath)}?v=${previewVersion}` : null
   const exportBaseName = `evidence-book-catalog-${formatDateStamp()}`
+
+  async function loadSourceIssues() {
+    const evidenceDir = joinPath(casePath, "evidence")
+    const availablePaths = (
+      await listOcrCandidates(evidenceDir, casePath).catch(() => [])
+    ).map((entry) => entry.relativePath)
+    return getEvidenceSourceIssues(analyzeEvidenceSources(book, availablePaths))
+  }
 
   useEffect(() => {
     if (totalEntries === 0) {
       setCatalogPdfPath(null)
       setCatalogPdfPages(0)
       setBuiltSignature(null)
+      setSourceIssues([])
       setError(null)
       setLoading(false)
       return
@@ -100,9 +115,10 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
         const pdfPath = getEvidenceCatalogPdfPath(casePath)
         const signaturePath = getEvidenceCatalogSignaturePath(casePath)
         const exists = await fileExists(pdfPath)
-        const [pages, savedSignature] = await Promise.all([
+        const [pages, savedSignature, nextSourceIssues] = await Promise.all([
           exists ? getPdfPageCount(pdfPath).catch(() => 0) : Promise.resolve(0),
           readCatalogSignature(signaturePath),
+          loadSourceIssues(),
         ])
 
         if (cancelled) {
@@ -112,6 +128,7 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
         setCatalogPdfPath(exists ? pdfPath : null)
         setCatalogPdfPages(pages)
         setBuiltSignature(savedSignature)
+        setSourceIssues(nextSourceIssues)
         setPreviewVersion(Date.now())
       } catch (loadError) {
         if (cancelled) {
@@ -121,6 +138,7 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
         setCatalogPdfPath(null)
         setCatalogPdfPages(0)
         setBuiltSignature(null)
+        setSourceIssues([])
         setError(loadError instanceof Error ? loadError.message : String(loadError))
       } finally {
         if (!cancelled) {
@@ -144,6 +162,16 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
     setBuilding(true)
     setError(null)
     try {
+      const nextSourceIssues = await loadSourceIssues()
+      setSourceIssues(nextSourceIssues)
+      if (nextSourceIssues.length > 0) {
+        const issueDetails = nextSourceIssues
+          .slice(0, 8)
+          .map((issue) => `${issue.filePath}（${issue.reason}）`)
+        throw createAppError("FILE_IO", "证据目录预检未通过，未生成目录 PDF。", {
+          hint: issueDetails.join("；"),
+        })
+      }
       const outputPath = getEvidenceCatalogPdfPath(casePath)
       const signaturePath = getEvidenceCatalogSignaturePath(casePath)
       const result = await buildEvidenceCatalogPdf(book, outputPath)
@@ -289,6 +317,20 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
               </div>
             ) : null}
 
+            {sourceIssues.length > 0 ? (
+              <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                <div className="space-y-1">
+                  <div>有 {sourceIssues.length} 个已绑定文件未通过目录预检。</div>
+                  {sourceIssues.slice(0, 8).map((issue) => (
+                    <div key={`${issue.filePath}:${issue.reason}`} className="break-all text-xs text-amber-700">
+                      {issue.filePath}：{issue.reason}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
             {error ? (
               <div className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
                 {error}
@@ -298,20 +340,14 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
         </div>
 
         <div className="h-[72vh]">
-          {catalogPdfSrc ? (
-            <object
-              key={catalogPdfSrc}
-              data={catalogPdfSrc}
-              type="application/pdf"
-              className="h-full w-full rounded-b-2xl"
+          {catalogPdfPath ? (
+            <SafePdfPreview
+              filePath={catalogPdfPath}
+              fileName={getFileName(catalogPdfPath)}
               title="证据目录 PDF 预览"
-            >
-              <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center">
-                <TriangleAlert className="h-10 w-10 text-muted-foreground/40" />
-                <p className="text-sm font-medium">浏览器无法内嵌预览该 PDF</p>
-                <p className="text-sm text-muted-foreground">请使用上方“导出到 exports”或“另存为”。</p>
-              </div>
-            </object>
+              version={previewVersion}
+              className="rounded-b-2xl"
+            />
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
               <TriangleAlert className="h-10 w-10 text-muted-foreground/40" />

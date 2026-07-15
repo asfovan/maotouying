@@ -40,7 +40,7 @@ const store = {
   delete: mocks.delete,
 }
 
-describe("Windows secure credential migration", () => {
+describe("system secure credential migration", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.values.clear()
@@ -76,6 +76,21 @@ describe("Windows secure credential migration", () => {
     expect(mocks.setSecure).toHaveBeenCalledWith("auth.tokens", JSON.stringify(tokens))
     expect(mocks.delete).toHaveBeenCalledWith("authTokens")
     expect(mocks.set).not.toHaveBeenCalledWith("authTokens", expect.anything())
+  })
+
+  it("keeps legacy auth tokens when secure migration is denied", async () => {
+    const tokens = {
+      accessToken: "access-token",
+      refreshToken: "refresh-token",
+      expiresAt: 1_900_000_000_000,
+    }
+    mocks.values.set("authTokens", tokens)
+    mocks.setSecure.mockRejectedValueOnce(new Error("permission denied"))
+
+    await expect(getAuthTokens()).rejects.toThrow("permission denied")
+
+    expect(mocks.values.get("authTokens")).toEqual(tokens)
+    expect(mocks.delete).not.toHaveBeenCalledWith("authTokens")
   })
 
   it("migrates provider API keys and rewrites app-state without plaintext secrets", async () => {
@@ -132,5 +147,28 @@ describe("Windows secure credential migration", () => {
       selectedModel: "gpt-5.6-luna",
     }))
     expect(persisted).not.toHaveProperty("apiKeys")
+  })
+
+  it("does not erase plaintext provider keys when secure migration fails", async () => {
+    const legacyConfig = {
+      selectedProvider: "openai",
+      selectedModel: "gpt-5.6-luna",
+      thinkingLevel: "off",
+      maxContextSize: 204800,
+      apiKeys: {
+        openai: "openai-secret",
+        anthropic: "",
+        glm: "",
+        minimax: "",
+        deepseek: "",
+      },
+    }
+    mocks.values.set("llmConfig", legacyConfig)
+    mocks.setSecure.mockRejectedValueOnce(new Error("keychain denied"))
+
+    await expect(loadLlmConfig()).rejects.toThrow("keychain denied")
+
+    expect(mocks.values.get("llmConfig")).toEqual(legacyConfig)
+    expect(mocks.set).not.toHaveBeenCalled()
   })
 })

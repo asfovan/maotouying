@@ -58,6 +58,7 @@ pub fn run() {
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,
             commands::web_search::glm_web_search,
+            commands::system::get_runtime_platform,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {
@@ -108,17 +109,40 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen {
-                has_visible_windows,
-                ..
-            } = event
             {
-                if !has_visible_windows {
-                    use tauri::Manager;
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
+                use tauri::Manager;
+
+                match &event {
+                    tauri::RunEvent::Reopen {
+                        has_visible_windows: false,
+                        ..
+                    } => {
+                        if let Some(window) = app.get_webview_window("main") {
+                            let _ = window.show();
+                            let _ = window.set_focus();
+                        }
                     }
+                    tauri::RunEvent::ExitRequested { api, code, .. } if code.is_none() => {
+                        let unsaved_count = app
+                            .state::<commands::system::UnsavedDocumentState>()
+                            .count();
+                        if unsaved_count > 0 {
+                            use tauri_plugin_dialog::DialogExt;
+                            let confirmed = app
+                                .dialog()
+                                .message(format!(
+                                    "有 {} 份文档尚未保存。确定放弃修改并退出猫头鹰？",
+                                    unsaved_count
+                                ))
+                                .title("退出确认")
+                                .kind(tauri_plugin_dialog::MessageDialogKind::Warning)
+                                .blocking_show();
+                            if !confirmed {
+                                api.prevent_exit();
+                            }
+                        }
+                    }
+                    _ => {}
                 }
             }
             let _ = (app, event); // suppress unused warnings on non-macOS

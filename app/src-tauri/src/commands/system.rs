@@ -22,6 +22,11 @@ pub fn get_user_home() -> Result<String, String> {
 }
 
 #[tauri::command]
+pub fn get_runtime_platform() -> &'static str {
+    std::env::consts::OS
+}
+
+#[tauri::command]
 pub fn set_unsaved_document_count(
     state: tauri::State<'_, UnsavedDocumentState>,
     count: usize,
@@ -49,13 +54,13 @@ fn validate_credential_key(key: &str) -> Result<&str, String> {
 
 #[tauri::command]
 pub fn secure_credential_store_available() -> bool {
-    cfg!(target_os = "windows")
+    cfg!(any(target_os = "windows", target_os = "macos"))
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 fn credential_entry(key: &str) -> Result<keyring::Entry, String> {
     keyring::Entry::new(CREDENTIAL_SERVICE, key)
-        .map_err(|error| format!("FILE_IO: 创建 Windows 凭据项失败：{}", error))
+        .map_err(|error| format!("FILE_IO: 创建系统凭据项失败：{}", error))
 }
 
 #[tauri::command]
@@ -65,14 +70,14 @@ pub fn set_secure_credential(key: String, value: String) -> Result<(), String> {
         return delete_secure_credential(key.to_string());
     }
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         credential_entry(key)?
             .set_password(&value)
-            .map_err(|error| format!("FILE_IO: 写入 Windows Credential Manager 失败：{}", error))
+            .map_err(|error| format!("FILE_IO: 写入系统凭据存储失败：{}", error))
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     Err("UNSUPPORTED_PLATFORM: 当前平台尚未接入系统凭据存储".to_string())
 }
 
@@ -80,19 +85,16 @@ pub fn set_secure_credential(key: String, value: String) -> Result<(), String> {
 pub fn get_secure_credential(key: String) -> Result<Option<String>, String> {
     let key = validate_credential_key(&key)?;
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         match credential_entry(key)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(format!(
-                "FILE_IO: 读取 Windows Credential Manager 失败：{}",
-                error
-            )),
+            Err(error) => Err(format!("FILE_IO: 读取系统凭据存储失败：{}", error)),
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     Err("UNSUPPORTED_PLATFORM: 当前平台尚未接入系统凭据存储".to_string())
 }
 
@@ -100,17 +102,32 @@ pub fn get_secure_credential(key: String) -> Result<Option<String>, String> {
 pub fn delete_secure_credential(key: String) -> Result<(), String> {
     let key = validate_credential_key(&key)?;
 
-    #[cfg(target_os = "windows")]
+    #[cfg(any(target_os = "windows", target_os = "macos"))]
     {
         match credential_entry(key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-            Err(error) => Err(format!(
-                "FILE_IO: 删除 Windows Credential Manager 凭据失败：{}",
-                error
-            )),
+            Err(error) => Err(format!("FILE_IO: 删除系统凭据失败：{}", error)),
         }
     }
 
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     Err("UNSUPPORTED_PLATFORM: 当前平台尚未接入系统凭据存储".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_platform_matches_compile_target() {
+        assert_eq!(get_runtime_platform(), std::env::consts::OS);
+    }
+
+    #[test]
+    fn validates_credential_keys() {
+        assert!(validate_credential_key("auth.tokens").is_ok());
+        assert!(validate_credential_key("llm.api_key.openai").is_ok());
+        assert!(validate_credential_key("").is_err());
+        assert!(validate_credential_key("contains spaces").is_err());
+    }
 }

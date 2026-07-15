@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{Emitter, State, WebviewWindow};
 
-use crate::commands::fs::preprocess_file;
+use crate::commands::fs::{atomic_write_bytes, preprocess_file};
 
 const DOCUMENT_READ_PROGRESS_EVENT: &str = "document-read-progress";
 const DEFAULT_GLM_OCR_API_URL: &str = "https://open.bigmodel.cn/api/paas/v4/layout_parsing";
@@ -651,6 +651,20 @@ fn build_evidence_print_pdf_sync(
         }
     }
 
+    if !skipped_files.is_empty() {
+        let details = skipped_files
+            .iter()
+            .take(8)
+            .map(|file| format!("{}（{}）", file.path, file.reason))
+            .collect::<Vec<_>>()
+            .join("；");
+        return Err(format!(
+            "FILE_IO: 有 {} 个证据文件无法装册，已取消生成：{}",
+            skipped_files.len(),
+            details
+        ));
+    }
+
     if documents.is_empty() {
         return Err("FILE_IO: 当前没有可生成装册 PDF 的 PDF 或图片文件。".to_string());
     }
@@ -660,14 +674,11 @@ fn build_evidence_print_pdf_sync(
     add_pdf_page_numbers(&mut document)?;
     let total_pages = document.get_pages().len();
 
-    if let Some(parent) = Path::new(&output_path).parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("FILE_IO: 创建装册 PDF 目录失败：{}", error))?;
-    }
-
+    let mut output_bytes = Vec::new();
     document
-        .save(&output_path)
-        .map_err(|error| format!("FILE_IO: 保存装册 PDF 失败：{}", error))?;
+        .save_to(&mut output_bytes)
+        .map_err(|error| format!("FILE_IO: 序列化装册 PDF 失败：{}", error))?;
+    atomic_write_bytes(Path::new(&output_path), &output_bytes, false, false)?;
 
     Ok(BuildEvidencePrintPdfResult {
         output_path,
@@ -1258,6 +1269,33 @@ fn is_image_extension(ext: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
+
+    fn write_blank_pdf(path: &Path) {
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let content_id = document.add_object(Stream::new(dictionary! {}, Vec::new()));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+        document.save(path).expect("blank PDF should be written");
+    }
 
     #[test]
     fn adds_footer_page_numbers_to_blank_pdf() {
@@ -1298,5 +1336,29 @@ mod tests {
             .extract_text(&[1])
             .expect("footer text should be extractable");
         assert!(extracted.contains("1 / 1"));
+    }
+
+    #[test]
+    fn evidence_print_aborts_without_replacing_output_when_any_input_fails() {
+        let directory = tempdir().expect("temporary directory");
+        let valid_path = directory.path().join("valid.pdf");
+        let missing_path = directory.path().join("missing.pdf");
+        let output_path = directory.path().join("evidence-book.pdf");
+        write_blank_pdf(&valid_path);
+        fs::write(&output_path, b"previous complete output").expect("seed output");
+
+        let result = build_evidence_print_pdf_sync(
+            vec![
+                valid_path.to_string_lossy().into_owned(),
+                missing_path.to_string_lossy().into_owned(),
+            ],
+            output_path.to_string_lossy().into_owned(),
+        );
+
+        assert!(result.is_err());
+        assert_eq!(
+            fs::read(&output_path).expect("previous output should remain"),
+            b"previous complete output"
+        );
     }
 }

@@ -30,10 +30,12 @@ import { matchProofItem, type EvidenceMatchDocument } from "@/lib/evidence-match
 import { buildEvidenceOcrFailureMessage } from "@/lib/evidence-processing-errors"
 import { formatEvidenceReferences, stripEvidenceFileNames } from "@/lib/evidence-display"
 import {
+  analyzeEvidenceSources,
   buildEvidencePagination,
   collectEvidencePathsFromBook,
-  collectReferencedAvailableEvidencePaths,
+  getEvidenceSourceIssues,
   mergeManualPageOrder,
+  normalizeEvidencePathForOrdering,
 } from "@/lib/evidence-pagination"
 import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
@@ -47,7 +49,7 @@ import {
   readGlobalOcrCache,
   type OcrFileEntry,
 } from "@/lib/ocr-cache"
-import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
+import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, ProofItem } from "@/types/evidence"
@@ -216,14 +218,31 @@ function formatDateStamp() {
   return new Date().toISOString().slice(0, 10)
 }
 
-function normalizeEvidenceReference(filePath: string) {
-  const fileName = getFileName(filePath)
-  return fileName ? normalizePath(`evidence/${fileName}`) : ""
+function normalizeEvidenceReference(filePath: string, casePath?: string) {
+  const normalized = normalizePath(filePath.trim())
+  if (!normalized) {
+    return ""
+  }
+
+  const isAbsolutePath = normalized.startsWith("/") || /^[A-Za-z]:/.test(normalized)
+  if (casePath && isAbsolutePath) {
+    const caseRelativePath = relativePath(casePath, normalized)
+    if (caseRelativePath !== null) {
+      return normalizeEvidencePathForOrdering(caseRelativePath)
+    }
+    return ""
+  }
+
+  if (isAbsolutePath) {
+    return ""
+  }
+
+  return normalizeEvidencePathForOrdering(normalized)
 }
 
 function normalizeEvidenceReferenceSet(filePaths: string[]) {
   return Array.from(
-    new Set(filePaths.map(normalizeEvidenceReference).filter(Boolean)),
+    new Set(filePaths.map((filePath) => normalizeEvidenceReference(filePath)).filter(Boolean)),
   ).sort((a, b) => a.localeCompare(b, "zh-CN"))
 }
 
@@ -386,6 +405,19 @@ function assertCanPaginateEvidenceBook(book: EvidenceBook | null) {
   if (!hasEvidenceTableEntries(book)) {
     throw createAppError("MISSING_CONFIG", "请先生成证据表，再进行装册。")
   }
+}
+
+function assertCompleteEvidenceSources(
+  analysis: ReturnType<typeof analyzeEvidenceSources>,
+) {
+  const issues = getEvidenceSourceIssues(analysis)
+  if (issues.length === 0) {
+    return
+  }
+
+  throw createAppError("FILE_IO", "证据材料预检未通过，未更新装册页码。", {
+    hint: issues.slice(0, 8).map((issue) => `${issue.filePath}（${issue.reason}）`).join("；"),
+  })
 }
 
 function getRestingPhase(book: EvidenceBook | null, fallback: EvidenceBookPhase = "setup"): EvidenceBookPhase {
@@ -1159,20 +1191,19 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     const book = get().book ?? (await readEvidenceBook(casePath))
     assertCanPaginateEvidenceBook(book)
     const availablePaths = (await listEvidenceFiles(casePath)).map((entry) => entry.relativePath)
-    const referencedAvailablePaths = collectReferencedAvailableEvidencePaths(book, availablePaths)
-    if (referencedAvailablePaths.length === 0) {
+    const sourceAnalysis = analyzeEvidenceSources(book, availablePaths)
+    assertCompleteEvidenceSources(sourceAnalysis)
+    if (sourceAnalysis.printablePaths.length === 0) {
       throw createAppError("MISSING_CONFIG", "证据表里还没有绑定可参与装册的文件。")
     }
     const sortedPaths = mergeManualPageOrder(
       get().pageOrder,
-      referencedAvailablePaths,
+      sourceAnalysis.printablePaths,
       collectEvidencePathsFromBook(book),
     )
 
     const pageCounts = await Promise.all(
-      sortedPaths.map((filePath) =>
-        getPdfPageCount(joinPath(casePath, filePath)).catch(() => 1),
-      ),
+      sortedPaths.map((filePath) => getPdfPageCount(joinPath(casePath, filePath))),
     )
     const pagination = buildEvidencePagination(
       sortedPaths,
@@ -1233,12 +1264,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       throw createAppError("MISSING_CONFIG", "当前目标条目已不存在，请重新选择。")
     }
 
-    const selectedReference = normalizeEvidenceReference(filePath)
+    const selectedReference = normalizeEvidenceReference(filePath, casePath)
     if (!selectedReference) {
       throw createAppError("FILE_IO", "无法识别选中的证据文件。")
     }
 
-    let nextFilePaths = entry.filePaths.map(normalizeEvidenceReference).filter(Boolean)
+    let nextFilePaths = entry.filePaths
+      .map((entryFilePath) => normalizeEvidenceReference(entryFilePath))
+      .filter(Boolean)
 
     if (!nextFilePaths.includes(selectedReference)) {
       nextFilePaths = [...nextFilePaths, selectedReference]
@@ -1267,13 +1300,13 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       throw createAppError("MISSING_CONFIG", "当前目标条目已不存在，请重新选择。")
     }
 
-    const selectedReference = normalizeEvidenceReference(filePath)
+    const selectedReference = normalizeEvidenceReference(filePath, casePath)
     if (!selectedReference) {
       throw createAppError("FILE_IO", "无法识别选中的证据文件。")
     }
 
     const nextFilePaths = entry.filePaths
-      .map(normalizeEvidenceReference)
+      .map((entryFilePath) => normalizeEvidenceReference(entryFilePath))
       .filter((item) => item && item !== selectedReference)
 
     if (hasSameEvidenceReferenceSet(entry.filePaths, nextFilePaths)) {

@@ -46,11 +46,14 @@ const bookStoreMocks = vi.hoisted(() => ({
 }))
 
 const paginationMocks = vi.hoisted(() => ({
+  analyzeEvidenceSources: vi.fn(),
   buildEvidencePagination: vi.fn(),
   collectEvidencePathsFromBook: vi.fn(),
   collectReferencedAvailableEvidencePaths: vi.fn(),
+  getEvidenceSourceIssues: vi.fn(() => []),
   isEvidenceSourcePath: vi.fn(),
   mergeManualPageOrder: vi.fn(),
+  normalizeEvidencePathForOrdering: vi.fn((filePath: string) => filePath),
 }))
 
 const ocrMocks = vi.hoisted(() => ({
@@ -148,11 +151,14 @@ vi.mock("@/lib/evidence-display", () => ({
 }))
 
 vi.mock("@/lib/evidence-pagination", () => ({
+  analyzeEvidenceSources: paginationMocks.analyzeEvidenceSources,
   buildEvidencePagination: paginationMocks.buildEvidencePagination,
   collectEvidencePathsFromBook: paginationMocks.collectEvidencePathsFromBook,
   collectReferencedAvailableEvidencePaths: paginationMocks.collectReferencedAvailableEvidencePaths,
+  getEvidenceSourceIssues: paginationMocks.getEvidenceSourceIssues,
   isEvidenceSourcePath: paginationMocks.isEvidenceSourcePath,
   mergeManualPageOrder: paginationMocks.mergeManualPageOrder,
+  normalizeEvidencePathForOrdering: paginationMocks.normalizeEvidencePathForOrdering,
 }))
 
 vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
@@ -242,7 +248,14 @@ describe("evidence-book-store", () => {
     ocrCacheMocks.isOcrConflictErrorMessage.mockReturnValue(false)
     ocrCacheMocks.listOcrCandidates.mockResolvedValue([])
     ocrCacheMocks.readGlobalOcrCache.mockResolvedValue(null)
-    paginationMocks.collectReferencedAvailableEvidencePaths.mockImplementation((_book: EvidenceBook, availablePaths: string[]) => availablePaths)
+    paginationMocks.analyzeEvidenceSources.mockImplementation((_book: EvidenceBook, availablePaths: string[]) => ({
+      boundPaths: availablePaths,
+      availablePaths,
+      printablePaths: availablePaths,
+      missingPaths: [],
+      unsupportedPaths: [],
+      invalidPaths: [],
+    }))
     bookStoreMocks.readEvidenceBook.mockResolvedValue(emptyBook)
     bookStoreMocks.updateProofItemStatus.mockResolvedValue(undefined)
     bookStoreMocks.setTableEntries.mockResolvedValue(undefined)
@@ -499,7 +512,14 @@ describe("evidence-book-store", () => {
         sizeBytes: 1,
       },
     ])
-    paginationMocks.collectReferencedAvailableEvidencePaths.mockReturnValue(["evidence/付款记录.pdf"])
+    paginationMocks.analyzeEvidenceSources.mockReturnValue({
+      boundPaths: ["evidence/付款记录.pdf"],
+      availablePaths: ["evidence/付款记录.pdf", "evidence/未绑定材料.jpg"],
+      printablePaths: ["evidence/付款记录.pdf"],
+      missingPaths: [],
+      unsupportedPaths: [],
+      invalidPaths: [],
+    })
     paginationMocks.collectEvidencePathsFromBook.mockReturnValue(["evidence/付款记录.pdf"])
     paginationMocks.mergeManualPageOrder.mockReturnValue(["evidence/付款记录.pdf"])
     paginationMocks.buildEvidencePagination.mockReturnValue(paginationResult)
@@ -508,7 +528,7 @@ describe("evidence-book-store", () => {
 
     await useEvidenceBookStore.getState().computePageNumbers("/cases/demo", { silent: true })
 
-    expect(paginationMocks.collectReferencedAvailableEvidencePaths).toHaveBeenCalledWith(
+    expect(paginationMocks.analyzeEvidenceSources).toHaveBeenCalledWith(
       bookWithBoundFiles,
       ["evidence/付款记录.pdf", "evidence/未绑定材料.jpg"],
     )
@@ -519,6 +539,61 @@ describe("evidence-book-store", () => {
     )
     expect(bookStoreMocks.writePageMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageMap)
     expect(bookStoreMocks.writePageCountMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageCountMap)
+  })
+
+  it("preserves evidence subdirectories when binding a file", async () => {
+    useEvidenceBookStore.setState({
+      book: bookWithBoundFiles,
+      bindingTargetEntry: { groupId: "group-1", entryId: "entry-1" },
+    })
+    paginationMocks.normalizeEvidencePathForOrdering.mockImplementation((filePath: string) => filePath)
+    bookStoreMocks.updateTableEntry.mockResolvedValue({
+      ...bookWithBoundFiles.groups[0]!.tableEntries[0]!,
+      filePaths: [
+        "evidence/付款记录.pdf",
+        "evidence/ocr-images/08-催告函.docx.pdf",
+      ],
+    })
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(bookWithBoundFiles)
+    bookStoreMocks.readPageMap.mockResolvedValue({})
+    bookStoreMocks.readPageCountMap.mockResolvedValue({})
+    paginationMocks.collectEvidencePathsFromBook.mockReturnValue([
+      "evidence/付款记录.pdf",
+      "evidence/ocr-images/08-催告函.docx.pdf",
+    ])
+
+    await useEvidenceBookStore.getState().bindEvidenceFileToTarget(
+      "/cases/demo",
+      "/cases/demo/evidence/ocr-images/08-催告函.docx.pdf",
+    )
+
+    expect(bookStoreMocks.updateTableEntry).toHaveBeenCalledWith(
+      "/cases/demo",
+      "group-1",
+      "entry-1",
+      expect.objectContaining({
+        filePaths: [
+          "evidence/付款记录.pdf",
+          "evidence/ocr-images/08-催告函.docx.pdf",
+        ],
+      }),
+    )
+  })
+
+  it("rejects binding an absolute file outside the current case", async () => {
+    useEvidenceBookStore.setState({
+      book: bookWithBoundFiles,
+      bindingTargetEntry: { groupId: "group-1", entryId: "entry-1" },
+    })
+
+    await expect(
+      useEvidenceBookStore.getState().bindEvidenceFileToTarget(
+        "/cases/demo",
+        "/cases/other/evidence/同名付款记录.pdf",
+      ),
+    ).rejects.toThrow("无法识别选中的证据文件")
+
+    expect(bookStoreMocks.updateTableEntry).not.toHaveBeenCalled()
   })
 
   it("does not rewrite page maps for single-file manual page overrides", async () => {

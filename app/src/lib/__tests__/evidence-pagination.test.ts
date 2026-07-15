@@ -2,11 +2,14 @@ import { describe, expect, it } from "vitest"
 import {
   buildEvidencePagination,
   buildOrderedEvidencePaths,
+  analyzeEvidenceSources,
   collectEvidencePathsFromBook,
   collectReferencedAvailableEvidencePaths,
+  getEvidenceSourceIssues,
   isEvidencePrintablePath,
   isEvidenceSourcePath,
   mergeManualPageOrder,
+  normalizeEvidencePathForOrdering,
 } from "@/lib/evidence-pagination"
 import type { EvidenceBook } from "@/types/evidence"
 
@@ -58,6 +61,18 @@ const sampleBook: EvidenceBook = {
 }
 
 describe("evidence-pagination", () => {
+  it("preserves safe subdirectories and rejects absolute or traversing references", () => {
+    expect(normalizeEvidencePathForOrdering("evidence/ocr-images/08-催告函.docx.pdf")).toBe(
+      "evidence/ocr-images/08-催告函.docx.pdf",
+    )
+    expect(normalizeEvidencePathForOrdering("./ocr-images/08-催告函.docx.pdf")).toBe(
+      "evidence/ocr-images/08-催告函.docx.pdf",
+    )
+    expect(normalizeEvidencePathForOrdering("../案件外.pdf")).toBe("")
+    expect(normalizeEvidencePathForOrdering("/cases/demo/evidence/付款记录.pdf")).toBe("")
+    expect(normalizeEvidencePathForOrdering("C:/cases/demo/evidence/付款记录.pdf")).toBe("")
+  })
+
   it("builds ordered evidence paths using tracked order and cluster sorting", () => {
     const orderedPaths = buildOrderedEvidencePaths(collectEvidencePathsFromBook(sampleBook), [
       "evidence/微信聊天1.jpg",
@@ -90,8 +105,63 @@ describe("evidence-pagination", () => {
     ).toEqual([
       "evidence/微信聊天1.jpg",
       "evidence/微信聊天2.jpg",
-      "evidence/付款记录.pdf",
     ])
+  })
+
+  it("preserves nested evidence paths and reports incomplete source sets", () => {
+    const nestedBook: EvidenceBook = {
+      ...sampleBook,
+      groups: [
+        {
+          ...sampleBook.groups[0]!,
+          tableEntries: [
+            {
+              ...sampleBook.groups[0]!.tableEntries[0]!,
+              filePaths: [
+                "evidence/ocr-images/08-催告函.docx.pdf",
+                "evidence/说明.docx",
+                "evidence/缺失.pdf",
+                "../案件外.pdf",
+                "evidence/ocr-images/08-催告函.docx.pdf",
+              ],
+            },
+          ],
+        },
+      ],
+    }
+
+    expect(
+      analyzeEvidenceSources(nestedBook, [
+        "evidence/ocr-images/08-催告函.docx.pdf",
+        "evidence/说明.docx",
+      ]),
+    ).toEqual({
+      boundPaths: [
+        "evidence/ocr-images/08-催告函.docx.pdf",
+        "evidence/说明.docx",
+        "evidence/缺失.pdf",
+      ],
+      availablePaths: [
+        "evidence/ocr-images/08-催告函.docx.pdf",
+        "evidence/说明.docx",
+      ],
+      printablePaths: ["evidence/ocr-images/08-催告函.docx.pdf"],
+      missingPaths: ["evidence/缺失.pdf"],
+      unsupportedPaths: ["evidence/说明.docx"],
+      invalidPaths: ["../案件外.pdf"],
+    })
+
+    expect(
+      getEvidenceSourceIssues(
+        analyzeEvidenceSources(nestedBook, [
+          "evidence/ocr-images/08-催告函.docx.pdf",
+          "evidence/说明.docx",
+        ]),
+      ),
+    ).toContainEqual({
+      filePath: "../案件外.pdf",
+      reason: "引用路径非法或超出 evidence 目录",
+    })
   })
 
   it("ignores referenced files that are no longer present in evidence/", () => {
