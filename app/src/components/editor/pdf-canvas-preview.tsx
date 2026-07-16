@@ -3,7 +3,7 @@ import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react"
 import { Document, Page, pdfjs } from "react-pdf"
 import "react-pdf/dist/Page/AnnotationLayer.css"
 import "react-pdf/dist/Page/TextLayer.css"
-import { readPdfFileBytes } from "@/commands/fs"
+import { getPdfFileInfo, readPdfFileBytes, readPdfFileRange } from "@/commands/fs"
 import { PdfLoadingState, PdfSystemFallback } from "@/components/editor/pdf-preview-states"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -17,7 +17,53 @@ const pdfDocumentOptions = {
   standardFontDataUrl: `${pdfAssetRoot}standard_fonts/`,
   wasmUrl: `${pdfAssetRoot}wasm/`,
   useSystemFonts: true,
+  disableAutoFetch: true,
+  disableStream: true,
+  rangeChunkSize: 256 * 1024,
 }
+const PDF_DIRECT_LOAD_MAX_BYTES = 32 * 1024 * 1024
+
+class TauriPdfRangeTransport extends pdfjs.PDFDataRangeTransport {
+  private aborted = false
+
+  constructor(
+    private readonly filePath: string,
+    length: number,
+    private readonly onError: (error: unknown) => void,
+  ) {
+    super(length, null)
+  }
+
+  override requestDataRange(begin: number, end: number) {
+    if (this.aborted) {
+      return
+    }
+
+    void readPdfFileRange(this.filePath, begin, end - begin)
+      .then((bytes) => {
+        if (this.aborted) {
+          return
+        }
+        if (bytes.byteLength !== end - begin) {
+          throw new Error(`PDF 范围读取长度不匹配：请求 ${end - begin}，实际 ${bytes.byteLength}`)
+        }
+        this.onDataRange(begin, bytes)
+      })
+      .catch((error) => {
+        if (!this.aborted) {
+          this.onError(error)
+        }
+      })
+  }
+
+  override abort() {
+    this.aborted = true
+  }
+}
+
+type PdfSource =
+  | { data: Uint8Array }
+  | { range: TauriPdfRangeTransport }
 
 export function PdfCanvasPreview({
   filePath,
@@ -35,11 +81,11 @@ export function PdfCanvasPreview({
   const [retryKey, setRetryKey] = useState(0)
   const [pdfPayload, setPdfPayload] = useState<{
     sourceKey: string
-    data: Uint8Array
+    source: PdfSource
   } | null>(null)
   const sourceKey = `${filePath}:${version ?? 0}:${retryKey}`
   const documentSource = useMemo(
-    () => (pdfPayload?.sourceKey === sourceKey ? { data: pdfPayload.data } : null),
+    () => (pdfPayload?.sourceKey === sourceKey ? pdfPayload.source : null),
     [pdfPayload, sourceKey],
   )
 
@@ -50,10 +96,23 @@ export function PdfCanvasPreview({
     setZoom(1)
     setLoadError(null)
     setPdfPayload(null)
-    void readPdfFileBytes(filePath)
-      .then((data) => {
+    let rangeTransport: TauriPdfRangeTransport | null = null
+    void getPdfFileInfo(filePath)
+      .then(async ({ sizeBytes }) => {
+        if (sizeBytes <= PDF_DIRECT_LOAD_MAX_BYTES) {
+          return { data: await readPdfFileBytes(filePath) } satisfies PdfSource
+        }
+
+        rangeTransport = new TauriPdfRangeTransport(filePath, sizeBytes, (error) => {
+          if (!cancelled) {
+            setLoadError(`按需读取 PDF 失败：${formatPdfError(error)}`)
+          }
+        })
+        return { range: rangeTransport } satisfies PdfSource
+      })
+      .then((source) => {
         if (!cancelled) {
-          setPdfPayload({ sourceKey, data })
+          setPdfPayload({ sourceKey, source })
         }
       })
       .catch((error) => {
@@ -63,6 +122,7 @@ export function PdfCanvasPreview({
       })
     return () => {
       cancelled = true
+      rangeTransport?.abort()
     }
   }, [filePath, version, retryKey, sourceKey])
 

@@ -94,6 +94,13 @@ function createDoomLoopResult(): string {
   })
 }
 
+function createRepeatedFailureResult(): string {
+  return JSON.stringify({
+    error: "REPEATED_TOOL_FAILURE",
+    message: "the same tool call already failed in this request and was not retried automatically. use the completed partial result, change the arguments, or explain the limitation to the user.",
+  })
+}
+
 function createSoftLimitPrompt(limit: number): ChatMessage {
   return {
     role: "system",
@@ -145,6 +152,7 @@ export async function runConversation({
 }: RunConversationParams): Promise<void> {
   const conversationMessages = [...messages]
   const repeatedToolCalls = new Map<string, number>()
+  const failedToolCallSignatures = new Set<string>()
   const semaphoresByToolName = new Map<string, Semaphore>()
   let activeToolResultBytes = 0
   let lastToolCalls: ToolCallRequest[] = []
@@ -226,13 +234,22 @@ export async function runConversation({
         repeatedToolCalls.set(signature, count)
         return {
           call,
+          signature,
           doomLoop: count >= DOOM_LOOP_THRESHOLD,
         }
       }),
     )
 
     const toolResults = await Promise.all(
-      preparedToolCalls.map(async ({ call, doomLoop }, index) => {
+      preparedToolCalls.map(async ({ call, signature, doomLoop }, index) => {
+        if (failedToolCallSignatures.has(signature)) {
+          const result = createRepeatedFailureResult()
+          onToolResult?.(call, result, round)
+          return {
+            call,
+            content: result,
+          }
+        }
         if (doomLoop) {
           const result = createDoomLoopResult()
           onToolResult?.(call, result, round)
@@ -257,6 +274,7 @@ export async function runConversation({
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error)
+          failedToolCallSignatures.add(signature)
           onToolError?.(call, message, round)
           return {
             call,

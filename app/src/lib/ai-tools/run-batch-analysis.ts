@@ -5,6 +5,7 @@ import {
   readFile,
   type FileFingerprint,
 } from "@/commands/fs"
+import { getPdfPageCount, readPdfPagesAsMarkdown } from "@/commands/documents"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { createAppError } from "@/lib/app-error"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
@@ -26,7 +27,7 @@ import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 
-const BATCH_SCHEMA_VERSION = 1
+const BATCH_SCHEMA_VERSION = 2
 const BATCH_MAX_MANIFEST_ENTRIES = 5_000
 const BATCH_DEFAULT_FILES_PER_RUN = 20
 const BATCH_MAX_FILES_PER_RUN = 50
@@ -39,6 +40,7 @@ const BATCH_RESULT_ARRAY_LIMIT = 80
 const BATCH_RESULT_MAX_BYTES = 16 * 1024
 const BATCH_INSTRUCTION_LIMIT = 2_000
 const BATCH_FILE_SIZE_LIMIT = 32 * 1024 * 1024
+const BATCH_PDF_PAGE_WINDOW = 12
 const BATCH_SUPPORTED_EXTENSIONS = new Set([
   "txt",
   "md",
@@ -86,6 +88,19 @@ interface BatchManifestFile {
   status: BatchFileStatus
   result?: BatchAnalysisResult
   error?: string
+  pdfPageAnalysis?: PdfPageAnalysisProgress
+}
+
+interface PdfPageAnalysisWindow {
+  startPage: number
+  endPage: number
+  result: BatchAnalysisResult
+}
+
+interface PdfPageAnalysisProgress {
+  pageCount: number
+  nextPage: number
+  windows: PdfPageAnalysisWindow[]
 }
 
 interface BatchCheckpoint {
@@ -463,16 +478,126 @@ async function readBatchFile(
   return readFile(file.absolutePath)
 }
 
+async function analyzeText(
+  text: string,
+  instruction: string,
+  sourceLabel: string,
+  config: LlmConfig,
+  reserveChars: (count: number) => boolean,
+  signal?: AbortSignal,
+): Promise<BatchAnalysisResult | null> {
+  const normalized = text.trim()
+  const chunks = splitText(normalized)
+  if (chunks.length === 0) {
+    throw createAppError(
+      "FILE_IO",
+      `文件没有可分析正文：${sourceLabel}`,
+      { hint: "请确认文件不是空文件，并检查解析或 OCR 是否能提取正文。" },
+    )
+  }
+  if (!reserveChars(normalized.length)) {
+    return null
+  }
+  const chunkResults: Array<{ path: string; result: BatchAnalysisResult }> = []
+  for (const chunk of chunks) {
+    throwIfAborted(signal)
+    const result = await collectModelResult(
+      config,
+      mapMessages(instruction, sourceLabel, chunk, chunks.length),
+      signal,
+    )
+    chunkResults.push({
+      path: `${sourceLabel}#chars=${chunk.start}-${chunk.end}`,
+      result,
+    })
+  }
+  return chunkResults.length === 1
+    ? chunkResults[0]!.result
+    : reduceResults(instruction, chunkResults, config, signal)
+}
+
+async function analyzeLargePdf(
+  file: BatchManifestFile,
+  checkpoint: BatchCheckpoint,
+  config: LlmConfig,
+  reserveChars: (count: number) => boolean,
+  persistProgress: () => Promise<void>,
+  onPageProgress: (startPage: number, endPage: number, pageCount: number) => void,
+  signal?: AbortSignal,
+): Promise<BatchAnalysisResult | null> {
+  const pageCount = await getPdfPageCount(file.absolutePath)
+  if (
+    !file.pdfPageAnalysis
+    || file.pdfPageAnalysis.pageCount !== pageCount
+    || file.pdfPageAnalysis.nextPage < 1
+    || !Array.isArray(file.pdfPageAnalysis.windows)
+  ) {
+    file.pdfPageAnalysis = { pageCount, nextPage: 1, windows: [] }
+    await persistProgress()
+  }
+  const progress = file.pdfPageAnalysis
+  const ocrConfig = getOcrAvailabilityFromConfig(config).config
+
+  while (progress.nextPage <= pageCount) {
+    throwIfAborted(signal)
+    const startPage = progress.nextPage
+    const endPage = Math.min(pageCount, startPage + BATCH_PDF_PAGE_WINDOW - 1)
+    onPageProgress(startPage, endPage, pageCount)
+    const document = await readPdfPagesAsMarkdown(file.absolutePath, ocrConfig, {
+      casePath: checkpoint.casePath,
+      startPage,
+      endPage,
+      signal,
+    })
+    throwIfAborted(signal)
+    if (!document.complete) {
+      throw createAppError(
+        "FILE_IO",
+        `PDF 第 ${startPage}-${endPage} 页未完整提取。`,
+        { hint: document.warnings.join("；") || "请配置 OCR 后重试该页段。" },
+      )
+    }
+    const result = await analyzeText(
+      document.markdown,
+      checkpoint.instruction,
+      `${file.relativePath}#pages=${startPage}-${endPage}`,
+      config,
+      reserveChars,
+      signal,
+    )
+    if (result === null) {
+      return null
+    }
+    progress.windows.push({ startPage, endPage, result })
+    progress.nextPage = endPage + 1
+    await persistProgress()
+  }
+
+  return reduceResults(
+    checkpoint.instruction,
+    progress.windows.map((window) => ({
+      path: `${file.relativePath}#pages=${window.startPage}-${window.endPage}`,
+      result: window.result,
+    })),
+    config,
+    signal,
+  )
+}
+
 async function analyzeFile(
   file: BatchManifestFile,
   checkpoint: BatchCheckpoint,
   config: LlmConfig,
   reserveChars: (count: number) => boolean,
+  persistProgress: () => Promise<void>,
+  onPageProgress: (startPage: number, endPage: number, pageCount: number) => void,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
   throwIfAborted(signal)
+  const extension = getExtension(file.absolutePath).replace(/^\./, "").toLowerCase()
   const currentFingerprint = await getFileFingerprint(file.absolutePath)
-  if (currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT) {
+  const isLargePdf = extension === "pdf" && currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT
+  if (!isLargePdf && currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT) {
     throw createAppError(
       "INPUT_TOO_HEAVY",
       `文件超过 ${BATCH_FILE_SIZE_LIMIT / 1024 / 1024} MB 批处理上限：${file.relativePath}`,
@@ -481,30 +606,40 @@ async function analyzeFile(
   if (!fingerprintsEqual(file.fingerprint, currentFingerprint)) {
     file.fingerprint = currentFingerprint
   }
-  const text = (await readBatchFile(file, checkpoint, config, signal)).trim()
-  const chunks = splitText(text)
-  if (chunks.length === 0) {
-    throw createAppError(
-      "FILE_IO",
-      `文件没有可分析正文：${file.relativePath}`,
-      { hint: "请确认文件不是空文件，并检查解析或 OCR 是否能提取正文。" },
-    )
-  }
-  if (!reserveChars(text.length)) {
-    return null
-  }
-  const chunkResults: Array<{ path: string; result: BatchAnalysisResult }> = []
-  for (const chunk of chunks) {
-    throwIfAborted(signal)
-    const result = await collectModelResult(
+  if (isLargePdf) {
+    const result = await analyzeLargePdf(
+      file,
+      checkpoint,
       config,
-      mapMessages(checkpoint.instruction, file.relativePath, chunk, chunks.length),
+      reserveChars,
+      persistProgress,
+      onPageProgress,
       signal,
     )
-    chunkResults.push({
-      path: `${file.relativePath}#chars=${chunk.start}-${chunk.end}`,
-      result,
-    })
+    if (result === null) {
+      return null
+    }
+    const afterFingerprint = await getFileFingerprint(file.absolutePath)
+    if (!fingerprintsEqual(currentFingerprint, afterFingerprint)) {
+      throw createAppError(
+        "FILE_CONFLICT",
+        `文件在批处理期间发生变化：${file.relativePath}`,
+        { hint: "请等待外部编辑或同步完成后重试该任务。" },
+      )
+    }
+    return result
+  }
+  const text = (await readBatchFile(file, checkpoint, config, signal)).trim()
+  const result = await analyzeText(
+    text,
+    checkpoint.instruction,
+    file.relativePath,
+    config,
+    reserveChars,
+    signal,
+  )
+  if (result === null) {
+    return null
   }
   const afterFingerprint = await getFileFingerprint(file.absolutePath)
   if (!fingerprintsEqual(currentFingerprint, afterFingerprint)) {
@@ -514,9 +649,7 @@ async function analyzeFile(
       { hint: "请等待外部编辑或同步完成后重试该任务。" },
     )
   }
-  return chunkResults.length === 1
-    ? chunkResults[0]!.result
-    : reduceResults(checkpoint.instruction, chunkResults, config, signal)
+  return result
 }
 
 async function createCheckpoint(
@@ -595,7 +728,7 @@ async function createCheckpoint(
       if (!requestedExtensions.has(extension)) {
         return { ...file, status: "skipped", error: "不在用户指定的扩展名范围" }
       }
-      if (file.sizeBytes > BATCH_FILE_SIZE_LIMIT) {
+      if (file.sizeBytes > BATCH_FILE_SIZE_LIMIT && extension !== "pdf") {
         return {
           ...file,
           status: "skipped",
@@ -603,7 +736,7 @@ async function createCheckpoint(
         }
       }
       const fingerprint = await getFileFingerprint(file.absolutePath)
-      if (fingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT) {
+      if (fingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT && extension !== "pdf") {
         return {
           ...file,
           sizeBytes: fingerprint.sizeBytes,
@@ -699,6 +832,9 @@ async function loadCheckpoint(
       const sourceChanged = !fingerprintsEqual(file.fingerprint, currentFingerprint)
       file.fingerprint = currentFingerprint
       file.sizeBytes = currentFingerprint.sizeBytes
+      if (sourceChanged) {
+        delete file.pdfPageAnalysis
+      }
       if (file.result) {
         file.result = normalizeAnalysisResult(file.result)
       }
@@ -815,7 +951,32 @@ async function executeBatchAnalysis(
         file.status = "processing"
         await queueCheckpointWrite()
         try {
-          const result = await analyzeFile(file, checkpoint, config, reserveChars, signal)
+          const result = await analyzeFile(
+            file,
+            checkpoint,
+            config,
+            reserveChars,
+            queueCheckpointWrite,
+            (startPage, endPage, pageCount) => {
+              const pageRatio = pageCount > 0 ? endPage / pageCount : 0
+              const completedFiles = resultLists(checkpoint).completed.length
+              const overallRatio = checkpoint.files.length > 0
+                ? (completedFiles + pageRatio) / checkpoint.files.length
+                : pageRatio
+              const message = `正在分析 ${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页`
+              ctx.onProgress?.({
+                message,
+                progressRatio: Math.min(0.99, overallRatio),
+                status: "running",
+                taskId: checkpoint.taskId,
+              })
+              background.updateTask(checkpoint.taskId, {
+                progress: message,
+                progressRatio: Math.min(0.99, overallRatio),
+              })
+            },
+            signal,
+          )
           if (result === null) {
             file.status = "pending"
             return

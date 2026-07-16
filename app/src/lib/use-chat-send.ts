@@ -331,6 +331,18 @@ function normalizeToolProgress(progress: string | ToolProgressUpdate): ToolProgr
   return typeof progress === "string" ? { message: progress } : progress
 }
 
+export function consumeToolUserNotice(
+  progress: ToolProgressUpdate,
+  emittedKeys: Set<string>,
+): string | null {
+  const notice = progress.userNotice
+  if (!notice?.key || !notice.message.trim() || emittedKeys.has(notice.key)) {
+    return null
+  }
+  emittedKeys.add(notice.key)
+  return notice.message.trim()
+}
+
 function updateTaskProgressPart(
   parts: MessagePart[] | undefined,
   taskId: string,
@@ -575,7 +587,7 @@ export async function buildSystemMessages(params: {
 
   systemParts.push(
     "你可以调用以下工具读取案件目录内的文件：",
-    "- read_file(path, offset?, limit?)：读取文件文本内容",
+    "- read_file(path, offset?, limit?, start_page?, end_page?)：读取文件文本内容；超过 50 页的 PDF 应按页窗口续读，单次最多 32 页",
     "- read_by_ref(ref)：恢复历史里被压缩省略的工具结果",
     "- list_directory(path, recursive?, max_entries?)：列出目录项",
     "- search_in_directory(path, query, case_sensitive?, max_results?)：在目录内搜索关键词",
@@ -710,6 +722,7 @@ export function useChatSend() {
       activeAbortController = controller
 
       const toolCallMessageIds = new Map<string, string>()
+      const emittedToolUserNoticeKeys = new Set<string>()
       let finalContent = ""
       let finalThinkingBlocks: ThinkingBlock[] = []
       let toolLimitExceeded = false
@@ -808,6 +821,17 @@ export function useChatSend() {
                 }
                 const progress = normalizeToolProgress(progressUpdate)
                 setStreamingStatusText(progress.message)
+                const userNotice = consumeToolUserNotice(
+                  progress,
+                  emittedToolUserNoticeKeys,
+                )
+                if (userNotice) {
+                  useChatStore.getState().addMessageToConversation(
+                    conversationId,
+                    "system",
+                    userNotice,
+                  )
+                }
                 if (call.function.name === "run_timeline_extraction") {
                   const messageId = toolCallMessageIds.get(call.id)
                   if (messageId) {

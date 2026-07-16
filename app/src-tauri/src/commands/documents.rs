@@ -12,6 +12,12 @@ use serde_json::json;
 use tauri::{Emitter, State, WebviewWindow};
 
 use crate::commands::fs::{atomic_write_bytes, preprocess_file};
+use crate::commands::pdf_processing::{
+    build_pdf_ocr_batches, extract_native_page_batch,
+    get_pdf_page_count as get_oxidize_pdf_page_count, load_pdf_checkpoint, normalize_page_text,
+    parse_ocr_batch_markdown, render_pdf_page_range_markdown, save_pdf_checkpoint,
+    PdfPageCheckpoint, PdfPageTextSource, PDF_PAGE_BATCH_SIZE,
+};
 
 const DOCUMENT_READ_PROGRESS_EVENT: &str = "document-read-progress";
 const DEFAULT_GLM_OCR_API_URL: &str = "https://open.bigmodel.cn/api/paas/v4/layout_parsing";
@@ -22,7 +28,6 @@ const MAX_OCR_INPUT_BYTES: u64 = 20 * 1024 * 1024;
 const PDF_PAGE_FOOTER_HEIGHT: f64 = 32.0;
 const PDF_PAGE_FOOTER_FONT_SIZE: f64 = 11.0;
 const PDF_PAGE_FOOTER_BASELINE_OFFSET: f64 = 10.0;
-const PDF_OCR_REQUIRED_PLACEHOLDER: &str = "（扫描件，需要 OCR 才能提取文字）";
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct OcrConfig {
@@ -33,9 +38,11 @@ pub struct OcrConfig {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DocumentReadResult {
     pub markdown: String,
     pub used_ocr: bool,
+    pub complete: bool,
     #[serde(default)]
     pub warnings: Vec<String>,
 }
@@ -102,6 +109,7 @@ pub async fn read_document_as_markdown(
     window: WebviewWindow,
     cancel_state: State<'_, DocumentCancelState>,
     path: String,
+    case_path: Option<String>,
     request_id: Option<String>,
     ocr_config: Option<OcrConfig>,
     prefer_ocr: Option<bool>,
@@ -112,6 +120,7 @@ pub async fn read_document_as_markdown(
         &window,
         &cancel_state,
         path,
+        case_path,
         &request_id,
         ocr_config,
         prefer_ocr,
@@ -134,6 +143,7 @@ async fn read_document_as_markdown_impl(
     window: &WebviewWindow,
     cancel_state: &DocumentCancelState,
     path: String,
+    case_path: Option<String>,
     request_id: &str,
     ocr_config: Option<OcrConfig>,
     prefer_ocr: Option<bool>,
@@ -168,20 +178,17 @@ async fn read_document_as_markdown_impl(
             }
         }
         "pdf" => {
-            if prefer_ocr {
-                let config = require_glm_ocr_config(ocr_config)?;
-                perform_glm_ocr(
-                    window,
-                    cancel_state,
-                    request_id,
-                    path,
-                    &config,
-                    "正在直接提交 PDF 到 GLM-OCR...",
-                )
-                .await
-            } else {
-                read_pdf_as_markdown(window, cancel_state, request_id, path, ocr_config).await
-            }
+            read_pdf_as_markdown(
+                window,
+                cancel_state,
+                request_id,
+                path,
+                case_path,
+                ocr_config,
+                prefer_ocr,
+                None,
+            )
+            .await
         }
         ext if is_image_extension(ext) => {
             let config = require_glm_ocr_config(ocr_config)?;
@@ -255,6 +262,7 @@ async fn read_docx_as_markdown(
     Ok(DocumentReadResult {
         markdown,
         used_ocr: false,
+        complete: true,
         warnings: Vec::new(),
     })
 }
@@ -264,76 +272,356 @@ async fn read_pdf_as_markdown(
     cancel_state: &DocumentCancelState,
     request_id: &str,
     path: String,
+    case_path: Option<String>,
     ocr_config: Option<OcrConfig>,
+    prefer_ocr: bool,
+    page_range: Option<(u32, u32)>,
 ) -> Result<DocumentReadResult, String> {
     check_document_cancelled(cancel_state, request_id)?;
     emit_progress(
         window,
         request_id,
         "pdf-text-layer",
-        "正在检查 PDF 是否带有可提取文字层...",
+        "正在使用 oxidize-pdf 检查 PDF 页结构和文字层...",
     );
 
-    match extract_structured_markdown(path.clone()).await {
-        Ok(markdown) if has_usable_markdown(&markdown) => {
+    let page_count_path = path.clone();
+    let page_count = tauri::async_runtime::spawn_blocking(move || {
+        get_oxidize_pdf_page_count(Path::new(&page_count_path))
+    })
+    .await
+    .map_err(|error| format!("FILE_IO: PDF 页数读取线程失败：{}", error))??;
+    if page_count == 0 {
+        return Err("FILE_IO: PDF 没有可读取页面。".to_string());
+    }
+    let best_effort = page_range.is_some();
+    let (first_page, last_page) = page_range.unwrap_or((1, page_count));
+    if first_page == 0 || last_page < first_page || last_page > page_count {
+        return Err(format!(
+            "INVALID_PAGE_RANGE: PDF 共 {} 页，请求范围为 {}-{} 页。",
+            page_count, first_page, last_page
+        ));
+    }
+    let requested_page_count = last_page - first_page + 1;
+
+    let checkpoint_path_source = path.clone();
+    let checkpoint_case_path = case_path.clone();
+    let checkpoint_model = ocr_config
+        .as_ref()
+        .map(|config| config.model.trim())
+        .filter(|model| !model.is_empty())
+        .map(str::to_string);
+    let (checkpoint_path, mut checkpoint) = tauri::async_runtime::spawn_blocking(move || {
+        load_pdf_checkpoint(
+            checkpoint_case_path.as_deref().map(Path::new),
+            Path::new(&checkpoint_path_source),
+            page_count,
+            checkpoint_model.as_deref(),
+        )
+    })
+    .await
+    .map_err(|error| format!("FILE_IO: 大 PDF 检查点读取线程失败：{}", error))??;
+    let mut warnings = Vec::new();
+    if prefer_ocr {
+        checkpoint.pages.retain(|page_number, page| {
+            !(*page_number >= first_page && *page_number <= last_page)
+                || page.source == PdfPageTextSource::Ocr
+        });
+    }
+
+    if !prefer_ocr {
+        let native_pending = (first_page..=last_page)
+            .filter(|page_number| !checkpoint.pages.contains_key(page_number))
+            .collect::<Vec<_>>();
+        let total_batches = native_pending.len().div_ceil(PDF_PAGE_BATCH_SIZE);
+        for (batch_index, pages) in native_pending.chunks(PDF_PAGE_BATCH_SIZE).enumerate() {
             check_document_cancelled(cancel_state, request_id)?;
-            emit_progress(window, request_id, "completed", "已直接提取 PDF 文字层。");
-            Ok(DocumentReadResult {
-                markdown,
-                used_ocr: false,
-                warnings: Vec::new(),
+            emit_progress(
+                window,
+                request_id,
+                "pdf-native-pages",
+                &format!(
+                    "正在检查 PDF 文字层：第 {}-{} 页（批次 {}/{}）...",
+                    pages.first().copied().unwrap_or(1),
+                    pages.last().copied().unwrap_or(1),
+                    batch_index + 1,
+                    total_batches.max(1),
+                ),
+            );
+            let source_path = path.clone();
+            let pages = pages.to_vec();
+            let extracted = tauri::async_runtime::spawn_blocking(move || {
+                extract_native_page_batch(Path::new(&source_path), &pages)
             })
+            .await
+            .map_err(|error| format!("FILE_IO: PDF 分页解析线程失败：{}", error))??;
+            for page in extracted {
+                if page.truncated {
+                    warnings.push(format!(
+                        "PDF 第 {} 页文字层超过单页安全预算，已截断原生提取。",
+                        page.page_number
+                    ));
+                }
+                if page.usable {
+                    checkpoint.pages.insert(
+                        page.page_number,
+                        PdfPageCheckpoint {
+                            text: page.text,
+                            source: PdfPageTextSource::Native,
+                        },
+                    );
+                }
+            }
+            let checkpoint_path = checkpoint_path.clone();
+            let checkpoint_snapshot = checkpoint.clone();
+            tauri::async_runtime::spawn_blocking(move || {
+                save_pdf_checkpoint(checkpoint_path.as_deref(), &checkpoint_snapshot)
+            })
+            .await
+            .map_err(|error| format!("FILE_IO: 大 PDF 检查点写入线程失败：{}", error))??;
         }
-        Ok(_) => {
-            check_document_cancelled(cancel_state, request_id)?;
-            match require_glm_ocr_config(ocr_config) {
-                Ok(config) => {
-                    perform_glm_ocr(
+    }
+
+    let mut ocr_pending = (first_page..=last_page)
+        .filter(|page_number| !checkpoint.pages.contains_key(page_number))
+        .collect::<Vec<_>>();
+    if !ocr_pending.is_empty() {
+        let config = match ocr_config {
+            Some(config) => Some(require_glm_ocr_config(Some(config))?),
+            None if prefer_ocr => return Err(require_glm_ocr_config(None).unwrap_err()),
+            None => None,
+        };
+
+        if let Some(config) = config {
+            let total_windows = ocr_pending.len().div_ceil(PDF_PAGE_BATCH_SIZE);
+            for (window_index, page_window) in
+                ocr_pending.clone().chunks(PDF_PAGE_BATCH_SIZE).enumerate()
+            {
+                check_document_cancelled(cancel_state, request_id)?;
+                emit_progress(
+                    window,
+                    request_id,
+                    "pdf-ocr-prepare",
+                    &format!(
+                        "正在提取扫描页并生成 OCR 批次：第 {}-{} 页（窗口 {}/{}）...",
+                        page_window.first().copied().unwrap_or(1),
+                        page_window.last().copied().unwrap_or(1),
+                        window_index + 1,
+                        total_windows.max(1),
+                    ),
+                );
+                let source_path = path.clone();
+                let page_window = page_window.to_vec();
+                let build_result = tauri::async_runtime::spawn_blocking(move || {
+                    build_pdf_ocr_batches(Path::new(&source_path), &page_window)
+                })
+                .await
+                .map_err(|error| format!("FILE_IO: OCR 批次生成线程失败：{}", error))??;
+                for (page_number, reason) in build_result.skipped_pages {
+                    warnings.push(format!("PDF 第 {} 页：{}", page_number, reason));
+                }
+
+                for batch in build_result.batches {
+                    check_document_cancelled(cancel_state, request_id)?;
+                    let page_label = if batch.pages.len() == 1 {
+                        format!("第 {} 页", batch.pages[0])
+                    } else {
+                        format!(
+                            "第 {}-{} 页",
+                            batch.pages.first().copied().unwrap_or(1),
+                            batch.pages.last().copied().unwrap_or(1),
+                        )
+                    };
+                    let markdown = match perform_glm_ocr_bytes(
                         window,
                         cancel_state,
                         request_id,
-                        path,
+                        batch.bytes,
+                        "application/pdf",
                         &config,
-                        "未检测到稳定文字层，正在切换到 GLM-OCR...",
+                        &format!("正在识别 PDF {}...", page_label),
                     )
                     .await
-                }
-                Err(_) => {
-                    emit_progress(
-                        window,
-                        request_id,
-                        "completed",
-                        "未检测到稳定文字层，当前未启用 OCR，已返回扫描件提示。",
-                    );
-                    Ok(DocumentReadResult {
-                        markdown: PDF_OCR_REQUIRED_PLACEHOLDER.to_string(),
-                        used_ocr: false,
-                        warnings: vec![
-                            "未检测到稳定文字层，且当前未启用 OCR；已返回扫描件提示。".to_string()
-                        ],
+                    {
+                        Ok(markdown) => markdown,
+                        Err(error) if error.starts_with("ABORTED:") => return Err(error),
+                        Err(error) if best_effort => {
+                            warnings.push(format!(
+                                "PDF {} OCR 未完成，本次返回已写入 checkpoint 的页面：{}",
+                                page_label, error
+                            ));
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    let parsed = parse_ocr_batch_markdown(&markdown, &batch.pages);
+                    for (page_number, text) in parsed {
+                        checkpoint.pages.insert(
+                            page_number,
+                            PdfPageCheckpoint {
+                                text,
+                                source: PdfPageTextSource::Ocr,
+                            },
+                        );
+                    }
+
+                    let missing = batch
+                        .pages
+                        .iter()
+                        .copied()
+                        .filter(|page_number| !checkpoint.pages.contains_key(page_number))
+                        .collect::<Vec<_>>();
+                    if best_effort && !missing.is_empty() {
+                        warnings.push(format!(
+                            "OCR 批次未返回第 {} 页的稳定页边界；聊天读取不在同一轮继续单页重试。",
+                            missing
+                                .iter()
+                                .map(u32::to_string)
+                                .collect::<Vec<_>>()
+                                .join("、")
+                        ));
+                    } else {
+                        for page_number in missing {
+                            check_document_cancelled(cancel_state, request_id)?;
+                            emit_progress(
+                                window,
+                                request_id,
+                                "pdf-ocr-retry",
+                                &format!(
+                                    "OCR 批次未保留第 {} 页边界，正在单页重试...",
+                                    page_number
+                                ),
+                            );
+                            let source_path = path.clone();
+                            let retry = tauri::async_runtime::spawn_blocking(move || {
+                                build_pdf_ocr_batches(Path::new(&source_path), &[page_number])
+                            })
+                            .await
+                            .map_err(|error| {
+                                format!("FILE_IO: 单页 OCR 输入生成线程失败：{}", error)
+                            })??;
+                            let Some(single_batch) = retry.batches.into_iter().next() else {
+                                warnings
+                                    .push(format!("PDF 第 {} 页未能生成 OCR 输入。", page_number));
+                                continue;
+                            };
+                            let retry_markdown = perform_glm_ocr_bytes(
+                                window,
+                                cancel_state,
+                                request_id,
+                                single_batch.bytes,
+                                "application/pdf",
+                                &config,
+                                &format!("正在重新识别 PDF 第 {} 页...", page_number),
+                            )
+                            .await?;
+                            let retry_parsed =
+                                parse_ocr_batch_markdown(&retry_markdown, &[page_number]);
+                            let text = retry_parsed
+                                .get(&page_number)
+                                .cloned()
+                                .unwrap_or_else(|| normalize_page_text(&retry_markdown));
+                            if !text.is_empty() {
+                                checkpoint.pages.insert(
+                                    page_number,
+                                    PdfPageCheckpoint {
+                                        text,
+                                        source: PdfPageTextSource::Ocr,
+                                    },
+                                );
+                            }
+                        }
+                    }
+
+                    let checkpoint_path = checkpoint_path.clone();
+                    let checkpoint_snapshot = checkpoint.clone();
+                    tauri::async_runtime::spawn_blocking(move || {
+                        save_pdf_checkpoint(checkpoint_path.as_deref(), &checkpoint_snapshot)
                     })
+                    .await
+                    .map_err(|error| format!("FILE_IO: OCR 检查点写入线程失败：{}", error))??;
                 }
             }
-        }
-        Err(error) => {
-            check_document_cancelled(cancel_state, request_id)?;
-            let config = require_glm_ocr_config(ocr_config).map_err(|_| {
-                format!(
-                    "FILE_IO: PDF 文字层提取失败：{}；同时当前未启用可用的 GLM-OCR 引擎。",
-                    error
-                )
-            })?;
-            perform_glm_ocr(
-                window,
-                cancel_state,
-                request_id,
-                path,
-                &config,
-                "PDF 文字层提取失败，正在切换到 GLM-OCR...",
-            )
-            .await
+        } else {
+            warnings.push(format!(
+                "共有 {} 页未检测到可靠文字层，当前未启用 OCR。",
+                ocr_pending.len()
+            ));
         }
     }
+
+    ocr_pending.retain(|page_number| !checkpoint.pages.contains_key(page_number));
+    if !ocr_pending.is_empty() {
+        warnings.push(format!(
+            "仍有 {} 页未完成正文提取：{}{}",
+            ocr_pending.len(),
+            ocr_pending
+                .iter()
+                .take(12)
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join("、"),
+            if ocr_pending.len() > 12 { "……" } else { "" },
+        ));
+    }
+
+    let page_text = checkpoint
+        .pages
+        .iter()
+        .map(|(page_number, page)| (*page_number, page.text.clone()))
+        .collect::<BTreeMap<_, _>>();
+    let markdown = render_pdf_page_range_markdown(first_page, last_page, &page_text, true);
+    let used_ocr = checkpoint.pages.iter().any(|(page_number, page)| {
+        *page_number >= first_page
+            && *page_number <= last_page
+            && page.source == PdfPageTextSource::Ocr
+    });
+    let complete = ocr_pending.is_empty();
+    emit_progress(
+        window,
+        request_id,
+        "completed",
+        &format!(
+            "PDF 分页处理完成：已提取 {}/{} 页。",
+            requested_page_count - ocr_pending.len() as u32,
+            requested_page_count
+        ),
+    );
+    Ok(DocumentReadResult {
+        markdown,
+        used_ocr,
+        complete,
+        warnings,
+    })
+}
+
+#[tauri::command]
+pub async fn read_pdf_pages_as_markdown(
+    window: WebviewWindow,
+    cancel_state: State<'_, DocumentCancelState>,
+    path: String,
+    case_path: Option<String>,
+    start_page: u32,
+    end_page: u32,
+    request_id: Option<String>,
+    ocr_config: Option<OcrConfig>,
+    prefer_ocr: Option<bool>,
+) -> Result<DocumentReadResult, String> {
+    let request_id = request_id
+        .unwrap_or_else(|| format!("pdf-pages-{}", chrono::Utc::now().timestamp_millis()));
+    let result = read_pdf_as_markdown(
+        &window,
+        &cancel_state,
+        &request_id,
+        path,
+        case_path,
+        ocr_config,
+        prefer_ocr.unwrap_or(false),
+        Some((start_page, end_page)),
+    )
+    .await;
+    cancel_state.clear(&request_id);
+    result
 }
 
 async fn extract_structured_markdown(path: String) -> Result<String, String> {
@@ -430,6 +718,55 @@ async fn perform_glm_ocr(
     let data_uri = encode_file_as_data_uri(path).await?;
     check_document_cancelled(cancel_state, request_id)?;
 
+    let markdown =
+        request_glm_ocr_markdown(window, cancel_state, request_id, data_uri, config).await?;
+    emit_progress(window, request_id, "completed", "GLM-OCR 识别完成。");
+
+    Ok(DocumentReadResult {
+        markdown,
+        used_ocr: true,
+        complete: true,
+        warnings: Vec::new(),
+    })
+}
+
+async fn perform_glm_ocr_bytes(
+    window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+    bytes: Vec<u8>,
+    mime_type: &str,
+    config: &OcrConfig,
+    start_message: &str,
+) -> Result<String, String> {
+    check_document_cancelled(cancel_state, request_id)?;
+    if bytes.len() > crate::commands::pdf_processing::OCR_BATCH_HARD_MAX_BYTES {
+        return Err(format!(
+            "INPUT_TOO_HEAVY: OCR 批次为 {:.1} MB，超过 {:.1} MB 的安全上限。",
+            bytes.len() as f64 / 1_048_576.0,
+            crate::commands::pdf_processing::OCR_BATCH_HARD_MAX_BYTES as f64 / 1_048_576.0,
+        ));
+    }
+    emit_progress(window, request_id, "ocr-start", start_message);
+    emit_progress(window, request_id, "ocr-encode", "正在编码分页 OCR 批次...");
+    let mime_type = mime_type.to_string();
+    let data_uri = tauri::async_runtime::spawn_blocking(move || {
+        format!("data:{};base64,{}", mime_type, STANDARD.encode(bytes))
+    })
+    .await
+    .map_err(|error| format!("FILE_IO: OCR 批次编码线程失败：{}", error))?;
+    request_glm_ocr_markdown(window, cancel_state, request_id, data_uri, config).await
+}
+
+async fn request_glm_ocr_markdown(
+    window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+    data_uri: String,
+    config: &OcrConfig,
+) -> Result<String, String> {
+    check_document_cancelled(cancel_state, request_id)?;
+
     emit_progress(
         window,
         request_id,
@@ -490,13 +827,7 @@ async fn perform_glm_ocr(
         return Err("UPSTREAM_FAILURE: GLM-OCR 未返回可用文本。".to_string());
     }
 
-    emit_progress(window, request_id, "completed", "GLM-OCR 识别完成。");
-
-    Ok(DocumentReadResult {
-        markdown,
-        used_ocr: true,
-        warnings: Vec::new(),
-    })
+    Ok(markdown)
 }
 
 fn check_document_cancelled(
@@ -600,10 +931,9 @@ pub async fn get_pdf_page_count(path: String) -> Result<u32, String> {
         return Ok(1);
     }
 
-    let bytes = std::fs::read(&path).map_err(|e| format!("FILE_IO: 读取文件失败：{e}"))?;
-    let doc =
-        lopdf::Document::load_mem(&bytes).map_err(|e| format!("FILE_IO: 解析 PDF 失败：{e}"))?;
-    Ok(doc.get_pages().len() as u32)
+    tauri::async_runtime::spawn_blocking(move || get_oxidize_pdf_page_count(Path::new(&path)))
+        .await
+        .map_err(|error| format!("FILE_IO: PDF 页数读取线程失败：{}", error))?
 }
 
 #[tauri::command]

@@ -11,6 +11,7 @@ import {
   MANUAL_STOP_NOTICE,
   MANUAL_STOP_TOOL_ERROR,
   notifyToolCallLimitExceeded,
+  consumeToolUserNotice,
   shouldApplyChatRequestUpdate,
 } from "@/lib/use-chat-send"
 import { useToastStore } from "@/stores/toast-store"
@@ -40,6 +41,20 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("不要误用 run_timeline_extraction")
     expect(systemMessage?.content).toContain("VIP_REQUIRED")
     expect(systemMessage?.content).toContain("PERMISSION_DENIED")
+  })
+
+  it("deduplicates user-visible tool notices by key", () => {
+    const emittedKeys = new Set<string>()
+    const progress = {
+      message: "OCR timeout",
+      userNotice: {
+        key: "pdf-ocr-timeout:/cases/demo/large.pdf",
+        message: "请单独完成该文件的 OCR。",
+      },
+    }
+
+    expect(consumeToolUserNotice(progress, emittedKeys)).toBe("请单独完成该文件的 OCR。")
+    expect(consumeToolUserNotice(progress, emittedKeys)).toBeNull()
   })
 
   it("formats read_file status with the target filename", () => {

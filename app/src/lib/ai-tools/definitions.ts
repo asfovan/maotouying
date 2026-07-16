@@ -19,13 +19,15 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     type: "function",
     function: {
       name: "read_file",
-      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / DOC / XLS / XLSX / JPG / PNG 会按能力自动提取正文。大文件可通过 offset + limit 分段读取。",
+      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / DOC / XLS / XLSX / JPG / PNG 会按能力自动提取正文。超过 50 页的 PDF 默认按 20 页窗口读取，可用 start_page + end_page 精确续读；普通大文本可用 offset + limit 分段读取。",
       parameters: {
         type: "object",
         properties: {
           path: { type: "string", description: "文件路径，支持绝对路径或相对当前案件目录的路径" },
           offset: { type: "integer", description: "起始字节偏移，默认 0", default: 0 },
           limit: { type: "integer", description: "最多读取字节数，默认 8192，上限 65536", default: 8192 },
+          start_page: { type: "integer", description: "PDF 起始页（从 1 开始）；超长 PDF 建议按页读取" },
+          end_page: { type: "integer", description: "PDF 结束页（含），单次最多读取 32 页" },
         },
         required: ["path"],
       },

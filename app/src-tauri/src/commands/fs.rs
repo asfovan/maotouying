@@ -2,7 +2,6 @@ use std::collections::{hash_map::DefaultHasher, HashSet};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::io::{Read as IoRead, Seek, SeekFrom, Write as IoWrite};
-use std::panic::{self, catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
@@ -37,6 +36,7 @@ const TEXT_RANGE_DEFAULT_LIMIT: u64 = 8192;
 const TEXT_RANGE_HARD_LIMIT: u64 = 65536;
 const MAX_DIRECT_TEXT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+const PDF_RANGE_HARD_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_OFFICE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 10_000;
 const MAX_ARCHIVE_UNCOMPRESSED_BYTES: u64 = 256 * 1024 * 1024;
@@ -45,7 +45,6 @@ const MAX_SPREADSHEET_SHEETS: usize = 200;
 const MAX_SPREADSHEET_ROWS: usize = 100_000;
 const MAX_SPREADSHEET_CELLS: usize = 2_000_000;
 const MAX_EXTRACTED_TEXT_BYTES: usize = 64 * 1024 * 1024;
-static PDF_EXTRACT_PANIC_HOOK_LOCK: Mutex<()> = Mutex::new(());
 
 #[derive(Default)]
 pub struct AuthorizedCaseRoots {
@@ -85,6 +84,12 @@ pub struct TextFileRangeResult {
     pub text: String,
     pub total_bytes: u64,
     pub next_offset: u64,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfFileInfo {
+    pub size_bytes: u64,
 }
 
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
@@ -844,7 +849,38 @@ pub fn read_pdf_file_bytes(
     authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
     path: String,
 ) -> Result<tauri::ipc::Response, String> {
-    let requested_path = Path::new(&path);
+    let canonical_path = resolve_authorized_pdf(&authorized_roots, Path::new(&path))?;
+    read_pdf_bytes(&canonical_path).map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub fn get_pdf_file_info(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<PdfFileInfo, String> {
+    let canonical_path = resolve_authorized_pdf(&authorized_roots, Path::new(&path))?;
+    let metadata = fs::metadata(&canonical_path)
+        .map_err(|error| format_io_error("Failed to inspect PDF", &canonical_path, &error))?;
+    Ok(PdfFileInfo {
+        size_bytes: metadata.len(),
+    })
+}
+
+#[tauri::command]
+pub fn read_pdf_file_range(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+    offset: u64,
+    length: u64,
+) -> Result<tauri::ipc::Response, String> {
+    let canonical_path = resolve_authorized_pdf(&authorized_roots, Path::new(&path))?;
+    read_pdf_range(&canonical_path, offset, length).map(tauri::ipc::Response::new)
+}
+
+fn resolve_authorized_pdf(
+    authorized_roots: &AuthorizedCaseRoots,
+    requested_path: &Path,
+) -> Result<PathBuf, String> {
     let canonical_path = fs::canonicalize(requested_path)
         .map_err(|error| format_io_error("Failed to resolve PDF", requested_path, &error))?;
     if !authorized_roots.contains(&canonical_path)? {
@@ -853,11 +889,11 @@ pub fn read_pdf_file_bytes(
             canonical_path.display()
         ));
     }
-
-    read_pdf_bytes(&canonical_path).map(tauri::ipc::Response::new)
+    validate_pdf_file(&canonical_path)?;
+    Ok(canonical_path)
 }
 
-fn read_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
+fn validate_pdf_file(path: &Path) -> Result<u64, String> {
     let metadata = fs::metadata(path)
         .map_err(|error| format_io_error("Failed to inspect PDF", path, &error))?;
     if !metadata.is_file() {
@@ -873,9 +909,40 @@ fn read_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
             path.display()
         ));
     }
+    Ok(metadata.len())
+}
+
+fn read_pdf_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    validate_pdf_file(path)?;
     ensure_file_size_within(path, MAX_PDF_BYTES, "PDF 文件")?;
 
     fs::read(path).map_err(|error| format_io_error("Failed to read PDF", path, &error))
+}
+
+fn read_pdf_range(path: &Path, offset: u64, length: u64) -> Result<Vec<u8>, String> {
+    let total_bytes = validate_pdf_file(path)?;
+    if length == 0 || length > PDF_RANGE_HARD_LIMIT {
+        return Err(format!(
+            "INPUT_TOO_HEAVY: PDF 单次范围读取必须在 1 字节到 {} MB 之间。",
+            PDF_RANGE_HARD_LIMIT / 1024 / 1024
+        ));
+    }
+    if offset > total_bytes {
+        return Err(format!(
+            "FILE_IO: PDF 范围起点 {} 超过文件大小 {}。",
+            offset, total_bytes
+        ));
+    }
+
+    let readable = (total_bytes - offset).min(length) as usize;
+    let mut file = fs::File::open(path)
+        .map_err(|error| format_io_error("Failed to open PDF", path, &error))?;
+    file.seek(SeekFrom::Start(offset))
+        .map_err(|error| format_io_error("Failed to seek PDF", path, &error))?;
+    let mut bytes = vec![0; readable];
+    file.read_exact(&mut bytes)
+        .map_err(|error| format_io_error("Failed to read PDF range", path, &error))?;
+    Ok(bytes)
 }
 
 pub(crate) fn decode_text_file(path: &str) -> Result<String, String> {
@@ -1211,6 +1278,21 @@ mod tests {
     }
 
     #[test]
+    fn pdf_range_reader_returns_only_the_requested_slice() {
+        let directory = tempdir().expect("temp dir");
+        let pdf_path = directory.path().join("document.pdf");
+        fs::write(&pdf_path, b"%PDF-1.7\n0123456789\n%%EOF").expect("seed PDF");
+
+        assert_eq!(
+            read_pdf_range(&pdf_path, 9, 10).expect("PDF range"),
+            b"0123456789"
+        );
+        assert!(read_pdf_range(&pdf_path, 0, PDF_RANGE_HARD_LIMIT + 1)
+            .expect_err("oversized range should fail")
+            .starts_with("INPUT_TOO_HEAVY:"));
+    }
+
+    #[test]
     fn authorized_case_roots_include_hidden_internal_pdfs_but_not_outside_files() {
         let case_directory = tempdir().expect("case dir");
         let outside_directory = tempdir().expect("outside dir");
@@ -1336,44 +1418,8 @@ mod tests {
 }
 
 fn extract_pdf_text(path: &str) -> Result<String, String> {
-    ensure_file_size_within(Path::new(path), MAX_PDF_BYTES, "PDF 文件")?;
-    let bytes =
-        fs::read(path).map_err(|e| format!("FILE_IO: Failed to read PDF '{}': {}", path, e))?;
-    let extracted = match extract_pdf_text_from_mem(&bytes) {
-        Ok(result) => result
-            .map_err(|e| format!("FILE_IO: Failed to extract text from PDF '{}': {}", path, e)),
-        Err(payload) => Err(format!(
-            "FILE_IO: Failed to extract text from PDF '{}': {}",
-            path,
-            panic_payload_message(payload)
-        )),
-    }?;
+    let extracted = crate::commands::pdf_processing::extract_pdf_native_markdown(Path::new(path))?;
     ensure_extracted_text_budget(extracted, "PDF ")
-}
-
-fn extract_pdf_text_from_mem(
-    bytes: &[u8],
-) -> Result<Result<String, pdf_extract::OutputError>, Box<dyn std::any::Any + Send>> {
-    let _guard = PDF_EXTRACT_PANIC_HOOK_LOCK.lock().map_err(|_| {
-        Box::new("PDF parser panic hook lock poisoned".to_string()) as Box<dyn std::any::Any + Send>
-    })?;
-    let previous_hook = panic::take_hook();
-    panic::set_hook(Box::new(|_| {}));
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        pdf_extract::extract_text_from_mem(bytes)
-    }));
-    panic::set_hook(previous_hook);
-    result
-}
-
-fn panic_payload_message(payload: Box<dyn std::any::Any + Send>) -> String {
-    if let Some(message) = payload.downcast_ref::<&str>() {
-        return (*message).to_string();
-    }
-    if let Some(message) = payload.downcast_ref::<String>() {
-        return message.clone();
-    }
-    "PDF parser panicked".to_string()
 }
 
 /// Extract text from Office Open XML formats, converting to Markdown.

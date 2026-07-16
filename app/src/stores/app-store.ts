@@ -3,6 +3,7 @@ import type { Case, FileNode } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
 import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
 import { confirmDiscardDirtyDocuments } from "@/stores/editor-session-store"
+import { normalizePath } from "@/lib/path-utils"
 import {
   createEmptyProviderApiKeys,
   OCR_API_URL,
@@ -129,7 +130,19 @@ export const useAppStore = create<AppState>((set, get) => ({
   skillsVersion: 0,
   skillReloadToken: 0,
 
-  setCurrentCase: (currentCase) => set({ currentCase }),
+  setCurrentCase: (currentCase) =>
+    set((state) => {
+      const previousPath = state.currentCase?.path
+        ? normalizePath(state.currentCase.path).replace(/\/+$/, "")
+        : null
+      const nextPath = currentCase?.path
+        ? normalizePath(currentCase.path).replace(/\/+$/, "")
+        : null
+      return {
+        currentCase,
+        ...(previousPath !== nextPath ? { pendingChatMentions: [] } : {}),
+      }
+    }),
   setFileTree: (fileTree) => set({ fileTree }),
   setSelectedFile: (selectedFile) => set({ selectedFile }),
   setFileContent: (fileContent) => set({ fileContent }),

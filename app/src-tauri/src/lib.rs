@@ -21,6 +21,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::account_api::account_api_request,
             commands::documents::read_document_as_markdown,
+            commands::documents::read_pdf_pages_as_markdown,
             commands::documents::cancel_document_read,
             commands::documents::get_pdf_page_count,
             commands::documents::build_evidence_print_pdf,
@@ -32,6 +33,8 @@ pub fn run() {
             commands::fs::read_file,
             commands::fs::read_docx_file_bytes,
             commands::fs::read_pdf_file_bytes,
+            commands::fs::get_pdf_file_info,
+            commands::fs::read_pdf_file_range,
             commands::fs::create_case,
             commands::fs::write_file,
             commands::fs::write_file_bytes,

@@ -61,6 +61,20 @@ describe("chat-store", () => {
               result: "[]",
             },
           ],
+          parts: [
+            {
+              type: "tool",
+              toolCallId: "pending",
+              name: "read_file",
+              status: "running",
+            },
+            {
+              type: "tool",
+              toolCallId: "done",
+              name: "list_directory",
+              status: "completed",
+            },
+          ],
         },
         {
           id: "m2",
@@ -102,6 +116,20 @@ describe("chat-store", () => {
           startedAt: expect.any(Number),
           endedAt: expect.any(Number),
           result: "[]",
+        },
+      ],
+      parts: [
+        {
+          type: "tool",
+          toolCallId: "pending",
+          name: "read_file",
+          status: "error",
+        },
+        {
+          type: "tool",
+          toolCallId: "done",
+          name: "list_directory",
+          status: "completed",
         },
       ],
     })

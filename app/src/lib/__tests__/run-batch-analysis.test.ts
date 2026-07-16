@@ -13,6 +13,13 @@ const mocks = vi.hoisted(() => ({
   addTask: vi.fn(),
   removeTask: vi.fn(),
   updateTask: vi.fn(),
+  getPdfPageCount: vi.fn(),
+  readPdfPagesAsMarkdown: vi.fn(),
+}))
+
+vi.mock("@/commands/documents", () => ({
+  getPdfPageCount: mocks.getPdfPageCount,
+  readPdfPagesAsMarkdown: mocks.readPdfPagesAsMarkdown,
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -135,6 +142,17 @@ describe("run_batch_analysis", () => {
       return `${casePath}/${path}`
     })
     mocks.getFileFingerprint.mockImplementation(async (path: string) => fingerprint(path))
+    mocks.getPdfPageCount.mockResolvedValue(25)
+    mocks.readPdfPagesAsMarkdown.mockImplementation(async (
+      _path: string,
+      _ocrConfig: unknown,
+      options: { startPage: number; endPage: number },
+    ) => ({
+      markdown: `## 第 ${options.startPage} 页\n\n第 ${options.startPage}-${options.endPage} 页正文`,
+      usedOcr: true,
+      complete: true,
+      warnings: [],
+    }))
     mocks.readFile.mockImplementation(async (path: string) => `正文：${path}`)
     mocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) =>
       checkpoints.has(path) ? structuredClone(checkpoints.get(path)) : fallback,
@@ -199,6 +217,51 @@ describe("run_batch_analysis", () => {
       canResume: false,
     })
     expect(mocks.streamChat).toHaveBeenCalledTimes(3)
+  })
+
+  it("analyzes an oversized PDF by resumable page windows instead of skipping it", async () => {
+    const largePdfPath = `${CASE_PATH}/materials/large.pdf`
+    mocks.listDirectoryEntries.mockResolvedValue({
+      entries: [{
+        name: "large.pdf",
+        path: largePdfPath,
+        is_dir: false,
+        size: 344_059_572,
+      }],
+      truncated: false,
+      total: 1,
+    })
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 344_059_572,
+      modifiedNs: "1000",
+      sha256: "c".repeat(64),
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: "materials",
+        instruction: "逐页归纳争议事实",
+      },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result.status).toBe("completed")
+    expect(result.completedFiles).toBe(1)
+    expect(result.skippedFiles).toBe(0)
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(3)
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
+      1,
+      largePdfPath,
+      undefined,
+      expect.objectContaining({ startPage: 1, endPage: 12 }),
+    )
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
+      3,
+      largePdfPath,
+      undefined,
+      expect.objectContaining({ startPage: 25, endPage: 25 }),
+    )
   })
 
   it("requeues a previously completed file when its fingerprint changes", async () => {

@@ -1,10 +1,15 @@
 import { readFile as readFsFile, readTextFileRange } from "@/commands/fs"
+import {
+  getPdfPageCount,
+  readPdfPagesAsMarkdown,
+  type DocumentReadResult,
+} from "@/commands/documents"
 import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
 import {
   readCaseDocumentText,
   UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
-import { getFileName } from "@/lib/path-utils"
+import { getFileName, normalizePath } from "@/lib/path-utils"
 import { useChatStore } from "@/stores/chat-store"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import type { ToolExecutionOptions } from "@/lib/ai-tools/context"
@@ -21,6 +26,10 @@ import {
 
 const READ_FILE_DEFAULT_LIMIT = 8192
 const READ_FILE_MAX_LIMIT = 65536
+const PDF_AUTO_PAGE_MODE_THRESHOLD = 50
+const PDF_DEFAULT_PAGE_WINDOW = 20
+const PDF_MAX_PAGE_WINDOW = 32
+export const CHAT_PDF_OCR_TIMEOUT_MS = 60_000
 const TEXT_RANGE_READ_EXTENSIONS = new Set([
   "txt",
   "md",
@@ -61,6 +70,8 @@ interface ReadFileArgs {
   path: string
   offset?: number
   limit?: number
+  startPage?: number
+  endPage?: number
 }
 
 function parseReadFileArgs(args: Record<string, unknown>): ReadFileArgs {
@@ -68,6 +79,8 @@ function parseReadFileArgs(args: Record<string, unknown>): ReadFileArgs {
     path: getRequiredString(args, "path"),
     offset: getOptionalNumber(args, "offset"),
     limit: getOptionalNumber(args, "limit"),
+    startPage: getOptionalNumber(args, "start_page"),
+    endPage: getOptionalNumber(args, "end_page"),
   }
 }
 
@@ -81,6 +94,13 @@ function formatSlicedText(sliced: { text: string; totalBytes: number; nextOffset
 
 function canReadTextRange(ext: string): boolean {
   return TEXT_RANGE_READ_EXTENSIONS.has(ext)
+}
+
+function clearOcrCachingStatus(fileName: string) {
+  const state = useChatStore.getState()
+  if (state.ocrCachingFile === fileName) {
+    state.setOcrCachingFile(null)
+  }
 }
 
 async function readDocumentContent(
@@ -126,9 +146,93 @@ async function readDocumentContent(
 
     return result.text
   } finally {
+    clearOcrCachingStatus(fileName)
+  }
+}
+
+async function readPdfPageContent(
+  path: string,
+  casePath: string,
+  startPage: number,
+  endPage: number,
+  totalPages: number,
+  options: ToolExecutionOptions,
+): Promise<string> {
+  const fileName = getFileName(path)
+  const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
+  const timeoutController = new AbortController()
+  let timedOut = false
+  const abortFromParent = () => timeoutController.abort()
+  if (options.signal?.aborted) {
+    timeoutController.abort()
+  } else {
+    options.signal?.addEventListener("abort", abortFromParent, { once: true })
+  }
+  const timeout = globalThis.setTimeout(() => {
+    timedOut = true
+    timeoutController.abort()
+  }, CHAT_PDF_OCR_TIMEOUT_MS)
+  const updateStatus = (message: string) => {
     if (!options.signal?.aborted) {
-      setOcrCachingFile(null)
+      options.onProgress?.(message)
+      setStreamingStatusText(message)
     }
+  }
+
+  try {
+    updateStatus(`正在分页读取 PDF：${fileName}（第 ${startPage}-${endPage}/${totalPages} 页）`)
+    setOcrCachingFile(fileName)
+    let result: DocumentReadResult
+    try {
+      result = await readPdfPagesAsMarkdown(path, getLlmConfigForOcr(), {
+        casePath,
+        startPage,
+        endPage,
+        signal: timeoutController.signal,
+        onProgress: (progress) => updateStatus(progress.message),
+      })
+    } catch (error) {
+      throwIfAborted(options.signal)
+      if (!timedOut) {
+        throw error
+      }
+      const timeoutMessage = `PDF 第 ${startPage}-${endPage} 页 OCR 等待超过 60 秒，正在返回已完成页面...`
+      options.onProgress?.({
+        message: timeoutMessage,
+        userNotice: {
+          key: `pdf-ocr-timeout:${normalizePath(path)}`,
+          message: `文件“${fileName}”的 OCR 在聊天读取中等待超过 60 秒，系统已停止继续等待，并保留了已经完成的页面。建议打开“OCR 预处理”，单独完成该文件的 OCR 后再继续提问。`,
+        },
+      })
+      setStreamingStatusText(timeoutMessage)
+      result = await readPdfPagesAsMarkdown(path, undefined, {
+        casePath,
+        startPage,
+        endPage,
+        signal: options.signal,
+      })
+      result = {
+        ...result,
+        complete: false,
+        warnings: [
+          ...result.warnings,
+          `PDF 第 ${startPage}-${endPage} 页 OCR 等待超过 60 秒，本次已停止继续等待；已返回 checkpoint 中完成的页面，请勿自动重试同一页段。`,
+        ],
+      }
+    }
+    throwIfAborted(options.signal)
+    const warnings = result.warnings.length > 0
+      ? `\n\n[分页提取提示：${result.warnings.join("；")}]`
+      : ""
+    return [
+      `[PDF 共 ${totalPages} 页，本次读取第 ${startPage}-${endPage} 页]`,
+      result.markdown,
+      warnings,
+    ].join("\n\n")
+  } finally {
+    globalThis.clearTimeout(timeout)
+    options.signal?.removeEventListener("abort", abortFromParent)
+    clearOcrCachingStatus(fileName)
   }
 }
 
@@ -150,6 +254,39 @@ async function executeReadFile(
     options.onProgress?.(`正在读取文件片段：${fileName}`)
     const range = await readTextFileRange(path, offset, limit)
     return formatSlicedText(range)
+  }
+
+  if (ext === "pdf") {
+    const totalPages = await getPdfPageCount(path)
+    const explicitPageRange = args.startPage !== undefined || args.endPage !== undefined
+    if (explicitPageRange || totalPages > PDF_AUTO_PAGE_MODE_THRESHOLD) {
+      const requestedStart = args.startPage ?? (
+        args.endPage === undefined
+          ? 1
+          : Math.max(1, Math.trunc(args.endPage) - PDF_DEFAULT_PAGE_WINDOW + 1)
+      )
+      const startPage = clampInteger(requestedStart, 1, 1, totalPages)
+      const requestedEnd = args.endPage ?? (startPage + PDF_DEFAULT_PAGE_WINDOW - 1)
+      const endPage = clampInteger(
+        requestedEnd,
+        Math.min(totalPages, startPage + PDF_DEFAULT_PAGE_WINDOW - 1),
+        startPage,
+        Math.min(totalPages, startPage + PDF_MAX_PAGE_WINDOW - 1),
+      )
+      const content = await readPdfPageContent(
+        path,
+        casePath,
+        startPage,
+        endPage,
+        totalPages,
+        options,
+      )
+      const sliced = sliceTextByBytes(content, offset, limit)
+      const continuation = endPage < totalPages
+        ? `\n\n[后续可用 start_page=${endPage + 1}、end_page=${Math.min(totalPages, endPage + PDF_DEFAULT_PAGE_WINDOW)} 继续读取]`
+        : ""
+      return `${formatSlicedText(sliced)}${continuation}`
+    }
   }
 
   options.onProgress?.(`正在读取文件：${fileName}`)

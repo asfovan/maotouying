@@ -16,7 +16,10 @@ export async function buildMentionContext(
     return ""
   }
 
-  const lines = ["用户在本轮提到了以下路径，你可以按需通过工具读取："]
+  const lines = [
+    "用户在本轮持续引用以下路径：",
+    "如果问题涉及引用文件的具体内容，必须先调用 read_file 读取，不得仅根据文件名猜测。PDF 的 read_file 会优先命中已有缓存；未命中时按需执行原生解析或分页 OCR，超长 PDF 不会默认一次读取全卷。",
+  ]
 
   for (const mention of mentions) {
     const path = await assertWithinCase(mention.path, casePath)

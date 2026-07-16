@@ -3,6 +3,10 @@ export interface ToolProgressUpdate {
   progressRatio?: number
   status?: "running" | "done" | "error"
   taskId?: string
+  userNotice?: {
+    key: string
+    message: string
+  }
 }
 
 export interface AiToolContext {

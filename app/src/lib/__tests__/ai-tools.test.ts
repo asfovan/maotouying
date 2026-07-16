@@ -14,6 +14,13 @@ const mocks = vi.hoisted(() => ({
   writeCaseFileBytes: vi.fn(),
   writeFile: vi.fn(),
   getLlmConfigForOcr: vi.fn(),
+  getPdfPageCount: vi.fn(),
+  readPdfPagesAsMarkdown: vi.fn(),
+}))
+
+vi.mock("@/commands/documents", () => ({
+  getPdfPageCount: mocks.getPdfPageCount,
+  readPdfPagesAsMarkdown: mocks.readPdfPagesAsMarkdown,
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -41,16 +48,18 @@ vi.mock("@/lib/document-text", () => ({
 
 import { useChatStore } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
-import { assertWithinCase, executeToolCall } from "@/lib/ai-tools"
+import { assertWithinCase, buildMentionContext, executeToolCall } from "@/lib/ai-tools"
 import { getToolDefinitionsForToolset, registerAiTool } from "@/lib/ai-tools/registry"
 import { sha256Text } from "@/lib/text-artifacts"
 import { clearToolResultRefs, registerToolResultRef } from "@/lib/tool-result-refs"
 import { applyPendingPatch, usePendingPatchStore } from "@/stores/pending-patch-store"
 import { usePermissionStore } from "@/stores/permission-store"
+import { CHAT_PDF_OCR_TIMEOUT_MS } from "@/lib/ai-tools/read-file"
 
 describe("ai-tools", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    vi.useRealTimers()
     clearToolResultRefs()
     useChatStore.getState().reset()
     usePendingPatchStore.setState({ patches: [] })
@@ -83,6 +92,13 @@ describe("ai-tools", () => {
       apiUrl: "https://api.example.com/layout_parsing",
       apiKey: "test-key",
       model: "glm-ocr",
+    })
+    mocks.getPdfPageCount.mockResolvedValue(10)
+    mocks.readPdfPagesAsMarkdown.mockResolvedValue({
+      markdown: "## 第 1 页\n\npage text",
+      usedOcr: true,
+      complete: true,
+      warnings: [],
     })
     mocks.readCaseDocumentText.mockResolvedValue({
       text: "markdown result",
@@ -130,6 +146,22 @@ describe("ai-tools", () => {
     expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
+  it("tells the model to read a referenced PDF so cache lookup or paged OCR can run", async () => {
+    const context = await buildMentionContext(
+      [{
+        title: "案卷.pdf",
+        path: "/cases/demo/materials/案卷.pdf",
+        kind: "file",
+      }],
+      "/cases/demo",
+    )
+
+    expect(context).toContain("必须先调用 read_file")
+    expect(context).toContain("优先命中已有缓存")
+    expect(context).toContain("分页 OCR")
+    expect(context).toContain("/cases/demo/materials/案卷.pdf")
+  })
+
   it("surfaces cache hits without triggering another read path", async () => {
     mocks.readCaseDocumentText.mockResolvedValue({
       text: "cached markdown",
@@ -150,6 +182,93 @@ describe("ai-tools", () => {
 
     expect(useChatStore.getState().streamingStatusText).toBe("已命中 OCR 缓存：contract.pdf")
     expect(mocks.readCaseDocumentText).toHaveBeenCalledTimes(1)
+  })
+
+  it("automatically reads a large PDF in bounded page windows", async () => {
+    mocks.getPdfPageCount.mockResolvedValue(809)
+    mocks.readPdfPagesAsMarkdown.mockResolvedValue({
+      markdown: "## 第 21 页\n\n分页正文",
+      usedOcr: true,
+      complete: true,
+      warnings: [],
+    })
+
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({
+            path: "/cases/demo/materials/large.pdf",
+            start_page: 21,
+            end_page: 40,
+            limit: 65536,
+          }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(result).toContain("PDF 共 809 页，本次读取第 21-40 页")
+    expect(result).toContain("start_page=41")
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/materials/large.pdf",
+      expect.objectContaining({ model: "glm-ocr" }),
+      expect.objectContaining({
+        casePath: "/cases/demo",
+        startPage: 21,
+        endPage: 40,
+      }),
+    )
+    expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
+  })
+
+  it("returns checkpoint pages after the chat OCR wait budget instead of failing read_file", async () => {
+    vi.useFakeTimers()
+    mocks.getPdfPageCount.mockResolvedValue(92)
+    mocks.readPdfPagesAsMarkdown
+      .mockImplementationOnce(async (
+        _path: string,
+        _ocrConfig: unknown,
+        options: { signal?: AbortSignal },
+      ) => new Promise((_resolve, reject) => {
+        options.signal?.addEventListener("abort", () => {
+          reject(new DOMException("aborted", "AbortError"))
+        }, { once: true })
+      }))
+      .mockResolvedValueOnce({
+        markdown: "## 第 81 页\n\n已完成正文\n\n## 第 85 页\n\n（本页尚未提取正文，需要 OCR 或重试。）",
+        usedOcr: true,
+        complete: false,
+        warnings: ["仍有 3 页未完成正文提取：85、86、87"],
+      })
+    const onProgress = vi.fn()
+
+    const pending = executeToolCall(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({
+            path: "/cases/demo/materials/large.pdf",
+            start_page: 81,
+            end_page: 92,
+            limit: 65536,
+          }),
+        },
+      },
+      "/cases/demo",
+      { onProgress },
+    )
+
+    await vi.advanceTimersByTimeAsync(CHAT_PDF_OCR_TIMEOUT_MS)
+    await expect(pending).resolves.toContain("OCR 等待超过 60 秒")
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(2)
+    expect(mocks.readPdfPagesAsMarkdown.mock.calls[1]?.[1]).toBeUndefined()
+    expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({
+      userNotice: expect.objectContaining({
+        message: expect.stringContaining("建议打开“OCR 预处理”"),
+      }),
+    }))
+    expect(useChatStore.getState().ocrCachingFile).toBeNull()
   })
 
   it("clears OCR progress after a successful first document read", async () => {
@@ -174,7 +293,10 @@ describe("ai-tools", () => {
   })
 
   it("does not fall back to plain file reads when unified document extraction fails", async () => {
-    mocks.readCaseDocumentText.mockRejectedValue(new Error("wrapper failed"))
+    mocks.readCaseDocumentText.mockImplementation(async (options: { onCacheMiss?: () => void }) => {
+      options.onCacheMiss?.()
+      throw new Error("wrapper failed")
+    })
 
     await expect(
       executeToolCall(
@@ -189,6 +311,7 @@ describe("ai-tools", () => {
     ).rejects.toThrow("wrapper failed")
 
     expect(mocks.readFile).not.toHaveBeenCalled()
+    expect(useChatStore.getState().ocrCachingFile).toBeNull()
   })
 
   it("routes XLSX through the unified document reader instead of preprocess-only logic", async () => {

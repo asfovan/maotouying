@@ -14,7 +14,7 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: mocks.listen,
 }))
 
-import { openCase, readPdfFileBytes } from "@/commands/fs"
+import { getPdfFileInfo, openCase, readPdfFileBytes, readPdfFileRange } from "@/commands/fs"
 
 function dir(name: string, parent = "/cases/demo"): FileNode {
   return {
@@ -161,5 +161,26 @@ describe("commands/fs PDF bytes", () => {
     await expect(readPdfFileBytes("/cases/demo/.zhenguo/catalog.pdf")).rejects.toThrow(
       "无法识别的数据类型",
     )
+  })
+
+  it("reads PDF metadata and byte ranges without requiring a PDF header in every chunk", async () => {
+    mocks.invoke
+      .mockResolvedValueOnce({ sizeBytes: 344_059_572 })
+      .mockResolvedValueOnce(Uint8Array.from([1, 2, 3, 4]).buffer)
+
+    await expect(getPdfFileInfo("/cases/demo/evidence/large.pdf")).resolves.toEqual({
+      sizeBytes: 344_059_572,
+    })
+    await expect(readPdfFileRange("/cases/demo/evidence/large.pdf", 1024, 4)).resolves.toEqual(
+      Uint8Array.from([1, 2, 3, 4]),
+    )
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "get_pdf_file_info", {
+      path: "/cases/demo/evidence/large.pdf",
+    })
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "read_pdf_file_range", {
+      path: "/cases/demo/evidence/large.pdf",
+      offset: 1024,
+      length: 4,
+    })
   })
 })

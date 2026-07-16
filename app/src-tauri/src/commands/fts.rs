@@ -19,9 +19,9 @@ const MAX_RESULTS: usize = 50;
 const SCANNED_PDF_TEXT_THRESHOLD: usize = 100;
 const DOCUMENT_SIDECAR_PREFIX: &str = "整理 - ";
 const DOCUMENT_SIDECAR_HEADER_PREFIX: &str = "> 提取原文";
-const FTS_PARSER_SCHEMA_VERSION: u64 = 2;
+const FTS_PARSER_SCHEMA_VERSION: u64 = 3;
 const OCR_CACHE_SCHEMA_VERSION: u32 = 2;
-const OCR_CACHE_EXTRACTOR_VERSION: &str = "maotouying-document-text-2026-07-13";
+const OCR_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-1";
 const SKIP_DIRS: &[&str] = &[
     ".zhenguo",
     ".git",

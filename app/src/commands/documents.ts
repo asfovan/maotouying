@@ -13,6 +13,7 @@ export interface OcrConfig {
 export interface DocumentReadResult {
   markdown: string
   usedOcr: boolean
+  complete: boolean
   warnings: string[]
 }
 
@@ -39,10 +40,16 @@ export interface BuildEvidenceCatalogPdfResult {
   totalPages: number
 }
 
-interface ReadDocumentOptions {
+export interface ReadDocumentOptions {
+  casePath?: string
   onProgress?: (progress: DocumentReadProgress) => void
   preferOcr?: boolean
   signal?: AbortSignal
+}
+
+export interface ReadPdfPagesOptions extends ReadDocumentOptions {
+  startPage: number
+  endPage: number
 }
 
 function createRequestId() {
@@ -90,6 +97,61 @@ export async function readDocumentAsMarkdown(
 
     return await invoke<DocumentReadResult>("read_document_as_markdown", {
       path,
+      casePath: options.casePath ?? null,
+      requestId,
+      preferOcr: options.preferOcr ?? false,
+      ocrConfig: ocrConfig
+        ? {
+            engine: ocrConfig.engine,
+            api_url: ocrConfig.apiUrl,
+            api_key: ocrConfig.apiKey,
+            model: ocrConfig.model,
+          }
+        : null,
+    })
+  } finally {
+    settled = true
+    options.signal?.removeEventListener("abort", abortHandler)
+    unlisten?.()
+  }
+}
+
+export async function readPdfPagesAsMarkdown(
+  path: string,
+  ocrConfig: OcrConfig | undefined,
+  options: ReadPdfPagesOptions,
+): Promise<DocumentReadResult> {
+  const requestId = createRequestId()
+  let unlisten: UnlistenFn | null = null
+
+  if (options.signal?.aborted) {
+    throw createAppError("ABORTED", "操作已取消。")
+  }
+
+  unlisten = await listen<DocumentReadProgress>("document-read-progress", (event) => {
+    if (event.payload.requestId === requestId) {
+      options.onProgress?.(event.payload)
+    }
+  })
+
+  let settled = false
+  const abortHandler = () => {
+    if (!settled) {
+      void cancelDocumentRead(requestId).catch(() => {})
+    }
+  }
+  options.signal?.addEventListener("abort", abortHandler, { once: true })
+
+  try {
+    if (options.signal?.aborted) {
+      abortHandler()
+      throw createAppError("ABORTED", "操作已取消。")
+    }
+    return await invoke<DocumentReadResult>("read_pdf_pages_as_markdown", {
+      path,
+      casePath: options.casePath ?? null,
+      startPage: options.startPage,
+      endPage: options.endPage,
       requestId,
       preferOcr: options.preferOcr ?? false,
       ocrConfig: ocrConfig

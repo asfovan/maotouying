@@ -26,7 +26,7 @@ import type { FileNode } from "@/types/case"
 export const OCR_SUPPORTED_EXTENSIONS = new Set(BATCH_OCR_CANDIDATE_EXTENSIONS)
 const EMPTY_OCR_TEXT_PLACEHOLDER = "（OCR 未提取到可读文本）"
 export const OCR_CACHE_SCHEMA_VERSION = 2
-export const OCR_CACHE_EXTRACTOR_VERSION = "maotouying-document-text-2026-07-13"
+export const OCR_CACHE_EXTRACTOR_VERSION = "oxidize-pdf-4.1.0-maotouying-1"
 
 export interface OcrFileEntry {
   absolutePath: string
@@ -554,6 +554,7 @@ export async function ensureSharedOcrText(
     }
 
     const result = await readDocumentAsMarkdown(absoluteFilePath, ocrConfig, {
+      casePath,
       onProgress,
       preferOcr,
       ...(signal ? { signal } : {}),
@@ -566,16 +567,18 @@ export async function ensureSharedOcrText(
       })
     }
 
-    await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, text, {
-      reindex: true,
-      bumpDataVersion,
-      sourceFingerprint,
-      extractor: result.usedOcr
-        ? ocrCacheExtractor(ocrConfig?.model)
-        : nativeCacheExtractor(),
-      ...(signal ? { signal } : {}),
-    })
-    throwIfAborted(signal)
+    if (result.complete) {
+      await persistGlobalOcrCacheArtifact(casePath, absoluteFilePath, text, {
+        reindex: true,
+        bumpDataVersion,
+        sourceFingerprint,
+        extractor: result.usedOcr
+          ? ocrCacheExtractor(ocrConfig?.model)
+          : nativeCacheExtractor(),
+        ...(signal ? { signal } : {}),
+      })
+      throwIfAborted(signal)
+    }
 
     return {
       text,

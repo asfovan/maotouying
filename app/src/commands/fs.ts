@@ -26,16 +26,7 @@ export async function readPdfFileBytes(path: string): Promise<Uint8Array> {
     "read_pdf_file_bytes",
     { path },
   )
-  let bytes: Uint8Array
-  if (response instanceof ArrayBuffer) {
-    bytes = new Uint8Array(response)
-  } else if (ArrayBuffer.isView(response)) {
-    bytes = new Uint8Array(response.buffer, response.byteOffset, response.byteLength)
-  } else if (Array.isArray(response)) {
-    bytes = Uint8Array.from(response)
-  } else {
-    throw new TypeError("PDF 二进制 IPC 返回了无法识别的数据类型")
-  }
+  const bytes = normalizeBinaryIpcResponse(response)
 
   if (
     bytes.length < 5
@@ -48,6 +39,41 @@ export async function readPdfFileBytes(path: string): Promise<Uint8Array> {
     throw new TypeError("读取结果不是有效的 PDF 二进制数据")
   }
   return bytes
+}
+
+export interface PdfFileInfo {
+  sizeBytes: number
+}
+
+export async function getPdfFileInfo(path: string): Promise<PdfFileInfo> {
+  return invoke<PdfFileInfo>("get_pdf_file_info", { path })
+}
+
+export async function readPdfFileRange(
+  path: string,
+  offset: number,
+  length: number,
+): Promise<Uint8Array> {
+  const response = await invoke<ArrayBuffer | ArrayBufferView | number[]>(
+    "read_pdf_file_range",
+    { path, offset, length },
+  )
+  return normalizeBinaryIpcResponse(response)
+}
+
+function normalizeBinaryIpcResponse(
+  response: ArrayBuffer | ArrayBufferView | number[],
+): Uint8Array {
+  if (response instanceof ArrayBuffer) {
+    return new Uint8Array(response)
+  }
+  if (ArrayBuffer.isView(response)) {
+    return new Uint8Array(response.buffer, response.byteOffset, response.byteLength)
+  }
+  if (Array.isArray(response)) {
+    return Uint8Array.from(response)
+  }
+  throw new TypeError("PDF 二进制 IPC 返回了无法识别的数据类型")
 }
 
 export async function writeFile(path: string, contents: string): Promise<void> {
@@ -164,6 +190,7 @@ export interface SearchMatch {
   file: string
   line: number
   text: string
+  page?: number
 }
 
 export interface SkippedFile {

@@ -62,11 +62,10 @@ export function ChatInput({
 
     onSend(composed, pendingChatMentions)
     setValue("")
-    clearPendingChatMentions()
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto"
     }
-  }, [clearPendingChatMentions, isStreaming, onSend, pendingChatMentions, value])
+  }, [isStreaming, onSend, pendingChatMentions, value])
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {

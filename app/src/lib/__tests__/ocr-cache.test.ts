@@ -37,6 +37,7 @@ vi.mock("@/stores/app-store", () => ({
 }))
 
 import {
+  OCR_CACHE_EXTRACTOR_VERSION,
   beginSharedOcrBatch,
   ensureSharedOcrText,
   finishSharedOcrBatch,
@@ -64,6 +65,7 @@ describe("ocr-cache shared coordination", () => {
     mocks.readDocumentAsMarkdown.mockResolvedValue({
       markdown: "OCR text",
       usedOcr: true,
+      complete: true,
       warnings: [],
     })
 
@@ -107,6 +109,7 @@ describe("ocr-cache shared coordination", () => {
     mocks.readDocumentAsMarkdown.mockResolvedValue({
       markdown: "OCR text",
       usedOcr: true,
+      complete: true,
       warnings: [],
     })
 
@@ -144,6 +147,7 @@ describe("ocr-cache shared coordination", () => {
       return {
         markdown: "OCR text",
         usedOcr: true,
+        complete: true,
         warnings: [],
       }
     })
@@ -165,6 +169,37 @@ describe("ocr-cache shared coordination", () => {
 
     expect(mocks.writeFile).not.toHaveBeenCalled()
     expect(mocks.ftsIndexFile).not.toHaveBeenCalled()
+  })
+
+  it("returns incomplete paged PDF text without persisting a final cache", async () => {
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "## 第 1 页\n\n正文\n\n## 第 2 页\n\n（本页尚未提取正文，需要 OCR 或重试。）",
+      usedOcr: true,
+      complete: false,
+      warnings: ["仍有 1 页未完成正文提取：2"],
+    })
+
+    await expect(
+      ensureSharedOcrText({
+        casePath: "/cases/demo",
+        absoluteFilePath: "/cases/demo/materials/contract.pdf",
+        ocrConfig: {
+          engine: "glm",
+          apiUrl: "https://example.com/ocr",
+          apiKey: "key",
+          model: "glm-ocr",
+        },
+        owner: "assistant",
+      }),
+    ).resolves.toEqual(expect.objectContaining({
+      text: expect.stringContaining("## 第 1 页"),
+      fromCache: false,
+      documentResult: expect.objectContaining({ complete: false }),
+    }))
+
+    expect(mocks.writeFile).not.toHaveBeenCalled()
+    expect(mocks.ftsIndexFile).not.toHaveBeenCalled()
+    expect(mocks.bumpDataVersion).not.toHaveBeenCalled()
   })
 
   it("uses native preprocess for DOCX instead of forcing OCR", async () => {
@@ -219,7 +254,7 @@ describe("ocr-cache shared coordination", () => {
           },
           extractor: {
             kind: "ocr",
-            version: "maotouying-document-text-2026-07-13",
+            version: OCR_CACHE_EXTRACTOR_VERSION,
             model: "glm-ocr",
           },
           createdAt: "2026-07-13T00:00:00.000Z",
@@ -253,7 +288,7 @@ describe("ocr-cache shared coordination", () => {
         },
         extractor: {
           kind: "native",
-          version: "maotouying-document-text-2026-07-13",
+          version: OCR_CACHE_EXTRACTOR_VERSION,
         },
         createdAt: "2026-07-13T00:00:00.000Z",
       })
@@ -277,7 +312,7 @@ describe("ocr-cache shared coordination", () => {
       },
       extractor: {
         kind: "ocr",
-        version: "maotouying-document-text-2026-07-13",
+        version: OCR_CACHE_EXTRACTOR_VERSION,
         model: "old-model",
       },
       createdAt: "2026-07-13T00:00:00.000Z",

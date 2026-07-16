@@ -82,6 +82,43 @@ describe("ai-tool-runner", () => {
     })
   })
 
+  it("does not automatically execute the same failed tool call twice", async () => {
+    let round = 0
+    const toolResults: string[] = []
+    const toolErrors: string[] = []
+    const executeToolCall = vi.fn(async () => {
+      throw new Error("OCR timeout")
+    })
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round <= 2) {
+          callbacks.onToolCalls?.([readCall(`call-${round}`, "materials/large.pdf")])
+          callbacks.onDone()
+          return
+        }
+        callbacks.onToken("已说明 OCR 超时，未继续重复读取。")
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "读取大 PDF" }],
+      tools: [],
+      executeToolCall,
+      onToolResult: (_call, result) => toolResults.push(result),
+      onToolError: (_call, error) => toolErrors.push(error),
+    })
+
+    expect(executeToolCall).toHaveBeenCalledTimes(1)
+    expect(toolErrors).toEqual(["OCR timeout"])
+    expect(JSON.parse(toolResults[0] ?? "{}")).toMatchObject({
+      error: "REPEATED_TOOL_FAILURE",
+    })
+  })
+
   it("limits concurrent calls with the same tool name to four", async () => {
     let round = 0
     let active = 0

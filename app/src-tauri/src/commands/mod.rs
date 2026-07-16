@@ -4,6 +4,7 @@ pub mod evidence_catalog;
 pub mod fs;
 pub mod fts;
 pub mod llm;
+pub mod pdf_processing;
 pub mod search;
 pub mod system;
 pub mod web_search;

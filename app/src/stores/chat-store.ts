@@ -386,6 +386,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
             return message
           }
 
+          const pendingToolCallIds = new Set(
+            message.toolCalls
+              .filter((toolCall) => !toolCall.endedAt)
+              .map((toolCall) => toolCall.id),
+          )
+
           return {
             ...message,
             toolCalls: message.toolCalls.map((toolCall) =>
@@ -397,6 +403,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
                     endedAt: Date.now(),
                   },
             ),
+            parts: message.parts?.map((part) => {
+              if (part.type === "tool" && pendingToolCallIds.has(part.toolCallId)) {
+                return { ...part, status: "error" as const }
+              }
+              if (part.type === "task_progress" && pendingToolCallIds.has(part.taskId)) {
+                return { ...part, status: "error" as const }
+              }
+              return part
+            }),
           }
         }),
       }

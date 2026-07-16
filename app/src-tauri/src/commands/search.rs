@@ -32,6 +32,8 @@ pub struct SearchMatch {
     pub file: String,
     pub line: usize,
     pub text: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
 }
 
 #[derive(Debug, Serialize)]
@@ -412,6 +414,7 @@ fn search_text_file(
                     file: file_path.clone(),
                     line: line_number as usize,
                     text: line.trim().to_string(),
+                    page: None,
                 });
                 Ok(true)
             }),
@@ -433,16 +436,42 @@ fn search_preprocessed_file(
             .and_then(|relative_path| read_global_ocr_cache(root, &relative_path))
         {
             Some(text) => text,
-            None => match preprocess_file(path.to_string()) {
-                Ok(text) => text,
-                Err(error) => {
-                    result.skipped_files.push(SkippedFile {
-                        path: path.to_string(),
-                        reason: format!("preprocess_failed: {}", error),
-                    });
-                    return Ok(());
+            None => {
+                let checkpoint = if extension(Path::new(path)) == "pdf" {
+                    crate::commands::pdf_processing::read_pdf_checkpoint_markdown(
+                        root,
+                        Path::new(path),
+                    )
+                    .ok()
+                    .flatten()
+                } else {
+                    None
+                };
+                match checkpoint {
+                    Some(checkpoint) => {
+                        if checkpoint.processed_pages < checkpoint.page_count as usize {
+                            result.skipped_files.push(SkippedFile {
+                                path: path.to_string(),
+                                reason: format!(
+                                    "partial_pdf_checkpoint: 仅搜索已处理的 {}/{} 页",
+                                    checkpoint.processed_pages, checkpoint.page_count
+                                ),
+                            });
+                        }
+                        checkpoint.markdown
+                    }
+                    None => match preprocess_file(path.to_string()) {
+                        Ok(text) => text,
+                        Err(error) => {
+                            result.skipped_files.push(SkippedFile {
+                                path: path.to_string(),
+                                reason: format!("preprocess_failed: {}", error),
+                            });
+                            return Ok(());
+                        }
+                    },
                 }
-            },
+            }
         }
     } else {
         match preprocess_file(path.to_string()) {
@@ -457,7 +486,15 @@ fn search_preprocessed_file(
         }
     };
 
+    let is_pdf = extension(Path::new(path)) == "pdf";
+    let mut current_page = None;
     for (index, line) in text.lines().enumerate() {
+        if is_pdf {
+            if let Some(page) = parse_pdf_page_heading(line) {
+                current_page = Some(page);
+                continue;
+            }
+        }
         if !regex.is_match(line) {
             continue;
         }
@@ -472,10 +509,20 @@ fn search_preprocessed_file(
             file: path.to_string(),
             line: index + 1,
             text: line.trim().to_string(),
+            page: current_page,
         });
     }
 
     Ok(())
+}
+
+fn parse_pdf_page_heading(line: &str) -> Option<u32> {
+    line.trim()
+        .strip_prefix("## 第")?
+        .strip_suffix('页')?
+        .trim()
+        .parse::<u32>()
+        .ok()
 }
 
 fn extension(path: &Path) -> String {
@@ -518,5 +565,11 @@ mod tests {
 
         assert!(patterns.regex.is_match("合同（2024[扫描件"));
         assert!(!patterns.regex.is_match("合同（2024扫描件"));
+    }
+
+    #[test]
+    fn parses_page_numbers_from_pdf_markdown_headings() {
+        assert_eq!(parse_pdf_page_heading("## 第 809 页"), Some(809));
+        assert_eq!(parse_pdf_page_heading("正文第 809 页"), None);
     }
 }

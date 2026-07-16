@@ -37,6 +37,7 @@ describe("document-text", () => {
       documentResult: {
         markdown: "ocr text",
         usedOcr: true,
+        complete: true,
         warnings: [],
       },
       fromCache: false,
@@ -70,6 +71,7 @@ describe("document-text", () => {
       documentResult: {
         markdown: "pdf text",
         usedOcr: false,
+        complete: true,
         warnings: [],
       },
       fromCache: false,
