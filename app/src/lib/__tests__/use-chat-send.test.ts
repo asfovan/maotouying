@@ -41,6 +41,48 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("不要误用 run_timeline_extraction")
     expect(systemMessage?.content).toContain("VIP_REQUIRED")
     expect(systemMessage?.content).toContain("PERMISSION_DENIED")
+    expect(systemMessage?.content).toContain("默认从 materials/ 开始按需")
+    expect(systemMessage?.content).toContain("不要在每轮自动读取全部材料")
+  })
+
+  it("treats file references as the only readable material scope", async () => {
+    const [systemMessage] = await buildSystemMessages({
+      currentCase: null,
+      mentions: [
+        {
+          title: "材料A.pdf",
+          path: "/cases/demo/materials/材料A.pdf",
+          kind: "file",
+        },
+        {
+          title: "材料B.docx",
+          path: "/cases/demo/materials/材料B.docx",
+          kind: "file",
+        },
+      ],
+    })
+
+    expect(systemMessage?.content).toContain("唯一允许新增读取的案件材料范围")
+    expect(systemMessage?.content).toContain("不得回退扫描 materials/")
+    expect(systemMessage?.content).toContain("不要列目录、搜索目录、运行批量分析")
+    expect(systemMessage?.content).toContain("同一轮并行调用 read_file")
+    expect(systemMessage?.content).toContain("先移除当前引用")
+    expect(systemMessage?.content).toContain("write_docx_file")
+  })
+
+  it("allows folder references only within the referenced subtree", async () => {
+    const [systemMessage] = await buildSystemMessages({
+      currentCase: null,
+      mentions: [{
+        title: "合同材料",
+        path: "/cases/demo/materials/contracts",
+        kind: "directory",
+      }],
+    })
+
+    expect(systemMessage?.content).toContain("被引用文件夹及其子树内")
+    expect(systemMessage?.content).toContain("不得访问其父目录、兄弟目录")
+    expect(systemMessage?.content).toContain("不得使用 scope=case")
   })
 
   it("deduplicates user-visible tool notices by key", () => {

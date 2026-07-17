@@ -21,7 +21,7 @@ import {
   registerAiTool,
   type ToolsetTag,
 } from "@/lib/ai-tools/registry"
-import type { ToolExecutionOptions } from "@/lib/ai-tools/context"
+import type { AiToolReference, ToolExecutionOptions } from "@/lib/ai-tools/context"
 import { parseToolArguments } from "@/lib/ai-tools/shared/common"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { parseToolArgumentsFromMarkup } from "@/lib/content-tool-call-parser"
@@ -54,6 +54,7 @@ const WEB_TOOL_NAMES = new Set<string>([webSearchTool.name])
 export interface GetAiToolDefinitionsOptions {
   providerId?: ProviderId
   webSearchEnabled?: boolean
+  mentionedFiles?: readonly AiToolReference[]
 }
 
 function providerUsesApplicationWebSearch(providerId: ProviderId | undefined): boolean {
@@ -66,7 +67,19 @@ export function getAiToolDefinitions(
   toolset: ToolsetTag = "general_chat",
   options: GetAiToolDefinitionsOptions = {},
 ): ToolDefinition[] {
-  const all = getToolDefinitionsForToolset(toolset)
+  let all = getToolDefinitionsForToolset(toolset)
+  const references = options.mentionedFiles ?? []
+  if (references.length > 0) {
+    all = all.filter((tool) => tool.function.name !== "read_by_ref")
+  }
+  if (references.length > 0 && references.every((reference) => reference.kind === "file")) {
+    const hiddenForFileReferences = new Set([
+      "list_directory",
+      "search_in_directory",
+      "run_batch_analysis",
+    ])
+    all = all.filter((tool) => !hiddenForFileReferences.has(tool.function.name))
+  }
   const exposeWebSearch =
     options.webSearchEnabled === true && providerUsesApplicationWebSearch(options.providerId)
   if (exposeWebSearch) {

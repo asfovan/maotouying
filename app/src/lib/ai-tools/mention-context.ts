@@ -1,11 +1,9 @@
 import { listDirectoryEntries } from "@/commands/fs"
-import { dirname, normalizePath } from "@/lib/path-utils"
 import type { MessageReference } from "@/stores/chat-store"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { formatBytes, getExtension } from "@/lib/ai-tools/shared/common"
 
 const DIRECTORY_PREVIEW_LIMIT = 20
-const LIST_MAX_ENTRIES = 500
 
 export async function buildMentionContext(
   mentions: MessageReference[],
@@ -18,6 +16,7 @@ export async function buildMentionContext(
 
   const lines = [
     "用户在本轮持续引用以下路径：",
+    "这些引用是本轮唯一允许新增读取的案件文件范围；不得回退扫描 materials/、案件根目录或其他未引用路径。",
     "如果问题涉及引用文件的具体内容，必须先调用 read_file 读取，不得仅根据文件名猜测。PDF 的 read_file 会优先命中已有缓存；未命中时按需执行原生解析或分页 OCR，超长 PDF 不会默认一次读取全卷。",
   ]
 
@@ -52,21 +51,8 @@ export async function buildMentionContext(
       continue
     }
 
-    try {
-      onProgress?.(`正在读取引用文件信息：${mention.title}`)
-      const result = await listDirectoryEntries(dirname(path), {
-        recursive: false,
-        maxEntries: LIST_MAX_ENTRIES,
-        maxDepth: 1,
-      })
-      const siblings = result.entries
-      const current = siblings.find((item) => !item.is_dir && normalizePath(item.path) === path)
-      lines.push(
-        `- \`${label}\`（文件，${path}，大小 ${formatBytes(current?.size)}，扩展名 ${getExtension(path) || "无"}）`,
-      )
-    } catch {
-      lines.push(`- \`${label}\`（文件，${path}）`)
-    }
+    onProgress?.(`正在整理引用文件：${mention.title}`)
+    lines.push(`- \`${label}\`（文件，${path}，扩展名 ${getExtension(path) || "无"}）`)
   }
 
   return lines.join("\n")

@@ -9,8 +9,15 @@ export interface ToolProgressUpdate {
   }
 }
 
+export interface AiToolReference {
+  path: string
+  kind: "file" | "directory"
+  title?: string
+}
+
 export interface AiToolContext {
   casePath: string
+  mentionedFiles?: readonly AiToolReference[]
   signal?: AbortSignal
   onProgress?: (progress: string | ToolProgressUpdate) => void
   conversationId?: string
@@ -18,6 +25,7 @@ export interface AiToolContext {
 }
 
 export interface ToolExecutionOptions {
+  mentionedFiles?: readonly AiToolReference[]
   signal?: AbortSignal
   onProgress?: (progress: string | ToolProgressUpdate) => void
   conversationId?: string

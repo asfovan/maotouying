@@ -16,6 +16,9 @@ const mocks = vi.hoisted(() => ({
   getLlmConfigForOcr: vi.fn(),
   getPdfPageCount: vi.fn(),
   readPdfPagesAsMarkdown: vi.fn(),
+  htmlToDocxBytes: vi.fn(),
+  docxBytesToBase64: vi.fn(),
+  markdownToHtml: vi.fn(),
 }))
 
 vi.mock("@/commands/documents", () => ({
@@ -41,6 +44,15 @@ vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
   getLlmConfigForOcr: mocks.getLlmConfigForOcr,
 }))
 
+vi.mock("@/lib/draft-export-docx", () => ({
+  htmlToDocxBytes: mocks.htmlToDocxBytes,
+  docxBytesToBase64: mocks.docxBytesToBase64,
+}))
+
+vi.mock("@/lib/draft-markdown-bridge", () => ({
+  markdownToHtml: mocks.markdownToHtml,
+}))
+
 vi.mock("@/lib/document-text", () => ({
   UNIFIED_DOCUMENT_READ_EXTENSIONS: new Set(["pdf", "docx", "doc", "xls", "xlsx", "jpg", "jpeg", "png"]),
   readCaseDocumentText: mocks.readCaseDocumentText,
@@ -48,8 +60,14 @@ vi.mock("@/lib/document-text", () => ({
 
 import { useChatStore } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
-import { assertWithinCase, buildMentionContext, executeToolCall } from "@/lib/ai-tools"
+import {
+  assertWithinCase,
+  buildMentionContext,
+  executeToolCall,
+  getAiToolDefinitions,
+} from "@/lib/ai-tools"
 import { getToolDefinitionsForToolset, registerAiTool } from "@/lib/ai-tools/registry"
+import { REFERENCE_SCOPE_DENIED } from "@/lib/ai-tools/reference-scope"
 import { sha256Text } from "@/lib/text-artifacts"
 import { clearToolResultRefs, registerToolResultRef } from "@/lib/tool-result-refs"
 import { applyPendingPatch, usePendingPatchStore } from "@/stores/pending-patch-store"
@@ -104,6 +122,9 @@ describe("ai-tools", () => {
       text: "markdown result",
       source: "ocr",
     })
+    mocks.markdownToHtml.mockResolvedValue("<p>正文</p>")
+    mocks.htmlToDocxBytes.mockResolvedValue(Uint8Array.from([1, 2, 3]))
+    mocks.docxBytesToBase64.mockReturnValue("encoded-docx")
   })
 
   it("rejects paths outside the current case", async () => {
@@ -160,6 +181,209 @@ describe("ai-tools", () => {
     expect(context).toContain("优先命中已有缓存")
     expect(context).toContain("分页 OCR")
     expect(context).toContain("/cases/demo/materials/案卷.pdf")
+    expect(context).toContain("唯一允许新增读取")
+    expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
+  })
+
+  it("limits a single file reference to that exact file", async () => {
+    const mentionedFiles = [{
+      title: "材料A.md",
+      path: "/cases/demo/materials/材料A.md",
+      kind: "file" as const,
+    }]
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: "/cases/demo/materials/材料A.md" }),
+          },
+        },
+        "/cases/demo",
+        { mentionedFiles },
+      ),
+    ).resolves.toBe("hello")
+
+    const siblingResult = await executeToolCall(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({ path: "/cases/demo/materials/材料B.md" }),
+        },
+      },
+      "/cases/demo",
+      { mentionedFiles },
+    )
+    const scanResult = await executeToolCall(
+      {
+        function: {
+          name: "list_directory",
+          arguments: JSON.stringify({ path: "/cases/demo/materials" }),
+        },
+      },
+      "/cases/demo",
+      { mentionedFiles },
+    )
+
+    expect(JSON.parse(siblingResult)).toMatchObject({
+      error: { code: REFERENCE_SCOPE_DENIED },
+    })
+    expect(JSON.parse(scanResult)).toMatchObject({
+      error: {
+        code: REFERENCE_SCOPE_DENIED,
+        hint: expect.stringContaining("移除当前引用"),
+      },
+    })
+    expect(mocks.readTextFileRange).toHaveBeenCalledTimes(1)
+    expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
+  })
+
+  it("allows every explicitly referenced file but rejects files outside the set", async () => {
+    const mentionedFiles = [
+      { title: "材料A.md", path: "/cases/demo/materials/材料A.md", kind: "file" as const },
+      { title: "材料B.md", path: "/cases/demo/evidence/材料B.md", kind: "file" as const },
+    ]
+
+    const allowed = await Promise.all(
+      mentionedFiles.map((reference) => executeToolCall(
+        {
+          function: {
+            name: "read_file",
+            arguments: JSON.stringify({ path: reference.path }),
+          },
+        },
+        "/cases/demo",
+        { mentionedFiles },
+      )),
+    )
+    const denied = await executeToolCall(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({ path: "/cases/demo/materials/材料C.md" }),
+        },
+      },
+      "/cases/demo",
+      { mentionedFiles },
+    )
+
+    expect(allowed).toEqual(["hello", "hello"])
+    expect(JSON.parse(denied)).toMatchObject({ error: { code: REFERENCE_SCOPE_DENIED } })
+  })
+
+  it("allows directory references to access their subtree but not sibling directories", async () => {
+    const mentionedFiles = [{
+      title: "合同材料",
+      path: "/cases/demo/materials/contracts",
+      kind: "directory" as const,
+    }]
+    mocks.listDirectoryEntries.mockResolvedValue({
+      entries: [],
+      truncated: false,
+      total: 0,
+    })
+    mocks.searchInDirectory.mockResolvedValue({
+      matches: [],
+      truncated: false,
+      total: 0,
+      scanned_files: 0,
+      skipped_files: [],
+    })
+
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "list_directory",
+            arguments: JSON.stringify({ path: "/cases/demo/materials/contracts/subdir" }),
+          },
+        },
+        "/cases/demo",
+        { mentionedFiles },
+      ),
+    ).resolves.toContain('"entries"')
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "search_in_directory",
+            arguments: JSON.stringify({
+              path: "/cases/demo/materials/contracts",
+              query: "付款",
+            }),
+          },
+        },
+        "/cases/demo",
+        { mentionedFiles },
+      ),
+    ).resolves.toContain('"matches"')
+
+    const denied = await executeToolCall(
+      {
+        function: {
+          name: "list_directory",
+          arguments: JSON.stringify({ path: "/cases/demo/materials/correspondence" }),
+        },
+      },
+      "/cases/demo",
+      { mentionedFiles },
+    )
+    expect(JSON.parse(denied)).toMatchObject({ error: { code: REFERENCE_SCOPE_DENIED } })
+    expect(mocks.listDirectoryEntries).toHaveBeenCalledTimes(1)
+  })
+
+  it("rejects case-wide batch analysis, timeline extraction, and historical result recovery when referenced", async () => {
+    const mentionedFiles = [{
+      title: "材料A.md",
+      path: "/cases/demo/materials/材料A.md",
+      kind: "file" as const,
+    }]
+    const calls = [
+      { name: "run_batch_analysis", arguments: { scope: "case", instruction: "逐份摘要" } },
+      { name: "run_timeline_extraction", arguments: { scope: "case" } },
+      { name: "read_by_ref", arguments: { ref: "ref-old" } },
+    ]
+
+    const results = await Promise.all(calls.map((call) => executeToolCall(
+      call,
+      "/cases/demo",
+      { mentionedFiles },
+    )))
+
+    for (const result of results) {
+      expect(JSON.parse(result)).toMatchObject({ error: { code: REFERENCE_SCOPE_DENIED } })
+    }
+  })
+
+  it("hides directory, batch, and history tools when only files are referenced", () => {
+    const fileOnlyNames = getAiToolDefinitions("general_chat", {
+      mentionedFiles: [{
+        title: "材料A.md",
+        path: "/cases/demo/materials/材料A.md",
+        kind: "file",
+      }],
+    }).map((tool) => tool.function.name)
+    const directoryNames = getAiToolDefinitions("general_chat", {
+      mentionedFiles: [{
+        title: "合同材料",
+        path: "/cases/demo/materials/contracts",
+        kind: "directory",
+      }],
+    }).map((tool) => tool.function.name)
+
+    expect(fileOnlyNames).toContain("read_file")
+    expect(fileOnlyNames).not.toContain("list_directory")
+    expect(fileOnlyNames).not.toContain("search_in_directory")
+    expect(fileOnlyNames).not.toContain("run_batch_analysis")
+    expect(fileOnlyNames).not.toContain("read_by_ref")
+    expect(directoryNames).toEqual(expect.arrayContaining([
+      "read_file",
+      "list_directory",
+      "search_in_directory",
+      "run_batch_analysis",
+    ]))
+    expect(directoryNames).not.toContain("read_by_ref")
   })
 
   it("surfaces cache hits without triggering another read path", async () => {
@@ -812,6 +1036,62 @@ describe("ai-tools", () => {
       "/cases/demo/drafts/摘要.md",
       "第一行\n第二行",
       false,
+    )
+  })
+
+  it("keeps Markdown, text, and Docx draft writes available inside a reference scope", async () => {
+    const mentionedFiles = [{
+      title: "材料A.md",
+      path: "/cases/demo/materials/材料A.md",
+      kind: "file" as const,
+    }]
+    const textDrafts = [
+      { path: "drafts/引用摘要.md", content: "Markdown 摘要" },
+      { path: "drafts/引用摘要.txt", content: "纯文本摘要" },
+    ]
+
+    for (const draft of textDrafts) {
+      const result = await executeToolCall(
+        {
+          name: "write_text_file",
+          arguments: {
+            path: draft.path,
+            content: draft.content,
+            mode: "create_draft",
+            summary: "基于引用生成摘要",
+          },
+        },
+        "/cases/demo",
+        { mentionedFiles },
+      )
+      expect(JSON.parse(result)).toMatchObject({
+        relativePath: draft.path,
+        mode: "create_draft",
+      })
+    }
+
+    const docxResult = await executeToolCall(
+      {
+        name: "write_docx_file",
+        arguments: {
+          path: "drafts/引用摘要.docx",
+          markdown: "# 引用摘要\n\n正文",
+          summary: "基于引用生成 Docx",
+        },
+      },
+      "/cases/demo",
+      { mentionedFiles },
+    )
+
+    expect(JSON.parse(docxResult)).toMatchObject({
+      relativePath: "drafts/引用摘要.docx",
+      bytesWritten: 3,
+    })
+    expect(mocks.writeCaseFile).toHaveBeenCalledTimes(2)
+    expect(mocks.writeCaseFileBytes).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/drafts/引用摘要.docx",
+      "encoded-docx",
     )
   })
 

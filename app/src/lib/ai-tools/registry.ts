@@ -1,6 +1,7 @@
 import type { ToolDefinition } from "@/lib/llm-client"
 import type { PermissionTag } from "@/lib/permissions"
 import type { AiToolContext } from "@/lib/ai-tools/context"
+import { getReferenceScopeDenial } from "@/lib/ai-tools/reference-scope"
 
 export type ToolsetTag = "general_chat" | "document_task"
 
@@ -55,5 +56,11 @@ export async function executeRegisteredTool(
     throw new Error(`未知工具：${name}`)
   }
 
-  return tool.execute(args as Record<string, unknown>, ctx)
+  const normalizedArgs = args as Record<string, unknown>
+  const referenceScopeDenial = await getReferenceScopeDenial(name, normalizedArgs, ctx)
+  if (referenceScopeDenial) {
+    return referenceScopeDenial
+  }
+
+  return tool.execute(normalizedArgs, ctx)
 }

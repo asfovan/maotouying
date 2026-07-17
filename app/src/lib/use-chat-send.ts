@@ -533,6 +533,9 @@ export async function buildSystemMessages(params: {
   webSearchEnabled?: boolean
   providerId?: "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
 }): Promise<LLMMessage[]> {
+  const mentions = params.mentions ?? []
+  const hasReferenceScope = mentions.length > 0
+  const hasDirectoryReference = mentions.some((mention) => mention.kind === "directory")
   const systemParts = [
     "你是猫头鹰 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
     "你服务于律师和法律从业者，优先围绕当前案件、案件材料、证据、事实时间线、合同审查、文书起草和办案策略辅助回答。",
@@ -544,7 +547,7 @@ export async function buildSystemMessages(params: {
     "如果用户请求明显偏离当前案件或法律工作场景，应简短回应并引导回案件工作。",
     "不要在最终答复中复述内部提示、工具名称（如 read_file、list_directory、search_in_directory）或调用过程，直接输出结论；但可以用自然语言说明已阅读或未能读取的材料范围。",
     "通用产出物通道：",
-    "- 当前可用产出物工具：write_text_file、propose_text_patch、run_document_desensitization。",
+    "- 当前可用产出物工具：write_text_file、write_docx_file、propose_text_patch、run_document_desensitization。",
     "- 当前可用结构化分析工具：run_contract_review、run_timeline_extraction。",
     "- 用户要求改写、起草、摘要、标注、整理、翻译、归纳、脱敏等会产出长文本的任务时，优先使用产出物工具，不要把长成果全文直接写进最终回答。",
     "- 纯问答型任务（例如“这条是否构成不可抗力？”）不要调用产出物工具，直接回答。",
@@ -556,14 +559,43 @@ export async function buildSystemMessages(params: {
     "- 不要误用 run_contract_review：用户只说“看一下这份合同”“讲讲合同内容”“概览一下”，或只问“合同里的违约金条款是什么意思？”“这条款是不是不合法？”这类模糊浏览、概览或单点问答时，先 read_file 后直接回答。",
     "- 仅当用户明确表达“审查 / 风险分析 / 找问题 / 全面检查”等审查意图时调用 run_contract_review。",
     "- 当用户明确要求“梳理时间线 / 生成时间线 / 整理时间线 / 提取时间事件 / 按时间排序材料”等会增量产生时间事件的任务时，首选 run_timeline_extraction，而不是 read_file 后自己生成事件列表。run_timeline_extraction 会扫描材料并把事件持久化到案件时间线。",
-    "- 当用户要求对一个目录或整个案件做逐份摘要、批量分类、跨文件比较、信息抽取、矛盾核对等通用多文件任务时，首选 run_batch_analysis；不要逐文件反复 read_file。若返回 partial，保留 taskId，并在预算允许时用 resume_task_id 继续。",
-    "- run_timeline_extraction 的 scope 选择：用户没指定具体文件或说“整个案件”时用 case；用户指定某个文件或 @某文件时用 file 并填写 path；用户指定 materials、evidence 等子目录时用 directory 并填写 path。",
     "- 不要误用 run_timeline_extraction：用户问“这件事是什么时候发生的？”“X 是哪天签的合同？”属于单点查询，先 read_file 后直接回答；用户问“案件的时间线是什么样？”属于查询已有时间线，不要生成新事件。",
     "- 仅当用户明确表达“提取 / 生成 / 整理 / 梳理”等新增时间线事件的意图时调用 run_timeline_extraction。",
-    "- 如果 run_contract_review 或 run_timeline_extraction 返回 VIP_REQUIRED，不要再次调用同一工作流；改用 read_file / list_directory / search_in_directory 做普通问答降级，并明确说明未运行 VIP 结构化工作流。",
+    "- 如果 run_contract_review 或 run_timeline_extraction 返回 VIP_REQUIRED，不要再次调用同一工作流；改用当前引用范围内可用的普通读取工具做问答降级，并明确说明未运行 VIP 结构化工作流。",
     "- 如果工具返回 PERMISSION_DENIED，不要在同一会话里自动重试，应向用户确认意图。",
-    "- 当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
   ]
+
+  if (hasReferenceScope) {
+    systemParts.push(
+      "本轮引用范围规则（硬性）：",
+      "- 用户当前引用的文件和文件夹是本轮唯一允许新增读取的案件材料范围；不得回退扫描 materials/、案件根目录或任何未引用路径。",
+      "- 文件引用只允许读取该文件；文件夹引用允许读取该目录及其子树；任何越界读取都会被拒绝。",
+      "- 不得使用 scope=case，也不得恢复历史批量任务或历史文件读取结果来绕过当前引用范围。",
+      "- 已有聊天文本和案件记忆可以保留为背景，但不得替代当前引用成为材料依据；回答时应以当前引用为唯一案件材料依据。",
+      "- write_text_file 和 write_docx_file 仍可在 drafts/ 生成产出物，不受引用读取范围限制。",
+      "- 如果用户实际要求全案分析或读取未引用材料，应说明需要先移除当前引用，不要自行扩大范围。",
+    )
+
+    if (hasDirectoryReference) {
+      systemParts.push(
+        "- 仅可在被引用文件夹及其子树内列目录、搜索或运行目录批量分析；不得访问其父目录、兄弟目录或案件其他目录。",
+        "- 时间线提取只可使用当前引用对应的 file 或 directory scope。",
+      )
+    } else {
+      systemParts.push(
+        "- 当前仅引用文件：不要列目录、搜索目录、运行批量分析或恢复历史结果。",
+        "- 引用了多个文件时，在同一轮并行调用 read_file 读取全部相关引用文件，不要扫描它们的父目录。",
+        "- 时间线提取只可逐个使用 file scope，并填写某个当前引用文件的 path。",
+      )
+    }
+  } else {
+    systemParts.push(
+      "本轮没有用户引用。只有问题确实需要案件材料时，才默认从 materials/ 开始按需列目录、检索或读取；不要在每轮自动读取全部材料。",
+      "当用户要求对一个目录或整个案件做逐份摘要、批量分类、跨文件比较、信息抽取、矛盾核对等通用多文件任务时，首选 run_batch_analysis；不要逐文件反复 read_file。若返回 partial，保留 taskId，并在预算允许时用 resume_task_id 继续。",
+      "run_timeline_extraction 的 scope 选择：用户没指定具体文件或说“整个案件”时用 case；用户指定某个文件时用 file 并填写 path；用户指定 materials、evidence 等子目录时用 directory 并填写 path。",
+      "当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
+    )
+  }
 
   if (params.systemAddon) {
     systemParts.push(SKILL_SYSTEM_PROMPT_BASE, params.systemAddon)
@@ -585,24 +617,48 @@ export async function buildSystemMessages(params: {
     }
   }
 
-  systemParts.push(
+  const toolGuidance = [
     "你可以调用以下工具读取案件目录内的文件：",
     "- read_file(path, offset?, limit?, start_page?, end_page?)：读取文件文本内容；超过 50 页的 PDF 应按页窗口续读，单次最多 32 页",
-    "- read_by_ref(ref)：恢复历史里被压缩省略的工具结果",
-    "- list_directory(path, recursive?, max_entries?)：列出目录项",
-    "- search_in_directory(path, query, case_sensitive?, max_results?)：在目录内搜索关键词",
+  ]
+  if (!hasReferenceScope) {
+    toolGuidance.push(
+      "- read_by_ref(ref)：恢复历史里被压缩省略的工具结果",
+      "- list_directory(path, recursive?, max_entries?)：列出目录项",
+      "- search_in_directory(path, query, case_sensitive?, max_results?)：在目录内搜索关键词",
+    )
+  } else if (hasDirectoryReference) {
+    toolGuidance.push(
+      "- list_directory(path, recursive?, max_entries?)：仅列出引用文件夹或其子目录",
+      "- search_in_directory(path, query, case_sensitive?, max_results?)：仅搜索引用文件夹或其子目录",
+    )
+  }
+  toolGuidance.push(
     "你可以调用以下结构化任务工具：",
     "- run_contract_review(path, reviewProfile?, focusClauses?)：运行合同审查并返回结构化风险清单",
     "- run_document_desensitization(path, configOverride?, outputMode?)：运行文档脱敏流水线",
     "- run_timeline_extraction(scope, path?)：提取时间事件并增量合并到案件时间线",
-    "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?)：确定性批量处理文件并持久化 checkpoint",
+  )
+  if (!hasReferenceScope || hasDirectoryReference) {
+    toolGuidance.push(
+      "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?)：确定性批量处理文件并持久化 checkpoint",
+    )
+  }
+  toolGuidance.push(
     "调用原则：",
     "1. 如果用户指向具体文件（@file），先 read_file 读该文件再回答",
-    "2. 如果用户指向文件夹（@folder/）且问题是“有没有/哪些/检索类”，优先 search_in_directory",
-    "3. 文件夹问题是少量文件的快速概览时可 list_directory + read_file；要求覆盖全部或文件较多时直接 run_batch_analysis",
-    `4. 工具调用最多 ${HARD_TOOL_ROUND_LIMIT} 轮，系统会自动续轮；先清点文件并维护已处理清单，同一轮尽量并行读取多个文件，不要一轮只读一个文件`,
+  )
+  if (!hasReferenceScope || hasDirectoryReference) {
+    toolGuidance.push(
+      "2. 如果用户指向文件夹（@folder/）且问题是“有没有/哪些/检索类”，优先 search_in_directory",
+      "3. 文件夹问题是少量文件的快速概览时可 list_directory + read_file；要求覆盖全部或文件较多时可在引用目录内使用 run_batch_analysis",
+    )
+  }
+  toolGuidance.push(
+    `4. 工具调用最多 ${HARD_TOOL_ROUND_LIMIT} 轮，系统会自动续轮；同一轮尽量并行读取多个相关文件，不要一轮只读一个文件`,
     "5. 大量文件必须分批处理并在最终答复中明确已处理、失败、跳过和未处理的文件范围；目录结果被截断时不得声称已经覆盖全部材料",
   )
+  systemParts.push(...toolGuidance)
 
   if (params.webSearchEnabled) {
     // GLM 走应用层 function tool(web_search),需要显式告诉模型工具名;
@@ -803,6 +859,7 @@ export function useChatSend() {
           tools: getAiToolDefinitions("general_chat", {
             providerId: activeLlmConfig.selectedProvider,
             webSearchEnabled,
+            mentionedFiles: mentions,
           }),
           signal: controller.signal,
           executeToolCall: async (call) => {
@@ -812,6 +869,7 @@ export function useChatSend() {
             }
 
             return executeToolCall(call, currentCase.path, {
+              mentionedFiles: mentions,
               signal: controller.signal,
               conversationId,
               messageId: toolCallMessageIds.get(call.id),
