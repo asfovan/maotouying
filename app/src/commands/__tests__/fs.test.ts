@@ -14,7 +14,15 @@ vi.mock("@tauri-apps/api/event", () => ({
   listen: mocks.listen,
 }))
 
-import { getPdfFileInfo, openCase, readPdfFileBytes, readPdfFileRange } from "@/commands/fs"
+import {
+  getPdfFileInfo,
+  openCase,
+  readPdfFileBytes,
+  readPdfFileRange,
+  writeCaseFile,
+  writeCaseFileBytes,
+  writeCaseFileIfFingerprint,
+} from "@/commands/fs"
 
 function dir(name: string, parent = "/cases/demo"): FileNode {
   return {
@@ -181,6 +189,49 @@ describe("commands/fs PDF bytes", () => {
       path: "/cases/demo/evidence/large.pdf",
       offset: 1024,
       length: 4,
+    })
+  })
+})
+
+describe("commands/fs case writes", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("uses Tauri camelCase arguments for case-scoped write commands", async () => {
+    const fingerprint = {
+      sizeBytes: 12,
+      modifiedNs: "123",
+      sha256: "abc",
+    }
+    mocks.invoke.mockResolvedValue(undefined)
+
+    await writeCaseFile("/cases/demo", "/cases/demo/drafts/a.md", "正文", true)
+    await writeCaseFileIfFingerprint(
+      "/cases/demo",
+      "/cases/demo/drafts/a.md",
+      "更新正文",
+      fingerprint,
+    )
+    await writeCaseFileBytes("/cases/demo", "/cases/demo/drafts/a.docx", "encoded", true)
+
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "write_case_file", {
+      casePath: "/cases/demo",
+      path: "/cases/demo/drafts/a.md",
+      contents: "正文",
+      overwrite: true,
+    })
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "write_case_file_if_fingerprint", {
+      casePath: "/cases/demo",
+      path: "/cases/demo/drafts/a.md",
+      contents: "更新正文",
+      expected: fingerprint,
+    })
+    expect(mocks.invoke).toHaveBeenNthCalledWith(3, "write_case_file_bytes", {
+      casePath: "/cases/demo",
+      path: "/cases/demo/drafts/a.docx",
+      data: "encoded",
+      overwrite: true,
     })
   })
 })

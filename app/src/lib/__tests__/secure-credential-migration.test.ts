@@ -14,7 +14,7 @@ const mocks = vi.hoisted(() => {
       values.delete(key)
     }),
     available: vi.fn(async () => true),
-    getSecure: vi.fn(async () => null as string | null),
+    getSecure: vi.fn(async (_key?: string) => null as string | null),
     setSecure: vi.fn(async () => {}),
     deleteSecure: vi.fn(async () => {}),
   }
@@ -120,6 +120,11 @@ describe("system secure credential migration", () => {
         minimax: "",
         deepseek: "",
       },
+      baiduOcr: {
+        apiKey: "baidu-ak",
+        secretKey: "baidu-sk",
+        mode: "office_document",
+      },
     })
 
     const loaded = await loadLlmConfig()
@@ -130,8 +135,11 @@ describe("system secure credential migration", () => {
     })
     expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.openai", "openai-secret")
     expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.glm", "glm-secret")
+    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.api_key", "baidu-ak")
+    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.secret_key", "baidu-sk")
     const rewritten = mocks.set.mock.calls.find(([key]) => key === "llmConfig")?.[1]
     expect(rewritten).not.toHaveProperty("apiKeys")
+    expect(rewritten).toHaveProperty("baiduOcr", { mode: "office_document" })
   })
 
   it("writes provider keys to secure storage and persists only non-secret settings", async () => {
@@ -149,18 +157,51 @@ describe("system secure credential migration", () => {
       maxContextSize: 204800,
       ocrApiUrl: "",
       ocrModel: "",
+      baiduOcr: {
+        apiKey: "baidu-ak",
+        secretKey: "baidu-sk",
+        mode: "document_parse",
+      },
       webSearchEnabled: false,
     } as LlmConfig
 
     await saveLlmConfig(config)
 
     expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.openai", "openai-secret")
+    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.api_key", "baidu-ak")
+    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.secret_key", "baidu-sk")
     const persisted = mocks.set.mock.calls.find(([key]) => key === "llmConfig")?.[1]
     expect(persisted).toEqual(expect.objectContaining({
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
     }))
     expect(persisted).not.toHaveProperty("apiKeys")
+    expect(persisted).toHaveProperty("baiduOcr", { mode: "document_parse" })
+  })
+
+  it("loads Baidu OCR credentials from secure storage", async () => {
+    mocks.values.set("llmConfig", {
+      selectedProvider: "glm",
+      selectedModel: "glm-5.1",
+      thinkingLevel: "off",
+      maxContextSize: 204800,
+      baiduOcr: { mode: "office_document" },
+    })
+    mocks.getSecure.mockImplementation(async (key?: string) => {
+      if (key === "llm.api_key.glm") return "glm-secret"
+      if (key === "ocr.baidu.api_key") return "baidu-ak"
+      if (key === "ocr.baidu.secret_key") return "baidu-sk"
+      return null
+    })
+
+    await expect(loadLlmConfig()).resolves.toMatchObject({
+      apiKeys: { glm: "glm-secret" },
+      baiduOcr: {
+        apiKey: "baidu-ak",
+        secretKey: "baidu-sk",
+        mode: "office_document",
+      },
+    })
   })
 
   it("keeps provider keys in the local Store when secure storage is unavailable", async () => {
@@ -178,6 +219,11 @@ describe("system secure credential migration", () => {
       maxContextSize: 204800,
       ocrApiUrl: "",
       ocrModel: "",
+      baiduOcr: {
+        apiKey: "dev-baidu-ak",
+        secretKey: "dev-baidu-sk",
+        mode: "accurate_basic",
+      },
       webSearchEnabled: false,
     } as LlmConfig
     mocks.available.mockResolvedValue(false)
@@ -187,6 +233,11 @@ describe("system secure credential migration", () => {
     expect(mocks.setSecure).not.toHaveBeenCalled()
     expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
       apiKeys: expect.objectContaining({ openai: "dev-openai-secret" }),
+      baiduOcr: {
+        apiKey: "dev-baidu-ak",
+        secretKey: "dev-baidu-sk",
+        mode: "accurate_basic",
+      },
     }))
   })
 

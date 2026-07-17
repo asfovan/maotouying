@@ -15,9 +15,20 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Switch } from "@/components/ui/switch"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
-import { ProviderKeyRow, type ProviderKeyRowData } from "@/components/settings/provider-key-row"
+import {
+  CredentialKeyRow,
+  ProviderKeyRow,
+  type ProviderKeyRowData,
+} from "@/components/settings/provider-key-row"
 import { cn } from "@/lib/utils"
+import {
+  BAIDU_OCR_MODES,
+  getBaiduOcrModeLabel,
+  type BaiduOcrMode,
+  type BaiduOcrSettings,
+} from "@/lib/ocr-providers"
 
 const ZHENGUO_HELP = (
   <>
@@ -150,6 +161,41 @@ const GLM_HELP = (
   </>
 )
 
+const BAIDU_OCR_HELP = (
+  <>
+    <p className="mb-2">
+      请前往百度智能云的{" "}
+      <a
+        href="https://console.bce.baidu.com/ai-engine/ocr/overview/index"
+        target="_blank"
+        rel="noreferrer"
+        className="text-primary hover:underline"
+      >
+        OCR 控制台
+      </a>{" "}
+      创建应用并获取接口凭据：
+    </p>
+    <ol className="space-y-1.5 pl-1">
+      <li>
+        <span className="font-medium text-foreground">1. 登录或注册账号。</span>
+        创建新账号或登录已有账号。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">2. 完成必要的账户准备。</span>
+        新账号通常需要先完成实名认证；轻度使用可先充值约 10 元。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">3. 创建 OCR 应用。</span>
+        点击左侧菜单的「应用列表」，再点击「创建应用」。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">4. 回填并保存。</span>
+        创建完成后返回「应用列表」，分别复制 API Key 和 Secret Key，粘贴到上方对应输入框；输入框失焦后会自动保存。
+      </li>
+    </ol>
+  </>
+)
+
 const API_KEY_ROWS: readonly ProviderKeyRowData[] = [
   {
     id: "zhenguo",
@@ -157,15 +203,6 @@ const API_KEY_ROWS: readonly ProviderKeyRowData[] = [
     endpointHint: "api.zhenguo.ai",
     providerIds: ["openai", "anthropic"],
     help: ZHENGUO_HELP,
-  },
-  {
-    id: "glm",
-    label: "GLM",
-    endpointHint: "open.bigmodel.cn · 同时用于文档 OCR 与联网搜索",
-    providerIds: ["glm"],
-    help: GLM_HELP,
-    required: true,
-    requiredHint: "GLM Key 为猫头鹰必填项：文档 OCR 与 AI 联网搜索均依赖此 Key，未填写时相关功能不可用。",
   },
   {
     id: "minimax",
@@ -183,7 +220,15 @@ const API_KEY_ROWS: readonly ProviderKeyRowData[] = [
   },
 ]
 
-type SectionId = "chat-model" | "api-keys" | "advanced"
+const GLM_OCR_ROW: ProviderKeyRowData = {
+  id: "glm",
+  label: "GLM",
+  endpointHint: "open.bigmodel.cn · 主 OCR，同时用于聊天与联网搜索",
+  providerIds: ["glm"],
+  help: GLM_HELP,
+}
+
+type SectionId = "chat-model" | "api-keys" | "ocr" | "advanced"
 
 interface SectionDef {
   id: SectionId
@@ -193,6 +238,7 @@ interface SectionDef {
 const SECTIONS: readonly SectionDef[] = [
   { id: "chat-model", label: "默认模型" },
   { id: "api-keys", label: "API Keys" },
+  { id: "ocr", label: "文档 OCR" },
   { id: "advanced", label: "高级" },
 ]
 
@@ -201,6 +247,7 @@ export function SettingsView() {
   const setLlmConfig = useAppStore((state) => state.setLlmConfig)
 
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
+  const [baiduOcr, setBaiduOcr] = useState<BaiduOcrSettings>(() => ({ ...llmConfig.baiduOcr }))
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
   const [activeSection, setActiveSection] = useState<SectionId>("chat-model")
 
@@ -208,6 +255,7 @@ export function SettingsView() {
 
   useEffect(() => {
     setApiKeys(normalizeProviderApiKeys(llmConfig.apiKeys))
+    setBaiduOcr({ ...llmConfig.baiduOcr })
     setMaxContextSize(llmConfig.maxContextSize ?? 204800)
   }, [llmConfig])
 
@@ -215,11 +263,12 @@ export function SettingsView() {
     () => ({
       ...llmConfig,
       apiKeys: normalizeProviderApiKeys(apiKeys),
+      baiduOcr,
       maxContextSize,
       ocrApiUrl: OCR_API_URL,
       ocrModel: OCR_MODEL,
     }),
-    [apiKeys, llmConfig, maxContextSize],
+    [apiKeys, baiduOcr, llmConfig, maxContextSize],
   )
 
   const persistLlmConfig = useCallback(
@@ -272,6 +321,11 @@ export function SettingsView() {
     () => API_KEY_ROWS.filter((row) => (apiKeys[row.providerIds[0]] ?? "").trim().length > 0).length,
     [apiKeys],
   )
+  const ocrConfiguredCount = useMemo(() => {
+    const glmConfigured = Boolean((apiKeys.glm ?? "").trim())
+    const baiduConfigured = Boolean(baiduOcr.apiKey.trim() && baiduOcr.secretKey.trim())
+    return Number(glmConfigured) + Number(baiduConfigured)
+  }, [apiKeys.glm, baiduOcr.apiKey, baiduOcr.secretKey])
 
   function commitDraft() {
     persistLlmConfig(draftLlmConfig)
@@ -289,7 +343,9 @@ export function SettingsView() {
             const active = section.id === activeSection
             const trailing = section.id === "api-keys"
               ? `${configuredCount}/${API_KEY_ROWS.length}`
-              : null
+              : section.id === "ocr"
+                ? `${ocrConfiguredCount}/2`
+                : null
             return (
               <button
                 key={section.id}
@@ -333,6 +389,18 @@ export function SettingsView() {
               apiKeys={apiKeys}
               onChange={handleApiKeyChange}
               onCommit={commitDraft}
+            />
+          )}
+
+          {activeSection === "ocr" && (
+            <OcrSection
+              apiKeys={apiKeys}
+              onApiKeyChange={handleApiKeyChange}
+              baiduOcr={baiduOcr}
+              onBaiduOcrChange={setBaiduOcr}
+              onCommit={commitDraft}
+              draftLlmConfig={draftLlmConfig}
+              persistLlmConfig={persistLlmConfig}
             />
           )}
 
@@ -425,6 +493,117 @@ function ApiKeysSection({ apiKeys, onChange, onCommit }: ApiKeysSectionProps) {
             readOnly={row.id === "zhenguo"}
           />
         ))}
+      </div>
+    </section>
+  )
+}
+
+interface OcrSectionProps {
+  apiKeys: ProviderApiKeys
+  onApiKeyChange: (providerIds: readonly ProviderId[], value: string) => void
+  baiduOcr: BaiduOcrSettings
+  onBaiduOcrChange: (value: BaiduOcrSettings) => void
+  onCommit: () => void
+  draftLlmConfig: LlmConfig
+  persistLlmConfig: (nextConfig: LlmConfig) => void
+}
+
+function OcrSection({
+  apiKeys,
+  onApiKeyChange,
+  baiduOcr,
+  onBaiduOcrChange,
+  onCommit,
+  draftLlmConfig,
+  persistLlmConfig,
+}: OcrSectionProps) {
+  const hasBaiduApiKey = Boolean(baiduOcr.apiKey.trim())
+  const hasBaiduSecretKey = Boolean(baiduOcr.secretKey.trim())
+  const hasBaidu = hasBaiduApiKey && hasBaiduSecretKey
+  const hasPartialBaidu = (hasBaiduApiKey || hasBaiduSecretKey) && !hasBaidu
+
+  function updateBaidu(next: BaiduOcrSettings) {
+    onBaiduOcrChange(next)
+  }
+
+  function handleModeChange(value: BaiduOcrMode) {
+    const next = { ...baiduOcr, mode: value }
+    onBaiduOcrChange(next)
+    persistLlmConfig({ ...draftLlmConfig, baiduOcr: next })
+  }
+
+  return (
+    <section>
+      <SectionHeader
+        title="文档 OCR"
+        description="GLM-OCR 默认优先；遇到限流或瞬时故障时自动切换百度。未配置 GLM 时，百度也可独立使用。"
+      />
+
+      <div className="space-y-3">
+        <ProviderKeyRow
+          row={GLM_OCR_ROW}
+          value={apiKeys.glm ?? ""}
+          onChange={onApiKeyChange}
+          onCommit={onCommit}
+        />
+
+        <CredentialKeyRow
+          label="百度 OCR"
+          endpointHint="aip.baidubce.com · GLM 瞬时故障时自动接管"
+          configured={hasBaidu}
+          help={BAIDU_OCR_HELP}
+          helpTitle="如何获取 API Key 与 Secret Key"
+        >
+          <div className="space-y-3">
+            <div className="space-y-1.5">
+              <Label htmlFor="baiduOcrApiKey" className="sr-only">百度 OCR API Key</Label>
+              <Input
+                id="baiduOcrApiKey"
+                type="password"
+                value={baiduOcr.apiKey}
+                onBlur={onCommit}
+                onChange={(event) => updateBaidu({ ...baiduOcr, apiKey: event.target.value })}
+                placeholder="填写百度 OCR API Key"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor="baiduOcrSecretKey" className="sr-only">百度 OCR Secret Key</Label>
+              <Input
+                id="baiduOcrSecretKey"
+                type="password"
+                value={baiduOcr.secretKey}
+                onBlur={onCommit}
+                onChange={(event) => updateBaidu({ ...baiduOcr, secretKey: event.target.value })}
+                placeholder="填写百度 OCR Secret Key"
+              />
+            </div>
+            {hasPartialBaidu && (
+              <p className="text-xs text-red-600 dark:text-red-400">
+                API Key 与 Secret Key 需要同时填写，当前百度 fallback 尚未启用。
+              </p>
+            )}
+
+            <div className="space-y-1.5 border-t pt-3">
+              <Label htmlFor="baiduOcrMode" className="text-xs text-muted-foreground">
+                识别模式
+              </Label>
+              <Select value={baiduOcr.mode} onValueChange={(value) => handleModeChange(value as BaiduOcrMode)}>
+                <SelectTrigger id="baiduOcrMode">
+                  <SelectValue>{() => getBaiduOcrModeLabel(baiduOcr.mode)}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  {BAIDU_OCR_MODES.map((mode) => (
+                    <SelectItem key={mode.id} value={mode.id}>{mode.label}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                {BAIDU_OCR_MODES.find((mode) => mode.id === baiduOcr.mode)?.description}
+                {baiduOcr.mode !== "document_parse" && " 遇到 DOCX 等不兼容格式时会自动使用文档解析。"}
+              </p>
+            </div>
+          </div>
+        </CredentialKeyRow>
       </div>
     </section>
   )

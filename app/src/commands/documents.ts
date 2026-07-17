@@ -3,18 +3,16 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import { createAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
 
-export interface OcrConfig {
-  engine: "glm"
-  apiUrl: string
-  apiKey: string
-  model: string
-}
+import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
+
+export type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 
 export interface DocumentReadResult {
   markdown: string
   usedOcr: boolean
   complete: boolean
   warnings: string[]
+  ocrBackends?: string[]
 }
 
 export interface DocumentReadProgress {
@@ -60,6 +58,44 @@ function createRequestId() {
   return `document-read-${Date.now()}`
 }
 
+function serializeOcrConfig(ocrConfig: OcrConfig | undefined) {
+  if (!ocrConfig) {
+    return null
+  }
+
+  const glm = ocrConfig.glm ?? (
+    ocrConfig.engine === "glm" && ocrConfig.apiKey
+      ? {
+          engine: "glm" as const,
+          apiUrl: ocrConfig.apiUrl ?? "",
+          apiKey: ocrConfig.apiKey,
+          model: ocrConfig.model ?? "",
+        }
+      : undefined
+  )
+  const acceptedBackends = ocrConfig.acceptedBackends ?? (
+    glm?.model ? [`glm:${glm.model}`] : []
+  )
+
+  return {
+    accepted_backends: acceptedBackends,
+    glm: glm
+      ? {
+          api_url: glm.apiUrl,
+          api_key: glm.apiKey,
+          model: glm.model,
+        }
+      : null,
+    baidu: ocrConfig.baidu
+      ? {
+          api_key: ocrConfig.baidu.apiKey,
+          secret_key: ocrConfig.baidu.secretKey,
+          mode: ocrConfig.baidu.mode,
+        }
+      : null,
+  }
+}
+
 export async function readDocumentAsMarkdown(
   path: string,
   ocrConfig?: OcrConfig,
@@ -100,14 +136,7 @@ export async function readDocumentAsMarkdown(
       casePath: options.casePath ?? null,
       requestId,
       preferOcr: options.preferOcr ?? false,
-      ocrConfig: ocrConfig
-        ? {
-            engine: ocrConfig.engine,
-            api_url: ocrConfig.apiUrl,
-            api_key: ocrConfig.apiKey,
-            model: ocrConfig.model,
-          }
-        : null,
+      ocrConfig: serializeOcrConfig(ocrConfig),
     })
   } finally {
     settled = true
@@ -154,14 +183,7 @@ export async function readPdfPagesAsMarkdown(
       endPage: options.endPage,
       requestId,
       preferOcr: options.preferOcr ?? false,
-      ocrConfig: ocrConfig
-        ? {
-            engine: ocrConfig.engine,
-            api_url: ocrConfig.apiUrl,
-            api_key: ocrConfig.apiKey,
-            model: ocrConfig.model,
-          }
-        : null,
+      ocrConfig: serializeOcrConfig(ocrConfig),
     })
   } finally {
     settled = true

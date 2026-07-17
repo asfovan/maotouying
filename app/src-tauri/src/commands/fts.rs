@@ -20,7 +20,8 @@ const SCANNED_PDF_TEXT_THRESHOLD: usize = 100;
 const DOCUMENT_SIDECAR_PREFIX: &str = "整理 - ";
 const DOCUMENT_SIDECAR_HEADER_PREFIX: &str = "> 提取原文";
 const FTS_PARSER_SCHEMA_VERSION: u64 = 3;
-const OCR_CACHE_SCHEMA_VERSION: u32 = 2;
+const OCR_CACHE_SCHEMA_VERSION: u32 = 3;
+const LEGACY_OCR_CACHE_SCHEMA_VERSION: u32 = 2;
 const OCR_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-1";
 const SKIP_DIRS: &[&str] = &[
     ".zhenguo",
@@ -366,8 +367,10 @@ fn read_global_ocr_cache(case_root: &Path, relative_path: &str) -> Option<String
     let metadata: OcrCacheMetadata =
         serde_json::from_str(&fs::read_to_string(metadata_path).ok()?).ok()?;
     let source_path = case_root.join(relative_path);
-    if metadata.schema_version != OCR_CACHE_SCHEMA_VERSION
-        || metadata.source_relative_path.replace('\\', "/") != relative_path.replace('\\', "/")
+    if !matches!(
+        metadata.schema_version,
+        LEGACY_OCR_CACHE_SCHEMA_VERSION | OCR_CACHE_SCHEMA_VERSION
+    ) || metadata.source_relative_path.replace('\\', "/") != relative_path.replace('\\', "/")
         || metadata.extractor.version != OCR_CACHE_EXTRACTOR_VERSION
         || metadata.source_fingerprint != compute_file_fingerprint(&source_path).ok()?
     {

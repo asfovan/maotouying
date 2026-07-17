@@ -163,6 +163,9 @@ vi.mock("@/lib/evidence-pagination", () => ({
 
 vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
   getOcrAvailability: ocrMocks.getOcrAvailability,
+  getOcrCacheExpectation: (config?: { model?: string }) => (
+    config?.model ? { ocrModel: config.model } : {}
+  ),
 }))
 
 vi.mock("@/lib/llm-config", () => ({

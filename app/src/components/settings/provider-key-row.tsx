@@ -19,11 +19,68 @@ export interface ProviderKeyRowData {
   endpointHint: string
   providerIds: readonly ProviderId[]
   help: ReactNode
-  // 必填项:GLM 提供 OCR 与联网搜索两项核心能力,猫头鹰强依赖,
-  // 这里只做 UI 强提示(红色 ★ + 空值时红框 + 红字),不在其他功能里拦截输入。
+  // 必填项只做 UI 强提示(红色 ★ + 空值时红框 + 红字),不在其他功能里拦截输入。
   required?: boolean
   // 必填项的简短说明,显示在 input 下方红字里。
   requiredHint?: string
+}
+
+interface CredentialKeyRowProps {
+  label: ReactNode
+  endpointHint: string
+  configured: boolean
+  help: ReactNode
+  children: ReactNode
+  headerAction?: ReactNode
+  helpTitle?: string
+}
+
+export function CredentialKeyRow({
+  label,
+  endpointHint,
+  configured,
+  help,
+  children,
+  headerAction,
+  helpTitle = "如何获取 API Key",
+}: CredentialKeyRowProps) {
+  return (
+    <Collapsible className="rounded-lg border bg-card p-4 transition-colors hover:border-foreground/20">
+      <div className="flex items-center gap-2">
+        <span
+          className={cn(
+            "h-2 w-2 shrink-0 rounded-full",
+            configured ? "bg-emerald-500" : "bg-muted-foreground/30",
+          )}
+          aria-hidden
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-baseline gap-x-2">
+            <span className="text-sm font-medium">{label}</span>
+            <span className="text-xs text-muted-foreground">{endpointHint}</span>
+          </div>
+        </div>
+        {headerAction}
+        <CollapsibleTrigger
+          aria-label={helpTitle}
+          className={cn(
+            "group inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
+            "hover:bg-accent hover:text-foreground",
+            "data-[panel-open]:bg-accent data-[panel-open]:text-foreground",
+          )}
+        >
+          <CircleHelp className="h-4 w-4" />
+        </CollapsibleTrigger>
+      </div>
+
+      <div className="mt-3">{children}</div>
+
+      <CollapsibleContent className="mt-3 rounded-md border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
+        <div className="mb-1 font-medium text-foreground">{helpTitle}</div>
+        <div>{help}</div>
+      </CollapsibleContent>
+    </Collapsible>
+  )
 }
 
 interface ProviderKeyRowProps {
@@ -58,50 +115,31 @@ export function ProviderKeyRow({
   }
 
   return (
-    <Collapsible className="rounded-lg border bg-card p-4 transition-colors hover:border-foreground/20">
-      <div className="flex items-center gap-2">
-        <span
-          className={cn(
-            "h-2 w-2 shrink-0 rounded-full",
-            hasKey ? "bg-emerald-500" : "bg-muted-foreground/30",
-          )}
-          aria-hidden
-        />
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-sm font-medium">
-              {row.label}
-              {row.required && (
-                <span
-                  className="ml-1 text-red-600 dark:text-red-400"
-                  aria-label="必填"
-                  title="必填"
-                >
-                  *
-                </span>
-              )}
+    <CredentialKeyRow
+      label={(
+        <>
+          {row.label}
+          {row.required && (
+            <span
+              className="ml-1 text-red-600 dark:text-red-400"
+              aria-label="必填"
+              title="必填"
+            >
+              *
             </span>
-            <span className="text-xs text-muted-foreground">{row.endpointHint}</span>
-          </div>
-        </div>
-        {readOnly ? (
+          )}
+        </>
+      )}
+      endpointHint={row.endpointHint}
+      configured={hasKey}
+      help={row.help}
+      headerAction={readOnly ? (
           <Button type="button" variant="ghost" size="sm" onClick={() => void handleGoAccountKeys()}>
             去账户页查看
           </Button>
-        ) : null}
-        <CollapsibleTrigger
-          aria-label="如何获取 API Key"
-          className={cn(
-            "group inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
-            "hover:bg-accent hover:text-foreground",
-            "data-[panel-open]:bg-accent data-[panel-open]:text-foreground",
-          )}
-        >
-          <CircleHelp className="h-4 w-4" />
-        </CollapsibleTrigger>
-      </div>
-
-      <div className="mt-3 space-y-1.5">
+        ) : undefined}
+    >
+      <div className="space-y-1.5">
         <Label htmlFor={inputId} className="sr-only">
           {row.label} API Key
         </Label>
@@ -129,11 +167,6 @@ export function ProviderKeyRow({
           </p>
         )}
       </div>
-
-      <CollapsibleContent className="mt-3 rounded-md border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
-        <div className="mb-1 font-medium text-foreground">如何获取 API Key</div>
-        <div>{row.help}</div>
-      </CollapsibleContent>
-    </Collapsible>
+    </CredentialKeyRow>
   )
 }

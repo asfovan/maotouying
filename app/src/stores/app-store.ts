@@ -11,6 +11,10 @@ import {
   type ProviderApiKeys,
   type ProviderId,
 } from "@/lib/zhenguo-models"
+import {
+  DEFAULT_BAIDU_OCR_SETTINGS,
+  type BaiduOcrSettings,
+} from "@/lib/ocr-providers"
 
 type ThinkingLevel = "off" | "high" | "xhigh"
 
@@ -24,6 +28,7 @@ interface LlmConfig {
   thinkingLevel: ThinkingLevel
   ocrApiUrl: string
   ocrModel: string
+  baiduOcr: BaiduOcrSettings
   // 全局"允许联网"开关。开启后,LLM 将获得 web_search / fetch_url 工具。
   webSearchEnabled: boolean
 }
@@ -103,6 +108,7 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   thinkingLevel: "off",
   ocrApiUrl: OCR_API_URL,
   ocrModel: OCR_MODEL,
+  baiduOcr: { ...DEFAULT_BAIDU_OCR_SETTINGS },
   webSearchEnabled: false,
 }
 

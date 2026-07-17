@@ -10,13 +10,15 @@ const MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop.credentials.v2";
 #[cfg(target_os = "macos")]
 const LEGACY_MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
 #[cfg(all(target_os = "macos", debug_assertions))]
-const DEVELOPMENT_IMPORT_KEYS: [&str; 6] = [
+const DEVELOPMENT_IMPORT_KEYS: [&str; 8] = [
     "auth.tokens",
     "llm.api_key.openai",
     "llm.api_key.anthropic",
     "llm.api_key.glm",
     "llm.api_key.minimax",
     "llm.api_key.deepseek",
+    "ocr.baidu.api_key",
+    "ocr.baidu.secret_key",
 ];
 
 #[derive(Default)]

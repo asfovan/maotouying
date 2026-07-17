@@ -10,7 +10,11 @@ import {
   writeFile,
   type FileFingerprint,
 } from "@/commands/fs"
-import type { OcrConfig as OcrAvailabilityConfig } from "@/hooks/use-llm-config-for-ocr"
+import {
+  getOcrBackendIds,
+  getOcrCacheExpectation,
+  type OcrConfig as OcrAvailabilityConfig,
+} from "@/hooks/use-llm-config-for-ocr"
 import { createAppError, formatAppErrorDetail, toAppError } from "@/lib/app-error"
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import {
@@ -25,7 +29,8 @@ import type { FileNode } from "@/types/case"
 
 export const OCR_SUPPORTED_EXTENSIONS = new Set(BATCH_OCR_CANDIDATE_EXTENSIONS)
 const EMPTY_OCR_TEXT_PLACEHOLDER = "（OCR 未提取到可读文本）"
-export const OCR_CACHE_SCHEMA_VERSION = 2
+export const OCR_CACHE_SCHEMA_VERSION = 3
+const LEGACY_OCR_CACHE_SCHEMA_VERSION = 2
 export const OCR_CACHE_EXTRACTOR_VERSION = "oxidize-pdf-4.1.0-maotouying-1"
 
 export interface OcrFileEntry {
@@ -68,6 +73,7 @@ interface OcrCacheExtractor {
   kind: OcrCacheExtractorKind
   version: string
   model?: string
+  backends?: string[]
 }
 
 interface OcrCacheMetadata {
@@ -80,6 +86,7 @@ interface OcrCacheMetadata {
 
 interface OcrCacheReadExpectation {
   ocrModel?: string
+  ocrBackends?: string[]
 }
 
 export interface OcrRunOptions {
@@ -306,12 +313,26 @@ function nativeCacheExtractor(): OcrCacheExtractor {
   }
 }
 
-function ocrCacheExtractor(model: string | undefined): OcrCacheExtractor {
+function normalizeOcrBackends(backends: string[] | undefined): string[] | undefined {
+  const normalized = [...new Set((backends ?? []).map((value) => value.trim()).filter(Boolean))].sort()
+  return normalized.length > 0 ? normalized : undefined
+}
+
+function ocrCacheExtractor(backends: string[] | undefined): OcrCacheExtractor {
   return {
     kind: "ocr",
     version: OCR_CACHE_EXTRACTOR_VERSION,
-    model: normalizeOcrModel(model),
+    backends: normalizeOcrBackends(backends),
   }
+}
+
+function getStoredOcrBackends(extractor: OcrCacheExtractor): string[] {
+  const explicit = normalizeOcrBackends(extractor.backends)
+  if (explicit) {
+    return explicit
+  }
+  const legacyModel = normalizeOcrModel(extractor.model)
+  return legacyModel ? [`glm:${legacyModel}`] : []
 }
 
 function isValidCacheMetadata(
@@ -322,7 +343,7 @@ function isValidCacheMetadata(
 ): metadata is OcrCacheMetadata {
   if (
     !metadata
-    || metadata.schemaVersion !== OCR_CACHE_SCHEMA_VERSION
+    || ![LEGACY_OCR_CACHE_SCHEMA_VERSION, OCR_CACHE_SCHEMA_VERSION].includes(metadata.schemaVersion)
     || metadata.sourceRelativePath !== relativeSourcePath
     || metadata.extractor?.version !== OCR_CACHE_EXTRACTOR_VERSION
     || !fingerprintsEqual(metadata.sourceFingerprint, sourceFingerprint)
@@ -330,12 +351,19 @@ function isValidCacheMetadata(
     return false
   }
 
-  const expectedModel = normalizeOcrModel(expectation.ocrModel)
-  return !(
-    expectedModel
-    && metadata.extractor.kind === "ocr"
-    && normalizeOcrModel(metadata.extractor.model) !== expectedModel
-  )
+  if (metadata.extractor.kind !== "ocr") {
+    return true
+  }
+  const acceptedBackends = normalizeOcrBackends(expectation.ocrBackends)
+    ?? (normalizeOcrModel(expectation.ocrModel)
+      ? [`glm:${normalizeOcrModel(expectation.ocrModel)}`]
+      : undefined)
+  if (!acceptedBackends) {
+    return true
+  }
+  const storedBackends = getStoredOcrBackends(metadata.extractor)
+  return storedBackends.length > 0
+    && storedBackends.every((backend) => acceptedBackends.includes(backend))
 }
 
 export async function hasGlobalOcrCache(
@@ -468,9 +496,11 @@ export async function ensureSharedOcrText(
 
   throwIfAborted(signal)
   if (!force) {
-    const cached = await readGlobalOcrCache(casePath, absoluteFilePath, {
-      ocrModel: ocrConfig?.model,
-    })
+    const cached = await readGlobalOcrCache(
+      casePath,
+      absoluteFilePath,
+      getOcrCacheExpectation(ocrConfig),
+    )
     throwIfAborted(signal)
     if (cached) {
       return {
@@ -498,9 +528,11 @@ export async function ensureSharedOcrText(
   const run = (async () => {
     throwIfAborted(signal)
     if (!force) {
-      const cached = await readGlobalOcrCache(casePath, absoluteFilePath, {
-        ocrModel: ocrConfig?.model,
-      })
+      const cached = await readGlobalOcrCache(
+        casePath,
+        absoluteFilePath,
+        getOcrCacheExpectation(ocrConfig),
+      )
       throwIfAborted(signal)
       if (cached) {
         return {
@@ -573,7 +605,7 @@ export async function ensureSharedOcrText(
         bumpDataVersion,
         sourceFingerprint,
         extractor: result.usedOcr
-          ? ocrCacheExtractor(ocrConfig?.model)
+          ? ocrCacheExtractor(result.ocrBackends ?? getOcrBackendIds(ocrConfig))
           : nativeCacheExtractor(),
         ...(signal ? { signal } : {}),
       })
@@ -732,7 +764,11 @@ export async function filterUncachedFiles(
 ): Promise<OcrFileEntry[]> {
   const uncached = await Promise.all(
     files.map(async (file) =>
-      (await hasGlobalOcrCache(casePath, file.absolutePath, { ocrModel: ocrConfig?.model }))
+      (await hasGlobalOcrCache(
+        casePath,
+        file.absolutePath,
+        getOcrCacheExpectation(ocrConfig),
+      ))
         ? null
         : file,
     ),

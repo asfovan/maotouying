@@ -20,6 +20,7 @@ import {
   isCredentialStoreAvailable,
   setCredential,
 } from "@/lib/secure-credential-store"
+import { normalizeBaiduOcrSettings } from "@/lib/ocr-providers"
 
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
@@ -99,12 +100,15 @@ export async function addToRecentCases(
 }
 
 const LLM_CONFIG_KEY = "llmConfig"
+const BAIDU_OCR_API_KEY_CREDENTIAL = "ocr.baidu.api_key"
+const BAIDU_OCR_SECRET_KEY_CREDENTIAL = "ocr.baidu.secret_key"
 
 function providerCredentialKey(providerId: ProviderId): string {
   return `llm.api_key.${providerId}`
 }
 
 function llmConfigWithoutSecrets(config: LlmConfig) {
+  const baiduOcr = normalizeBaiduOcrSettings(config.baiduOcr)
   return {
     maxContextSize: config.maxContextSize,
     selectedProvider: config.selectedProvider,
@@ -112,6 +116,9 @@ function llmConfigWithoutSecrets(config: LlmConfig) {
     thinkingLevel: config.thinkingLevel,
     ocrApiUrl: config.ocrApiUrl,
     ocrModel: config.ocrModel,
+    baiduOcr: {
+      mode: baiduOcr.mode,
+    },
     webSearchEnabled: config.webSearchEnabled,
   }
 }
@@ -119,6 +126,7 @@ function llmConfigWithoutSecrets(config: LlmConfig) {
 export async function saveLlmConfig(config: LlmConfig): Promise<void> {
   const store = await getStore()
   const apiKeys = normalizeProviderApiKeys(config.apiKeys)
+  const baiduOcr = normalizeBaiduOcrSettings(config.baiduOcr)
   if (await isCredentialStoreAvailable()) {
     for (const provider of PROVIDERS) {
       const key = apiKeys[provider.id].trim()
@@ -128,6 +136,18 @@ export async function saveLlmConfig(config: LlmConfig): Promise<void> {
         await deleteCredential(providerCredentialKey(provider.id))
       }
     }
+    const baiduApiKey = baiduOcr.apiKey.trim()
+    const baiduSecretKey = baiduOcr.secretKey.trim()
+    if (baiduApiKey) {
+      await setCredential(BAIDU_OCR_API_KEY_CREDENTIAL, baiduApiKey)
+    } else {
+      await deleteCredential(BAIDU_OCR_API_KEY_CREDENTIAL)
+    }
+    if (baiduSecretKey) {
+      await setCredential(BAIDU_OCR_SECRET_KEY_CREDENTIAL, baiduSecretKey)
+    } else {
+      await deleteCredential(BAIDU_OCR_SECRET_KEY_CREDENTIAL)
+    }
     await store.set(LLM_CONFIG_KEY, llmConfigWithoutSecrets(config))
     return
   }
@@ -135,6 +155,7 @@ export async function saveLlmConfig(config: LlmConfig): Promise<void> {
   await store.set(LLM_CONFIG_KEY, {
     ...llmConfigWithoutSecrets(config),
     apiKeys,
+    baiduOcr,
   })
 }
 
@@ -155,6 +176,7 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
     thinkingLevel: normalizeThinkingLevel(candidate),
     ocrApiUrl: DEFAULT_LLM_CONFIG.ocrApiUrl,
     ocrModel: DEFAULT_LLM_CONFIG.ocrModel,
+    baiduOcr: normalizeBaiduOcrSettings(candidate.baiduOcr),
     webSearchEnabled: candidate.webSearchEnabled === true,
   }
 }
@@ -221,6 +243,11 @@ export async function loadLlmConfig(): Promise<LlmConfig | null> {
       : undefined,
   )
   const apiKeys = createEmptyProviderApiKeys()
+  const legacyBaiduOcr = normalizeBaiduOcrSettings(
+    raw && typeof raw === "object"
+      ? (raw as Record<string, unknown>).baiduOcr
+      : undefined,
+  )
   let migratedLegacyKey = false
   for (const provider of PROVIDERS) {
     const credentialKey = providerCredentialKey(provider.id)
@@ -236,16 +263,48 @@ export async function loadLlmConfig(): Promise<LlmConfig | null> {
       migratedLegacyKey = true
     }
   }
+  const secureBaiduApiKey = await getCredential(BAIDU_OCR_API_KEY_CREDENTIAL)
+  const secureBaiduSecretKey = await getCredential(BAIDU_OCR_SECRET_KEY_CREDENTIAL)
+  const baiduApiKey = secureBaiduApiKey ?? legacyBaiduOcr.apiKey
+  const baiduSecretKey = secureBaiduSecretKey ?? legacyBaiduOcr.secretKey
+  if (!secureBaiduApiKey && legacyBaiduOcr.apiKey) {
+    await setCredential(BAIDU_OCR_API_KEY_CREDENTIAL, legacyBaiduOcr.apiKey)
+    migratedLegacyKey = true
+  }
+  if (!secureBaiduSecretKey && legacyBaiduOcr.secretKey) {
+    await setCredential(BAIDU_OCR_SECRET_KEY_CREDENTIAL, legacyBaiduOcr.secretKey)
+    migratedLegacyKey = true
+  }
 
   if (
     migratedLegacyKey
-    || (raw && typeof raw === "object" && "apiKeys" in raw)
+    || (
+      raw
+      && typeof raw === "object"
+      && (
+        "apiKeys" in raw
+        || (
+          "baiduOcr" in raw
+          && typeof (raw as Record<string, unknown>).baiduOcr === "object"
+          && (raw as Record<string, unknown>).baiduOcr !== null
+          && (
+            "apiKey" in ((raw as Record<string, unknown>).baiduOcr as Record<string, unknown>)
+            || "secretKey" in ((raw as Record<string, unknown>).baiduOcr as Record<string, unknown>)
+          )
+        )
+      )
+    )
   ) {
     await store.set(LLM_CONFIG_KEY, llmConfigWithoutSecrets(normalized))
   }
   return {
     ...normalized,
     apiKeys,
+    baiduOcr: {
+      ...normalized.baiduOcr,
+      apiKey: baiduApiKey,
+      secretKey: baiduSecretKey,
+    },
   }
 }
 

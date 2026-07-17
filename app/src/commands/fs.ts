@@ -91,7 +91,7 @@ export async function writeCaseFile(
   overwrite = false,
 ): Promise<void> {
   return invoke<void>("write_case_file", {
-    case_path: casePath,
+    casePath,
     path,
     contents,
     overwrite,
@@ -105,7 +105,7 @@ export async function writeCaseFileIfFingerprint(
   expected: FileFingerprint,
 ): Promise<FileFingerprint> {
   return invoke<FileFingerprint>("write_case_file_if_fingerprint", {
-    case_path: casePath,
+    casePath,
     path,
     contents,
     expected,
@@ -119,7 +119,7 @@ export async function writeCaseFileBytes(
   overwrite = false,
 ): Promise<void> {
   return invoke<void>("write_case_file_bytes", {
-    case_path: casePath,
+    casePath,
     path,
     data,
     overwrite,

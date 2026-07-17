@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{Emitter, State, WebviewWindow};
 
+use crate::commands::baidu_ocr::{self, BaiduOcrConfig, BaiduOcrMode, BaiduOcrOutput};
 use crate::commands::fs::{atomic_write_bytes, preprocess_file};
 use crate::commands::pdf_processing::{
     build_pdf_ocr_batches, extract_native_page_batch,
@@ -30,11 +31,18 @@ const PDF_PAGE_FOOTER_FONT_SIZE: f64 = 11.0;
 const PDF_PAGE_FOOTER_BASELINE_OFFSET: f64 = 10.0;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
-pub struct OcrConfig {
-    pub engine: String,
+pub struct GlmOcrConfig {
     pub api_url: String,
     pub api_key: String,
     pub model: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct OcrConfig {
+    pub glm: Option<GlmOcrConfig>,
+    pub baidu: Option<BaiduOcrConfig>,
+    #[serde(default)]
+    pub accepted_backends: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -45,6 +53,8 @@ pub struct DocumentReadResult {
     pub complete: bool,
     #[serde(default)]
     pub warnings: Vec<String>,
+    #[serde(default)]
+    pub ocr_backends: Vec<String>,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -85,6 +95,39 @@ impl DocumentCancelState {
 struct GlmOcrResponse {
     md_results: Option<String>,
     markdown_result: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OcrFailureKind {
+    Aborted,
+    Transient,
+    Permanent,
+}
+
+#[derive(Debug)]
+struct OcrFailure {
+    kind: OcrFailureKind,
+    message: String,
+}
+
+impl OcrFailure {
+    fn new(kind: OcrFailureKind, message: impl Into<String>) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+        }
+    }
+
+    fn aborted() -> Self {
+        Self::new(OcrFailureKind::Aborted, "ABORTED: aborted")
+    }
+}
+
+#[derive(Debug)]
+struct PdfOcrOutput {
+    pages: BTreeMap<u32, String>,
+    backend: String,
+    warning: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -163,14 +206,14 @@ async fn read_document_as_markdown_impl(
     match ext.as_str() {
         "docx" => {
             if prefer_ocr {
-                let config = require_glm_ocr_config(ocr_config)?;
-                perform_glm_ocr(
+                let config = require_ocr_config(ocr_config)?;
+                perform_ocr_file(
                     window,
                     cancel_state,
                     request_id,
                     path,
                     &config,
-                    "正在直接提交 DOCX 到 GLM-OCR...",
+                    "正在提交 DOCX 进行 OCR...",
                 )
                 .await
             } else {
@@ -191,14 +234,14 @@ async fn read_document_as_markdown_impl(
             .await
         }
         ext if is_image_extension(ext) => {
-            let config = require_glm_ocr_config(ocr_config)?;
-            perform_glm_ocr(
+            let config = require_ocr_config(ocr_config)?;
+            perform_ocr_file(
                 window,
                 cancel_state,
                 request_id,
                 path,
                 &config,
-                "正在提交图片到 GLM-OCR...",
+                "正在提交图片进行 OCR...",
             )
             .await
         }
@@ -264,6 +307,7 @@ async fn read_docx_as_markdown(
         used_ocr: false,
         complete: true,
         warnings: Vec::new(),
+        ocr_backends: Vec::new(),
     })
 }
 
@@ -306,17 +350,16 @@ async fn read_pdf_as_markdown(
 
     let checkpoint_path_source = path.clone();
     let checkpoint_case_path = case_path.clone();
-    let checkpoint_model = ocr_config
+    let accepted_ocr_backends = ocr_config
         .as_ref()
-        .map(|config| config.model.trim())
-        .filter(|model| !model.is_empty())
-        .map(str::to_string);
+        .map(|config| config.accepted_backends.clone())
+        .unwrap_or_default();
     let (checkpoint_path, mut checkpoint) = tauri::async_runtime::spawn_blocking(move || {
         load_pdf_checkpoint(
             checkpoint_case_path.as_deref().map(Path::new),
             Path::new(&checkpoint_path_source),
             page_count,
-            checkpoint_model.as_deref(),
+            &accepted_ocr_backends,
         )
     })
     .await
@@ -368,6 +411,7 @@ async fn read_pdf_as_markdown(
                         PdfPageCheckpoint {
                             text: page.text,
                             source: PdfPageTextSource::Native,
+                            ocr_backend: None,
                         },
                     );
                 }
@@ -387,8 +431,8 @@ async fn read_pdf_as_markdown(
         .collect::<Vec<_>>();
     if !ocr_pending.is_empty() {
         let config = match ocr_config {
-            Some(config) => Some(require_glm_ocr_config(Some(config))?),
-            None if prefer_ocr => return Err(require_glm_ocr_config(None).unwrap_err()),
+            Some(config) => Some(require_ocr_config(Some(config))?),
+            None if prefer_ocr => return Err(require_ocr_config(None).unwrap_err()),
             None => None,
         };
 
@@ -432,18 +476,19 @@ async fn read_pdf_as_markdown(
                             batch.pages.last().copied().unwrap_or(1),
                         )
                     };
-                    let markdown = match perform_glm_ocr_bytes(
+                    let output = match perform_pdf_ocr_batch(
                         window,
                         cancel_state,
                         request_id,
+                        &path,
                         batch.bytes,
-                        "application/pdf",
+                        &batch.pages,
                         &config,
                         &format!("正在识别 PDF {}...", page_label),
                     )
                     .await
                     {
-                        Ok(markdown) => markdown,
+                        Ok(output) => output,
                         Err(error) if error.starts_with("ABORTED:") => return Err(error),
                         Err(error) if best_effort => {
                             warnings.push(format!(
@@ -454,13 +499,16 @@ async fn read_pdf_as_markdown(
                         }
                         Err(error) => return Err(error),
                     };
-                    let parsed = parse_ocr_batch_markdown(&markdown, &batch.pages);
-                    for (page_number, text) in parsed {
+                    if let Some(warning) = output.warning {
+                        warnings.push(warning);
+                    }
+                    for (page_number, text) in output.pages {
                         checkpoint.pages.insert(
                             page_number,
                             PdfPageCheckpoint {
                                 text,
                                 source: PdfPageTextSource::Ocr,
+                                ocr_backend: Some(output.backend.clone()),
                             },
                         );
                     }
@@ -505,28 +553,32 @@ async fn read_pdf_as_markdown(
                                     .push(format!("PDF 第 {} 页未能生成 OCR 输入。", page_number));
                                 continue;
                             };
-                            let retry_markdown = perform_glm_ocr_bytes(
+                            let retry_output = perform_pdf_ocr_batch(
                                 window,
                                 cancel_state,
                                 request_id,
+                                &path,
                                 single_batch.bytes,
-                                "application/pdf",
+                                &[page_number],
                                 &config,
                                 &format!("正在重新识别 PDF 第 {} 页...", page_number),
                             )
                             .await?;
-                            let retry_parsed =
-                                parse_ocr_batch_markdown(&retry_markdown, &[page_number]);
-                            let text = retry_parsed
+                            if let Some(warning) = retry_output.warning {
+                                warnings.push(warning);
+                            }
+                            let text = retry_output
+                                .pages
                                 .get(&page_number)
                                 .cloned()
-                                .unwrap_or_else(|| normalize_page_text(&retry_markdown));
+                                .unwrap_or_default();
                             if !text.is_empty() {
                                 checkpoint.pages.insert(
                                     page_number,
                                     PdfPageCheckpoint {
                                         text,
                                         source: PdfPageTextSource::Ocr,
+                                        ocr_backend: Some(retry_output.backend),
                                     },
                                 );
                             }
@@ -576,6 +628,18 @@ async fn read_pdf_as_markdown(
             && *page_number <= last_page
             && page.source == PdfPageTextSource::Ocr
     });
+    let mut ocr_backends = checkpoint
+        .pages
+        .iter()
+        .filter(|(page_number, page)| {
+            **page_number >= first_page
+                && **page_number <= last_page
+                && page.source == PdfPageTextSource::Ocr
+        })
+        .filter_map(|(_, page)| page.ocr_backend.clone())
+        .collect::<Vec<_>>();
+    ocr_backends.sort();
+    ocr_backends.dedup();
     let complete = ocr_pending.is_empty();
     emit_progress(
         window,
@@ -592,6 +656,7 @@ async fn read_pdf_as_markdown(
         used_ocr,
         complete,
         warnings,
+        ocr_backends,
     })
 }
 
@@ -647,31 +712,18 @@ fn is_extraction_placeholder(markdown: &str) -> bool {
     )
 }
 
-fn require_glm_ocr_config(ocr_config: Option<OcrConfig>) -> Result<OcrConfig, String> {
-    let config = ocr_config.ok_or_else(|| {
-        "MISSING_CONFIG: 当前未启用 OCR 引擎 || hint: 请到设置中选择「GLM-OCR API」后重试。"
-            .to_string()
-    })?;
-
-    if config.engine.trim() != "glm" {
-        return Err("MISSING_CONFIG: 当前仅支持 GLM-OCR API 作为 OCR 引擎。".to_string());
-    }
-
+fn validate_glm_ocr_config(config: GlmOcrConfig) -> Result<GlmOcrConfig, String> {
     let api_key = config.api_key.trim().to_string();
     if api_key.is_empty() {
-        return Err(
-            "MISSING_CONFIG: 缺少 GLM-OCR API Key || hint: 请到设置中填写 API Key 后重试。"
-                .to_string(),
-        );
+        return Err("MISSING_CONFIG: 缺少 GLM-OCR API Key".to_string());
     }
-
     let api_url = if config.api_url.trim().is_empty() {
         DEFAULT_GLM_OCR_API_URL.to_string()
     } else {
         config.api_url.trim().to_string()
     };
     let parsed_url = reqwest::Url::parse(&api_url)
-        .map_err(|_| "MISSING_CONFIG: OCR API 地址无效。".to_string())?;
+        .map_err(|_| "MISSING_CONFIG: GLM-OCR API 地址无效。".to_string())?;
     if parsed_url.scheme() != "https"
         || parsed_url.host_str() != Some("open.bigmodel.cn")
         || parsed_url.port_or_known_default() != Some(443)
@@ -679,26 +731,91 @@ fn require_glm_ocr_config(ocr_config: Option<OcrConfig>) -> Result<OcrConfig, St
         || parsed_url.password().is_some()
     {
         return Err(
-            "MISSING_CONFIG: OCR API 地址仅允许使用 https://open.bigmodel.cn 官方端点。"
+            "MISSING_CONFIG: GLM-OCR API 地址仅允许使用 https://open.bigmodel.cn 官方端点。"
                 .to_string(),
         );
     }
-
     let model = if config.model.trim().is_empty() {
         DEFAULT_GLM_OCR_MODEL.to_string()
     } else {
         config.model.trim().to_string()
     };
-
-    Ok(OcrConfig {
-        engine: "glm".to_string(),
+    Ok(GlmOcrConfig {
         api_url,
         api_key,
         model,
     })
 }
 
-async fn perform_glm_ocr(
+fn require_ocr_config(ocr_config: Option<OcrConfig>) -> Result<OcrConfig, String> {
+    let mut config = ocr_config.ok_or_else(|| {
+        "MISSING_CONFIG: 当前未启用 OCR || hint: 请在 LLM 设置中配置 GLM API Key 或百度 OCR AK/SK。"
+            .to_string()
+    })?;
+    config.glm = config.glm.map(validate_glm_ocr_config).transpose()?;
+    if config.glm.is_none() && config.baidu.is_none() {
+        return Err(
+            "MISSING_CONFIG: 当前未启用 OCR || hint: 请在 LLM 设置中配置 GLM API Key 或百度 OCR AK/SK。"
+                .to_string(),
+        );
+    }
+    if config.accepted_backends.is_empty() {
+        config
+            .accepted_backends
+            .push(format!("glm:{}", DEFAULT_GLM_OCR_MODEL));
+        if let Some(baidu) = &config.baidu {
+            config
+                .accepted_backends
+                .push(baidu.mode.backend_id().to_string());
+        }
+    }
+    Ok(config)
+}
+
+struct OcrFilePayload {
+    bytes: Vec<u8>,
+    file_name: String,
+    mime_type: String,
+}
+
+async fn read_ocr_file(path: String) -> Result<OcrFilePayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file_path = Path::new(&path);
+        let metadata = fs::metadata(file_path)
+            .map_err(|error| format!("FILE_IO: 读取文件信息失败：{}", error))?;
+        if metadata.len() > MAX_OCR_INPUT_BYTES {
+            return Err(format!(
+                "INPUT_TOO_HEAVY: OCR 文件大小为 {:.1} MB，超过 {:.1} MB 的安全上限 || hint: 请先拆分或压缩文件后重试。",
+                metadata.len() as f64 / 1_048_576.0,
+                MAX_OCR_INPUT_BYTES as f64 / 1_048_576.0,
+            ));
+        }
+        let bytes = fs::read(file_path)
+            .map_err(|error| format!("FILE_IO: 读取文件失败：{}", error))?;
+        let mime_type = match extension(file_path).as_str() {
+            "pdf" => "application/pdf",
+            "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "jpg" | "jpeg" => "image/jpeg",
+            "png" => "image/png",
+            _ => "application/octet-stream",
+        }
+        .to_string();
+        let file_name = file_path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("document")
+            .to_string();
+        Ok(OcrFilePayload {
+            bytes,
+            file_name,
+            mime_type,
+        })
+    })
+    .await
+    .map_err(|error| format!("FILE_IO: 文件读取线程失败：{}", error))?
+}
+
+async fn perform_ocr_file(
     window: &WebviewWindow,
     cancel_state: &DocumentCancelState,
     request_id: &str,
@@ -708,65 +825,274 @@ async fn perform_glm_ocr(
 ) -> Result<DocumentReadResult, String> {
     check_document_cancelled(cancel_state, request_id)?;
     emit_progress(window, request_id, "ocr-start", start_message);
+    let payload = read_ocr_file(path).await?;
+    check_document_cancelled(cancel_state, request_id)?;
+    let cancelled = || cancel_state.is_cancelled(request_id);
+    if let Some(glm) = &config.glm {
+        match request_glm_ocr_bytes(
+            window,
+            cancel_state,
+            request_id,
+            payload.bytes.clone(),
+            &payload.mime_type,
+            glm,
+        )
+        .await
+        {
+            Ok(markdown) => {
+                emit_progress(window, request_id, "completed", "GLM-OCR 识别完成。");
+                return Ok(DocumentReadResult {
+                    markdown,
+                    used_ocr: true,
+                    complete: true,
+                    warnings: Vec::new(),
+                    ocr_backends: vec![format!("glm:{}", glm.model)],
+                });
+            }
+            Err(error) if error.kind == OcrFailureKind::Aborted => return Err(error.message),
+            Err(error) if error.kind == OcrFailureKind::Transient && config.baidu.is_some() => {
+                emit_progress(
+                    window,
+                    request_id,
+                    "ocr-fallback",
+                    "GLM-OCR 暂时不可用，正在切换百度 OCR...",
+                );
+                let output = baidu_ocr::recognize(
+                    config.baidu.as_ref().expect("checked above"),
+                    &payload.bytes,
+                    &payload.file_name,
+                    &payload.mime_type,
+                    None,
+                    &cancelled,
+                )
+                .await
+                .map_err(|baidu_error| {
+                    if baidu_error.message.starts_with("ABORTED:") {
+                        baidu_error.message
+                    } else {
+                        format!(
+                            "UPSTREAM_FAILURE: GLM-OCR 失败：{}；百度 OCR fallback 失败：{}",
+                            summarize_http_body(&error.message),
+                            summarize_http_body(&baidu_error.message)
+                        )
+                    }
+                })?;
+                emit_progress(window, request_id, "completed", "百度 OCR 识别完成。");
+                return Ok(DocumentReadResult {
+                    markdown: output.markdown(),
+                    used_ocr: true,
+                    complete: true,
+                    warnings: vec!["GLM-OCR 暂时不可用，本次已自动改用百度 OCR。".to_string()],
+                    ocr_backends: vec![output.backend],
+                });
+            }
+            Err(error) => return Err(error.message),
+        }
+    }
+
+    let baidu = config.baidu.as_ref().ok_or_else(|| {
+        "MISSING_CONFIG: 当前未配置可用 OCR 服务 || hint: 请配置 GLM API Key 或百度 OCR AK/SK。"
+            .to_string()
+    })?;
+    emit_progress(
+        window,
+        request_id,
+        "ocr-request",
+        "正在等待百度 OCR 返回结果...",
+    );
+    let output = baidu_ocr::recognize(
+        baidu,
+        &payload.bytes,
+        &payload.file_name,
+        &payload.mime_type,
+        None,
+        &cancelled,
+    )
+    .await
+    .map_err(|error| error.message)?;
+    emit_progress(window, request_id, "completed", "百度 OCR 识别完成。");
+    Ok(DocumentReadResult {
+        markdown: output.markdown(),
+        used_ocr: true,
+        complete: true,
+        warnings: Vec::new(),
+        ocr_backends: vec![output.backend],
+    })
+}
+
+async fn perform_baidu_pdf_batch(
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+    source_path: &str,
+    batch_bytes: &[u8],
+    pages: &[u32],
+    config: &BaiduOcrConfig,
+) -> Result<BaiduOcrOutput, String> {
+    let cancelled = || cancel_state.is_cancelled(request_id);
+    if config.mode == BaiduOcrMode::DocumentParse {
+        return baidu_ocr::recognize(
+            config,
+            batch_bytes,
+            "ocr-batch.pdf",
+            "application/pdf",
+            Some(pages),
+            &cancelled,
+        )
+        .await
+        .map_err(|error| error.message);
+    }
+
+    let mut combined = BTreeMap::new();
+    let mut backend = config.mode.backend_id().to_string();
+    for page_number in pages {
+        check_document_cancelled(cancel_state, request_id)?;
+        let path = source_path.to_string();
+        let page = *page_number;
+        let single = tauri::async_runtime::spawn_blocking(move || {
+            build_pdf_ocr_batches(Path::new(&path), &[page])
+        })
+        .await
+        .map_err(|error| format!("FILE_IO: 百度单页 OCR 输入生成线程失败：{}", error))??;
+        let single_batch =
+            single.batches.into_iter().next().ok_or_else(|| {
+                format!("FILE_IO: PDF 第 {} 页未能生成百度 OCR 输入。", page_number)
+            })?;
+        let output = baidu_ocr::recognize(
+            config,
+            &single_batch.bytes,
+            &format!("page-{}.pdf", page_number),
+            "application/pdf",
+            Some(&[*page_number]),
+            &cancelled,
+        )
+        .await
+        .map_err(|error| error.message)?;
+        backend = output.backend;
+        combined.extend(output.pages);
+    }
+    Ok(BaiduOcrOutput {
+        pages: combined,
+        backend,
+    })
+}
+
+async fn perform_pdf_ocr_batch(
+    window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+    source_path: &str,
+    bytes: Vec<u8>,
+    pages: &[u32],
+    config: &OcrConfig,
+    start_message: &str,
+) -> Result<PdfOcrOutput, String> {
+    check_document_cancelled(cancel_state, request_id)?;
+    emit_progress(window, request_id, "ocr-start", start_message);
+    let baidu_fallback = config.baidu.as_ref();
+    if let Some(glm) = &config.glm {
+        match request_glm_ocr_bytes(
+            window,
+            cancel_state,
+            request_id,
+            bytes.clone(),
+            "application/pdf",
+            glm,
+        )
+        .await
+        {
+            Ok(markdown) => {
+                let mut parsed = parse_ocr_batch_markdown(&markdown, pages);
+                if parsed.is_empty() && pages.len() == 1 {
+                    let text = normalize_page_text(&markdown);
+                    if !text.is_empty() {
+                        parsed.insert(pages[0], text);
+                    }
+                }
+                return Ok(PdfOcrOutput {
+                    pages: parsed,
+                    backend: format!("glm:{}", glm.model),
+                    warning: None,
+                });
+            }
+            Err(error) if error.kind == OcrFailureKind::Aborted => return Err(error.message),
+            Err(error) if error.kind == OcrFailureKind::Transient && baidu_fallback.is_some() => {
+                emit_progress(
+                    window,
+                    request_id,
+                    "ocr-fallback",
+                    "GLM-OCR 暂时不可用，正在切换百度 OCR...",
+                );
+                let output = perform_baidu_pdf_batch(
+                    cancel_state,
+                    request_id,
+                    source_path,
+                    &bytes,
+                    pages,
+                    baidu_fallback.expect("checked above"),
+                )
+                .await
+                .map_err(|baidu_error| {
+                    if baidu_error.starts_with("ABORTED:") {
+                        baidu_error
+                    } else {
+                        format!(
+                            "UPSTREAM_FAILURE: GLM-OCR 失败：{}；百度 OCR fallback 失败：{}",
+                            summarize_http_body(&error.message),
+                            summarize_http_body(&baidu_error)
+                        )
+                    }
+                })?;
+                return Ok(PdfOcrOutput {
+                    pages: output.pages,
+                    backend: output.backend,
+                    warning: Some("GLM-OCR 暂时不可用，本批次已自动改用百度 OCR。".to_string()),
+                });
+            }
+            Err(error) => return Err(error.message),
+        }
+    }
+
+    let baidu = baidu_fallback.ok_or_else(|| {
+        "MISSING_CONFIG: 当前未配置可用 OCR 服务 || hint: 请配置 GLM API Key 或百度 OCR AK/SK。"
+            .to_string()
+    })?;
+    let output =
+        perform_baidu_pdf_batch(cancel_state, request_id, source_path, &bytes, pages, baidu)
+            .await?;
+    Ok(PdfOcrOutput {
+        pages: output.pages,
+        backend: output.backend,
+        warning: None,
+    })
+}
+
+async fn request_glm_ocr_bytes(
+    window: &WebviewWindow,
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+    bytes: Vec<u8>,
+    mime_type: &str,
+    config: &GlmOcrConfig,
+) -> Result<String, OcrFailure> {
+    check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
     emit_progress(
         window,
         request_id,
         "ocr-encode",
         "正在编码文件并准备请求 GLM-OCR...",
     );
-
-    let data_uri = encode_file_as_data_uri(path).await?;
-    check_document_cancelled(cancel_state, request_id)?;
-
-    let markdown =
-        request_glm_ocr_markdown(window, cancel_state, request_id, data_uri, config).await?;
-    emit_progress(window, request_id, "completed", "GLM-OCR 识别完成。");
-
-    Ok(DocumentReadResult {
-        markdown,
-        used_ocr: true,
-        complete: true,
-        warnings: Vec::new(),
-    })
-}
-
-async fn perform_glm_ocr_bytes(
-    window: &WebviewWindow,
-    cancel_state: &DocumentCancelState,
-    request_id: &str,
-    bytes: Vec<u8>,
-    mime_type: &str,
-    config: &OcrConfig,
-    start_message: &str,
-) -> Result<String, String> {
-    check_document_cancelled(cancel_state, request_id)?;
-    if bytes.len() > crate::commands::pdf_processing::OCR_BATCH_HARD_MAX_BYTES {
-        return Err(format!(
-            "INPUT_TOO_HEAVY: OCR 批次为 {:.1} MB，超过 {:.1} MB 的安全上限。",
-            bytes.len() as f64 / 1_048_576.0,
-            crate::commands::pdf_processing::OCR_BATCH_HARD_MAX_BYTES as f64 / 1_048_576.0,
-        ));
-    }
-    emit_progress(window, request_id, "ocr-start", start_message);
-    emit_progress(window, request_id, "ocr-encode", "正在编码分页 OCR 批次...");
     let mime_type = mime_type.to_string();
     let data_uri = tauri::async_runtime::spawn_blocking(move || {
         format!("data:{};base64,{}", mime_type, STANDARD.encode(bytes))
     })
     .await
-    .map_err(|error| format!("FILE_IO: OCR 批次编码线程失败：{}", error))?;
-    request_glm_ocr_markdown(window, cancel_state, request_id, data_uri, config).await
-}
-
-async fn request_glm_ocr_markdown(
-    window: &WebviewWindow,
-    cancel_state: &DocumentCancelState,
-    request_id: &str,
-    data_uri: String,
-    config: &OcrConfig,
-) -> Result<String, String> {
-    check_document_cancelled(cancel_state, request_id)?;
-
+    .map_err(|error| {
+        OcrFailure::new(
+            OcrFailureKind::Permanent,
+            format!("FILE_IO: OCR 编码线程失败：{}", error),
+        )
+    })?;
+    check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
     emit_progress(
         window,
         request_id,
@@ -778,7 +1104,12 @@ async fn request_glm_ocr_markdown(
         .connect_timeout(Duration::from_secs(OCR_CONNECT_TIMEOUT_SECONDS))
         .timeout(Duration::from_secs(OCR_REQUEST_TIMEOUT_SECONDS))
         .build()
-        .map_err(|error| format!("UPSTREAM_FAILURE: 创建 GLM-OCR HTTP 客户端失败：{}", error))?;
+        .map_err(|error| {
+            OcrFailure::new(
+                OcrFailureKind::Transient,
+                format!("UPSTREAM_FAILURE: 创建 GLM-OCR HTTP 客户端失败：{}", error),
+            )
+        })?;
 
     let request = client
         .post(&config.api_url)
@@ -790,30 +1121,30 @@ async fn request_glm_ocr_markdown(
         .send();
 
     let response = tokio::select! {
-        response = request => response.map_err(humanize_ocr_request_error)?,
-        _ = wait_until_document_cancelled(cancel_state, request_id) => return Err("ABORTED: aborted".to_string()),
+        response = request => response.map_err(glm_request_error)?,
+        _ = wait_until_document_cancelled(cancel_state, request_id) => return Err(OcrFailure::aborted()),
     };
-    check_document_cancelled(cancel_state, request_id)?;
+    check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
 
     if !response.status().is_success() {
         let status = response.status();
         let body = tokio::select! {
             body = response.text() => body.unwrap_or_default(),
-            _ = wait_until_document_cancelled(cancel_state, request_id) => return Err("ABORTED: aborted".to_string()),
+            _ = wait_until_document_cancelled(cancel_state, request_id) => return Err(OcrFailure::aborted()),
         };
-        return Err(format!(
-            "UPSTREAM_FAILURE: GLM-OCR 请求失败（HTTP {}）：{}",
-            status.as_u16(),
-            summarize_http_body(&body),
-        ));
+        return Err(glm_http_error(status, &body));
     }
 
     let payload: GlmOcrResponse = tokio::select! {
-        payload = response.json() => payload
-            .map_err(|error| format!("UPSTREAM_FAILURE: 解析 GLM-OCR 响应失败：{}", error))?,
-        _ = wait_until_document_cancelled(cancel_state, request_id) => return Err("ABORTED: aborted".to_string()),
+        payload = response.json() => payload.map_err(|error| {
+            OcrFailure::new(
+                OcrFailureKind::Transient,
+                format!("UPSTREAM_FAILURE: 解析 GLM-OCR 响应失败：{}", error),
+            )
+        })?,
+        _ = wait_until_document_cancelled(cancel_state, request_id) => return Err(OcrFailure::aborted()),
     };
-    check_document_cancelled(cancel_state, request_id)?;
+    check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
 
     let markdown = payload
         .md_results
@@ -824,10 +1155,62 @@ async fn request_glm_ocr_markdown(
         .to_string();
 
     if markdown.is_empty() {
-        return Err("UPSTREAM_FAILURE: GLM-OCR 未返回可用文本。".to_string());
+        return Err(OcrFailure::new(
+            OcrFailureKind::Transient,
+            "UPSTREAM_FAILURE: GLM-OCR 未返回可用文本。",
+        ));
     }
 
     Ok(markdown)
+}
+
+fn glm_request_error(error: reqwest::Error) -> OcrFailure {
+    if error.is_timeout() {
+        return OcrFailure::new(
+            OcrFailureKind::Transient,
+            format!(
+                "UPSTREAM_FAILURE: GLM-OCR 请求超时（{} 秒）|| hint: 正在尝试备用 OCR。",
+                OCR_REQUEST_TIMEOUT_SECONDS
+            ),
+        );
+    }
+    if error.is_connect() {
+        return OcrFailure::new(
+            OcrFailureKind::Transient,
+            "UPSTREAM_FAILURE: 无法连接到 GLM-OCR 服务",
+        );
+    }
+    OcrFailure::new(
+        OcrFailureKind::Transient,
+        format!("UPSTREAM_FAILURE: GLM-OCR 请求失败：{}", error),
+    )
+}
+
+fn glm_http_error(status: reqwest::StatusCode, body: &str) -> OcrFailure {
+    let normalized = body.to_ascii_lowercase();
+    let rate_limited = status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || normalized.contains("rate limit")
+        || normalized.contains("too many requests")
+        || normalized.contains("限流")
+        || normalized.contains("限速")
+        || normalized.contains("频率")
+        || normalized.contains("并发");
+    let transient = rate_limited
+        || status == reqwest::StatusCode::REQUEST_TIMEOUT
+        || status.as_u16() == 425
+        || status.is_server_error();
+    OcrFailure::new(
+        if transient {
+            OcrFailureKind::Transient
+        } else {
+            OcrFailureKind::Permanent
+        },
+        format!(
+            "UPSTREAM_FAILURE: GLM-OCR 请求失败（HTTP {}）：{}",
+            status.as_u16(),
+            summarize_http_body(body),
+        ),
+    )
 }
 
 fn check_document_cancelled(
@@ -849,53 +1232,6 @@ async fn wait_until_document_cancelled(cancel_state: &DocumentCancelState, reque
 
         tokio::time::sleep(Duration::from_millis(150)).await;
     }
-}
-
-async fn encode_file_as_data_uri(path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let file_path = Path::new(&path);
-        let metadata = fs::metadata(file_path)
-            .map_err(|error| format!("FILE_IO: 读取文件信息失败：{}", error))?;
-        if metadata.len() > MAX_OCR_INPUT_BYTES {
-            return Err(format!(
-                "INPUT_TOO_HEAVY: OCR 文件大小为 {:.1} MB，超过 {:.1} MB 的安全上限 || hint: 请先拆分或压缩文件后重试。",
-                metadata.len() as f64 / 1_048_576.0,
-                MAX_OCR_INPUT_BYTES as f64 / 1_048_576.0,
-            ));
-        }
-        let bytes = fs::read(file_path).map_err(|error| format!("FILE_IO: 读取文件失败：{}", error))?;
-        let mime_type = match extension(file_path).as_str() {
-            "pdf" => "application/pdf",
-            "docx" => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "jpg" | "jpeg" => "image/jpeg",
-            "png" => "image/png",
-            _ => "application/octet-stream",
-        };
-
-        Ok(format!(
-            "data:{};base64,{}",
-            mime_type,
-            STANDARD.encode(bytes),
-        ))
-    })
-    .await
-    .map_err(|error| format!("FILE_IO: 文件编码线程失败：{}", error))?
-}
-
-fn humanize_ocr_request_error(error: reqwest::Error) -> String {
-    if error.is_timeout() {
-        return format!(
-            "UPSTREAM_FAILURE: GLM-OCR 请求超时（{} 秒）|| hint: 请稍后重试，或先拆分较大的扫描文件。",
-            OCR_REQUEST_TIMEOUT_SECONDS
-        );
-    }
-
-    if error.is_connect() {
-        return "UPSTREAM_FAILURE: 无法连接到 GLM-OCR 服务 || hint: 请检查 OCR API 地址和网络连通性。"
-            .to_string();
-    }
-
-    format!("UPSTREAM_FAILURE: GLM-OCR 请求失败：{}", error)
 }
 
 fn summarize_http_body(body: &str) -> String {
@@ -1689,6 +2025,30 @@ mod tests {
         assert_eq!(
             fs::read(&output_path).expect("previous output should remain"),
             b"previous complete output"
+        );
+    }
+
+    #[test]
+    fn glm_rate_limits_and_server_errors_are_transient() {
+        assert_eq!(
+            glm_http_error(reqwest::StatusCode::TOO_MANY_REQUESTS, "rate limit").kind,
+            OcrFailureKind::Transient
+        );
+        assert_eq!(
+            glm_http_error(reqwest::StatusCode::SERVICE_UNAVAILABLE, "busy").kind,
+            OcrFailureKind::Transient
+        );
+    }
+
+    #[test]
+    fn glm_auth_and_input_errors_do_not_trigger_fallback() {
+        assert_eq!(
+            glm_http_error(reqwest::StatusCode::UNAUTHORIZED, "invalid api key").kind,
+            OcrFailureKind::Permanent
+        );
+        assert_eq!(
+            glm_http_error(reqwest::StatusCode::PAYLOAD_TOO_LARGE, "too large").kind,
+            OcrFailureKind::Permanent
         );
     }
 }

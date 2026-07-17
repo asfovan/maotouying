@@ -22,7 +22,8 @@ const PDF_PAGE_TEXT_MAX_BYTES: usize = 1024 * 1024;
 const OCR_BATCH_TARGET_BYTES: u64 = 9 * 1024 * 1024;
 pub const OCR_BATCH_HARD_MAX_BYTES: usize = 12 * 1024 * 1024;
 const OCR_BATCH_MAX_PAGES: usize = 32;
-const CHECKPOINT_SCHEMA_VERSION: u32 = 1;
+const CHECKPOINT_SCHEMA_VERSION: u32 = 2;
+const LEGACY_CHECKPOINT_SCHEMA_VERSION: u32 = 1;
 const OCR_PAGE_HEADER_HEIGHT: f64 = 20.0;
 const PORTRAIT_PAGE_WIDTH: f64 = 612.0;
 const PORTRAIT_PAGE_HEIGHT: f64 = 792.0;
@@ -59,6 +60,8 @@ pub enum PdfPageTextSource {
 pub struct PdfPageCheckpoint {
     pub text: String,
     pub source: PdfPageTextSource,
+    #[serde(default)]
+    pub ocr_backend: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -69,6 +72,7 @@ pub struct PdfProcessingCheckpoint {
     pub source_size_bytes: u64,
     pub source_modified_ns: String,
     pub page_count: u32,
+    #[serde(default)]
     pub ocr_model: Option<String>,
     #[serde(default)]
     pub pages: BTreeMap<u32, PdfPageCheckpoint>,
@@ -288,7 +292,7 @@ pub fn load_pdf_checkpoint(
     case_path: Option<&Path>,
     source_path: &Path,
     page_count: u32,
-    ocr_model: Option<&str>,
+    accepted_ocr_backends: &[String],
 ) -> Result<(Option<PathBuf>, PdfProcessingCheckpoint), String> {
     let (source_size_bytes, source_modified_ns) = source_version(source_path)?;
     let target = case_path
@@ -299,8 +303,10 @@ pub fn load_pdf_checkpoint(
         .and_then(|path| fs::read(path).ok())
         .and_then(|bytes| serde_json::from_slice::<PdfProcessingCheckpoint>(&bytes).ok())
         .filter(|checkpoint| {
-            checkpoint.schema_version == CHECKPOINT_SCHEMA_VERSION
-                && checkpoint.processor_version == PDF_PROCESSOR_VERSION
+            matches!(
+                checkpoint.schema_version,
+                LEGACY_CHECKPOINT_SCHEMA_VERSION | CHECKPOINT_SCHEMA_VERSION
+            ) && checkpoint.processor_version == PDF_PROCESSOR_VERSION
                 && checkpoint.source_size_bytes == source_size_bytes
                 && checkpoint.source_modified_ns == source_modified_ns
                 && checkpoint.page_count == page_count
@@ -311,23 +317,34 @@ pub fn load_pdf_checkpoint(
             source_size_bytes,
             source_modified_ns,
             page_count,
-            ocr_model: ocr_model.map(str::to_string),
+            ocr_model: None,
             pages: BTreeMap::new(),
         });
 
-    let normalized_model = ocr_model.map(str::trim).filter(|value| !value.is_empty());
-    let checkpoint_model = checkpoint
-        .ocr_model
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty());
-    if let Some(normalized_model) = normalized_model {
-        if Some(normalized_model) != checkpoint_model {
-            checkpoint
-                .pages
-                .retain(|_, page| page.source == PdfPageTextSource::Native);
-            checkpoint.ocr_model = Some(normalized_model.to_string());
+    if checkpoint.schema_version == LEGACY_CHECKPOINT_SCHEMA_VERSION {
+        let legacy_backend = checkpoint
+            .ocr_model
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|model| format!("glm:{}", model));
+        for page in checkpoint.pages.values_mut() {
+            if page.source == PdfPageTextSource::Ocr && page.ocr_backend.is_none() {
+                page.ocr_backend = legacy_backend.clone();
+            }
         }
+        checkpoint.schema_version = CHECKPOINT_SCHEMA_VERSION;
+        checkpoint.ocr_model = None;
+    }
+    if !accepted_ocr_backends.is_empty() {
+        checkpoint.pages.retain(|_, page| {
+            page.source == PdfPageTextSource::Native
+                || page
+                    .ocr_backend
+                    .as_ref()
+                    .map(|backend| accepted_ocr_backends.contains(backend))
+                    .unwrap_or(false)
+        });
     }
     Ok((target, checkpoint))
 }
@@ -364,8 +381,10 @@ pub fn read_pdf_checkpoint_markdown(
         .map_err(|error| format!("FILE_IO: 解析大 PDF 检查点失败：{}", error))?;
     let (source_size_bytes, source_modified_ns) = source_version(source_path)?;
     let page_count = get_pdf_page_count(source_path)?;
-    if checkpoint.schema_version != CHECKPOINT_SCHEMA_VERSION
-        || checkpoint.processor_version != PDF_PROCESSOR_VERSION
+    if !matches!(
+        checkpoint.schema_version,
+        LEGACY_CHECKPOINT_SCHEMA_VERSION | CHECKPOINT_SCHEMA_VERSION
+    ) || checkpoint.processor_version != PDF_PROCESSOR_VERSION
         || checkpoint.source_size_bytes != source_size_bytes
         || checkpoint.source_modified_ns != source_modified_ns
         || checkpoint.page_count != page_count

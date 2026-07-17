@@ -37,7 +37,7 @@ import {
   mergeManualPageOrder,
   normalizeEvidencePathForOrdering,
 } from "@/lib/evidence-pagination"
-import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
+import { getOcrAvailability, getOcrCacheExpectation } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import {
   beginSharedOcrBatch,
@@ -371,9 +371,11 @@ async function loadEvidenceDocuments(casePath: string) {
   const documents = await Promise.all(
     files.map(async (file) => {
       const ocrText = (
-        await readGlobalOcrCache(casePath, file.absolutePath, {
-          ocrModel: ocrConfig?.model,
-        })
+        await readGlobalOcrCache(
+          casePath,
+          file.absolutePath,
+          getOcrCacheExpectation(ocrConfig),
+        )
       ) ?? ""
       return {
         filePath: file.relativePath,
