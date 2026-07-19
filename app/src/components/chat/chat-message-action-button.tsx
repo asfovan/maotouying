@@ -26,7 +26,7 @@ export function ChatMessageActionButton({
   ariaHidden,
 }: ChatMessageActionButtonProps) {
   const buttonClassName = cn(
-    "inline-flex h-6 items-center rounded text-[11px] leading-none text-muted-foreground transition-colors hover:bg-primary/10 hover:text-primary",
+    "inline-flex h-6 items-center rounded text-[11px] leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-emphasis",
     iconOnly ? "w-6 justify-center" : "gap-1 px-2",
     className,
   )

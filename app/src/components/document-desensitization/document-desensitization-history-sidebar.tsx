@@ -105,8 +105,9 @@ export function DocumentDesensitizationHistorySidebar() {
                 <div
                   key={record.id}
                   className={cn(
-                    "group relative cursor-pointer rounded-md px-2 py-2 transition-colors hover:bg-accent/50",
-                    isSelected && "bg-accent",
+                    "group relative cursor-pointer rounded-md px-2 py-2 transition-[background-color,color,transform,box-shadow] hover:bg-surface-hover",
+                    isSelected &&
+                      "-translate-y-px bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
                   )}
                   onClick={() => handleSelect(record)}
                   role="button"
@@ -127,7 +128,7 @@ export function DocumentDesensitizationHistorySidebar() {
                     align="start"
                   />
                   <div className="mt-0.5 flex items-center gap-2">
-                    <span className="text-xs font-medium text-primary">
+                    <span className="text-xs font-medium text-emphasis">
                       {record.replacementCount} 处替换
                     </span>
                     <span className="text-xs text-muted-foreground">

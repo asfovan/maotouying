@@ -164,7 +164,7 @@ export function EvidenceFileList({
 
   return (
     <div
-      className={cn("relative flex h-full min-h-0 flex-col bg-muted/20", className)}
+      className={cn("relative flex h-full min-h-0 flex-col bg-file-tree", className)}
       onContextMenu={openMenu}
     >
       <div className="flex items-center justify-between border-b px-3 py-2">
@@ -216,11 +216,11 @@ export function EvidenceFileList({
               <div
                 key={file.path}
                 className={cn(
-                  "flex items-center gap-2 px-3 py-1.5 text-xs transition-colors",
+                  "flex items-center gap-2 rounded-md px-3 py-1.5 text-xs transition-[background-color,color,transform,box-shadow]",
                   selectedFile === file.path
-                    ? "bg-primary/10 text-primary"
-                    : "text-foreground hover:bg-accent",
-                  isBoundToTarget && "bg-emerald-50/70 text-emerald-700",
+                    ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                    : "text-foreground hover:bg-surface-hover",
+                  isBoundToTarget && "text-emerald-700",
                 )}
               >
                 {bindingTargetLive ? (
@@ -243,7 +243,7 @@ export function EvidenceFileList({
                         event.stopPropagation()
                         void handleBind(file.path)
                       }}
-                      className="rounded p-0.5 text-emerald-600 transition-colors hover:bg-emerald-100 hover:text-emerald-700"
+                      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
                       title="绑定到当前条目"
                     >
                       <Link2 className="h-3.5 w-3.5" />

@@ -120,7 +120,7 @@ export function DocumentDesensitizationResults({
                     <button
                       type="button"
                       onClick={onOpenOrganizedSource}
-                      className="block w-full truncate rounded-md text-left font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      className="block w-full truncate rounded-md text-left font-medium text-emphasis outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                       title={result.organizedSourcePath}
                     >
                       {organizedSourceLabel}
@@ -133,7 +133,7 @@ export function DocumentDesensitizationResults({
                     <button
                       type="button"
                       onClick={onOpenOutput}
-                      className="block w-full truncate rounded-md text-left font-medium text-primary outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
+                      className="block w-full truncate rounded-md text-left font-medium text-emphasis outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
                       title={result.outputPath}
                     >
                       {outputLabel}
@@ -168,7 +168,7 @@ export function DocumentDesensitizationResults({
 
           <section className="rounded-2xl border bg-card p-6 shadow-sm">
             <div className="mb-4 flex items-center gap-2">
-              <ShieldCheck className="h-5 w-5 text-primary" />
+              <ShieldCheck className="h-5 w-5 text-emphasis" />
               <h2 className="text-xl font-semibold">脱敏统计</h2>
             </div>
             <div className="space-y-3">
@@ -185,7 +185,7 @@ export function DocumentDesensitizationResults({
                         </p>
                       ) : null}
                     </div>
-                    <div className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">
+                    <div className="shrink-0 rounded-full bg-muted px-2 py-1 text-xs font-medium text-emphasis">
                       {field.count} 处
                     </div>
                   </div>

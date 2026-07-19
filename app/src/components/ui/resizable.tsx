@@ -42,7 +42,7 @@ function ResizableHandle({
     <Separator
       data-slot="resizable-handle"
       className={cn(
-        "relative flex w-1.5 cursor-col-resize items-center justify-center bg-border/40 transition-colors hover:bg-primary/20 data-[orientation=horizontal]:h-1.5 data-[orientation=horizontal]:w-full data-[orientation=horizontal]:cursor-row-resize",
+        "relative flex w-1.5 cursor-col-resize items-center justify-center bg-border/40 transition-colors hover:bg-surface-hover data-[orientation=horizontal]:h-1.5 data-[orientation=horizontal]:w-full data-[orientation=horizontal]:cursor-row-resize",
         className
       )}
       {...props}

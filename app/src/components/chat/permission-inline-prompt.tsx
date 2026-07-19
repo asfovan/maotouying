@@ -26,7 +26,7 @@ export function PermissionInlinePrompt() {
               className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full ${
                 ask.highRisk
                   ? "bg-destructive/10 text-destructive"
-                  : "bg-primary/10 text-primary"
+                  : "bg-muted text-emphasis"
               }`}
             >
               {ask.highRisk ? (

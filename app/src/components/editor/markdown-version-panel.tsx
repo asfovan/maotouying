@@ -87,8 +87,8 @@ export function MarkdownVersionPanel({
             {[...versions].reverse().map((version) => (
               <li
                 key={version.id}
-                className={`group flex min-w-0 cursor-pointer items-start gap-2 overflow-hidden px-3 py-2.5 hover:bg-muted/50 ${
-                  selected.includes(version.id) ? "bg-primary/10" : ""
+                className={`group flex min-w-0 cursor-pointer items-start gap-2 overflow-hidden px-3 py-2.5 hover:bg-surface-hover ${
+                  selected.includes(version.id) ? "bg-muted" : ""
                 }`}
                 onClick={() => toggleSelect(version.id)}
               >

@@ -125,10 +125,10 @@ function TreeNode({
             setSelectedFile(node.path)
           }}
           onContextMenu={(event) => onOpenMenu(event, "dir", node)}
-          className={`flex w-full min-w-0 items-center gap-1 py-1 text-sm ${
+          className={`flex w-full min-w-0 items-center gap-1 rounded-md py-1 pr-2 text-sm transition-[background-color,color,transform,box-shadow] ${
             isSelected
-              ? "bg-accent text-accent-foreground"
-              : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+              ? "relative z-10 -translate-y-px bg-selected-surface text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+              : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
           }`}
           style={{ paddingLeft }}
         >
@@ -137,7 +137,7 @@ function TreeNode({
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0" />
           )}
-          <Folder className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+          <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <TruncatedTextTooltip
             text={node.name}
             className="flex-1 text-left"
@@ -167,10 +167,10 @@ function TreeNode({
         setSelectedFile(node.path)
         onOpenMenu(event, "file", node)
       }}
-      className={`flex w-full min-w-0 items-center gap-1 py-1 text-sm ${
+      className={`flex w-full min-w-0 items-center gap-1 rounded-md py-1 pr-2 text-sm transition-[background-color,color,transform,box-shadow] ${
         isSelected
-          ? "bg-accent text-accent-foreground"
-          : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+          ? "relative z-10 -translate-y-px bg-selected-surface text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+          : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
       }`}
       style={{ paddingLeft: paddingLeft + 14 }}
     >
@@ -500,7 +500,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
       </AlertDialog>
 
       <ScrollArea
-        className="h-full min-w-0 overflow-hidden"
+        className="h-full min-w-0 overflow-hidden bg-file-tree"
         onContextMenu={openBlankMenu}
       >
         <div

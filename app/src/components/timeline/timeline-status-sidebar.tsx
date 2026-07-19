@@ -167,7 +167,7 @@ function TimelineTreeItem({
         <button
           type="button"
           onClick={() => onToggle(node.key)}
-          className="flex w-full items-center gap-1 rounded-md py-1.5 pr-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          className="flex w-full items-center gap-1 rounded-md py-1.5 pr-2 text-left text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
           style={{ paddingLeft }}
         >
           {isExpanded ? (
@@ -175,7 +175,7 @@ function TimelineTreeItem({
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0" />
           )}
-          <Folder className="h-3.5 w-3.5 shrink-0 text-blue-400" />
+          <Folder className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
           <TruncatedTextTooltip
             text={node.name}
             className="min-w-0 flex-1 text-xs font-medium"
@@ -219,8 +219,9 @@ function TimelineTreeItem({
       type="button"
       onClick={() => onFileSelect(node.absolutePath)}
       className={cn(
-        "w-full rounded-md py-1.5 pr-2 text-left transition-colors hover:bg-accent/50",
-        isSelected && "bg-accent",
+        "w-full rounded-md py-1.5 pr-2 text-left transition-[background-color,color,transform,box-shadow] hover:bg-surface-hover",
+        isSelected &&
+          "-translate-y-px bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
       )}
       style={{ paddingLeft: filePaddingLeft }}
     >

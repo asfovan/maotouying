@@ -93,7 +93,7 @@ export function ChatInput({
                   <button
                     type="button"
                     onClick={() => removePendingChatMention(mention.path)}
-                    className="rounded p-0.5 opacity-70 hover:bg-background hover:opacity-100"
+                    className="rounded p-0.5 opacity-70 hover:bg-surface-hover hover:opacity-100"
                     aria-label={`移除 ${mention.title}`}
                   >
                     <X className="h-3 w-3" />
@@ -104,7 +104,7 @@ export function ChatInput({
             <button
               type="button"
               onClick={clearPendingChatMentions}
-              className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+              className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
               aria-label="移除全部引用文件"
               title="全部移除"
             >

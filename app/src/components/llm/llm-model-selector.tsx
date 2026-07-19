@@ -177,10 +177,10 @@ function TechSelect({ ariaLabel, children, disabled, onValueChange, value, value
         disabled={disabled}
         className="h-8 w-fit min-w-0 justify-start gap-1 border-0 bg-transparent px-1.5 font-mono text-[12px] shadow-none hover:bg-accent focus-visible:ring-ring"
       >
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emphasis" aria-hidden="true" />
         <SelectValue className="text-foreground">{() => valueLabel}</SelectValue>
       </SelectTrigger>
-      <SelectContent className="bg-background">
+      <SelectContent>
         {children}
       </SelectContent>
     </Select>
@@ -205,7 +205,7 @@ function TechSelectItem({ children, disabled, selected, value }: TechSelectItemP
         <span
           className={cn(
             "h-1.5 w-1.5 rounded-full",
-            selected ? "bg-emerald-500" : "bg-transparent",
+            selected ? "bg-emphasis" : "bg-transparent",
           )}
           aria-hidden="true"
         />
@@ -246,8 +246,8 @@ function ThinkingToggle({ config, onChange }: ThinkingToggleProps) {
             className={cn(
               "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
-                ? "text-emerald-500 hover:text-emerald-600"
-                : "text-muted-foreground hover:text-foreground",
+                ? "bg-control-pressed text-foreground hover:bg-control-pressed"
+                : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
             )}
           />
         }
@@ -293,8 +293,8 @@ function WebSearchToggle({ config, provider, onChange }: WebSearchToggleProps) {
             className={cn(
               "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               !supported && "cursor-not-allowed text-muted-foreground/40",
-              supported && active && "text-sky-500 hover:text-sky-600",
-              supported && !active && "text-muted-foreground hover:text-foreground",
+              supported && active && "bg-control-pressed text-foreground hover:bg-control-pressed",
+              supported && !active && "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
             )}
           />
         }

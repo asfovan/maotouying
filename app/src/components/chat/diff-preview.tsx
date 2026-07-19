@@ -17,7 +17,7 @@ function getLineClass(line: string): string {
     return "bg-red-500/10 text-red-700 dark:text-red-300"
   }
   if (line.startsWith("@@")) {
-    return "bg-primary/10 text-primary"
+    return "bg-muted text-emphasis"
   }
   return "text-muted-foreground"
 }

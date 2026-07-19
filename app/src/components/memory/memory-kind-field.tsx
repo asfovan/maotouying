@@ -27,8 +27,8 @@ export function MemoryKindField({
               key={definition.key}
               className={`cursor-pointer rounded-lg border px-3 py-2 transition-colors ${
                 selected
-                  ? "border-primary bg-primary/5"
-                  : "border-border bg-background hover:border-primary/40 hover:bg-muted/20"
+                  ? "border-primary bg-muted"
+                  : "border-border bg-background hover:border-primary/40 hover:bg-surface-hover"
               }`}
             >
               <input

@@ -87,7 +87,7 @@ export function ContractReviewResults({
                 <p>审查时间：{reviewedAtLabel}</p>
               </div>
             </div>
-            <div className="rounded-2xl bg-primary/10 px-4 py-3 text-sm font-medium text-primary">
+            <div className="rounded-2xl bg-muted px-4 py-3 text-sm font-medium text-emphasis">
               综合评估：{overallAssessmentLabel(result.summary.overall_assessment)}
             </div>
           </div>
@@ -95,7 +95,7 @@ export function ContractReviewResults({
 
         <section className="rounded-2xl border bg-card p-6 shadow-sm">
           <div className="mb-4 flex items-center gap-2">
-            <CheckCircle2 className="h-5 w-5 text-primary" />
+            <CheckCircle2 className="h-5 w-5 text-emphasis" />
             <h2 className="text-xl font-semibold">合同要素</h2>
           </div>
           <div className="grid gap-4 md:grid-cols-2">
@@ -147,7 +147,7 @@ export function ContractReviewResults({
         <section className="rounded-2xl border bg-card p-6 shadow-sm">
           <div className="mb-4 flex items-center justify-between gap-4">
             <div className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-primary" />
+              <AlertTriangle className="h-5 w-5 text-emphasis" />
               <h2 className="text-xl font-semibold">风险项</h2>
             </div>
             <div className="flex flex-wrap gap-2 text-xs">

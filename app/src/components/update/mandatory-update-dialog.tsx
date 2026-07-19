@@ -134,7 +134,7 @@ function DialogBody({ state }: { state: UpdateState }) {
   if (state.kind === "installing") {
     return (
       <div className="flex items-center gap-3 text-sm">
-        <LoaderCircle className="h-4 w-4 animate-spin text-primary" />
+        <LoaderCircle className="h-4 w-4 animate-spin text-emphasis" />
         <span>正在安装，应用即将自动重启。</span>
       </div>
     )
@@ -196,7 +196,7 @@ function ReleaseNotes({ body }: { body?: string }) {
         components={{
           a: ({ children, href, ...props }) => (
             <a
-              className="text-primary underline underline-offset-4"
+              className="text-emphasis underline underline-offset-4"
               href={href}
               onClick={(event) => {
                 event.preventDefault()

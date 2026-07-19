@@ -472,7 +472,7 @@ export function EvidenceBookPanel() {
                     "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                     activeTab === "book"
                       ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+                      : "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                   )}
                 >
                   证据册
@@ -484,7 +484,7 @@ export function EvidenceBookPanel() {
                     "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
                     activeTab === "table"
                       ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground",
+                      : "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                   )}
                 >
                   证据表
@@ -497,7 +497,7 @@ export function EvidenceBookPanel() {
                     activeTab === "catalog"
                       ? "bg-primary text-primary-foreground"
                       : hasResults
-                        ? "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                        ? "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground"
                         : "bg-muted/70 text-muted-foreground/60",
                   )}
                 >
@@ -511,7 +511,7 @@ export function EvidenceBookPanel() {
                     activeTab === "pages"
                       ? "bg-primary text-primary-foreground"
                       : canUsePages
-                        ? "bg-muted text-muted-foreground hover:bg-muted/80 hover:text-foreground"
+                        ? "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground"
                         : "bg-muted/70 text-muted-foreground/60",
                   )}
                 >
@@ -620,7 +620,7 @@ export function EvidenceBookPanel() {
               {previewFile && (
                 <>
                   <div
-                    className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+                    className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-surface-hover active:bg-control-pressed"
                     onMouseDown={handlePreviewResizeStart}
                   />
                   <EvidencePreviewPanel

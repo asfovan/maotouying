@@ -19,7 +19,7 @@ export function WorkflowCard({ meta, config, locked, onEnter }: WorkflowCardProp
       onClick={onEnter}
       className={cn(
         "group relative flex flex-col items-start gap-3 rounded-lg border bg-card p-5 text-left transition-all",
-        "hover:border-primary/40 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/40",
+        "hover:border-primary/40 hover:shadow-md focus:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         locked && "opacity-90",
       )}
     >
@@ -30,7 +30,7 @@ export function WorkflowCard({ meta, config, locked, onEnter }: WorkflowCardProp
       ) : null}
 
       <div className="flex items-center gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-emphasis">
           <Icon className="h-5 w-5" />
         </span>
         <h3 className="text-base font-semibold">{meta.title}</h3>
@@ -56,7 +56,7 @@ export function WorkflowCard({ meta, config, locked, onEnter }: WorkflowCardProp
 type CardTagVariant = "default" | "success" | "vip" | "muted"
 
 const TAG_STYLES: Record<CardTagVariant, string> = {
-  default: "bg-primary/10 text-primary",
+  default: "bg-muted text-emphasis",
   success: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400",
   vip: "bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
   muted: "bg-muted text-muted-foreground",

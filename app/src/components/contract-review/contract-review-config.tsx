@@ -40,7 +40,7 @@ export function ContractReviewConfig({
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
         <div className="rounded-2xl border bg-card p-6 shadow-sm">
           <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-emphasis">
               <FileSearch className="h-6 w-6" />
             </div>
             <div className="space-y-2">

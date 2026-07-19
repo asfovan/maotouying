@@ -32,10 +32,10 @@ export function AccountNav() {
                 key={id}
                 type="button"
                 onClick={() => setAccountTab(id)}
-                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-colors ${
+                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-sm transition-[background-color,color,transform,box-shadow] ${
                   active
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                    ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                    : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
                 }`}
               >
                 <Icon className="h-4 w-4 shrink-0" />

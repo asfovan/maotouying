@@ -277,7 +277,7 @@ export function SidebarPanel() {
             <button
               type="button"
               onClick={() => setEditDialogOpen(true)}
-              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
             >
               {currentCase?.caseNumber ?? "未填写，点击修改"}
             </button>
@@ -287,7 +287,7 @@ export function SidebarPanel() {
             <button
               type="button"
               onClick={() => setEditDialogOpen(true)}
-              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+              className="mt-1 block rounded-md px-1 py-0.5 text-left text-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
             >
               {currentCase?.caseType ?? "未填写，点击修改"}
             </button>
@@ -362,7 +362,7 @@ export function SidebarPanel() {
         </Suspense>
       ) : null}
 
-      <div className="flex h-full flex-col">
+      <div className="flex h-full flex-col bg-left-sidebar">
         <div className="min-h-0 flex-1 overflow-hidden">{renderContent()}</div>
         <AccountFooter />
       </div>

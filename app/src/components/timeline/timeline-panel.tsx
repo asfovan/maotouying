@@ -529,7 +529,7 @@ export function TimelinePanel() {
                 <div className="mb-4 rounded-2xl border bg-card px-4 py-3 shadow-sm">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-muted text-emphasis">
                         <CalendarDays className="h-5 w-5" />
                       </div>
                       <div className="min-w-0">
@@ -571,8 +571,8 @@ export function TimelinePanel() {
                               className={cn(
                                 "inline-flex min-h-10 items-center justify-center rounded-full border px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
                                 isExpanded
-                                  ? "border-primary/30 bg-primary/10 text-primary shadow-sm"
-                                  : "border-border bg-background text-foreground hover:border-primary/20 hover:bg-muted/30",
+                                  ? "border-primary/30 bg-muted text-emphasis shadow-sm"
+                                  : "border-border bg-background text-foreground hover:border-primary/20 hover:bg-surface-hover",
                               )}
                             >
                               {group.yearLabel}
@@ -583,7 +583,7 @@ export function TimelinePanel() {
                             <button
                               type="button"
                               onClick={() => toggleExpanded(group.yearKey)}
-                              className="flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-muted/20"
+                              className="flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
                             >
                               <div className="min-w-0 space-y-1.5">
                                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -639,7 +639,7 @@ export function TimelinePanel() {
         {previewFile ? (
           <>
             <div
-              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-surface-hover active:bg-control-pressed"
               onMouseDown={handlePreviewResizeStart}
             />
             <TimelinePreviewPanel
@@ -711,7 +711,7 @@ function TimelinePreviewPanel({
               {fileEvents.map((event) => (
                 <div key={event.id} className="rounded-lg border bg-muted/30 px-3 py-2">
                   <div className="flex items-center gap-2">
-                    <span className="shrink-0 rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">
+                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-emphasis">
                       {event.date}
                     </span>
                   </div>

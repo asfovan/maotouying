@@ -268,7 +268,7 @@ export function WalletTab() {
               </thead>
               <tbody className="divide-y">
                 {orders.map((order) => (
-                  <tr key={order.id} className="hover:bg-muted/20">
+                  <tr key={order.id} className="hover:bg-surface-hover">
                     <td className="px-4 py-3 text-muted-foreground">{formatDateTime(order.created_at)}</td>
                     <td className="px-4 py-3 font-medium">{formatCurrency(order.amount)}</td>
                     <td className="px-4 py-3">{formatOrderType(order.order_type)}</td>

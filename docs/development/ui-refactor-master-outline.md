@@ -1,0 +1,158 @@
+# 猫头鹰 UI 与布局重构总体大纲
+
+## 文档定位
+
+本文档记录 UI 重构的稳定边界、阶段顺序与统一验收门槛，不展开阶段内的具体组件实现。每个 PHASE 开始前必须另建实施说明；阶段完成并由用户明确验收后，才能进入下一阶段。
+
+## 总体目标
+
+主窗口最终采用严格三列结构：
+
+```text
+单一菜单栏｜工作区｜常驻工作区文件
+```
+
+- 左侧不再保留“图标栏＋功能侧栏”的双层结构，也不再提供“材料”菜单。
+- 中间使用当前案件父级 Tab，以及“功能单例＋文件多开”的子级 Tab。
+- AI 助手迁移到标签固定为 `assistant` 的 Tauri 原生从属窗口。
+- `source/main.png`、`source/chat-panel.png`、`source/settings.png`、`source/skill-main.png` 与 `source/skill-my.png` 仅作为视觉和布局参考。
+- 不新增 Skill 市场、定时任务、浏览器、组织等能力，不修改案件数据格式或后端 API。
+- 业务组件只使用 `@/components/ui/*` 暴露的本地 shadcn 组件；`@base-ui/react` 只允许出现在 shadcn UI 封装内部。
+- 可调整分栏只通过 `@/components/ui/resizable` 使用；`react-resizable-panels` 只允许由该本地 shadcn 封装直接导入。
+
+## 2026-07-19 基线
+
+- 基线提交：`6ad8334`（`chore(release): bump version to 0.2.14`）。
+- `app/` Git 跟踪文件：482 个。
+- 完整备份：`source/app-ui-baseline-v0.2.14-20260719/`。
+- 备份时间：`2026-07-19 01:21:12 +08:00`（Asia/Shanghai）。
+- 备份清单：`source/app-ui-baseline-v0.2.14-20260719/SHA256SUMS`。
+- TypeScript：`npm run typecheck` 通过。
+- 自动化测试：76 个测试文件、398 个测试通过。
+- 用户工作树中已删除的 `docs/development/shadcn-ui-migration-outline.md` 保持删除，不恢复、不覆盖。
+
+## 分栏开源方案对比
+
+调研数据来自 GitHub 与 npm，时间为 2026-07-19。三者均支持 React 19，许可证均为 MIT。
+
+| 方案 | 活跃度与社区 | 技术模型 | 与本项目匹配度 | 结论 |
+| --- | --- | --- | --- | --- |
+| `bvaughn/react-resizable-panels` | GitHub 约 5.3k stars、222 forks，2026-07-12 仍有推送；npm 最新版 4.12.2 | 专注可调整 Panel/Separator，不接管业务 Tab 或工作区状态 | 项目已使用并已有本地 shadcn 包装；`package.json` 声明 `^4.9.0`，锁文件解析为 4.12.2 | 继续使用，不新增布局依赖 |
+| `caplin/FlexLayout` | GitHub 约 1.3k stars、214 forks，2026-07-14 仍有推送；npm 最新版 0.10.0 | 完整 Docking Layout 与模型驱动 Tab | 能力充足但会引入第二套 Tab、拖放、持久化和主题模型，迁移面过大 | 不引入 |
+| `johnwalley/allotment` | GitHub 约 1.25k stars、69 forks，2026-07-13 仍有推送；npm 最新版 1.20.5 | VS Code 风格 Split View | 可完成三列，但与现有分栏能力重复，且需要替换当前包装与持久化接口 | 不引入 |
+
+上游地址：
+
+- <https://github.com/bvaughn/react-resizable-panels>
+- <https://github.com/caplin/FlexLayout>
+- <https://github.com/johnwalley/allotment>
+
+## Resizable 使用约定
+
+- shadcn Resizable 与 `bvaughn/react-resizable-panels` 不是二选一：前者是复制到项目内的组件源码，后者仍是其底层 npm 运行时依赖。
+- PHASE 1 开始时同步官方 `base-nova` Resizable 实现，并只保留项目所需的中性 1px 分隔线与至少 6px 拖动命中区。
+- 主工作台业务层只使用 `ResizablePanelGroup`、`ResizablePanel`、`ResizableHandle`，移除手写 `mousemove`、宽度计算与拖动状态。
+- 使用官方 `orientation`、`onLayoutChanged` 与 Panel ref API；仅在 `meta.isUserInteraction` 为真时持久化布局。
+- 禁止业务代码直接导入 `react-resizable-panels`，不引入 FlexLayout 或 Allotment。
+
+## 浅色配色基线
+
+浅色主题使用 HEX 原值语义 Token，不转换为 OKLCH，也不通过透明度混色改变目标表面颜色。
+
+| 用途 | 色值 |
+| --- | --- |
+| 应用主画布 | `#F2EEE6` |
+| 全局悬停 | `#EEEEEA` |
+| 左侧栏 | `#F6F4EF` |
+| 左栏选中 | `#FAF9F5` |
+| 中间工作区 | `#FAF9F5` |
+| 父级 Tab | `#E7E4DB` |
+| 父级 Tab 控件选中/按下 | `#DCDBD1` |
+| 子级 Tab 选中 | `#EEEEEA` |
+| 右侧文件树 | `#F6F4EF` |
+| 文件树选中 | `#FAF9F5` |
+| 主操作默认 | `#E7E4DB` |
+| 主操作悬停/按下 | `#DCDBD1` |
+
+左栏与文件树选中项统一上移 1px，并使用 `0 1px 2px rgb(37 38 34 / 10%)` 轻阴影；错误、警告、成功等语义状态色可以保留，但不得承担导航、按钮或选中装饰。
+
+## 锁定的主窗口交互
+
+### 左侧菜单
+
+展开时显示图标与文字，折叠后保留图标。顺序固定为：案件总览、搜索、AI 助手、技能中心、工作流、OCR 预处理；底部为公告、账户、设置、切换案件。
+
+左菜单与右侧文件栏均可拖动调整、折叠，并通过 Tauri Store 保存宽度与折叠状态。
+
+### 父级与子级 Tab
+
+- 父级 Tab 固定显示当前案件名称；右侧 `+` 保留为 disabled，并提示“多案件工作区将在后续版本开放”。
+- 案件总览子级 Tab 固定且不可关闭。
+- 搜索、技能、工作流、OCR、公告和各法律工作流为单例 Tab。
+- 文件按标准化绝对路径去重，可多开、激活与关闭。
+- 每个案件保存打开的 Tab 与活动 Tab；恢复时自动剔除不存在的文件。
+- 关闭或切换未保存文档继续沿用现有确认保护。
+
+### 常驻文件栏
+
+右侧完整保留现有案件材料的刷新、导入、目录树、右键操作和文件管理能力。点击文件同时打开或激活文件 Tab，并更新 AI 助手的待关联文件；助手隐藏或最小化时不抢焦点。
+
+### 账户、设置与公告
+
+账户与设置使用主窗口内的大型弹窗；公告使用工作区单例 Tab，同时保留新公告弹窗。
+
+## AI 助手窗口与跨窗口契约
+
+- Rust 侧提供单例 `show_assistant_window` / `hide_assistant_window`，窗口标签固定为 `assistant`。
+- 窗口以 `main` 为 parent，不启用系统级 always-on-top；主窗口最小化时随之隐藏。
+- 助手窗口仅包含“历史会话｜聊天”两列，不显示父级或子级 Tab。
+- 关闭窗口只隐藏，流式回答和自动保存继续运行；再次点击 AI 助手后恢复并聚焦。
+- 主窗口负责案件、文件树和工作区 Tab；助手窗口独占聊天 Zustand、流式任务与聊天自动保存，避免两个 WebView 并发写聊天快照。
+
+类型化事件固定为：
+
+- `assistant:case-changed`
+- `assistant:attach-reference`
+- `assistant:run-skill`
+- `assistant:status`
+- `workspace:open-file`
+- `workspace:refresh-files`
+- `shared:auth-changed`
+- `shared:llm-config-changed`
+
+所有案件和文件事件必须携带 `casePath` 并校验当前案件。切换案件时若助手仍在生成，先确认停止，再保存当前会话并载入新案件。类型层新增 `WorkspaceTab`、`WorkspaceSessionV1`、`PanelLayoutState` 与各事件载荷类型。
+
+## PHASE 路线
+
+1. **PHASE 0 — 视觉底座与案件选择页**：暖白主画布、中性操作面、低对比边框、圆角与排版 Token；重构启动、案件选择、新建/打开案件、最近案件和错误状态；保持匿名使用与登录逻辑不变。
+2. **PHASE 1 — 主窗口壳层与文件工作区**：严格三列、父子 Tab、面板伸缩折叠、案件总览、常驻文件栏，以及文件预览和编辑能力迁移；暂未迁移功能放入兼容容器，不形成第四个全局栏。
+3. **PHASE 2 — AI 助手原生窗口**：窗口生命周期、两列聊天布局、案件同步、材料关联、技能调用和输出文件回流；验证窗口隐藏期间流式任务继续。
+4. **PHASE 3 — 技能中心**：内置、用户级、案件级技能的展示、筛选、创建、编辑、删除和重载；运行技能统一打开助手窗口；不实现 Skill 市场和激活码。
+5. **PHASE 4 — OCR 预处理**：扫描、处理、缓存、错误和后台任务状态；先稳定 OCR 缓存链路。
+6. **PHASE 5 — 全文搜索**：搜索框、过滤、索引状态与结果进入搜索 Tab；点击结果打开文件 Tab；`Ctrl/Cmd+F` 激活搜索。
+7. **PHASE 6 — 工作流中心与合同审查**：动态工作流入口、VIP 守卫、合同配置、进度、历史与结果。
+8. **PHASE 7 — 证据册**：证据选择、分组、元数据、排序、页码、目录生成与导出。
+9. **PHASE 8 — 时间线**：事件抽取、状态、编辑、预览与持久化。
+10. **PHASE 9 — 文档脱敏**：配置、运行进度、后台执行、历史与结果导出。
+11. **PHASE 10 — 账户、设置与公告**：账户、钱包、会员、API Key、用量、模型、权限和更新进入大型设置弹窗；公告进入单例 Tab。
+12. **PHASE 11 — 收口与发布级回归**：移除旧 `materials`/`assistant` 主视图、旧全局侧栏与右侧聊天面板；收敛原生控件、颜色与交互，完成键盘、无障碍、最小尺寸、暗色基础设施和全功能回归。
+
+## 统一验收门槛
+
+每个 PHASE 必须完成与其风险相称的自动化测试，并通过：
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+涉及 Rust 时还必须在 Windows 侧执行：
+
+```bash
+npm run bridge:windows:cargo:check
+```
+
+每阶段都要通过 `npm run bridge:windows:tauri:dev` 真机验收；主窗口至少检查默认尺寸、最小尺寸与 Windows 125% 缩放。重点自动化覆盖 Tab 去重与恢复、缺失文件清理、未保存保护、面板持久化、助手单例和跨窗口事件。
+
+每个 PHASE 完成后停止并等待用户明确验收。提交、合并、推送、分支删除和发版均不在阶段默认授权范围内。

@@ -161,7 +161,7 @@ function UpdateStatus({ state, onCheck, onInstall }: UpdateStatusProps) {
       return (
         <div className="rounded-md border bg-muted/20 p-3 text-sm">
           <div className="flex items-center gap-2 font-medium">
-            <LoaderCircle className="h-4 w-4 animate-spin text-primary" />
+            <LoaderCircle className="h-4 w-4 animate-spin text-emphasis" />
             <span>正在安装，请勿关闭应用...</span>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
@@ -299,7 +299,7 @@ function ReleaseNotes({ body }: { body?: string }) {
             ),
             a: ({ children, href, ...props }) => (
               <a
-                className="text-primary underline underline-offset-4"
+                className="text-emphasis underline underline-offset-4"
                 href={href}
                 onClick={(event) => {
                   event.preventDefault()

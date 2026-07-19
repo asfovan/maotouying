@@ -88,7 +88,7 @@ function StepDot({
       className={cn(
         "relative flex h-5 w-5 items-center justify-center rounded-full border transition-all",
         status === "done" && "border-emerald-600 bg-emerald-600 text-white",
-        status === "active" && "border-primary bg-primary text-primary-foreground shadow-[0_0_0_4px] shadow-primary/10",
+        status === "active" && "border-primary bg-primary text-primary-foreground shadow-[0_0_0_4px] shadow-foreground/10",
         status === "pending" && "border-border bg-background text-muted-foreground",
         status === "blocked" && "border-dashed border-border bg-muted/40 text-muted-foreground",
       )}
@@ -307,7 +307,7 @@ export function EvidenceWorkflowBar({
                       className={cn(
                         "flex items-center justify-center gap-1 text-[11px] leading-none transition-colors",
                         status === "done" && "text-emerald-700 dark:text-emerald-300",
-                        status === "active" && "font-medium text-primary",
+                        status === "active" && "font-medium text-emphasis",
                         status === "pending" && "text-muted-foreground",
                         status === "blocked" && "text-muted-foreground/80",
                       )}
@@ -319,7 +319,7 @@ export function EvidenceWorkflowBar({
                             render={
                               <button
                                 type="button"
-                                className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+                                className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 aria-label={`${step.shortLabel}使用说明`}
                               />
                             }
@@ -336,7 +336,7 @@ export function EvidenceWorkflowBar({
                       className={cn(
                         "text-[10px] leading-none tabular-nums transition-colors",
                         status === "done" && "text-emerald-600/80 dark:text-emerald-400/80",
-                        status === "active" && "text-primary/90",
+                        status === "active" && "text-emphasis/90",
                         status === "pending" && "text-muted-foreground/80",
                         status === "blocked" && "text-muted-foreground/60",
                       )}

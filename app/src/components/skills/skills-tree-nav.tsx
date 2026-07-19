@@ -21,10 +21,10 @@ export function SkillsTreeNav() {
               type="button"
               onClick={() => setActiveSkillGroup(group.label)}
               className={cn(
-                "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-colors",
+                "flex w-full items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-[background-color,color,transform,box-shadow]",
                 activeSkillGroup === group.label
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/60 hover:text-accent-foreground"
+                  ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                  : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
               )}
               aria-current={activeSkillGroup === group.label ? "true" : undefined}
             >

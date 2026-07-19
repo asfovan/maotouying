@@ -26,10 +26,10 @@ export function SearchResultItem({ match, onOpen }: SearchResultItemProps) {
     <button
       type="button"
       onClick={onOpen}
-      className="w-full rounded-2xl border bg-card p-3 text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/30"
+      className="w-full rounded-2xl border bg-card p-3 text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-surface-hover"
     >
       <div className="flex items-center gap-2 text-sm font-medium text-foreground">
-        <FileText className="h-4 w-4 shrink-0 text-primary" />
+        <FileText className="h-4 w-4 shrink-0 text-emphasis" />
         <span className="truncate">{match.file_path}</span>
       </div>
       <div className="mt-2 text-sm leading-6 text-muted-foreground">

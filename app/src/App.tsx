@@ -1,5 +1,6 @@
 import { lazy, Suspense, useState, useEffect, useRef } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
+import { CircleAlert } from "lucide-react"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
 import { ensureCaseSubdirs, listDirectory, openCase } from "@/commands/fs"
@@ -43,6 +44,7 @@ import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import { prepareDevelopmentCredentials } from "@/lib/development-credential-migration"
 import type { Case } from "@/types/case"
+import { AppLoadingScreen } from "@/components/app/app-loading-screen"
 
 const INIT_TIMEOUT_MS = 3000
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
@@ -371,9 +373,10 @@ function AuthenticatedApp() {
 
   if (loading) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background text-muted-foreground">
-        加载中...
-      </div>
+      <AppLoadingScreen
+        title="正在恢复工作台"
+        description="正在读取配置、最近案件与本地工作区状态。"
+      />
     )
   }
 
@@ -400,12 +403,19 @@ function AuthenticatedApp() {
             if (!next) setOpenCaseError(null)
           }}
         >
-          <AlertDialogContent className="sm:max-w-md">
+          <AlertDialogContent className="sm:max-w-lg">
             <AlertDialogHeader>
-              <AlertDialogTitle>无法打开案件</AlertDialogTitle>
-              <AlertDialogDescription className="whitespace-pre-line break-words">
-                {openCaseError ?? ""}
-              </AlertDialogDescription>
+              <div className="flex items-start gap-3 pr-2">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+                  <CircleAlert className="size-4.5" aria-hidden="true" />
+                </div>
+                <div className="min-w-0 pt-0.5">
+                  <AlertDialogTitle>无法打开案件</AlertDialogTitle>
+                  <AlertDialogDescription className="mt-2 whitespace-pre-line break-words leading-5">
+                    {openCaseError ?? ""}
+                  </AlertDialogDescription>
+                </div>
+              </div>
             </AlertDialogHeader>
             <AlertDialogFooter>
               <AlertDialogAction variant="default" onClick={() => setOpenCaseError(null)}>
@@ -422,9 +432,10 @@ function AuthenticatedApp() {
     <>
       <Suspense
         fallback={
-          <div className="flex h-screen items-center justify-center bg-background text-muted-foreground">
-            加载中...
-          </div>
+          <AppLoadingScreen
+            title="正在打开案件工作区"
+            description="正在载入案件概览、材料与工作台组件。"
+          />
         }
       >
         <AppLayout onSwitchCase={handleSwitchCase} />
@@ -539,9 +550,10 @@ function App() {
 
   if (!developmentCredentialsReady) {
     return (
-      <div className="flex h-screen items-center justify-center bg-background text-muted-foreground">
-        正在准备开发环境...
-      </div>
+      <AppLoadingScreen
+        title="正在准备安全环境"
+        description="正在连接本机凭据与应用配置。"
+      />
     )
   }
 

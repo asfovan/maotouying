@@ -33,6 +33,11 @@ const NAV_ITEMS: {
   { view: "ocr-cache", icon: ScanText, label: "OCR 预处理" },
 ]
 
+const ACTIVE_ITEM_CLASS =
+  "-translate-y-px bg-selected-surface text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+const INACTIVE_ITEM_CLASS =
+  "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+
 interface IconSidebarProps {
   onSwitchCase: () => void
   onToggleLeftPanel: () => void
@@ -50,16 +55,16 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
 
   return (
     <TooltipProvider delay={300}>
-      <div className="flex h-full w-12 flex-col items-center border-r bg-muted/50 py-2">
+      <div className="flex h-full w-12 flex-col items-center border-r bg-left-sidebar py-2">
         <div className="flex flex-1 flex-col items-center gap-1">
           {NAV_ITEMS.map(({ view, icon: Icon, label }) => (
             <Tooltip key={view}>
               <TooltipTrigger
                 onClick={() => handleNavClick(view)}
-                className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+                className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
                   activeView === view
-                    ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                    ? ACTIVE_ITEM_CLASS
+                    : INACTIVE_ITEM_CLASS
                 }`}
                 aria-label={label}
               >
@@ -74,10 +79,10 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
           <Tooltip>
             <TooltipTrigger
               onClick={onToggleLeftPanel}
-              className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+              className={`flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
                 leftPanelCollapsed
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                  ? ACTIVE_ITEM_CLASS
+                  : INACTIVE_ITEM_CLASS
               }`}
             >
               {leftPanelCollapsed ? (
@@ -93,10 +98,10 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
           <Tooltip>
             <TooltipTrigger
               onClick={() => handleNavClick("notifications")}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+              className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
                 activeView === "notifications"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                  ? ACTIVE_ITEM_CLASS
+                  : INACTIVE_ITEM_CLASS
               }`}
               aria-label={
                 unreadAnnouncements > 0 ? `公告（${unreadAnnouncements} 条未读）` : "公告"
@@ -114,10 +119,10 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
           <Tooltip>
             <TooltipTrigger
               onClick={() => setActiveView("account")}
-              className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+              className={`flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
                 activeView === "account"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                  ? ACTIVE_ITEM_CLASS
+                  : INACTIVE_ITEM_CLASS
               }`}
               aria-label="账户"
             >
@@ -128,10 +133,10 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
           <Tooltip>
             <TooltipTrigger
               onClick={() => setActiveView("settings")}
-              className={`flex h-10 w-10 items-center justify-center rounded-md transition-colors ${
+              className={`flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
                 activeView === "settings"
-                  ? "bg-accent text-accent-foreground"
-                  : "text-muted-foreground hover:bg-accent/50 hover:text-accent-foreground"
+                  ? ACTIVE_ITEM_CLASS
+                  : INACTIVE_ITEM_CLASS
               }`}
             >
               <Settings className="h-5 w-5" />
@@ -141,7 +146,7 @@ export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProp
           <Tooltip>
             <TooltipTrigger
               onClick={onSwitchCase}
-              className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground"
+              className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
             >
               <ArrowLeftRight className="h-5 w-5" />
             </TooltipTrigger>

@@ -89,7 +89,7 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2 font-medium">
-            <FileText className="h-4 w-4 text-primary" />
+            <FileText className="h-4 w-4 text-emphasis" />
             <span>{result?.mode === "overwrite_draft" ? "已覆盖草稿" : "已生成草稿"}</span>
             <Badge variant="success" size="xs">{formatBytes(result?.bytesWritten)}</Badge>
           </div>

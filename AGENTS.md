@@ -43,6 +43,13 @@
 3. 确定方案后基于仓库改造;优先级 **改造 > 薄封装 > 重写**
 4. 基于第三方仓库改造时,记录上游版本与改造点
 
+### Resizable 组件边界
+
+- 业务代码只允许通过 `@/components/ui/resizable` 使用可调整分栏
+- `react-resizable-panels` 仅作为本地 shadcn Resizable 封装的底层运行时依赖,禁止在业务组件中直接导入
+- 分栏实现统一使用官方 `orientation`、`onLayoutChanged` 与 Panel ref API;布局持久化只响应 `meta.isUserInteraction`
+- 不引入 FlexLayout、Allotment 或其他重复的分栏依赖
+
 ### 规则维护
 
 - 规则新增、变更或废弃一律修改本文件

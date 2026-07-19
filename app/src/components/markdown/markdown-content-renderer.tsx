@@ -61,7 +61,7 @@ export function MarkdownContentRenderer({
           ),
           a: ({ children, href, ...props }) => (
             <a
-              className="text-primary underline underline-offset-4"
+              className="text-emphasis underline underline-offset-4"
               href={href}
               onClick={(event) => {
                 event.preventDefault()

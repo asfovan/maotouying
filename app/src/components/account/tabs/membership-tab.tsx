@@ -178,7 +178,7 @@ function MembershipIntroCard() {
           </p>
         </div>
         <div className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-          <ShieldCheck className="h-4 w-4 text-primary" />
+          <ShieldCheck className="h-4 w-4 text-emphasis" />
           官方出品
         </div>
       </div>
@@ -371,7 +371,7 @@ function RecentSubscriptionOrders({
           </thead>
           <tbody className="divide-y">
             {orders.map((order) => (
-              <tr key={order.id} className="hover:bg-muted/20">
+              <tr key={order.id} className="hover:bg-surface-hover">
                 <td className="px-4 py-3 text-muted-foreground">{formatDateTime(order.created_at)}</td>
                 <td className="px-4 py-3 font-medium">{formatPlanPrice(order.amount)}</td>
                 <td className="px-4 py-3">

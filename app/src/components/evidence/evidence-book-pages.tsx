@@ -136,7 +136,7 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
       className={cn(
         "rounded-xl border transition-[box-shadow,border-color,background-color]",
         (status === "skipped" || status === "unsupported") && "border-amber-300 bg-amber-50/70",
-        status !== "skipped" && status !== "unsupported" && "hover:border-primary/40 hover:bg-muted/20",
+        status !== "skipped" && status !== "unsupported" && "hover:border-primary/40 hover:bg-surface-hover",
         isDragging && "border-primary/50 bg-card shadow-lg",
       )}
     >

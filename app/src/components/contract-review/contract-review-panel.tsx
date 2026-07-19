@@ -301,7 +301,7 @@ export function ContractReviewPanel() {
     return (
       <div className="flex h-full items-center justify-center p-8">
         <div className="max-w-md space-y-3 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-muted text-emphasis">
             <FileSearch className="h-7 w-7" />
           </div>
           <h2 className="text-2xl font-semibold">合同审查</h2>

@@ -34,7 +34,7 @@ export function BackgroundTasksIndicator() {
     <Tooltip>
       <TooltipTrigger
         onClick={() => firstOpenTask?.open?.()}
-        className="relative flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent/50 hover:text-accent-foreground"
+        className="relative flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
         aria-label={`${running.length} 个后台任务运行中`}
       >
         <Loader2 className="h-5 w-5 animate-spin" />

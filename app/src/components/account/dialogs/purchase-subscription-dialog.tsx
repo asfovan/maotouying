@@ -444,7 +444,7 @@ function SelectStage({
 function CreatingStage() {
   return (
     <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
-      <Loader2 className="h-8 w-8 animate-spin text-primary" />
+      <Loader2 className="h-8 w-8 animate-spin text-emphasis" />
       <div>
         <DialogTitle>正在创建订单...</DialogTitle>
         <DialogDescription className="mt-2">请稍候。</DialogDescription>
@@ -507,7 +507,7 @@ function WaitingStage({
           </div>
         </div>
 
-        <div className="flex items-start gap-2 rounded-lg border border-primary/15 bg-primary/5 p-3 text-sm text-primary">
+        <div className="flex items-start gap-2 rounded-lg border border-primary/15 bg-muted p-3 text-sm text-emphasis">
           <Clock3 className="mt-0.5 h-4 w-4 shrink-0" />
           <span>每 3 秒自动验证一次支付状态,也可以手动立即验证。</span>
         </div>

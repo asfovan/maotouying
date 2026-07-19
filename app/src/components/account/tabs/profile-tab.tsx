@@ -170,7 +170,7 @@ export function ProfileTab() {
     <div className="mx-auto max-w-3xl px-8 py-8">
       <section className="rounded-lg border bg-card">
         <div className="flex flex-wrap items-start gap-4 border-b p-5">
-          <div className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-lg font-semibold text-primary">
+          <div className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-muted text-lg font-semibold text-emphasis">
             {getInitial(displayName)}
           </div>
           <div className="min-w-0 flex-1">
@@ -216,7 +216,7 @@ export function ProfileTab() {
             )}
             <p className="mt-1 truncate text-sm text-muted-foreground">{profile.email}</p>
             {profile.is_lawyer === true ? (
-              <div className="mt-2 inline-flex items-center rounded-full bg-primary/10 px-2.5 py-0.5 text-xs text-primary">
+              <div className="mt-2 inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-xs text-emphasis">
                 猫头鹰法律助手
               </div>
             ) : null}
@@ -235,7 +235,7 @@ export function ProfileTab() {
         <Collapsible open={passwordOpen} onOpenChange={setPasswordOpen}>
           <CollapsibleTrigger
             className={cn(
-              "flex w-full items-center justify-between gap-3 p-5 text-left transition-colors hover:bg-muted/40",
+              "flex w-full items-center justify-between gap-3 p-5 text-left transition-colors hover:bg-surface-hover",
               passwordOpen && "border-b bg-muted/20",
             )}
           >

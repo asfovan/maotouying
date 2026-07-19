@@ -14,7 +14,7 @@ const SelectTrigger = React.forwardRef<
     ref={ref}
     data-slot="select-trigger"
     className={cn(
-      "flex h-8 w-full items-center justify-between gap-2 rounded border border-input bg-background px-2 py-1.5 text-sm outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
+      "flex h-8 w-full items-center justify-between gap-2 rounded border border-input bg-transparent px-2 py-1.5 text-sm outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50",
       className,
     )}
     {...props}
@@ -51,7 +51,7 @@ const SelectContent = React.forwardRef<
       <SelectPrimitive.Popup
         ref={ref}
         className={cn(
-          "z-50 min-w-[var(--anchor-width)] overflow-hidden rounded-md border bg-background text-foreground shadow-md outline-none",
+          "z-50 min-w-[var(--anchor-width)] overflow-hidden rounded-md border bg-popover text-popover-foreground shadow-md outline-none",
           className,
         )}
         {...props}
@@ -78,7 +78,7 @@ const SelectItem = React.forwardRef<
     {...props}
   >
     <SelectPrimitive.ItemText>{children}</SelectPrimitive.ItemText>
-    <SelectPrimitive.ItemIndicator className="absolute right-2 inline-flex items-center justify-center text-primary">
+    <SelectPrimitive.ItemIndicator className="absolute right-2 inline-flex items-center justify-center text-emphasis">
       <Check className="h-3.5 w-3.5" />
     </SelectPrimitive.ItemIndicator>
   </SelectPrimitive.Item>

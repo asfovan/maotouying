@@ -685,7 +685,7 @@ function UsageTable({ logs }: { logs: UsageLog[] }) {
         </thead>
         <tbody className="divide-y">
           {logs.map((log) => (
-            <tr key={log.id} className="hover:bg-muted/20">
+            <tr key={log.id} className="hover:bg-surface-hover">
               <td className="px-4 py-3 text-muted-foreground">{formatDateTime(log.created_at)}</td>
               <td className="max-w-80 truncate px-4 py-3 font-medium" title={log.model}>
                 {log.model || "-"}

@@ -141,7 +141,7 @@ export function TurnstileWidget({
   return (
     <div className="space-y-2">
       <Label className="text-sm">安全验证</Label>
-      <div className="min-h-16 rounded-lg border bg-muted/20 p-2">
+      <div className="min-h-16 rounded-lg border bg-muted p-2">
         <div ref={containerRef} />
         {error ? (
           <p className="flex items-center gap-1.5 text-xs text-destructive">
@@ -228,7 +228,7 @@ export function LoginView({
                   type="button"
                   variant="outline"
                   size="sm"
-                  className="mt-2 bg-white/70"
+                  className="mt-2"
                   onClick={() => setTwoFactorBlocked(false)}
                 >
                   我知道了
@@ -307,7 +307,7 @@ export function LoginView({
             type="button"
             onClick={onGoRegister}
             className={cn(
-              "text-primary underline-offset-4 hover:underline",
+              "text-emphasis underline-offset-4 hover:underline",
               submitting && "pointer-events-none opacity-50",
             )}
           >
@@ -340,7 +340,7 @@ export function AuthSurface({ children, surface = "fullscreen" }: AuthSurfacePro
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-background px-4 py-8">
+    <div className="flex min-h-screen items-center justify-center bg-app-canvas px-4 py-8">
       <div className="flex w-full justify-center">{children}</div>
     </div>
   )

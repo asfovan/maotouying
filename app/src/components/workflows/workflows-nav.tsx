@@ -75,10 +75,10 @@ export function WorkflowsNav() {
                     type="button"
                     onClick={() => handleEnter(meta, config)}
                     className={cn(
-                      "group flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors",
+                      "group flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-[background-color,color,transform,box-shadow]",
                       active
-                        ? "bg-accent text-accent-foreground"
-                        : "text-foreground hover:bg-accent/50",
+                        ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                        : "text-foreground hover:bg-surface-hover",
                     )}
                   >
                     <Icon className="h-4 w-4 shrink-0 text-muted-foreground group-hover:text-foreground" />

@@ -106,8 +106,9 @@ export function ContractReviewHistorySidebar() {
                 <div
                   key={record.id}
                   className={cn(
-                    "group relative cursor-pointer rounded-md px-2 py-2 transition-colors hover:bg-accent/50",
-                    isSelected && "bg-accent",
+                    "group relative cursor-pointer rounded-md px-2 py-2 transition-[background-color,color,transform,box-shadow] hover:bg-surface-hover",
+                    isSelected &&
+                      "-translate-y-px bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
                   )}
                   onClick={() => handleSelect(record)}
                   role="button"

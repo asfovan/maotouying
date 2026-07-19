@@ -184,7 +184,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <FileText className="h-4 w-4 text-primary" />
+            <FileText className="h-4 w-4 text-emphasis" />
             <span className="font-medium text-foreground">合同审查</span>
             {SEVERITIES.map((severity) => (
               <span
@@ -308,7 +308,7 @@ export function DegradedContractReviewResultCard({
   return (
     <div className="rounded-lg border bg-background p-3 text-sm shadow-sm">
       <div className="flex items-center gap-2 font-medium text-foreground">
-        <CheckCircle2 className="h-4 w-4 text-primary" />
+        <CheckCircle2 className="h-4 w-4 text-emphasis" />
         合同审查
       </div>
       <div className="mt-2 flex items-start gap-2 rounded-md bg-muted/30 px-3 py-2 text-muted-foreground">

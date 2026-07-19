@@ -19,10 +19,10 @@ export function SettingsNav() {
           <button
             type="button"
             onClick={() => setSettingsSection("llm")}
-            className={`flex w-full items-center gap-2 rounded-md px-8 py-1.5 text-sm transition-colors ${
+            className={`flex w-full items-center gap-2 rounded-md px-8 py-1.5 text-sm transition-[background-color,color,transform,box-shadow] ${
               settingsSection === "llm"
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             <Bot className="h-3.5 w-3.5 shrink-0" />
@@ -31,10 +31,10 @@ export function SettingsNav() {
           <button
             type="button"
             onClick={() => setSettingsSection("permissions")}
-            className={`flex w-full items-center gap-2 rounded-md px-8 py-1.5 text-sm transition-colors ${
+            className={`flex w-full items-center gap-2 rounded-md px-8 py-1.5 text-sm transition-[background-color,color,transform,box-shadow] ${
               settingsSection === "permissions"
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
@@ -43,10 +43,10 @@ export function SettingsNav() {
           <button
             type="button"
             onClick={() => setSettingsSection("about")}
-            className={`flex w-full items-center gap-2 rounded-md px-8 py-1.5 text-sm transition-colors ${
+            className={`flex w-full items-center gap-2 rounded-md px-8 py-1.5 text-sm transition-[background-color,color,transform,box-shadow] ${
               settingsSection === "about"
-                ? "bg-primary/10 text-primary"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground"
+                ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
             }`}
           >
             <Info className="h-3.5 w-3.5 shrink-0" />

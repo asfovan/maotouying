@@ -35,10 +35,10 @@ export function EvidenceOcrModeDialog({
           <button
             type="button"
             onClick={() => onSelect("full")}
-            className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-primary/5"
+            className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-muted"
           >
             <div className="flex items-center gap-2">
-              <Layers3 className="h-4 w-4 text-primary" />
+              <Layers3 className="h-4 w-4 text-emphasis" />
               <span className="font-medium text-foreground">全量处理</span>
             </div>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
@@ -51,10 +51,10 @@ export function EvidenceOcrModeDialog({
             type="button"
             onClick={() => onSelect("incremental")}
             disabled={incrementalFiles === 0}
-            className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
+            className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-muted disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
           >
             <div className="flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-primary" />
+              <Sparkles className="h-4 w-4 text-emphasis" />
               <span className="font-medium text-foreground">增量处理</span>
             </div>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">

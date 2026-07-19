@@ -149,9 +149,9 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-primary" />
+            <CalendarDays className="h-4 w-4 text-emphasis" />
             <span className="font-medium text-foreground">时间线提取</span>
-            <span className="rounded-md bg-primary/10 px-2 py-0.5 text-xs font-medium text-primary">
+            <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-emphasis">
               本次 +{data.result.extractedCount}
             </span>
             <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
@@ -245,7 +245,7 @@ export function DegradedTimelineEventsCard({ summary }: { summary: string }) {
   return (
     <div className="rounded-lg border bg-background p-3 text-sm shadow-sm">
       <div className="flex items-center gap-2 font-medium text-foreground">
-        <CheckCircle2 className="h-4 w-4 text-primary" />
+        <CheckCircle2 className="h-4 w-4 text-emphasis" />
         时间线提取
       </div>
       <div className="mt-2 flex items-start gap-2 rounded-md bg-muted/30 px-3 py-2 text-muted-foreground">

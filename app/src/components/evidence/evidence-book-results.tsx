@@ -302,7 +302,7 @@ export function EvidenceBookResults({
                       className={cn(
                         "border-t align-top",
                         entry.isPlaceholder && "bg-orange-50/60 dark:bg-orange-950/10",
-                        isBindingTarget && "bg-primary/5",
+                        isBindingTarget && "bg-muted",
                       )}
                     >
                       {/* 编号 */}
@@ -326,8 +326,8 @@ export function EvidenceBookResults({
                             className={cn(
                               "shrink-0 rounded p-0.5 transition-colors",
                               isBindingTarget
-                                ? "text-primary"
-                                : "text-muted-foreground/50 hover:text-primary",
+                                ? "text-emphasis"
+                                : "text-muted-foreground/50 hover:text-emphasis",
                             )}
                             title={isBindingTarget ? "取消当前目标条目" : "设为当前目标条目"}
                           >
@@ -390,7 +390,7 @@ export function EvidenceBookResults({
                         <button
                           type="button"
                           onClick={() => openEntryDialog(group.id, entry)}
-                          className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
+                          className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-surface-hover"
                           title="点击编辑内容和页码"
                         >
                           {entry.content ? (
@@ -431,7 +431,7 @@ export function EvidenceBookResults({
                         <button
                           type="button"
                           onClick={() => openEntryDialog(group.id, entry)}
-                          className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-muted/30"
+                          className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-surface-hover"
                           title="点击编辑页码"
                         >
                           {effectivePageNumbers ? (
@@ -458,7 +458,7 @@ export function EvidenceBookResults({
                         <button
                           type="button"
                           onClick={() => void onAddEntry(group.id, entry.id)}
-                          className="flex h-4 w-full items-center justify-start pl-5 text-muted-foreground/50 hover:text-primary"
+                          className="flex h-4 w-full items-center justify-start pl-5 text-muted-foreground/50 hover:text-emphasis"
                           title="在此处插入新行"
                         >
                           <Plus className="h-3 w-3" />
@@ -476,7 +476,7 @@ export function EvidenceBookResults({
                         <button
                           type="button"
                           onClick={() => void onAddEntry(group.id, "")}
-                          className="inline-flex items-center gap-1 rounded border border-dashed px-3 py-1.5 text-sm text-muted-foreground hover:border-primary hover:text-primary"
+                          className="inline-flex items-center gap-1 rounded border border-dashed px-3 py-1.5 text-sm text-muted-foreground hover:border-primary hover:text-emphasis"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           手工添加条目

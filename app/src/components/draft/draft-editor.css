@@ -11,19 +11,19 @@
 .draft-editor-content ol { padding-left: 1.5rem; margin: 0.5rem 0; }
 .draft-editor-content li { margin: 0.2rem 0; }
 .draft-editor-content blockquote {
-  border-left: 3px solid hsl(var(--border));
+  border-left: 3px solid var(--border);
   padding-left: 1rem;
-  color: hsl(var(--muted-foreground));
+  color: var(--muted-foreground);
   margin: 0.75rem 0;
 }
 .draft-editor-content code {
-  background: hsl(var(--muted));
+  background: var(--muted);
   padding: 0.1em 0.35em;
   border-radius: 3px;
   font-size: 0.88em;
 }
 .draft-editor-content pre {
-  background: hsl(var(--muted));
+  background: var(--muted);
   padding: 1rem;
   border-radius: 6px;
   overflow-x: auto;
@@ -33,6 +33,6 @@
 
 .draft-editor-content table { border-collapse: collapse; width: 100%; margin: 0.75rem 0; }
 .draft-editor-content th,
-.draft-editor-content td { border: 1px solid hsl(var(--border)); padding: 0.5rem 0.75rem; text-align: left; }
-.draft-editor-content th { background: hsl(var(--muted)); font-weight: 600; }
-.draft-editor-content .selectedCell { background: hsl(var(--primary) / 0.08); }
+.draft-editor-content td { border: 1px solid var(--border); padding: 0.5rem 0.75rem; text-align: left; }
+.draft-editor-content th { background: var(--muted); font-weight: 600; }
+.draft-editor-content .selectedCell { background: var(--subtab-selected); }

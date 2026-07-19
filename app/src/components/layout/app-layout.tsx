@@ -112,7 +112,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   }, [leftPanelCollapsed, setLeftPanelCollapsed])
 
   return (
-    <div className="flex h-screen bg-background text-foreground">
+    <div className="flex h-screen bg-app-canvas text-foreground">
       <DocumentDesensitizationRunner />
       <AnnouncementPoller />
       <AnnouncementPopup />
@@ -125,19 +125,19 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           {showCollapsibleLeftPanel && (
             <>
               <div
-                className="flex shrink-0 flex-col overflow-hidden border-r"
+                className="flex shrink-0 flex-col overflow-hidden border-r bg-left-sidebar"
                 style={{ width: leftWidth }}
               >
                 <SidebarPanel />
               </div>
               <div
-                className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-primary/30 active:bg-primary/40"
+                className="relative w-1.5 shrink-0 cursor-col-resize bg-transparent before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border before:content-[''] hover:before:bg-control-pressed active:before:bg-control-pressed"
                 onMouseDown={startDrag("left")}
               />
             </>
           )}
 
-          <div className="min-w-0 flex-1 overflow-hidden">
+          <div className="min-w-0 flex-1 overflow-hidden bg-workspace">
             <ErrorBoundary>
               <ContentArea />
             </ErrorBoundary>

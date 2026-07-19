@@ -64,7 +64,7 @@ const DEEPSEEK_HELP = (
         href="https://platform.deepseek.com/sign_in"
         target="_blank"
         rel="noreferrer"
-        className="text-primary hover:underline"
+        className="text-emphasis hover:underline"
       >
         platform.deepseek.com/sign_in
       </a>{" "}
@@ -99,7 +99,7 @@ const MINIMAX_HELP = (
         href="https://platform.minimaxi.com/login"
         target="_blank"
         rel="noreferrer"
-        className="text-primary hover:underline"
+        className="text-emphasis hover:underline"
       >
         platform.minimaxi.com/login
       </a>{" "}
@@ -134,7 +134,7 @@ const GLM_HELP = (
         href="https://bigmodel.cn/"
         target="_blank"
         rel="noreferrer"
-        className="text-primary hover:underline"
+        className="text-emphasis hover:underline"
       >
         bigmodel.cn
       </a>{" "}
@@ -169,7 +169,7 @@ const BAIDU_OCR_HELP = (
         href="https://console.bce.baidu.com/ai-engine/ocr/overview/index"
         target="_blank"
         rel="noreferrer"
-        className="text-primary hover:underline"
+        className="text-emphasis hover:underline"
       >
         OCR 控制台
       </a>{" "}
@@ -333,7 +333,7 @@ export function SettingsView() {
 
   return (
     <div className="flex h-full overflow-hidden">
-      <aside className="flex w-48 shrink-0 flex-col border-r bg-muted/20 px-3 py-6">
+      <aside className="flex w-48 shrink-0 flex-col border-r bg-left-sidebar px-3 py-6">
         <div className="px-2 pb-4">
           <h2 className="text-base font-semibold">LLM 设置</h2>
           <p className="mt-1 text-xs text-muted-foreground">配置模型接入</p>
@@ -352,10 +352,10 @@ export function SettingsView() {
                 type="button"
                 onClick={() => setActiveSection(section.id)}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-colors",
+                  "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-[background-color,color,transform,box-shadow]",
                   active
-                    ? "bg-primary/10 text-primary"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+                    : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
                 )}
               >
                 <span className="truncate">{section.label}</span>
@@ -363,7 +363,7 @@ export function SettingsView() {
                   <span
                     className={cn(
                       "shrink-0 text-xs tabular-nums",
-                      active ? "text-primary/80" : "text-muted-foreground/70",
+                      active ? "text-emphasis/80" : "text-muted-foreground/70",
                     )}
                   >
                     {trailing}

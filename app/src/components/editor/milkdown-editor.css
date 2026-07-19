@@ -122,7 +122,8 @@
 
 .zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item.active {
   color: var(--foreground);
-  background: color-mix(in srgb, var(--accent), transparent 18%);
+  background: var(--subtab-selected);
+  font-weight: 600;
 }
 
 .zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item.active svg {
@@ -136,8 +137,8 @@
 }
 
 .zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-option.active {
-  color: var(--primary);
-  background: color-mix(in srgb, var(--accent), transparent 22%);
+  color: var(--foreground);
+  background: var(--subtab-selected);
   fill: currentColor;
   stroke: currentColor;
   font-weight: 600;

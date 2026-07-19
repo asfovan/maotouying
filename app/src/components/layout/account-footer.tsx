@@ -46,11 +46,11 @@ export function AccountFooter() {
 
   if (!authenticated) {
     return (
-      <div className="border-t bg-muted/30">
+      <div className="border-t bg-transparent">
         <button
           type="button"
           onClick={handleOpenLogin}
-          className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-accent/50 hover:text-foreground"
+          className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
         >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-muted-foreground">
             <User className="h-4 w-4" />
@@ -65,14 +65,14 @@ export function AccountFooter() {
 
   return (
     <>
-      <div className="flex items-center gap-2 border-t bg-muted/30 px-3 py-2">
+      <div className="flex items-center gap-2 border-t bg-transparent px-3 py-2">
         <button
           type="button"
           onClick={handleGoAccount}
-          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left text-sm text-foreground transition-colors hover:bg-accent/50"
+          className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
           title={displayName}
         >
-          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-primary/10 text-xs font-semibold text-primary">
+          <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold text-foreground">
             {getInitial(displayName)}
           </span>
           <span className="min-w-0 flex-1 truncate">{displayName}</span>

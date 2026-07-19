@@ -67,7 +67,7 @@ export function PermissionsPanel() {
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 font-medium">
-                      <ShieldCheck className="h-4 w-4 text-primary" />
+                      <ShieldCheck className="h-4 w-4 text-emphasis" />
                       <span>{PERMISSION_LABELS[tag]}</span>
                       <span className="font-mono text-xs text-muted-foreground">({tag})</span>
                     </div>

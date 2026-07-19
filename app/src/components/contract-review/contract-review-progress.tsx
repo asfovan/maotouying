@@ -58,7 +58,7 @@ export function ContractReviewProgress({
       <div className="mx-auto flex w-full max-w-3xl flex-col gap-6">
         <div className="rounded-2xl border bg-card p-6 shadow-sm">
           <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-emphasis">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
             <div className="space-y-2">
@@ -77,7 +77,7 @@ export function ContractReviewProgress({
                 key={step.key}
                 className={`flex items-center gap-3 rounded-xl border px-4 py-3 ${
                   status === "current"
-                    ? "border-primary bg-primary/5"
+                    ? "border-primary bg-muted"
                     : status === "done"
                       ? "border-emerald-200 bg-emerald-50/60 dark:border-emerald-900 dark:bg-emerald-950/30"
                       : "border-dashed bg-muted/30"
@@ -104,7 +104,7 @@ export function ContractReviewProgress({
                         : "等待开始"}
                   </div>
                 </div>
-                {status === "current" ? <Loader2 className="h-4 w-4 animate-spin text-primary" /> : null}
+                {status === "current" ? <Loader2 className="h-4 w-4 animate-spin text-emphasis" /> : null}
               </div>
             )
           })}

@@ -41,8 +41,8 @@ function ToolbarIconButton({
             className={cn(
               "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               active
-                ? "text-emerald-500 hover:text-emerald-600"
-                : "text-muted-foreground hover:text-foreground",
+                ? "bg-control-pressed text-foreground hover:bg-control-pressed"
+                : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
             )}
           />
         }

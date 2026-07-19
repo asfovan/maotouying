@@ -107,7 +107,7 @@ export function KeysTab() {
               </thead>
               <tbody className="divide-y">
                 {keys.map((item) => (
-                  <tr key={item.id} className="hover:bg-muted/20">
+                  <tr key={item.id} className="hover:bg-surface-hover">
                     <td className="px-4 py-3 font-medium">{item.name || "default"}</td>
                     <td className="px-4 py-3 font-mono text-xs">{item.keyMasked}</td>
                     <td className="px-4 py-3">

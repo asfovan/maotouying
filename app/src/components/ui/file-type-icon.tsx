@@ -12,15 +12,15 @@ export function FileTypeIcon({ filePath, className }: FileTypeIconProps) {
   const category = getFileCategory(filePath)
 
   if (category === "image") {
-    return <Image className={cn(iconClassName, "text-green-500")} />
+    return <Image className={cn(iconClassName, "text-muted-foreground")} />
   }
 
   if (category === "pdf") {
-    return <FileText className={cn(iconClassName, "text-red-500")} />
+    return <FileText className={cn(iconClassName, "text-muted-foreground")} />
   }
 
   if (category === "document") {
-    return <FileText className={cn(iconClassName, "text-blue-500")} />
+    return <FileText className={cn(iconClassName, "text-muted-foreground")} />
   }
 
   return <File className={cn(iconClassName, "text-muted-foreground")} />

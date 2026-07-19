@@ -186,11 +186,12 @@ function DirectoryPickerTreeItem({
           type="button"
           onClick={() => onSelect(node.path)}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors hover:bg-accent/50",
-            isSelected && "bg-accent",
+            "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-[background-color,color,transform,box-shadow] hover:bg-surface-hover",
+            isSelected &&
+              "-translate-y-px bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
           )}
         >
-          <Folder className="h-4 w-4 shrink-0 text-blue-400" />
+          <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
           <TruncatedTextTooltip
             text={node.name}
             tooltipText={`${node.relativePath.split("/").filter(Boolean).join(" / ")}/`}
@@ -496,11 +497,12 @@ export function OcrCachePanel() {
               type="button"
               onClick={() => handleSelectDirectory(casePath)}
               className={cn(
-                "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-colors hover:bg-accent/50",
-                selectedTargetDir === casePath && "bg-accent",
+                "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-[background-color,color,transform,box-shadow] hover:bg-surface-hover",
+                selectedTargetDir === casePath &&
+                  "-translate-y-px bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
               )}
             >
-              <Folder className="h-4 w-4 shrink-0 text-blue-400" />
+              <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="font-medium text-foreground">案件根目录</span>
             </button>
           </div>
@@ -532,7 +534,7 @@ export function OcrCachePanel() {
       <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
         <div className="rounded-2xl border bg-card p-5 shadow-sm">
           <div className="flex items-start gap-4">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-primary/10 text-primary">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-muted text-emphasis">
               <ScanText className="h-5 w-5" />
             </div>
             <div className="space-y-2">
@@ -686,7 +688,7 @@ export function OcrCachePanel() {
               type="button"
               onClick={() => void handleStartOcr("full")}
               disabled={!canStartFull}
-              className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
+              className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-muted disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
             >
               <div className="font-medium text-foreground">全量整理</div>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
@@ -699,7 +701,7 @@ export function OcrCachePanel() {
               type="button"
               onClick={() => void handleStartOcr("incremental")}
               disabled={!canStartIncremental}
-              className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-primary/5 disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
+              className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-muted disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
             >
               <div className="font-medium text-foreground">增量整理</div>
               <p className="mt-2 text-sm leading-6 text-muted-foreground">
