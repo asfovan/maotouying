@@ -216,6 +216,7 @@ export function FilePreview({
         onClick={() => void handleExtract()}
         disabled={disableExtract}
         aria-label="提取正文"
+        tooltip="提取正文"
         className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
       >
         {activeTask?.status === "running" ? (
@@ -247,7 +248,13 @@ export function FilePreview({
 
   switch (category) {
     case "image":
-      previewContent = <ImagePreview filePath={filePath} fileName={fileName} />
+      previewContent = (
+        <ImagePreview
+          filePath={filePath}
+          fileName={fileName}
+          hidePath={Boolean(workspaceHeader)}
+        />
+      )
       break
     case "video":
       previewContent = <VideoPreview filePath={filePath} fileName={fileName} />
@@ -354,11 +361,21 @@ export function FilePreview({
   )
 }
 
-function ImagePreview({ filePath, fileName }: { filePath: string; fileName: string }) {
+function ImagePreview({
+  filePath,
+  fileName,
+  hidePath = false,
+}: {
+  filePath: string
+  fileName: string
+  hidePath?: boolean
+}) {
   const src = convertFileSrc(filePath)
   return (
     <div className="flex h-full flex-col p-6">
-      <div className="mb-4 text-xs text-muted-foreground">{filePath}</div>
+      {!hidePath ? (
+        <div className="mb-4 text-xs text-muted-foreground">{filePath}</div>
+      ) : null}
       <div className="flex flex-1 items-center justify-center overflow-auto rounded-lg bg-muted/30">
         <img
           src={src}

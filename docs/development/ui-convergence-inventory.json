@@ -412,9 +412,10 @@
       "upstream": "shadcn@4.1.2 base-nova/switch",
       "status": "已同步",
       "consumers": [
+        "src/components/editor/markdown-editor-toolbar.tsx",
         "src/components/settings/settings-view.tsx"
       ],
-      "modifications": "同步 Base UI 状态属性并把选中面接入 control-pressed token。"
+      "modifications": "同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。"
     },
     {
       "module": "tabs",
