@@ -1,10 +1,9 @@
 import type { ReactNode } from "react"
-import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { cn } from "@/lib/utils"
 
 export interface WorkspaceFilePreviewHeaderProps {
   fileName: string
-  filePath: string
+  filePath?: string
   controls?: ReactNode
   action?: ReactNode
   status?: ReactNode
@@ -13,7 +12,6 @@ export interface WorkspaceFilePreviewHeaderProps {
 
 export function WorkspaceFilePreviewHeader({
   fileName,
-  filePath,
   controls,
   action,
   status,
@@ -22,13 +20,9 @@ export function WorkspaceFilePreviewHeader({
   return (
     <>
       <div className="relative z-10 flex min-h-10 shrink-0 items-center border-b bg-background py-1.5 pr-3 pl-5">
-        <TruncatedTextTooltip
-          text={fileName}
-          tooltipText={filePath}
-          className="min-w-0 flex-1 text-xs text-muted-foreground"
-          tooltipClassName="max-w-md"
-          align="start"
-        />
+        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+          {fileName}
+        </span>
         {controls ? (
           <div className="mx-1 flex shrink-0 items-center">
             {controls}

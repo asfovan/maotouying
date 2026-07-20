@@ -14,7 +14,6 @@ import {
 import { MarkdownDocumentActions } from "@/components/editor/markdown-document-actions"
 import { MarkdownVersionPanel } from "@/components/editor/markdown-version-panel"
 import { MarkdownDiffViewer } from "@/components/editor/markdown-diff-viewer"
-import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { getFileName } from "@/lib/path-utils"
 import { saveVersion, type SavedVersion } from "@/lib/draft-versions"
 import { readStableTextFile } from "@/lib/editor-file-session"
@@ -340,15 +339,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <MarkdownEditorToolbar
-        title={
-          <TruncatedTextTooltip
-            text={getFileName(activeFilePath)}
-            tooltipText={activeFilePath}
-            className="text-sm font-medium"
-            tooltipClassName="max-w-md"
-            align="start"
-          />
-        }
+        fileName={getFileName(activeFilePath)}
         statusText={statusText}
         isEditing={isEditing}
         markdownEditMode={markdownEditMode}

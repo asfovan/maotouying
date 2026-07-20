@@ -1,12 +1,13 @@
 import type { ReactNode } from "react"
 import { Edit3, Save } from "lucide-react"
+import { WorkspaceFilePreviewHeader } from "@/components/editor/workspace-file-preview-header"
 import { Button } from "@/components/ui/button"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 
 export type MarkdownEditMode = "rich" | "source"
 
 interface MarkdownEditorToolbarProps {
-  title: ReactNode
+  fileName: string
   statusText: string
   isEditing: boolean
   markdownEditMode: MarkdownEditMode
@@ -23,7 +24,7 @@ interface MarkdownEditorToolbarProps {
 }
 
 export function MarkdownEditorToolbar({
-  title,
+  fileName,
   statusText,
   isEditing,
   markdownEditMode,
@@ -39,81 +40,88 @@ export function MarkdownEditorToolbar({
   onSave,
 }: MarkdownEditorToolbarProps) {
   return (
-    <div className="flex items-center justify-between border-b px-4 py-2">
-      <div className="min-w-0">
-        {title}
-        <div className="text-xs text-muted-foreground">{statusText}</div>
-      </div>
-
-      <div className="flex items-center gap-3">
+    <WorkspaceFilePreviewHeader
+      fileName={fileName}
+      controls={(
         <TooltipProvider>
-          {isEditing && showMarkdownModeToggle ? (
-            <div className="flex items-center rounded-lg border bg-muted/40 p-0.5">
-              <Button
-                type="button"
-                variant={markdownEditMode === "rich" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => onMarkdownModeChange("rich")}
-              >
-                富编辑
-              </Button>
-              <Button
-                type="button"
-                variant={markdownEditMode === "source" ? "default" : "ghost"}
-                size="sm"
-                onClick={() => onMarkdownModeChange("source")}
-              >
-                Markdown 源码
-              </Button>
-            </div>
-          ) : null}
+          <div
+            role="toolbar"
+            aria-label={`${fileName} 编辑操作`}
+            className="flex items-center gap-1.5 whitespace-nowrap"
+          >
+            <span aria-live="polite" className="shrink-0 text-xs text-muted-foreground">
+              {statusText}
+            </span>
 
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={isEditing}
-                  onClick={onToggleEditing}
-                  className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                    isEditing ? "bg-primary" : "bg-muted"
-                  }`}
-                  aria-label={editToggleAriaLabel}
-                />
-              }
-            >
-              <span
-                className={`inline-flex h-5 w-5 items-center justify-center rounded-full bg-background text-muted-foreground shadow-sm transition-transform ${
-                  isEditing ? "translate-x-5" : "translate-x-0.5"
-                }`}
-              >
-                <Edit3 className="h-3 w-3" />
-              </span>
-            </TooltipTrigger>
-            <TooltipContent>{isEditing ? openedEditingLabel : closedEditingLabel}</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger
-              render={
+            {isEditing && showMarkdownModeToggle ? (
+              <div className="flex shrink-0 items-center rounded-lg border bg-muted/40 p-0.5">
                 <Button
                   type="button"
-                  variant="outline"
-                  size="icon-sm"
-                  onClick={() => void onSave()}
-                  disabled={saveDisabled}
-                />
-              }
-            >
-              <Save className="h-4 w-4" />
-            </TooltipTrigger>
-            <TooltipContent>{saveTooltip}</TooltipContent>
-          </Tooltip>
+                  variant={markdownEditMode === "rich" ? "default" : "ghost"}
+                  size="xs"
+                  onClick={() => onMarkdownModeChange("rich")}
+                >
+                  富编辑
+                </Button>
+                <Button
+                  type="button"
+                  variant={markdownEditMode === "source" ? "default" : "ghost"}
+                  size="xs"
+                  onClick={() => onMarkdownModeChange("source")}
+                >
+                  Markdown 源码
+                </Button>
+              </div>
+            ) : null}
 
-          {extraActions ? <div className="flex items-center gap-1.5">{extraActions}</div> : null}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    variant="ghost"
+                    type="button"
+                    role="switch"
+                    aria-checked={isEditing}
+                    onClick={onToggleEditing}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center justify-start rounded-full px-0 transition-colors ${
+                      isEditing ? "bg-primary hover:bg-primary" : "bg-muted hover:bg-muted"
+                    }`}
+                    aria-label={editToggleAriaLabel}
+                  />
+                }
+              >
+                <span
+                  className={`inline-flex h-5 w-5 items-center justify-center rounded-full bg-background text-muted-foreground shadow-sm transition-transform ${
+                    isEditing ? "translate-x-5" : "translate-x-0.5"
+                  }`}
+                >
+                  <Edit3 className="h-3 w-3" />
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>{isEditing ? openedEditingLabel : closedEditingLabel}</TooltipContent>
+            </Tooltip>
+
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={() => void onSave()}
+                    disabled={saveDisabled}
+                  />
+                }
+              >
+                <Save className="h-4 w-4" />
+              </TooltipTrigger>
+              <TooltipContent>{saveTooltip}</TooltipContent>
+            </Tooltip>
+
+            {extraActions ? <div className="flex shrink-0 items-center gap-1.5">{extraActions}</div> : null}
+          </div>
         </TooltipProvider>
-      </div>
-    </div>
+      )}
+    />
   )
 }
