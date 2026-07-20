@@ -3,7 +3,30 @@
  * Windows APIs accept forward slashes, so normalizing to / is safe everywhere.
  */
 export function normalizePath(p: string): string {
-  return p.replace(/\\/g, "/")
+  return stripWindowsVerbatimPathPrefix(p).replace(/\\/g, "/")
+}
+
+export function stripWindowsVerbatimPathPrefix(p: string): string {
+  return sanitizeWindowsVerbatimPaths(p)
+}
+
+export function sanitizeWindowsVerbatimPaths(value: string): string {
+  return value
+    .replace(/\\\\\?\\UNC\\/gi, "\\\\")
+    .replace(/\\\\\?\\/g, "")
+    .replace(/\/\/\?\/UNC\//gi, "//")
+    .replace(/\/\/\?\//g, "")
+}
+
+export function formatPathForClipboard(p: string): string {
+  const stripped = stripWindowsVerbatimPathPrefix(p)
+  if (/^[A-Za-z]:[\\/]/.test(stripped)) {
+    return stripped.replace(/\//g, "\\")
+  }
+  if (stripped.startsWith("//")) {
+    return `\\\\${stripped.slice(2).replace(/\//g, "\\")}`
+  }
+  return stripped
 }
 
 export function resolvePath(p: string): string {
@@ -69,7 +92,7 @@ export function resolvePath(p: string): string {
  */
 export function joinPath(...segments: string[]): string {
   const combined = segments
-    .map((s) => s.replace(/\\/g, "/"))
+    .map(normalizePath)
     .join("/")
   const isUnc = combined.startsWith("//")
   const collapsed = combined.replace(/\/+/g, "/")
@@ -80,7 +103,7 @@ export function joinPath(...segments: string[]): string {
  * Get the filename from a path (handles both / and \).
  */
 export function getFileName(p: string): string {
-  const normalized = p.replace(/\\/g, "/")
+  const normalized = normalizePath(p)
   return normalized.split("/").pop() ?? p
 }
 

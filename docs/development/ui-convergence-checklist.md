@@ -1,11 +1,13 @@
 # PHASE 1 UI 基础组件收口清单
 
 > 本文由 `app/scripts/audit-ui.mjs --update-inventory` 生成；完整机器可读清单见 `ui-convergence-inventory.json`。
+> Windows 真机入口与操作步骤见 `ui-convergence-windows-guide.md`。
 
-- 当前状态：壳层已实现，UI 基础组件收口进行中
-- UI 组件：0/23 已真机验证
-- Dialog/AlertDialog：0/30 已真机验证
-- 用户明确验收：否
+- 当前状态：批次 1-4 已真机验收，后续功能批次按所属 PHASE 延后验证
+- UI 组件：21/23 已真机验证
+- Dialog/AlertDialog：15/30 已真机验证
+- 已验收批次：1、2、3、4
+- 当前门禁范围用户明确验收：是
 
 ## Toast 开源方案
 
@@ -17,76 +19,76 @@
 
 ## UI 组件
 
-| 模块 | 上游 | 状态 | 消费者数 | 本地改造 |
-| --- | --- | --- | ---: | --- |
-| alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已同步 | 8 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性。 |
-| badge | shadcn@4.1.2 base-nova/badge | 已同步 | 14 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
-| button | shadcn@4.1.2 base-nova/button | 已同步 | 95 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
-| checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| collapsible | shadcn@4.1.2 base-nova/collapsible | 已同步 | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| dialog | shadcn@4.1.2 base-nova/dialog | 已同步 | 21 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。 |
-| dropdown-menu | shadcn@4.1.2 base-nova/dropdown-menu | 已同步 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| file-type-icon | 本地扩展 | 已同步 | 5 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| input | shadcn@4.1.2 base-nova/input | 已同步 | 20 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| label | shadcn@4.1.2 base-nova/label | 已同步 | 21 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| loading-state | 本地扩展 | 已同步 | 10 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| progress | shadcn@4.1.2 base-nova/progress | 已同步 | 4 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
-| radio-group | shadcn@4.1.2 base-nova/radio-group | 已同步 | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| resizable | shadcn@4.1.2 base-nova/resizable | 已同步 | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| scroll-area | shadcn@4.1.2 base-nova/scroll-area | 已同步 | 9 | 保留 hideScrollbar 兼容属性。 |
-| select | shadcn@4.1.2 base-nova/select | 已同步 | 8 | 同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API。 |
-| separator | shadcn@4.1.2 base-nova/separator | 已同步 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| sonner | shadcn@4.1.2 base-nova/sonner | 已同步 | 1 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
-| switch | shadcn@4.1.2 base-nova/switch | 已同步 | 2 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
-| tabs | shadcn@4.1.2 base-nova/tabs | 已同步 | 2 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
-| textarea | shadcn@4.1.2 base-nova/textarea | 已同步 | 10 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| tooltip | shadcn@4.1.2 base-nova/tooltip | 已同步 | 15 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。 |
-| truncated-text-tooltip | 本地扩展 | 已同步 | 8 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| 模块 | 上游 | 状态 | 延后验证 | 消费者数 | 本地改造 |
+| --- | --- | --- | --- | ---: | --- |
+| alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 8 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性。 |
+| badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 14 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
+| button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 95 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
+| checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | PHASE 9：当前仅由文档脱敏配置使用，随 PHASE 9 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| dialog | shadcn@4.1.2 base-nova/dialog | 已真机验证 | — | 21 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。 |
+| dropdown-menu | shadcn@4.1.2 base-nova/dropdown-menu | 已真机验证 | — | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| file-type-icon | 本地扩展 | 已真机验证 | — | 5 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| input | shadcn@4.1.2 base-nova/input | 已真机验证 | — | 21 | 保留既有业务 API；默认激活态使用与输入框边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
+| label | shadcn@4.1.2 base-nova/label | 已真机验证 | — | 21 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| loading-state | 本地扩展 | 已真机验证 | — | 10 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 4 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
+| radio-group | shadcn@4.1.2 base-nova/radio-group | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| scroll-area | shadcn@4.1.2 base-nova/scroll-area | 已真机验证 | — | 9 | 保留 hideScrollbar 兼容属性。 |
+| select | shadcn@4.1.2 base-nova/select | 已真机验证 | — | 8 | 同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API。 |
+| separator | shadcn@4.1.2 base-nova/separator | 已同步 | PHASE 11：当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| sonner | shadcn@4.1.2 base-nova/sonner | 已真机验证 | — | 1 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
+| switch | shadcn@4.1.2 base-nova/switch | 已真机验证 | — | 2 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
+| tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
+| textarea | shadcn@4.1.2 base-nova/textarea | 已真机验证 | — | 11 | 保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
+| tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 15 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。 |
+| truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 8 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 
 ## Dialog / AlertDialog
 
-| 消费者 | 类型 | 状态 | 正常 | 禁用 | 加载 | 错误 | 长内容 |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| src/App.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/account/dialogs/purchase-subscription-dialog.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/account/dialogs/purchase-subscription-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/account/dialogs/recharge-dialog.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/account/dialogs/recharge-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/account/dialogs/regenerate-key-dialog.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/account/tabs/wallet-tab.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/announcements/announcement-popup.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/auth/login-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/case/create-case-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/case/import-materials-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/chat/save-assistant-message-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/chat/tool-budget-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/editor/markdown-document-actions.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/evidence/evidence-book-setup.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/evidence/evidence-entry-edit-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/evidence/evidence-group-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/evidence/evidence-meta-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/evidence/evidence-ocr-mode-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/evidence/evidence-proof-item-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/layout/account-footer.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/layout/file-tree.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/layout/workspace-dialogs.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/memory/commit-to-memory-button.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/memory/memory-panel.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/ocr-cache/ocr-cache-panel.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/ocr-cache/ocr-cache-panel.tsx | AlertDialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/ocr-cache/ocr-cache-panel.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/timeline/timeline-event-edit-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/workflows/vip-required-dialog.tsx | Dialog | 已迁移 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| 消费者 | 类型 | 状态 | 延后验证 | 正常 | 禁用 | 加载 | 错误 | 长内容 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| src/App.tsx | AlertDialog | 已迁移 | PHASE 11：缺失或无权限案件错误属于最终异常回归。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/account/dialogs/purchase-subscription-dialog.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/account/dialogs/purchase-subscription-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/account/dialogs/recharge-dialog.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/account/dialogs/recharge-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/account/dialogs/regenerate-key-dialog.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/account/tabs/wallet-tab.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/announcements/announcement-popup.tsx | Dialog | 已迁移 | PHASE 10：公告入口随账户、设置与公告阶段验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/auth/login-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/case/create-case-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/case/import-materials-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/chat/save-assistant-message-dialog.tsx | Dialog | 已迁移 | PHASE 2：保存助手消息随原生 AI 助手窗口验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/chat/tool-budget-dialog.tsx | Dialog | 已迁移 | PHASE 2：工具预算提示随原生 AI 助手窗口验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/editor/markdown-document-actions.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/evidence/evidence-book-setup.tsx | Dialog | 已迁移 | PHASE 7：证据册说明随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/evidence/evidence-entry-edit-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据内容和页码编辑随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/evidence/evidence-group-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据分组编辑随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/evidence/evidence-meta-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据册元信息随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/evidence/evidence-ocr-mode-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据 OCR 方式随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/evidence/evidence-proof-item-dialog.tsx | Dialog | 已迁移 | PHASE 7：证明条目编辑随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/layout/account-footer.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/layout/file-tree.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/layout/workspace-dialogs.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/memory/commit-to-memory-button.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/memory/memory-panel.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/ocr-cache/ocr-cache-panel.tsx | AlertDialog | 已迁移 | PHASE 4：OCR 缓存清理随 PHASE 4 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/ocr-cache/ocr-cache-panel.tsx | AlertDialog | 已迁移 | PHASE 4：无效 OCR 缓存清理随 PHASE 4 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/ocr-cache/ocr-cache-panel.tsx | Dialog | 已迁移 | PHASE 4：OCR 目录选择随 PHASE 4 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/timeline/timeline-event-edit-dialog.tsx | Dialog | 已迁移 | PHASE 8：时间线事件编辑随 PHASE 8 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/workflows/vip-required-dialog.tsx | Dialog | 已迁移 | PHASE 6：工作流 VIP 守卫随 PHASE 6 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 
 ## 显式例外
 
-- src/components/update/mandatory-update-dialog.tsx：强制升级不可关闭，需要专用 z-index、阻止 Esc，并在下载/安装期间持续锁定主应用。（已迁移）
+- src/components/update/mandatory-update-dialog.tsx：强制升级不可关闭，需要专用 z-index、阻止 Esc，并在下载/安装期间持续锁定主应用。（已迁移；延后验证：PHASE 10：强制升级例外随账户、设置与更新阶段验收。）
 - 原生交互控件：无例外。
 
 ## Windows 真机矩阵
 
-- 默认窗口：待处理
-- 640×520：待处理
-- 125% 缩放：待处理
+- 默认窗口：已真机验证；延后验证：—
+- 640×520：待处理；延后验证：PHASE 11：最小窗口全功能回归延后到最终收口。
+- 125% 缩放：待处理；延后验证：PHASE 11：Windows 125% 缩放全功能回归延后到最终收口。
 
-PHASE 1 只有在全部状态为“已真机验证”、矩阵完成且用户明确验收后才能结束；此前 `audit:ui:gate` 必须失败。
+当前门禁范围必须全部真机验证；延后项目必须登记目标 PHASE 与原因，并在对应阶段完成前清零。

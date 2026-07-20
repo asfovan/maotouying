@@ -28,6 +28,15 @@ describe("app-error", () => {
     expect(formatAppErrorDetail(appError)).toBe("读取文件失败（请检查文件权限。）")
   })
 
+  it("removes Windows verbatim prefixes from coded error details", () => {
+    const appError = toAppError(
+      "FILE_EXISTS: 目标目录已存在：'\\\\?\\F:\\mycase\\王五的纠纷'",
+    )
+
+    expect(appError.code).toBe("FILE_EXISTS")
+    expect(appError.detail).toBe("目标目录已存在：'F:\\mycase\\王五的纠纷'")
+  })
+
   it("still treats explicit abort messages as canceled operations", () => {
     expect(toAppError("操作已取消。").code).toBe("ABORTED")
     expect(toAppError("ABORTED: aborted").code).toBe("ABORTED")

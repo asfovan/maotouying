@@ -406,13 +406,17 @@ export async function createCase(
   caseType?: string,
 ): Promise<Case> {
   const created = await invoke<Case>("create_case", {
-    parent_dir: parentDir,
+    parentDir,
     name,
-    case_number: caseNumber,
-    case_type: caseType,
+    caseNumber,
+    caseType,
   })
-  await authorizeCaseAssets(created.path)
-  return created
+  const normalizedCreated = {
+    ...created,
+    path: normalizeCasePath(created.path),
+  }
+  await authorizeCaseAssets(normalizedCreated.path)
+  return normalizedCreated
 }
 
 export async function openCase(path: string): Promise<Case> {

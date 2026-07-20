@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest"
-import { joinPath, relativePath, resolvePath } from "@/lib/path-utils"
+import {
+  formatPathForClipboard,
+  joinPath,
+  normalizePath,
+  relativePath,
+  resolvePath,
+  sanitizeWindowsVerbatimPaths,
+  stripWindowsVerbatimPathPrefix,
+} from "@/lib/path-utils"
 
 describe("path-utils UNC support", () => {
   it("preserves UNC roots while resolving segments", () => {
@@ -13,5 +21,32 @@ describe("path-utils UNC support", () => {
 
   it("computes relative paths within an UNC share", () => {
     expect(relativePath("//server/share/cases", "//server/share/cases/demo/a.md")).toBe("demo/a.md")
+  })
+})
+
+describe("path-utils Windows verbatim paths", () => {
+  it("strips local and UNC verbatim prefixes", () => {
+    expect(stripWindowsVerbatimPathPrefix("\\\\?\\F:\\cases\\demo")).toBe("F:\\cases\\demo")
+    expect(stripWindowsVerbatimPathPrefix("\\\\?\\UNC\\server\\share\\demo")).toBe(
+      "\\\\server\\share\\demo",
+    )
+    expect(normalizePath("//?/F:/cases/demo")).toBe("F:/cases/demo")
+    expect(normalizePath("//?/UNC/server/share/demo")).toBe("//server/share/demo")
+  })
+
+  it("formats copied Windows paths without exposing the verbatim prefix", () => {
+    expect(formatPathForClipboard("\\\\?\\F:\\cases\\demo\\a.jpg")).toBe(
+      "F:\\cases\\demo\\a.jpg",
+    )
+    expect(formatPathForClipboard("F:/cases/demo/a.jpg")).toBe("F:\\cases\\demo\\a.jpg")
+    expect(formatPathForClipboard("//server/share/demo/a.jpg")).toBe(
+      "\\\\server\\share\\demo\\a.jpg",
+    )
+  })
+
+  it("removes verbatim prefixes embedded in user-facing text", () => {
+    expect(sanitizeWindowsVerbatimPaths(
+      "目标目录已存在：'\\\\?\\F:\\cases\\demo'；共享目录：'\\\\?\\UNC\\server\\share\\demo'",
+    )).toBe("目标目录已存在：'F:\\cases\\demo'；共享目录：'\\\\server\\share\\demo'")
   })
 })

@@ -2,12 +2,13 @@
 
 ## 当前状态
 
-**壳层已实现，UI 基础组件收口进行中。禁止开始 PHASE 2。**
+**批次 1-4 已于 2026-07-20 完成 Windows 真机验收，可以进入 PHASE 2；其余功能批次按所属 PHASE 延后验证。**
 
 - 机器可读清单：`docs/development/ui-convergence-inventory.json`
 - 人工检查表：`docs/development/ui-convergence-checklist.md`
+- Windows 真机验收指南：`docs/development/ui-convergence-windows-guide.md`
 - 静态门禁：`npm run audit:ui`
-- 最终门禁：`npm run audit:ui:gate`；在 23 个 UI 组件、30 个 Dialog/AlertDialog、Windows 真机矩阵和用户明确验收完成前必须失败
+- 阶段切换门禁：`npm run audit:ui:gate`；未验证项目只有在机器清单登记目标 PHASE 与原因后才允许延后
 - 2026-07-19 的账户、设置和壳层真机记录仅视为部分验证，不再代表 PHASE 1 已完成
 
 ## 阶段目标
@@ -129,7 +130,7 @@ npm run build
 npm run bridge:windows:tauri:dev
 ```
 
-真机检查：默认窗口、640×520、Windows 125% 缩放；鼠标与键盘调整、两侧折叠/恢复、重启恢复、文件多开与脏文件取消、文件树右键操作、账户/设置 Dialog、AI 兼容 Tab，以及窗口级水平溢出。
+真机检查采用 `ui-convergence-windows-guide.md` 的分批流程。批次 1-4 与默认窗口已完成；AI、OCR、工作流、证据册、时间线、文档脱敏、公告/更新以及最终最小窗口和 125% 缩放回归按清单登记的目标 PHASE 完成。
 
 ## 2026-07-19 壳层部分验证
 
@@ -158,3 +159,10 @@ npm run bridge:windows:tauri:dev
 - `npm run bridge:windows:tauri:dev`：Windows 原生 Vite、Cargo 与 `target\debug\zhenguo.exe` 启动成功；随后人工终止开发进程。
 - `npm run audit:ui:gate`：按设计失败；23 个组件、30 个弹窗、150 个弹窗状态项、强制升级例外、Windows 三档矩阵与用户明确验收仍待完成。
 - 本次只完成代码迁移、静态门禁和原生壳启动检查；未把任何项目伪标为“已真机验证”，PHASE 1 仍未完成。
+
+## 2026-07-20 分批真机验收结论
+
+- 用户明确确认 `ui-convergence-windows-guide.md` 批次 1-4 验收通过，并决定其余批次随所属 PHASE 验收。
+- 21/23 个 UI 组件、15/30 个 Dialog/AlertDialog 和默认窗口已登记为“已真机验证”。
+- Checkbox、无消费者 Separator、批次 5-8 弹窗、强制升级例外、640×520 与 Windows 125% 缩放均在 `deferredVerification` 登记了目标 PHASE 与原因。
+- `npm run audit:ui:gate` 按分批门禁通过，允许开始 PHASE 2；所有延后项目必须在目标阶段完成前清零。

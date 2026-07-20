@@ -52,10 +52,11 @@
 
 ### PHASE 1 UI 收口门禁
 
-- PHASE 1 当前只能标记为“壳层已实现,UI 基础组件收口未完成”;在 UI 收口清单、自动检查、Windows 真机矩阵和用户明确验收全部完成前,禁止开始 PHASE 2
+- PHASE 1 到 PHASE 2 采用分批真机门禁:批次 1-4、默认窗口矩阵、自动检查和用户明确验收完成后可以进入 PHASE 2;批次 5-8 中尚未验证的项目必须在机器清单登记目标 PHASE 与原因,并在对应阶段完成前清零
 - UI 基础组件、消费者、Dialog/AlertDialog 和显式例外统一登记在 `docs/development/ui-convergence-inventory.json`;状态只使用`待处理`、`已同步`/`已迁移`、`已真机验证`
+- 延后验证只允许登记在清单的 `deferredVerification` 中;未登记的待处理项必须使门禁失败,不得直接标记为已真机验证
 - 业务代码禁止直接导入 Base UI 或 `react-resizable-panels`,禁止新增未登记的原生 Button/Input/Textarea/Select/Checkbox/Radio 和交互控件 `title`
-- UI 相关修改至少执行 `npm run audit:ui`;PHASE 1 最终验收必须执行 `npm run audit:ui:gate`,该命令在清单待处理、真机矩阵未完成、例外未解释或用户未明确验收时必须失败
+- UI 相关修改至少执行 `npm run audit:ui`;阶段切换前必须执行 `npm run audit:ui:gate`,该命令在当前门禁范围仍有待处理、延后项缺少阶段/原因、例外未解释或用户未明确验收时必须失败
 
 ### 规则维护
 

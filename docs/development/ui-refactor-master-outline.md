@@ -152,7 +152,7 @@
 - 已精确同步的组件可直接登记，例如 Tooltip；已使用 Base UI 但未完整同步官方源码的组件，例如 Select，必须在本专项中补齐并保持现有业务 API 兼容。
 - 自研 `ToastRegion` 与 Zustand Toast 队列在本专项迁移到 shadcn Sonner；保留 `showToast` / `showErrorToast` 作为兼容入口，不批量改写业务调用，并保持 AppError 标题、详情、提示、错误类型、停留时长、`silent` 与 `ABORTED` 语义。
 - 对 Dialog、AlertDialog、Button、Input、Textarea、Switch、ScrollArea、Badge、Progress 等剩余基础组件做同一版本核对；项目适配仅限图标占位替换、主题接入和既有 API 兼容层，必须记录偏离上游的原因。
-- 完成清单、类型检查、全量测试、生产构建和关键交互手测后，PHASE 1 才可验收并进入 PHASE 2；PHASE 11 只负责最终遗漏审计，不再承担首次基础组件迁移。
+- PHASE 1 到 PHASE 2 采用分批门禁：完成批次 1-4、默认窗口、自动检查和用户验收后可进入；其余功能消费者必须在机器清单登记目标 PHASE 与原因，并在对应阶段完成前清零。PHASE 11 负责已明确登记的最终异常、最小窗口、125% 缩放和孤立组件收口，不承担未登记遗漏。
 
 ## 统一验收门槛
 
@@ -166,7 +166,7 @@ npm test
 npm run build
 ```
 
-PHASE 1 的 `audit:ui:gate` 在 UI 组件和 30 个 Dialog/AlertDialog 尚未完成 Windows 真机矩阵、显式例外验证及用户明确验收时必须失败；不得以壳层部分验证替代该门禁。
+`audit:ui:gate` 对当前阶段门禁范围内的待处理项必须失败；延后项目只有在 `deferredVerification` 登记目标 PHASE 与原因后才可暂不阻塞，并必须在目标阶段完成前清零。
 
 涉及 Rust 时还必须在 Windows 侧执行：
 

@@ -16,7 +16,9 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { ensureStarterUserSkillsInitialized } from "@/lib/starter-user-skills"
+import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
 import { validateCaseName } from "@/lib/case-name"
+import { basename, joinPath } from "@/lib/path-utils"
 import { showToast } from "@/stores/toast-store"
 import type { Case } from "@/types/case"
 
@@ -36,7 +38,7 @@ const INITIAL_FORM = {
 }
 
 function getErrorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return formatAppErrorDetail(toAppError(error))
 }
 
 export function CreateCaseDialog({
@@ -49,6 +51,17 @@ export function CreateCaseDialog({
   const [errorField, setErrorField] = useState<ErrorField>(null)
   const [creating, setCreating] = useState(false)
   const [pickingDirectory, setPickingDirectory] = useState(false)
+  const trimmedCaseName = form.name.trim()
+  const trimmedParentDir = form.parentDir.trim()
+  const parentAlreadyUsesCaseName = Boolean(
+    trimmedCaseName
+    && trimmedParentDir
+    && basename(trimmedParentDir).toLocaleLowerCase("en-US")
+      === trimmedCaseName.toLocaleLowerCase("en-US"),
+  )
+  const finalCasePath = trimmedCaseName && trimmedParentDir
+    ? joinPath(trimmedParentDir, trimmedCaseName)
+    : ""
 
   function clearErrorFor(field: Exclude<ErrorField, "form" | null>) {
     if (errorField === field) {
@@ -100,6 +113,12 @@ export function CreateCaseDialog({
 
     if (!form.parentDir.trim()) {
       setError("请选择案件存放位置")
+      setErrorField("parentDir")
+      return
+    }
+
+    if (parentAlreadyUsesCaseName) {
+      setError("存放位置已经是同名目录，请选择它的上一级目录，避免创建重复嵌套文件夹。")
       setErrorField("parentDir")
       return
     }
@@ -195,7 +214,7 @@ export function CreateCaseDialog({
 
             <div className="space-y-2">
               <Label htmlFor="case-parent-dir">
-                存放位置
+                父目录（案件存放位置）
                 <span className="text-destructive" aria-hidden="true">*</span>
               </Label>
               <div className="flex flex-col gap-2 sm:flex-row">
@@ -229,9 +248,21 @@ export function CreateCaseDialog({
                   选择位置
                 </Button>
               </div>
-              <p className="text-xs leading-5 text-muted-foreground">
-                最终路径为“存放位置 / 案件名称”，不会改动父目录中的其他文件。
-              </p>
+              {finalCasePath ? (
+                <p
+                  className={parentAlreadyUsesCaseName
+                    ? "break-all text-xs leading-5 text-destructive"
+                    : "break-all text-xs leading-5 text-muted-foreground"}
+                >
+                  {parentAlreadyUsesCaseName
+                    ? "当前父目录已与案件同名，请选择上一级目录。"
+                    : `最终路径：${finalCasePath}`}
+                </p>
+              ) : (
+                <p className="text-xs leading-5 text-muted-foreground">
+                  将在所选父目录下新建以案件名称命名的文件夹。
+                </p>
+              )}
             </div>
 
             <div className="grid gap-4 sm:grid-cols-2">

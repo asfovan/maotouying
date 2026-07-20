@@ -15,6 +15,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 }))
 
 import {
+  createCase,
   getPdfFileInfo,
   openCase,
   readPdfFileBytes,
@@ -128,6 +129,45 @@ describe("commands/fs openCase", () => {
 
     await expect(openCase("E:/cases/demo")).rejects.toThrow("案件元数据无法解析")
     expect(mocks.invoke).not.toHaveBeenCalledWith("authorize_case_assets", expect.anything())
+  })
+})
+
+describe("commands/fs createCase", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  it("uses Tauri camelCase arguments and authorizes the created case", async () => {
+    const createdCase = {
+      name: "合同纠纷",
+      path: "\\\\?\\E:\\cases\\合同纠纷",
+      caseNumber: "(2026)沪0101民初1号",
+      caseType: "合同纠纷",
+      createdAt: "2026-07-20T00:00:00.000Z",
+    }
+    mocks.invoke
+      .mockResolvedValueOnce(createdCase)
+      .mockResolvedValueOnce(undefined)
+
+    await expect(createCase(
+      "E:/cases",
+      "合同纠纷",
+      "(2026)沪0101民初1号",
+      "合同纠纷",
+    )).resolves.toEqual({
+      ...createdCase,
+      path: "E:/cases/合同纠纷",
+    })
+
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "create_case", {
+      parentDir: "E:/cases",
+      name: "合同纠纷",
+      caseNumber: "(2026)沪0101民初1号",
+      caseType: "合同纠纷",
+    })
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "authorize_case_assets", {
+      casePath: "E:/cases/合同纠纷",
+    })
   })
 })
 

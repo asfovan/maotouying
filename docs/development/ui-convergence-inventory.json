@@ -1,7 +1,7 @@
 {
-  "schemaVersion": 1,
+  "schemaVersion": 2,
   "phase": "PHASE 1",
-  "phaseStatus": "壳层已实现，UI 基础组件收口进行中",
+  "phaseStatus": "批次 1-4 已真机验收，后续功能批次按所属 PHASE 延后验证",
   "upstream": {
     "shadcn": "4.1.2",
     "style": "base-nova",
@@ -41,7 +41,7 @@
     {
       "module": "alert-dialog",
       "upstream": "shadcn@4.1.2 base-nova/alert-dialog",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/App.tsx",
         "src/components/account/dialogs/purchase-subscription-dialog.tsx",
@@ -57,7 +57,7 @@
     {
       "module": "badge",
       "upstream": "shadcn@4.1.2 base-nova/badge",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/tabs/keys-tab.tsx",
         "src/components/account/tabs/membership-tab.tsx",
@@ -79,7 +79,7 @@
     {
       "module": "button",
       "upstream": "shadcn@4.1.2 base-nova/button",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/account-auth-empty.tsx",
         "src/components/account/account-nav.tsx",
@@ -191,7 +191,7 @@
     {
       "module": "collapsible",
       "upstream": "shadcn@4.1.2 base-nova/collapsible",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/document-desensitization/document-desensitization-config.tsx",
@@ -202,7 +202,7 @@
     {
       "module": "dialog",
       "upstream": "shadcn@4.1.2 base-nova/dialog",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/dialogs/purchase-subscription-dialog.tsx",
         "src/components/account/dialogs/recharge-dialog.tsx",
@@ -231,7 +231,7 @@
     {
       "module": "dropdown-menu",
       "upstream": "shadcn@4.1.2 base-nova/dropdown-menu",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/layout/workspace-tabs.tsx"
       ],
@@ -240,7 +240,7 @@
     {
       "module": "file-type-icon",
       "upstream": "本地扩展",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/evidence/evidence-file-list.tsx",
         "src/components/layout/file-tree.tsx",
@@ -253,7 +253,7 @@
     {
       "module": "input",
       "upstream": "shadcn@4.1.2 base-nova/input",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/tabs/profile-tab.tsx",
@@ -274,14 +274,15 @@
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
-        "src/components/timeline/timeline-event-edit-dialog.tsx"
+        "src/components/timeline/timeline-event-edit-dialog.tsx",
+        "src/components/ui/__tests__/input.test.tsx"
       ],
-      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+      "modifications": "保留既有业务 API；默认激活态使用与输入框边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。"
     },
     {
       "module": "label",
       "upstream": "shadcn@4.1.2 base-nova/label",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/tabs/profile-tab.tsx",
@@ -310,7 +311,7 @@
     {
       "module": "loading-state",
       "upstream": "本地扩展",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/account-view.tsx",
         "src/components/account/tabs/keys-tab.tsx",
@@ -328,7 +329,7 @@
     {
       "module": "progress",
       "upstream": "shadcn@4.1.2 base-nova/progress",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/editor/file-preview.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
@@ -340,7 +341,7 @@
     {
       "module": "radio-group",
       "upstream": "shadcn@4.1.2 base-nova/radio-group",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/case/import-materials-dialog.tsx",
         "src/components/memory/memory-kind-field.tsx"
@@ -350,7 +351,7 @@
     {
       "module": "resizable",
       "upstream": "shadcn@4.1.2 base-nova/resizable",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/layout/app-layout.tsx",
@@ -361,7 +362,7 @@
     {
       "module": "scroll-area",
       "upstream": "shadcn@4.1.2 base-nova/scroll-area",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/contract-review/contract-review-history-sidebar.tsx",
         "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
@@ -378,7 +379,7 @@
     {
       "module": "select",
       "upstream": "shadcn@4.1.2 base-nova/select",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/account/tabs/usage-tab.tsx",
         "src/components/evidence/evidence-book-results.tsx",
@@ -401,7 +402,7 @@
     {
       "module": "sonner",
       "upstream": "shadcn@4.1.2 base-nova/sonner",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/App.tsx"
       ],
@@ -410,7 +411,7 @@
     {
       "module": "switch",
       "upstream": "shadcn@4.1.2 base-nova/switch",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/editor/markdown-editor-toolbar.tsx",
         "src/components/settings/settings-view.tsx"
@@ -420,7 +421,7 @@
     {
       "module": "tabs",
       "upstream": "shadcn@4.1.2 base-nova/tabs",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/layout/workspace-tabs.tsx",
         "src/components/memory/memory-panel.tsx"
@@ -430,7 +431,7 @@
     {
       "module": "textarea",
       "upstream": "shadcn@4.1.2 base-nova/textarea",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/chat/chat-input.tsx",
         "src/components/document-desensitization/document-desensitization-config.tsx",
@@ -441,14 +442,15 @@
         "src/components/evidence/evidence-proof-item-dialog.tsx",
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
-        "src/components/timeline/timeline-event-edit-dialog.tsx"
+        "src/components/timeline/timeline-event-edit-dialog.tsx",
+        "src/components/ui/__tests__/textarea.test.tsx"
       ],
-      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+      "modifications": "保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。"
     },
     {
       "module": "tooltip",
       "upstream": "shadcn@4.1.2 base-nova/tooltip",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/App.tsx",
         "src/components/chat/chat-model-toolbar.tsx",
@@ -471,7 +473,7 @@
     {
       "module": "truncated-text-tooltip",
       "upstream": "本地扩展",
-      "status": "已同步",
+      "status": "已真机验证",
       "consumers": [
         "src/components/case/import-materials-dialog.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
@@ -503,78 +505,78 @@
       "id": "src/components/account/dialogs/purchase-subscription-dialog.tsx#AlertDialog#1",
       "file": "src/components/account/dialogs/purchase-subscription-dialog.tsx",
       "kind": "AlertDialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/account/dialogs/purchase-subscription-dialog.tsx#Dialog#1",
       "file": "src/components/account/dialogs/purchase-subscription-dialog.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/account/dialogs/recharge-dialog.tsx#AlertDialog#1",
       "file": "src/components/account/dialogs/recharge-dialog.tsx",
       "kind": "AlertDialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/account/dialogs/recharge-dialog.tsx#Dialog#1",
       "file": "src/components/account/dialogs/recharge-dialog.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/account/dialogs/regenerate-key-dialog.tsx#AlertDialog#1",
       "file": "src/components/account/dialogs/regenerate-key-dialog.tsx",
       "kind": "AlertDialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/account/tabs/wallet-tab.tsx#AlertDialog#1",
       "file": "src/components/account/tabs/wallet-tab.tsx",
       "kind": "AlertDialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
@@ -594,39 +596,39 @@
       "id": "src/components/auth/login-dialog.tsx#Dialog#1",
       "file": "src/components/auth/login-dialog.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/case/create-case-dialog.tsx#Dialog#1",
       "file": "src/components/case/create-case-dialog.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/case/import-materials-dialog.tsx#Dialog#1",
       "file": "src/components/case/import-materials-dialog.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
@@ -659,13 +661,13 @@
       "id": "src/components/editor/markdown-document-actions.tsx#Dialog#1",
       "file": "src/components/editor/markdown-document-actions.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
@@ -750,65 +752,65 @@
       "id": "src/components/layout/account-footer.tsx#AlertDialog#1",
       "file": "src/components/layout/account-footer.tsx",
       "kind": "AlertDialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/layout/file-tree.tsx#AlertDialog#1",
       "file": "src/components/layout/file-tree.tsx",
       "kind": "AlertDialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/layout/workspace-dialogs.tsx#Dialog#1",
       "file": "src/components/layout/workspace-dialogs.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/memory/commit-to-memory-button.tsx#Dialog#1",
       "file": "src/components/memory/commit-to-memory-button.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/memory/memory-panel.tsx#Dialog#1",
       "file": "src/components/memory/memory-panel.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
@@ -891,9 +893,105 @@
     ]
   },
   "windowsMatrix": {
-    "defaultWindow": "待处理",
+    "defaultWindow": "已真机验证",
     "min640x520": "待处理",
     "scale125": "待处理"
   },
-  "userAccepted": false
+  "acceptedBatches": [
+    1,
+    2,
+    3,
+    4
+  ],
+  "deferredVerification": {
+    "components": {
+      "checkbox": {
+        "phase": "PHASE 9",
+        "reason": "当前仅由文档脱敏配置使用，随 PHASE 9 真机验收。"
+      },
+      "separator": {
+        "phase": "PHASE 11",
+        "reason": "当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。"
+      }
+    },
+    "dialogs": {
+      "src/App.tsx#AlertDialog#1": {
+        "phase": "PHASE 11",
+        "reason": "缺失或无权限案件错误属于最终异常回归。"
+      },
+      "src/components/announcements/announcement-popup.tsx#Dialog#1": {
+        "phase": "PHASE 10",
+        "reason": "公告入口随账户、设置与公告阶段验收。"
+      },
+      "src/components/chat/save-assistant-message-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 2",
+        "reason": "保存助手消息随原生 AI 助手窗口验收。"
+      },
+      "src/components/chat/tool-budget-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 2",
+        "reason": "工具预算提示随原生 AI 助手窗口验收。"
+      },
+      "src/components/evidence/evidence-book-setup.tsx#Dialog#1": {
+        "phase": "PHASE 7",
+        "reason": "证据册说明随 PHASE 7 验收。"
+      },
+      "src/components/evidence/evidence-entry-edit-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 7",
+        "reason": "证据内容和页码编辑随 PHASE 7 验收。"
+      },
+      "src/components/evidence/evidence-group-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 7",
+        "reason": "证据分组编辑随 PHASE 7 验收。"
+      },
+      "src/components/evidence/evidence-meta-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 7",
+        "reason": "证据册元信息随 PHASE 7 验收。"
+      },
+      "src/components/evidence/evidence-ocr-mode-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 7",
+        "reason": "证据 OCR 方式随 PHASE 7 验收。"
+      },
+      "src/components/evidence/evidence-proof-item-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 7",
+        "reason": "证明条目编辑随 PHASE 7 验收。"
+      },
+      "src/components/ocr-cache/ocr-cache-panel.tsx#AlertDialog#1": {
+        "phase": "PHASE 4",
+        "reason": "OCR 缓存清理随 PHASE 4 验收。"
+      },
+      "src/components/ocr-cache/ocr-cache-panel.tsx#AlertDialog#2": {
+        "phase": "PHASE 4",
+        "reason": "无效 OCR 缓存清理随 PHASE 4 验收。"
+      },
+      "src/components/ocr-cache/ocr-cache-panel.tsx#Dialog#1": {
+        "phase": "PHASE 4",
+        "reason": "OCR 目录选择随 PHASE 4 验收。"
+      },
+      "src/components/timeline/timeline-event-edit-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 8",
+        "reason": "时间线事件编辑随 PHASE 8 验收。"
+      },
+      "src/components/workflows/vip-required-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 6",
+        "reason": "工作流 VIP 守卫随 PHASE 6 验收。"
+      }
+    },
+    "exceptions": {
+      "mandatory-update-alertdialog": {
+        "phase": "PHASE 10",
+        "reason": "强制升级例外随账户、设置与更新阶段验收。"
+      }
+    },
+    "windowsMatrix": {
+      "min640x520": {
+        "phase": "PHASE 11",
+        "reason": "最小窗口全功能回归延后到最终收口。"
+      },
+      "scale125": {
+        "phase": "PHASE 11",
+        "reason": "Windows 125% 缩放全功能回归延后到最终收口。"
+      }
+    }
+  },
+  "userAccepted": true
 }

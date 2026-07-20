@@ -10,6 +10,7 @@
  */
 
 import { API_ERROR_MESSAGES } from "@/lib/api-client"
+import { sanitizeWindowsVerbatimPaths } from "@/lib/path-utils"
 
 export type AppErrorCode =
   | "UNSUPPORTED_FORMAT"
@@ -116,9 +117,14 @@ export function isAppError(value: unknown): value is AppError {
  *   4. 兜底为 UNKNOWN
  */
 export function toAppError(error: unknown): AppError {
-  if (isAppError(error)) return error
+  if (isAppError(error)) {
+    const sanitizedDetail = sanitizeWindowsVerbatimPaths(error.detail)
+    return sanitizedDetail === error.detail
+      ? error
+      : { ...error, detail: sanitizedDetail }
+  }
 
-  const rawMessage = extractMessage(error)
+  const rawMessage = sanitizeWindowsVerbatimPaths(extractMessage(error))
 
   // ApiError（账号/付费/认证后端）有结构化 code，可以单独分类。
   const apiClassified = classifyApiError(error)

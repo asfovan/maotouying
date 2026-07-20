@@ -44,7 +44,12 @@ import {
 } from "@/lib/document-text"
 import { getFileCategory } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
-import { getFileName, relativePath, resolvePath } from "@/lib/path-utils"
+import {
+  formatPathForClipboard,
+  getFileName,
+  relativePath,
+  resolvePath,
+} from "@/lib/path-utils"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import { getSkillsForKind } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
@@ -90,6 +95,12 @@ async function revealNodeInFileManager(node: FileNode) {
   } else {
     await revealItemInDir(node.path)
   }
+}
+
+async function copyNodePath(path: string) {
+  const copiedPath = formatPathForClipboard(path)
+  await navigator.clipboard.writeText(copiedPath)
+  showToast(`已复制路径：${copiedPath}`, "success")
 }
 
 function isPathAffected(targetPath: string, candidatePath: string | null | undefined) {
@@ -682,8 +693,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     onClick={async () => {
                       setMenu(null)
                       try {
-                        await navigator.clipboard.writeText(menu.node.path)
-                        showToast(`已复制路径：${menu.node.path}`, "success")
+                        await copyNodePath(menu.node.path)
                       } catch (error) {
                         showErrorToast(error, { operation: "复制路径" })
                       }
@@ -823,8 +833,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     onClick={async () => {
                       setMenu(null)
                       try {
-                        await navigator.clipboard.writeText(menu.node.path)
-                        showToast(`已复制路径：${menu.node.path}`, "success")
+                        await copyNodePath(menu.node.path)
                       } catch (error) {
                         showErrorToast(error, { operation: "复制路径" })
                       }
