@@ -53,8 +53,7 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
         summary: part.summary,
       }
     : parseResult(toolCall?.result)
-  const setSelectedFile = useAppStore((state) => state.setSelectedFile)
-  const setActiveView = useAppStore((state) => state.setActiveView)
+  const openFileTab = useAppStore((state) => state.openFileTab)
   const error = toolCall?.error || result?.error
 
   if (toolCall && !toolCall.endedAt) {
@@ -103,8 +102,7 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
             variant="outline"
             size="xs"
             onClick={() => {
-              setSelectedFile(targetPath)
-              setActiveView("materials")
+              openFileTab(targetPath)
             }}
           >
             打开

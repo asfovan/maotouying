@@ -124,8 +124,7 @@ async function resolveUniqueExportPath(casePath: string, sourceFilePath: string,
 
 export function ContractReviewResultCard({ data }: ContractReviewResultCardProps) {
   const currentCase = useAppStore((state) => state.currentCase)
-  const setSelectedFile = useAppStore((state) => state.setSelectedFile)
-  const setActiveView = useAppStore((state) => state.setActiveView)
+  const openFileTab = useAppStore((state) => state.openFileTab)
   const setFileTree = useAppStore((state) => state.setFileTree)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
   const { sendMessage } = useChatSend()
@@ -135,8 +134,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
   const visibleKeyTerms = data.result.keyTerms.slice(0, 3)
 
   const openSourceFile = () => {
-    setSelectedFile(data.sourceFilePath)
-    setActiveView("materials")
+    openFileTab(data.sourceFilePath)
   }
 
   const handleCopy = async () => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { FolderOpen, MessageSquare, Scale, BriefcaseBusiness, Timer } from "lucide-react"
+import { BriefcaseBusiness, MessageSquare, Search, Timer } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
 import { MemoryPanel } from "@/components/memory/memory-panel"
 import { Button } from "@/components/ui/button"
@@ -95,49 +95,40 @@ export function CaseOverview() {
   }
 
   return (
-    <div className="flex h-full overflow-y-auto p-8">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-6">
-        <div className="rounded-2xl border bg-card p-6 shadow-sm">
-          <div className="flex items-start gap-4">
-            <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-muted text-emphasis">
-              <Scale className="h-6 w-6" />
-            </div>
-            <div className="min-w-0 flex-1">
-              <h1 className="text-3xl font-semibold tracking-tight">{currentCase.name}</h1>
-            </div>
-          </div>
-        </div>
+    <div className="flex h-full overflow-y-auto p-3 sm:p-4">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
+        <MemoryPanel />
 
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <dl
+          className="grid grid-cols-4 divide-x overflow-hidden rounded-xl border bg-card shadow-sm"
+          aria-label="案件文件统计"
+        >
           {stats.map((item) => (
-            <div key={item.key} className="rounded-2xl border bg-card p-5 shadow-sm">
-              <div className="text-sm text-muted-foreground">{item.label}</div>
-              <div className="mt-3 text-3xl font-semibold">{item.count}</div>
-              <div className="mt-1 text-sm text-muted-foreground">个文件</div>
+            <div key={item.key} className="min-w-0 px-2 py-2.5 text-center sm:px-4">
+              <dt className="truncate text-[11px] text-muted-foreground sm:text-xs">{item.label}</dt>
+              <dd className="mt-0.5 text-lg font-semibold tabular-nums sm:text-xl">{item.count}</dd>
             </div>
           ))}
-        </div>
+        </dl>
 
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={() => setActiveView("materials")}>
-            <FolderOpen className="mr-2 h-4 w-4" />
-            打开材料
+        <div className="flex flex-wrap gap-1.5">
+          <Button size="sm" onClick={() => setActiveView("search")}>
+            <Search />
+            搜索
           </Button>
-          <Button variant="outline" onClick={() => setActiveView("assistant")}>
-            <MessageSquare className="mr-2 h-4 w-4" />
-            进入 AI 助手
+          <Button size="sm" variant="outline" onClick={() => setActiveView("assistant")}>
+            <MessageSquare />
+            AI 助手
           </Button>
-          <Button variant="outline" onClick={() => setActiveView("evidence")}>
-            <BriefcaseBusiness className="mr-2 h-4 w-4" />
+          <Button size="sm" variant="outline" onClick={() => setActiveView("evidence")}>
+            <BriefcaseBusiness />
             证据册 {evidenceStats.groups} 组 / {evidenceStats.entries} 条
           </Button>
-          <Button variant="outline" onClick={() => setActiveView("timeline")}>
-            <Timer className="mr-2 h-4 w-4" />
+          <Button size="sm" variant="outline" onClick={() => setActiveView("timeline")}>
+            <Timer />
             时间线 {timelineCount} 条
           </Button>
         </div>
-
-        <MemoryPanel />
       </div>
     </div>
   )

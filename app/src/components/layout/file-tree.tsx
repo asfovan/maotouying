@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
+import { createPortal } from "react-dom"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener"
@@ -42,7 +43,7 @@ import {
 } from "@/lib/document-text"
 import { getFileCategory } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
-import { getFileName, normalizePath, relativePath } from "@/lib/path-utils"
+import { getFileName, relativePath, resolvePath } from "@/lib/path-utils"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import { getSkillsForKind } from "@/lib/skills-registry"
 import { useAppStore } from "@/stores/app-store"
@@ -50,6 +51,10 @@ import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
+import {
+  getDirtyDocuments,
+  useEditorSessionStore,
+} from "@/stores/editor-session-store"
 import type { FileNode } from "@/types/case"
 
 type ContextMenuState =
@@ -67,6 +72,17 @@ type ContextMenuState =
 
 const SUBMENU_OFFSET = 4
 
+function comparablePath(path: string): string {
+  const resolved = resolvePath(path).replace(/\/+$/, "")
+  return /^[A-Za-z]:\//.test(resolved) || resolved.startsWith("//")
+    ? resolved.toLocaleLowerCase("en-US")
+    : resolved
+}
+
+function isSamePath(first: string | null | undefined, second: string | null | undefined) {
+  return Boolean(first && second && comparablePath(first) === comparablePath(second))
+}
+
 async function revealNodeInFileManager(node: FileNode) {
   if (node.is_dir) {
     await openPath(node.path)
@@ -80,8 +96,8 @@ function isPathAffected(targetPath: string, candidatePath: string | null | undef
     return false
   }
 
-  const normalizedTarget = normalizePath(targetPath).replace(/\/+$/, "")
-  const normalizedCandidate = normalizePath(candidatePath).replace(/\/+$/, "")
+  const normalizedTarget = comparablePath(targetPath)
+  const normalizedCandidate = comparablePath(candidatePath)
 
   return (
     normalizedCandidate === normalizedTarget ||
@@ -92,44 +108,39 @@ function isPathAffected(targetPath: string, candidatePath: string | null | undef
 function TreeNode({
   node,
   depth,
-  casePath,
+  activeFilePath,
   onSelectFile,
   onOpenMenu,
 }: {
   node: FileNode
   depth: number
-  casePath: string
+  activeFilePath: string | null
   onSelectFile: (node: FileNode) => void
   onOpenMenu: (event: React.MouseEvent, target: "file" | "dir", node: FileNode) => void
 }) {
-  const activeView = useAppStore((s) => s.activeView)
   const [expanded, setExpanded] = useState(() =>
     shouldAutoExpandTreeNode({
-      activeView,
       depth,
       node,
     }),
   )
-  const selectedFile = useAppStore((s) => s.selectedFile)
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
 
-  const isSelected = selectedFile === node.path
   const paddingLeft = 12 + depth * 16
+
+  useEffect(() => {
+    if (node.is_dir && activeFilePath && isPathAffected(node.path, activeFilePath)) {
+      setExpanded(true)
+    }
+  }, [activeFilePath, node.is_dir, node.path])
 
   if (node.is_dir) {
     return (
       <div>
         <button
-          onClick={() => {
-            setExpanded(!expanded)
-            setSelectedFile(node.path)
-          }}
+          onClick={() => setExpanded((current) => !current)}
           onContextMenu={(event) => onOpenMenu(event, "dir", node)}
-          className={`flex w-full min-w-0 items-center gap-1 rounded-md py-1 pr-2 text-sm transition-[background-color,color,transform,box-shadow] ${
-            isSelected
-              ? "relative z-10 -translate-y-px bg-selected-surface text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
-              : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-          }`}
+          className="flex w-full min-w-0 items-center gap-1 rounded-md border border-transparent py-1 pr-2 text-sm text-muted-foreground transition-[background-color,border-color,color] hover:bg-border hover:text-foreground"
           style={{ paddingLeft }}
         >
           {expanded ? (
@@ -151,7 +162,7 @@ function TreeNode({
             key={child.path}
             node={child}
             depth={depth + 1}
-            casePath={casePath}
+            activeFilePath={activeFilePath}
             onSelectFile={onSelectFile}
             onOpenMenu={onOpenMenu}
           />
@@ -160,6 +171,8 @@ function TreeNode({
     )
   }
 
+  const isSelected = isSamePath(activeFilePath, node.path)
+
   return (
     <button
       onClick={() => onSelectFile(node)}
@@ -167,10 +180,10 @@ function TreeNode({
         setSelectedFile(node.path)
         onOpenMenu(event, "file", node)
       }}
-      className={`flex w-full min-w-0 items-center gap-1 rounded-md py-1 pr-2 text-sm transition-[background-color,color,transform,box-shadow] ${
+      className={`flex w-full min-w-0 items-center gap-1 rounded-md border py-1 pr-2 text-sm transition-[background-color,border-color,color] ${
         isSelected
-          ? "relative z-10 -translate-y-px bg-selected-surface text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
-          : "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+          ? "border-border bg-workspace font-medium text-foreground"
+          : "border-transparent text-muted-foreground hover:bg-border hover:text-foreground"
       }`}
       style={{ paddingLeft: paddingLeft + 14 }}
     >
@@ -293,12 +306,20 @@ async function printFile(
 export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void> }) {
   const fileTree = useAppStore((s) => s.fileTree)
   const currentCase = useAppStore((s) => s.currentCase)
+  const activeFilePath = useAppStore((state) => {
+    const activeTab = state.workspaceTabs.find(
+      (tab) => tab.id === state.activeWorkspaceTabId,
+    )
+    return activeTab?.type === "file" ? activeTab.path : null
+  })
   const selectedFile = useAppStore((s) => s.selectedFile)
   const addPendingChatMention = useAppStore((s) => s.addPendingChatMention)
-  const setRightPanelCollapsed = useAppStore((s) => s.setRightPanelCollapsed)
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const openWorkspaceView = useAppStore((s) => s.openWorkspaceView)
+  const openFileTab = useAppStore((s) => s.openFileTab)
+  const removeFileTabsUnderPath = useAppStore((s) => s.removeFileTabsUnderPath)
   const contractReviewFile = useAppStore((s) => s.contractReviewFile)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
   const documentDesensitizationFile = useAppStore((s) => s.documentDesensitizationFile)
@@ -314,7 +335,6 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const ocrAvailability = useOcrAvailability()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
-  const [menuWidth, setMenuWidth] = useState(0)
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null)
   const [deleting, setDeleting] = useState(false)
@@ -351,13 +371,11 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
 
   useLayoutEffect(() => {
     if (!menu || !menuRef.current) {
-      setMenuWidth(0)
       setMenuPosition(null)
       return
     }
 
     const rect = menuRef.current.getBoundingClientRect()
-    setMenuWidth(rect.width)
 
     const margin = 8
     let top = menu.y
@@ -381,10 +399,17 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   }
 
   function clearDeletedPathState(targetPath: string) {
+    for (const document of getDirtyDocuments()) {
+      if (isPathAffected(targetPath, document.filePath)) {
+        useEditorSessionStore.getState().clearDirty(document.casePath, document.filePath)
+      }
+    }
+
     if (isPathAffected(targetPath, selectedFile)) {
       setSelectedFile(null)
       setFileContent("")
     }
+    removeFileTabsUnderPath(targetPath)
 
     if (isPathAffected(targetPath, contractReviewFile)) {
       setContractReviewFile(null)
@@ -431,12 +456,18 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
       path: node.path,
       kind,
     })
-    setRightPanelCollapsed(false)
+  }
+
+  function askAiAboutNode(node: FileNode, kind: "file" | "directory") {
+    if (openWorkspaceView("assistant")) {
+      addNodeToChat(node, kind)
+    }
   }
 
   function handleSelectFile(node: FileNode) {
-    setSelectedFile(node.path)
-    addNodeToChat(node, "file")
+    if (openFileTab(node.path)) {
+      addNodeToChat(node, "file")
+    }
   }
 
   async function handleConfirmDelete() {
@@ -500,7 +531,8 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
       </AlertDialog>
 
       <ScrollArea
-        className="h-full min-w-0 overflow-hidden bg-file-tree"
+        hideScrollbar
+        className="h-full min-w-0 overflow-hidden rounded-xl bg-app-canvas"
         onContextMenu={openBlankMenu}
       >
         <div
@@ -518,7 +550,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
               key={node.path}
               node={node}
               depth={0}
-              casePath={currentCase.path}
+              activeFilePath={activeFilePath}
               onSelectFile={handleSelectFile}
               onOpenMenu={(event, target, targetNode) => {
                 event.preventDefault()
@@ -533,7 +565,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
               }}
             />
           ))}
-          {menu && (
+          {menu && createPortal(
             <>
               <div
                 ref={menuRef}
@@ -564,7 +596,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     onFocus={closeSkillMenu}
                     onClick={() => {
                       setMenu(null)
-                      addNodeToChat(menu.node, "file")
+                      askAiAboutNode(menu.node, "file")
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                   >
@@ -733,7 +765,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     onFocus={closeSkillMenu}
                     onClick={() => {
                       setMenu(null)
-                      addNodeToChat(menu.node, "directory")
+                      askAiAboutNode(menu.node, "directory")
                     }}
                     className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                   >
@@ -825,7 +857,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   className="fixed z-[91] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
                   style={{
                     top: skillSubmenuTop,
-                    left: (menuPosition?.left ?? menu.x) + menuWidth + SUBMENU_OFFSET,
+                    right:
+                      window.innerWidth -
+                      (menuPosition?.left ?? menu.x) +
+                      SUBMENU_OFFSET,
                   }}
                 >
                   {getSkillsForKind(menu.target === "file" ? "file" : "directory").map((skill) => (
@@ -837,7 +872,6 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         setMenu(null)
                         closeSkillMenu()
                         setSelectedFile(targetPath)
-                        setRightPanelCollapsed(false)
                         void runSkill(skill.id)
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
@@ -848,7 +882,8 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   ))}
                 </div>
               )}
-            </>
+            </>,
+            document.body,
           )}
         </div>
       </ScrollArea>

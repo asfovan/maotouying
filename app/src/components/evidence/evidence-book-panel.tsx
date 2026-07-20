@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useState } from "react"
 import { X } from "lucide-react"
 import { readFile } from "@/commands/fs"
 import { EvidenceOcrModeDialog } from "@/components/evidence/evidence-ocr-mode-dialog"
@@ -13,6 +13,11 @@ import { EvidenceMetaDialog } from "@/components/evidence/evidence-meta-dialog"
 import { EvidenceProofItemDialog } from "@/components/evidence/evidence-proof-item-dialog"
 import { FilePreview } from "@/components/editor/file-preview"
 import { Button } from "@/components/ui/button"
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable"
 import { isLikelySettingsErrorMessage } from "@/lib/evidence-processing-errors"
 import { cn } from "@/lib/utils"
 import { isTextReadable, getFileCategory } from "@/lib/file-types"
@@ -82,8 +87,6 @@ export function EvidenceBookPanel() {
   const [ocrModeDialogOpen, setOcrModeDialogOpen] = useState(false)
   const [ocrModeStats, setOcrModeStats] = useState<OcrModeStats>({ totalFiles: 0, incrementalFiles: 0 })
   const [previewContent, setPreviewContent] = useState<string>("")
-  const [previewWidth, setPreviewWidth] = useState(460)
-  const layoutRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!currentCase) {
@@ -365,34 +368,6 @@ export function EvidenceBookPanel() {
     }
   }
 
-  function handlePreviewResizeStart(event: React.MouseEvent<HTMLDivElement>) {
-    event.preventDefault()
-    document.body.style.cursor = "col-resize"
-    document.body.style.userSelect = "none"
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      if (!layoutRef.current) {
-        return
-      }
-
-      const rect = layoutRef.current.getBoundingClientRect()
-      const maxWidth = Math.max(360, Math.min(820, rect.width * 0.7))
-      const nextWidth = rect.right - moveEvent.clientX
-
-      setPreviewWidth(Math.max(360, Math.min(maxWidth, nextWidth)))
-    }
-
-    const handleMouseUp = () => {
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-      document.removeEventListener("mousemove", handleMouseMove)
-      document.removeEventListener("mouseup", handleMouseUp)
-    }
-
-    document.addEventListener("mousemove", handleMouseMove)
-    document.addEventListener("mouseup", handleMouseUp)
-  }
-
   return (
     <>
       <div className="flex h-full min-h-0 flex-col">
@@ -520,8 +495,13 @@ export function EvidenceBookPanel() {
               </div>
             </div>
 
-            <div ref={layoutRef} className="flex min-h-0 flex-1 overflow-hidden">
-              <div className="min-h-0 flex-1 overflow-hidden">
+            <ResizablePanelGroup
+              id="evidence-preview-layout"
+              orientation="horizontal"
+              resizeTargetMinimumSize={{ fine: 6, coarse: 24 }}
+              className="min-h-0 flex-1 overflow-hidden"
+            >
+              <ResizablePanel id="evidence-workspace" minSize={240} className="min-w-0 overflow-hidden">
                 {activeTab === "book" ? (
                   <EvidenceBookSetup
                     book={book}
@@ -615,23 +595,28 @@ export function EvidenceBookPanel() {
                     </div>
                   </div>
                 )}
-              </div>
+              </ResizablePanel>
 
               {previewFile && (
                 <>
-                  <div
-                    className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-surface-hover active:bg-control-pressed"
-                    onMouseDown={handlePreviewResizeStart}
-                  />
-                  <EvidencePreviewPanel
-                    filePath={previewFile}
-                    textContent={previewContent}
-                    width={previewWidth}
-                    onClose={() => setPreviewFile(null)}
-                  />
+                  <ResizableHandle aria-label="调整证据文件预览宽度" />
+                  <ResizablePanel
+                    id="evidence-preview"
+                    defaultSize={460}
+                    minSize={260}
+                    maxSize="70%"
+                    groupResizeBehavior="preserve-pixel-size"
+                    className="min-w-0 overflow-hidden"
+                  >
+                    <EvidencePreviewPanel
+                      filePath={previewFile}
+                      textContent={previewContent}
+                      onClose={() => setPreviewFile(null)}
+                    />
+                  </ResizablePanel>
                 </>
               )}
-            </div>
+            </ResizablePanelGroup>
           </>
         )}
       </div>
@@ -681,19 +666,14 @@ export function EvidenceBookPanel() {
 function EvidencePreviewPanel({
   filePath,
   textContent,
-  width,
   onClose,
 }: {
   filePath: string
   textContent: string
-  width: number
   onClose: () => void
 }) {
   return (
-    <div
-      className="flex min-w-[22rem] max-w-[70%] shrink-0 flex-col bg-background"
-      style={{ width }}
-    >
+    <div className="flex h-full min-w-0 flex-col bg-background">
       <div className="flex items-center justify-between border-b px-3 py-2">
         <span className="flex-1 truncate text-xs text-muted-foreground" title={filePath}>
           {getFileName(filePath)}

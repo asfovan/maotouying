@@ -54,7 +54,6 @@ describe("material-import helpers", () => {
 
     expect(
       shouldAutoExpandTreeNode({
-        activeView: "materials",
         depth: 0,
         node: {
           name: "materials",
@@ -69,7 +68,6 @@ describe("material-import helpers", () => {
   it("keeps other top-level folders expanded in the materials view", () => {
     expect(
       shouldAutoExpandTreeNode({
-        activeView: "materials",
         depth: 0,
         node: {
           name: "evidence",
@@ -93,7 +91,6 @@ describe("material-import helpers", () => {
 
     expect(
       shouldAutoExpandTreeNode({
-        activeView: "materials",
         depth: 0,
         node: {
           name: "evidence",

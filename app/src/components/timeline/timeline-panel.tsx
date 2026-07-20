@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import {
   CalendarDays,
   ChevronDown,
@@ -14,6 +14,11 @@ import { FilePreview } from "@/components/editor/file-preview"
 import { TimelineEventEditDialog } from "@/components/timeline/timeline-event-edit-dialog"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+} from "@/components/ui/resizable"
 import { getFileCategory, isBinary } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
 import { dirname } from "@/lib/path-utils"
@@ -267,14 +272,12 @@ export function TimelinePanel() {
   const setPreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
 
   const [previewContent, setPreviewContent] = useState("")
-  const [previewWidth, setPreviewWidth] = useState(460)
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
   const [editDialog, setEditDialog] = useState<EditDialogState>({
     open: false,
     onSave: () => {},
   })
 
-  const layoutRef = useRef<HTMLDivElement>(null)
   const groupedEvents = useMemo(() => groupEventsByDate(events), [events])
   const generationRunning = abortController !== null
 
@@ -373,34 +376,6 @@ export function TimelinePanel() {
     })
   }
 
-  function handlePreviewResizeStart(event: React.MouseEvent<HTMLDivElement>) {
-    event.preventDefault()
-    document.body.style.cursor = "col-resize"
-    document.body.style.userSelect = "none"
-
-    const handleMouseMove = (moveEvent: MouseEvent) => {
-      if (!layoutRef.current) {
-        return
-      }
-
-      const rect = layoutRef.current.getBoundingClientRect()
-      const maxWidth = Math.max(360, Math.min(820, rect.width * 0.7))
-      const nextWidth = rect.right - moveEvent.clientX
-
-      setPreviewWidth(Math.max(360, Math.min(maxWidth, nextWidth)))
-    }
-
-    const handleMouseUp = () => {
-      document.body.style.cursor = ""
-      document.body.style.userSelect = ""
-      document.removeEventListener("mousemove", handleMouseMove)
-      document.removeEventListener("mouseup", handleMouseUp)
-    }
-
-    document.addEventListener("mousemove", handleMouseMove)
-    document.addEventListener("mouseup", handleMouseUp)
-  }
-
   function handleAddEventForDate(date: string) {
     setEditDialog({
       open: true,
@@ -484,8 +459,14 @@ export function TimelinePanel() {
 
   return (
     <>
-      <div className="flex h-full min-h-0" ref={layoutRef}>
-        <div className="flex min-w-0 flex-1 flex-col">
+      <ResizablePanelGroup
+        id="timeline-preview-layout"
+        orientation="horizontal"
+        resizeTargetMinimumSize={{ fine: 6, coarse: 24 }}
+        className="h-full min-h-0 overflow-hidden"
+      >
+        <ResizablePanel id="timeline-workspace" minSize={240} className="min-w-0 overflow-hidden">
+          <div className="flex h-full min-w-0 flex-col">
           <div className="flex items-center justify-between border-b px-4 py-2">
             <div className="min-w-0">
               <div className="text-sm font-medium">时间线</div>
@@ -634,24 +615,30 @@ export function TimelinePanel() {
               </div>
             )}
           </div>
-        </div>
+          </div>
+        </ResizablePanel>
 
         {previewFile ? (
           <>
-            <div
-              className="w-1.5 shrink-0 cursor-col-resize bg-border/40 transition-colors hover:bg-surface-hover active:bg-control-pressed"
-              onMouseDown={handlePreviewResizeStart}
-            />
-            <TimelinePreviewPanel
-              filePath={previewFile}
-              textContent={previewContent}
-              events={events}
-              width={previewWidth}
-              onClose={() => setPreviewFile(null)}
-            />
+            <ResizableHandle aria-label="调整时间线文件预览宽度" />
+            <ResizablePanel
+              id="timeline-preview"
+              defaultSize={460}
+              minSize={260}
+              maxSize="70%"
+              groupResizeBehavior="preserve-pixel-size"
+              className="min-w-0 overflow-hidden"
+            >
+              <TimelinePreviewPanel
+                filePath={previewFile}
+                textContent={previewContent}
+                events={events}
+                onClose={() => setPreviewFile(null)}
+              />
+            </ResizablePanel>
           </>
         ) : null}
-      </div>
+      </ResizablePanelGroup>
 
       <TimelineEventEditDialog
         open={editDialog.open}
@@ -667,13 +654,11 @@ function TimelinePreviewPanel({
   filePath,
   textContent,
   events,
-  width,
   onClose,
 }: {
   filePath: string
   textContent: string
   events: TimelineEvent[]
-  width: number
   onClose: () => void
 }) {
   const fileName = filePath.split("/").pop() ?? filePath
@@ -682,10 +667,7 @@ function TimelinePreviewPanel({
   ))
 
   return (
-    <div
-      className="flex min-w-[22rem] max-w-[70%] shrink-0 flex-col bg-background"
-      style={{ width }}
-    >
+    <div className="flex h-full min-w-0 flex-col bg-background">
       <div className="flex items-center justify-between border-b px-3 py-2">
         <span className="truncate text-sm font-medium">{fileName}</span>
         <button type="button" onClick={onClose} className="ml-2 shrink-0 rounded p-0.5 hover:bg-accent">

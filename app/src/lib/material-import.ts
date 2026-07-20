@@ -1,6 +1,5 @@
 import { CASE_FOLDER_MAP } from "@/lib/case-folders"
 import { basename, joinPath } from "@/lib/path-utils"
-import type { ActiveView } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
 export type CaseImportTarget = "materials" | "evidence"
@@ -34,18 +33,13 @@ export function countFilesInTree(nodes: FileNode[]): number {
 }
 
 export function shouldAutoExpandTreeNode(options: {
-  activeView: ActiveView
   depth: number
   node: FileNode
 }): boolean {
-  const { activeView, depth, node } = options
+  const { depth, node } = options
 
   if (depth >= 1) {
     return false
-  }
-
-  if (activeView !== "materials") {
-    return true
   }
 
   if (!node.is_dir) {

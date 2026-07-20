@@ -4,7 +4,7 @@ import { SearchResultItem } from "./search-result-item"
 import { useSearchView } from "./search-view-context"
 
 export function SearchPanel() {
-  const setSelectedFile = useAppStore((state) => state.setSelectedFile)
+  const openFileTab = useAppStore((state) => state.openFileTab)
   const setFileContent = useAppStore((state) => state.setFileContent)
   const { currentCase, searchQuery, results } = useSearchView()
 
@@ -41,8 +41,9 @@ export function SearchPanel() {
                 match={match}
                 onOpen={() => {
                   const absolutePath = joinPath(currentCase.path, match.file_path)
-                  setSelectedFile(absolutePath)
-                  setFileContent("")
+                  if (openFileTab(absolutePath)) {
+                    setFileContent("")
+                  }
                 }}
               />
             ))}

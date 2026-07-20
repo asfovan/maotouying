@@ -25,7 +25,7 @@ export function DocumentDesensitizationPanel() {
     (state) => state.requestDocumentDesensitizationRun,
   )
   const setActiveView = useAppStore((state) => state.setActiveView)
-  const setSelectedFile = useAppStore((state) => state.setSelectedFile)
+  const openFileTab = useAppStore((state) => state.openFileTab)
 
   const desensitizationStore = useDocumentDesensitizationStore()
   const {
@@ -48,8 +48,7 @@ export function DocumentDesensitizationPanel() {
       return
     }
 
-    setSelectedFile(result.outputPath)
-    setActiveView("materials")
+    openFileTab(result.outputPath)
   }
 
   function handleOpenOrganizedSource() {
@@ -57,8 +56,7 @@ export function DocumentDesensitizationPanel() {
       return
     }
 
-    setSelectedFile(result.organizedSourcePath)
-    setActiveView("materials")
+    openFileTab(result.organizedSourcePath)
   }
 
   function handleBackToConfig() {

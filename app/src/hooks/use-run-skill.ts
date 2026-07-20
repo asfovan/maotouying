@@ -95,6 +95,9 @@ export function useRunSkill() {
             selectedPath,
             selectedKind,
           }
+          if (!appState.openWorkspaceView("assistant")) {
+            return
+          }
           const chatState = useChatStore.getState()
           const conversationId = chatState.createConversation()
 
@@ -107,7 +110,6 @@ export function useRunSkill() {
             "assistant",
             buildFolderSkillWarningMessage(fileCount),
           )
-          appState.setRightPanelCollapsed(false)
           appState.setSelectedFile(selectedPath ?? null)
           return
         }
@@ -134,8 +136,7 @@ export function useRunSkill() {
           renameConversation: useChatStore.getState().renameConversation,
         },
         appActions: {
-          setActiveView: appState.setActiveView,
-          setRightPanelCollapsed: appState.setRightPanelCollapsed,
+          openAssistant: () => appState.openWorkspaceView("assistant"),
           setSelectedFile: appState.setSelectedFile,
         },
       })

@@ -9,14 +9,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import { Badge } from "@/components/ui/badge"
 import { MemoryKindField } from "@/components/memory/memory-kind-field"
-import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import { MEMORY_KIND_DEFINITIONS } from "@/lib/memory-kind"
 import { addMemoryItem, deleteMemoryItem, readMemory, updateMemoryItem } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
 import type { MemoryItem } from "@/types/memory"
+
+type MemoryFilter = "all" | MemoryItem["kind"]
 
 function MemoryFormDialog(props: {
   open: boolean
@@ -83,6 +85,7 @@ export function MemoryPanel() {
   const dataVersion = useAppStore((state) => state.dataVersion)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
   const [items, setItems] = useState<MemoryItem[]>([])
+  const [filter, setFilter] = useState<MemoryFilter>("all")
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editing, setEditing] = useState<MemoryItem | undefined>(undefined)
 
@@ -108,15 +111,11 @@ export function MemoryPanel() {
     }
   }, [currentCase, dataVersion])
 
-  const grouped = useMemo(
-    () =>
-      Object.fromEntries(
-        MEMORY_KIND_DEFINITIONS.map((definition) => [
-          definition.key,
-          items.filter((item) => item.kind === definition.key),
-        ]),
-      ) as Record<MemoryItem["kind"], MemoryItem[]>,
-    [items],
+  const visibleItems = useMemo(
+    () => items
+      .filter((item) => filter === "all" || item.kind === filter)
+      .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+    [filter, items],
   )
 
   if (!currentCase) {
@@ -143,56 +142,88 @@ export function MemoryPanel() {
   }
 
   return (
-    <div className="space-y-4 rounded-2xl border bg-card p-6 shadow-sm">
-      <div className="flex items-start justify-between gap-4">
-        <div className="space-y-2">
-          <h3 className="text-2xl font-semibold">案件记忆</h3>
-          <p className="text-sm text-muted-foreground">律师可将阶段结论、关键决策和待跟进事项沉淀到长期上下文。</p>
+    <div className="space-y-3 rounded-xl border bg-card p-4 shadow-sm">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 space-y-1">
+          <div className="flex items-center gap-2">
+            <h3 className="text-lg font-semibold">案件记忆</h3>
+            <Badge variant="muted" size="xs">{items.length} 条</Badge>
+          </div>
+          <p className="text-xs font-medium text-muted-foreground sm:text-sm">
+            会自动作为后续 AI 对话的案件上下文。
+          </p>
         </div>
-        <Button type="button" onClick={() => {
+        <Button type="button" size="sm" onClick={() => {
           setEditing(undefined)
           setDialogOpen(true)
         }}>
-          <Plus className="mr-2 h-4 w-4" />
+          <Plus />
           新增
         </Button>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        {MEMORY_KIND_DEFINITIONS.map((definition) => (
-          <section key={definition.key} className="flex min-h-0 flex-col rounded-xl border p-4">
-            <h4 className="font-semibold">{definition.label}</h4>
-            <ScrollArea className="mt-3 max-h-[22rem] pr-3">
-              <div className="space-y-3">
-                {grouped[definition.key].map((item) => (
-                  <article key={item.id} className="rounded-lg bg-muted/40 p-3">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="whitespace-pre-wrap text-sm">{item.content}</div>
-                      <div className="flex gap-2">
-                        <Button type="button" variant="outline" size="sm" onClick={() => {
-                          setEditing(item)
-                          setDialogOpen(true)
-                        }}>
-                          <Pencil className="mr-1 h-3.5 w-3.5" />
-                          编辑
-                        </Button>
-                        <Button type="button" variant="destructive" size="sm" onClick={() => void handleDelete(item.id)}>
-                          <Trash2 className="mr-1 h-3.5 w-3.5" />
-                          删除
-                        </Button>
-                      </div>
-                    </div>
-                  </article>
-                ))}
-                {grouped[definition.key].length === 0 && (
-                  <div className="rounded-lg border border-dashed p-4 text-sm text-muted-foreground">
-                    当前分组暂无内容。
-                  </div>
-                )}
-              </div>
-            </ScrollArea>
-          </section>
+      <div className="flex flex-wrap gap-1" role="group" aria-label="案件记忆类型筛选">
+        {([
+          { key: "all" as const, label: "全部" },
+          ...MEMORY_KIND_DEFINITIONS,
+        ]).map((definition) => (
+          <Button
+            key={definition.key}
+            type="button"
+            size="xs"
+            variant={filter === definition.key ? "secondary" : "ghost"}
+            aria-pressed={filter === definition.key}
+            onClick={() => setFilter(definition.key)}
+          >
+            {definition.label}
+          </Button>
         ))}
+      </div>
+
+      <div className="space-y-2">
+        {visibleItems.map((item) => {
+          const definition = MEMORY_KIND_DEFINITIONS.find((candidate) => candidate.key === item.kind)
+          return (
+            <article key={item.id} className="flex items-start gap-2 rounded-lg border bg-background px-3 py-2.5">
+              <Badge variant="muted" size="xs" className="mt-0.5 shrink-0">
+                {definition?.label ?? item.kind}
+              </Badge>
+              <div className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-5">
+                {item.content}
+              </div>
+              <div className="flex shrink-0 gap-0.5">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-xs"
+                  aria-label="编辑记忆"
+                  title="编辑记忆"
+                  onClick={() => {
+                    setEditing(item)
+                    setDialogOpen(true)
+                  }}
+                >
+                  <Pencil />
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="icon-xs"
+                  aria-label="删除记忆"
+                  title="删除记忆"
+                  onClick={() => void handleDelete(item.id)}
+                >
+                  <Trash2 />
+                </Button>
+              </div>
+            </article>
+          )
+        })}
+        {visibleItems.length === 0 ? (
+          <div className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+            {filter === "all" ? "暂无案件记忆。" : "当前筛选暂无案件记忆。"}
+          </div>
+        ) : null}
       </div>
 
       <MemoryFormDialog

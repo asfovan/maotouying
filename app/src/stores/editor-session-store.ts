@@ -7,11 +7,15 @@ export interface DirtyDocument {
   filePath: string
 }
 
+export interface DirtyDocumentFilter extends Partial<DirtyDocument> {
+  filePaths?: readonly string[]
+}
+
 interface EditorSessionState {
   dirtyDocuments: Record<string, DirtyDocument>
   markDirty: (document: DirtyDocument) => void
   clearDirty: (casePath: string, filePath: string) => void
-  clearMatching: (filter?: Partial<DirtyDocument>) => void
+  clearMatching: (filter?: DirtyDocumentFilter) => void
 }
 
 function documentKey(casePath: string, filePath: string): string {
@@ -22,7 +26,7 @@ function syncNativeCount(count: number): void {
   void invoke<void>("set_unsaved_document_count", { count }).catch(() => {})
 }
 
-function matchesFilter(document: DirtyDocument, filter?: Partial<DirtyDocument>): boolean {
+function matchesFilter(document: DirtyDocument, filter?: DirtyDocumentFilter): boolean {
   if (!filter) {
     return true
   }
@@ -35,6 +39,14 @@ function matchesFilter(document: DirtyDocument, filter?: Partial<DirtyDocument>)
   if (
     filter.filePath
     && resolvePath(document.filePath) !== resolvePath(filter.filePath)
+  ) {
+    return false
+  }
+  if (
+    filter.filePaths
+    && !filter.filePaths.some(
+      (filePath) => resolvePath(document.filePath) === resolvePath(filePath),
+    )
   ) {
     return false
   }
@@ -81,13 +93,13 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
   },
 }))
 
-export function getDirtyDocuments(filter?: Partial<DirtyDocument>): DirtyDocument[] {
+export function getDirtyDocuments(filter?: DirtyDocumentFilter): DirtyDocument[] {
   return Object.values(useEditorSessionStore.getState().dirtyDocuments)
     .filter((document) => matchesFilter(document, filter))
 }
 
 export function confirmDiscardDirtyDocuments(
-  filter?: Partial<DirtyDocument>,
+  filter?: DirtyDocumentFilter,
 ): boolean {
   const documents = getDirtyDocuments(filter)
   if (documents.length === 0) {

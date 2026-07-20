@@ -21,13 +21,19 @@ import {
   setCredential,
 } from "@/lib/secure-credential-store"
 import { normalizeBaiduOcrSettings } from "@/lib/ocr-providers"
+import { enqueueWorkspacePersistence } from "@/lib/workspace-persistence-queue"
+import {
+  normalizePanelLayoutState,
+  normalizeWorkspaceCasePath,
+} from "@/lib/workspace-session"
+import type { PanelLayoutState, WorkspaceSessionV1 } from "@/types/workspace"
 
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
 const LAST_CASE_KEY = "lastCase"
-const LEFT_PANEL_COLLAPSED_KEY = "leftPanelCollapsed"
-const RIGHT_PANEL_COLLAPSED_KEY = "rightPanelCollapsed"
 const DISMISSED_ANNOUNCEMENT_POPUP_IDS_KEY = "dismissedAnnouncementPopupIds"
+const WORKSPACE_SESSIONS_V1_KEY = "workspaceSessionsV1"
+const PANEL_LAYOUT_V1_KEY = "panelLayoutV1"
 
 async function getStore() {
   return load(STORE_NAME, { defaults: {}, autoSave: true })
@@ -45,30 +51,56 @@ export async function getLastCase(): Promise<Case | null> {
   return savedCase ?? null
 }
 
-export async function loadRightPanelCollapsed(): Promise<boolean | null> {
-  const store = await getStore()
-  return (await store.get<boolean>(RIGHT_PANEL_COLLAPSED_KEY)) ?? null
-}
-
-export async function loadLeftPanelCollapsed(): Promise<boolean | null> {
-  const store = await getStore()
-  return (await store.get<boolean>(LEFT_PANEL_COLLAPSED_KEY)) ?? null
-}
-
 export async function saveLastCase(targetCase: Case): Promise<void> {
   const store = await getStore()
   await store.set(LAST_CASE_KEY, targetCase)
   await addToRecentCases(targetCase)
 }
 
-export async function saveRightPanelCollapsed(collapsed: boolean): Promise<void> {
-  const store = await getStore()
-  await store.set(RIGHT_PANEL_COLLAPSED_KEY, collapsed)
+function workspaceCaseKey(casePath: string): string {
+  return normalizeWorkspaceCasePath(casePath)
 }
 
-export async function saveLeftPanelCollapsed(collapsed: boolean): Promise<void> {
+export async function loadWorkspaceSession(casePath: string): Promise<unknown> {
   const store = await getStore()
-  await store.set(LEFT_PANEL_COLLAPSED_KEY, collapsed)
+  const sessions = await store.get<Record<string, unknown>>(WORKSPACE_SESSIONS_V1_KEY)
+  return sessions?.[workspaceCaseKey(casePath)] ?? null
+}
+
+async function saveWorkspaceSession(
+  casePath: string,
+  session: WorkspaceSessionV1,
+): Promise<void> {
+  const store = await getStore()
+  const sessions = (await store.get<Record<string, WorkspaceSessionV1>>(
+    WORKSPACE_SESSIONS_V1_KEY,
+  )) ?? {}
+  await store.set(WORKSPACE_SESSIONS_V1_KEY, {
+    ...sessions,
+    [workspaceCaseKey(casePath)]: session,
+  })
+}
+
+export function queueWorkspaceSessionSave(
+  casePath: string,
+  session: WorkspaceSessionV1,
+): Promise<void> {
+  return enqueueWorkspacePersistence(() => saveWorkspaceSession(casePath, session))
+}
+
+export async function loadPanelLayoutState(): Promise<PanelLayoutState> {
+  const store = await getStore()
+  const saved = await store.get<unknown>(PANEL_LAYOUT_V1_KEY)
+  return normalizePanelLayoutState(saved)
+}
+
+async function savePanelLayoutState(state: PanelLayoutState): Promise<void> {
+  const store = await getStore()
+  await store.set(PANEL_LAYOUT_V1_KEY, normalizePanelLayoutState(state))
+}
+
+export function queuePanelLayoutStateSave(state: PanelLayoutState): Promise<void> {
+  return enqueueWorkspacePersistence(() => savePanelLayoutState(state))
 }
 
 export async function loadDismissedAnnouncementPopupIds(): Promise<number[]> {

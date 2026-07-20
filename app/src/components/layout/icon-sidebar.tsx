@@ -1,157 +1,163 @@
 import {
   ArrowLeftRight,
   Bell,
-  Bot,
-  FolderOpen,
   LayoutDashboard,
-  LineSquiggle,
-  PanelLeftClose,
-  PanelLeftOpen,
-  ScanSearch,
-  ScanText,
   Settings,
   User,
-  Workflow,
 } from "lucide-react"
 import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
+import { WORKSPACE_VIEW_ICONS } from "@/components/layout/workspace-view-icons"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
-import type { ActiveView } from "@/stores/app-store"
 import { useUnreadAnnouncementCount } from "@/stores/announcement-store"
+import { useAuthStore } from "@/stores/auth-store"
+import { useBackgroundTaskStore } from "@/stores/background-task-store"
+import type { WorkspaceView } from "@/types/workspace"
 
-const NAV_ITEMS: {
-  view: Exclude<ActiveView, "account" | "settings">
-  icon: typeof FolderOpen
+const NAV_ITEMS: readonly {
+  view: WorkspaceView
+  icon: typeof LayoutDashboard
   label: string
 }[] = [
-  { view: "overview", icon: LayoutDashboard, label: "案件总览" },
-  { view: "materials", icon: FolderOpen, label: "材料" },
-  { view: "search", icon: ScanSearch, label: "搜索" },
-  { view: "assistant", icon: Bot, label: "AI 助手" },
-  { view: "commands", icon: LineSquiggle, label: "技能" },
-  { view: "workflows", icon: Workflow, label: "工作流" },
-  { view: "ocr-cache", icon: ScanText, label: "OCR 预处理" },
+  { view: "search", icon: WORKSPACE_VIEW_ICONS.search, label: "搜索" },
+  { view: "assistant", icon: WORKSPACE_VIEW_ICONS.assistant, label: "AI 助手" },
+  { view: "commands", icon: WORKSPACE_VIEW_ICONS.commands, label: "技能中心" },
+  { view: "workflows", icon: WORKSPACE_VIEW_ICONS.workflows, label: "工作流" },
+  { view: "ocr-cache", icon: WORKSPACE_VIEW_ICONS["ocr-cache"], label: "OCR 预处理" },
 ]
 
 const ACTIVE_ITEM_CLASS =
-  "-translate-y-px bg-selected-surface text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
+  "workspace-menu-item-active bg-selected-surface font-medium text-foreground"
 const INACTIVE_ITEM_CLASS =
   "text-muted-foreground hover:bg-surface-hover hover:text-foreground"
 
 interface IconSidebarProps {
-  onSwitchCase: () => void
-  onToggleLeftPanel: () => void
+  collapsed: boolean
+  onSwitchCase: () => void | Promise<void>
 }
 
-export function IconSidebar({ onSwitchCase, onToggleLeftPanel }: IconSidebarProps) {
-  const activeView = useAppStore((s) => s.activeView)
-  const leftPanelCollapsed = useAppStore((s) => s.leftPanelCollapsed)
-  const setActiveView = useAppStore((s) => s.setActiveView)
+export function IconSidebar({
+  collapsed,
+  onSwitchCase,
+}: IconSidebarProps) {
+  const activeView = useAppStore((state) => state.activeView)
+  const openWorkspaceView = useAppStore((state) => state.openWorkspaceView)
+  const setAccountDialogOpen = useAppStore((state) => state.setAccountDialogOpen)
+  const setSettingsDialogOpen = useAppStore((state) => state.setSettingsDialogOpen)
   const unreadAnnouncements = useUnreadAnnouncementCount()
+  const authStatus = useAuthStore((state) => state.status)
+  const setLoginDialogOpen = useAuthStore((state) => state.setLoginDialogOpen)
+  const runningTaskCount = useBackgroundTaskStore((state) =>
+    state.tasks.filter((task) => task.status === "running").length,
+  )
 
-  function handleNavClick(view: Exclude<ActiveView, "account" | "settings">) {
-    setActiveView(view)
+  function renderItem({
+    key,
+    label,
+    icon: Icon,
+    active = false,
+    badge,
+    onClick,
+  }: {
+    key: string
+    label: string
+    icon: typeof LayoutDashboard
+    active?: boolean
+    badge?: string
+    onClick: () => void
+  }) {
+    return (
+      <Tooltip key={key}>
+        <TooltipTrigger
+          type="button"
+          onClick={onClick}
+          className={cn(
+            "relative flex h-10 w-full items-center rounded-md transition-[background-color,color,box-shadow]",
+            collapsed ? "justify-center px-0" : "gap-2.5 px-3",
+            active ? ACTIVE_ITEM_CLASS : INACTIVE_ITEM_CLASS,
+          )}
+          aria-label={label}
+        >
+          <Icon className="size-4.5 shrink-0" />
+          {!collapsed ? <span className="min-w-0 flex-1 truncate text-left text-sm">{label}</span> : null}
+          {badge ? (
+            <span
+              className={cn(
+                "flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none text-primary-foreground",
+                collapsed && "absolute right-0.5 top-0.5",
+              )}
+            >
+              {badge}
+            </span>
+          ) : null}
+        </TooltipTrigger>
+        {collapsed ? <TooltipContent side="right">{label}</TooltipContent> : null}
+      </Tooltip>
+    )
   }
 
   return (
     <TooltipProvider delay={300}>
-      <div className="flex h-full w-12 flex-col items-center border-r bg-left-sidebar py-2">
-        <div className="flex flex-1 flex-col items-center gap-1">
-          {NAV_ITEMS.map(({ view, icon: Icon, label }) => (
-            <Tooltip key={view}>
-              <TooltipTrigger
-                onClick={() => handleNavClick(view)}
-                className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
-                  activeView === view
-                    ? ACTIVE_ITEM_CLASS
-                    : INACTIVE_ITEM_CLASS
-                }`}
-                aria-label={label}
-              >
-                <Icon className="h-5 w-5" />
-              </TooltipTrigger>
-              <TooltipContent side="right">{label}</TooltipContent>
-            </Tooltip>
-          ))}
+      <div className="flex h-full min-w-0 flex-col bg-left-sidebar p-1.5">
+        <div className={cn("mb-1 flex h-10 shrink-0 items-center", collapsed ? "justify-center" : "px-2")}>
+          {!collapsed ? <span className="truncate text-sm font-semibold">猫头鹰</span> : null}
         </div>
-        <div className="flex flex-col items-center gap-1 pb-1">
-          <BackgroundTasksIndicator />
-          <Tooltip>
-            <TooltipTrigger
-              onClick={onToggleLeftPanel}
-              className={`flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
-                leftPanelCollapsed
-                  ? ACTIVE_ITEM_CLASS
-                  : INACTIVE_ITEM_CLASS
-              }`}
-            >
-              {leftPanelCollapsed ? (
-                <PanelLeftOpen className="h-5 w-5" />
-              ) : (
-                <PanelLeftClose className="h-5 w-5" />
-              )}
-            </TooltipTrigger>
-            <TooltipContent side="right">
-              {leftPanelCollapsed ? "显示左侧栏" : "隐藏左侧栏"}
-            </TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              onClick={() => handleNavClick("notifications")}
-              className={`relative flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
-                activeView === "notifications"
-                  ? ACTIVE_ITEM_CLASS
-                  : INACTIVE_ITEM_CLASS
-              }`}
-              aria-label={
-                unreadAnnouncements > 0 ? `公告（${unreadAnnouncements} 条未读）` : "公告"
+
+        <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden">
+          {NAV_ITEMS.map(({ view, icon, label }) =>
+            renderItem({
+              key: view,
+              label,
+              icon,
+              active: activeView === view,
+              onClick: () => openWorkspaceView(view),
+            }),
+          )}
+        </div>
+
+        {runningTaskCount > 0 ? (
+          <div className={cn("flex h-10 shrink-0 items-center", collapsed ? "justify-center" : "px-1")}>
+            <BackgroundTasksIndicator />
+            {!collapsed ? <span className="ml-1.5 text-sm text-muted-foreground">后台任务</span> : null}
+          </div>
+        ) : null}
+
+        <div className="flex shrink-0 flex-col gap-1 border-t border-[#E7E4DB] pt-1.5">
+          {renderItem({
+            key: "notifications",
+            label: "公告",
+            icon: Bell,
+            active: activeView === "notifications",
+            badge: unreadAnnouncements > 0
+              ? unreadAnnouncements > 99 ? "99+" : String(unreadAnnouncements)
+              : undefined,
+            onClick: () => openWorkspaceView("notifications"),
+          })}
+          {renderItem({
+            key: "account",
+            label: "账户",
+            icon: User,
+            onClick: () => {
+              if (authStatus === "authenticated") {
+                setAccountDialogOpen(true)
+              } else {
+                setLoginDialogOpen(true)
               }
-            >
-              <Bell className="h-5 w-5" />
-              {unreadAnnouncements > 0 ? (
-                <span className="absolute -right-0.5 -top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-primary px-1 text-[10px] leading-none text-primary-foreground">
-                  {unreadAnnouncements > 99 ? "99+" : String(unreadAnnouncements)}
-                </span>
-              ) : null}
-            </TooltipTrigger>
-            <TooltipContent side="right">公告</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              onClick={() => setActiveView("account")}
-              className={`flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
-                activeView === "account"
-                  ? ACTIVE_ITEM_CLASS
-                  : INACTIVE_ITEM_CLASS
-              }`}
-              aria-label="账户"
-            >
-              <User className="h-5 w-5" />
-            </TooltipTrigger>
-            <TooltipContent side="right">账户</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              onClick={() => setActiveView("settings")}
-              className={`flex h-10 w-10 items-center justify-center rounded-md transition-[background-color,color,transform,box-shadow] ${
-                activeView === "settings"
-                  ? ACTIVE_ITEM_CLASS
-                  : INACTIVE_ITEM_CLASS
-              }`}
-            >
-              <Settings className="h-5 w-5" />
-            </TooltipTrigger>
-            <TooltipContent side="right">设置</TooltipContent>
-          </Tooltip>
-          <Tooltip>
-            <TooltipTrigger
-              onClick={onSwitchCase}
-              className="flex h-10 w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-            >
-              <ArrowLeftRight className="h-5 w-5" />
-            </TooltipTrigger>
-            <TooltipContent side="right">切换案件</TooltipContent>
-          </Tooltip>
+            },
+          })}
+          {renderItem({
+            key: "settings",
+            label: "设置",
+            icon: Settings,
+            onClick: () => setSettingsDialogOpen(true),
+          })}
+          {renderItem({
+            key: "switch-case",
+            label: "切换案件",
+            icon: ArrowLeftRight,
+            onClick: () => void onSwitchCase(),
+          })}
         </div>
       </div>
     </TooltipProvider>

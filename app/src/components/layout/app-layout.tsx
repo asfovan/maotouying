@@ -1,151 +1,270 @@
 import { useCallback, useEffect, useRef, useState } from "react"
-import { saveLeftPanelCollapsed } from "@/lib/project-store"
-import { useAppStore } from "@/stores/app-store"
-import { listDirectory } from "@/commands/fs"
-import { normalizePath } from "@/lib/path-utils"
+import {
+  ResizableHandle,
+  ResizablePanel,
+  ResizablePanelGroup,
+  type ResizableGroupRef,
+  type ResizableLayout,
+} from "@/components/ui/resizable"
 import { SearchViewProvider } from "@/components/search/search-view-context"
-import { IconSidebar } from "./icon-sidebar"
-import { SidebarPanel } from "./sidebar-panel"
-import { ContentArea } from "./content-area"
-import { RightPanel } from "./right-panel"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { DocumentDesensitizationRunner } from "@/components/document-desensitization/document-desensitization-runner"
 import { AnnouncementPoller } from "@/components/layout/announcement-poller"
 import { AnnouncementPopup } from "@/components/announcements/announcement-popup"
+import {
+  queuePanelLayoutStateSave,
+  queueWorkspaceSessionSave,
+} from "@/lib/project-store"
+import { useAppStore } from "@/stores/app-store"
+import type { PanelLayoutState, WorkspaceSessionV1 } from "@/types/workspace"
+import { normalizeWorkspaceCasePath } from "@/lib/workspace-session"
+import { ContentArea } from "./content-area"
+import { IconSidebar } from "./icon-sidebar"
+import { WorkspaceDialogs } from "./workspace-dialogs"
+import { WorkspaceFilesPanel } from "./workspace-files-panel"
+import { WorkspaceTabs } from "./workspace-tabs"
+
+const LEFT_PANEL_MIN_SIZE = 208
+const LEFT_PANEL_COLLAPSED_SIZE = 52
+const RIGHT_PANEL_MIN_SIZE = 288
+const RIGHT_PANEL_COLLAPSED_SIZE = 0
+const CENTER_PANEL_MIN_SIZE = 320
+const APP_HORIZONTAL_PADDING = 16
+const PANEL_GAPS = 20
+const RESPONSIVE_COLLAPSE_WIDTH =
+  LEFT_PANEL_MIN_SIZE
+  + RIGHT_PANEL_MIN_SIZE
+  + CENTER_PANEL_MIN_SIZE
+  + APP_HORIZONTAL_PADDING
+  + PANEL_GAPS
 
 interface AppLayoutProps {
-  onSwitchCase: () => void
+  onSwitchCase: () => void | Promise<void>
+}
+
+function reportPersistenceError(operation: string, error: unknown) {
+  console.error(`${operation}:`, error)
 }
 
 export function AppLayout({ onSwitchCase }: AppLayoutProps) {
-  const currentCase = useAppStore((s) => s.currentCase)
-  const activeView = useAppStore((s) => s.activeView)
-  const leftPanelCollapsed = useAppStore((s) => s.leftPanelCollapsed)
-  const setLeftPanelCollapsed = useAppStore((s) => s.setLeftPanelCollapsed)
-  const setFileTree = useAppStore((s) => s.setFileTree)
-  const setActiveView = useAppStore((s) => s.setActiveView)
-  const [leftWidth, setLeftWidth] = useState(220)
-  const [rightWidth, setRightWidth] = useState(520)
-  const isDraggingLeft = useRef(false)
-  const isDraggingRight = useRef(false)
-  const containerRef = useRef<HTMLDivElement>(null)
-
-  const loadFileTree = useCallback(async () => {
-    if (!currentCase) return
-    try {
-      const tree = await listDirectory(normalizePath(currentCase.path))
-      setFileTree(tree)
-    } catch (err) {
-      console.error("Failed to load file tree:", err)
-    }
-  }, [currentCase, setFileTree])
-
-  useEffect(() => {
-    loadFileTree()
-  }, [loadFileTree])
+  const currentCase = useAppStore((state) => state.currentCase)
+  const workspaceTabs = useAppStore((state) => state.workspaceTabs)
+  const activeWorkspaceTabId = useAppStore((state) => state.activeWorkspaceTabId)
+  const workspaceSessionCasePath = useAppStore((state) => state.workspaceSessionCasePath)
+  const panelLayoutState = useAppStore((state) => state.panelLayoutState)
+  const openWorkspaceView = useAppStore((state) => state.openWorkspaceView)
+  const setLeftPanelCollapsed = useAppStore((state) => state.setLeftPanelCollapsed)
+  const setRightPanelCollapsed = useAppStore((state) => state.setRightPanelCollapsed)
+  const setPanelLayoutState = useAppStore((state) => state.setPanelLayoutState)
+  const panelGroupRef = useRef<ResizableGroupRef | null>(null)
+  const panelGroupElementRef = useRef<HTMLDivElement | null>(null)
+  const [responsiveCollapsed, setResponsiveCollapsed] = useState(
+    () => typeof window !== "undefined" && window.innerWidth < RESPONSIVE_COLLAPSE_WIDTH,
+  )
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") {
         event.preventDefault()
-        setActiveView("search")
+        openWorkspaceView("search")
       }
     }
 
     window.addEventListener("keydown", handleKeyDown)
     return () => window.removeEventListener("keydown", handleKeyDown)
-  }, [setActiveView])
+  }, [openWorkspaceView])
 
-  const startDrag = useCallback(
-    (side: "left" | "right") => (e: React.MouseEvent) => {
-      e.preventDefault()
-      if (side === "left") isDraggingLeft.current = true
-      else isDraggingRight.current = true
-      document.body.style.cursor = "col-resize"
-      document.body.style.userSelect = "none"
-      document.body.dataset.panelResizing = "true"
+  useEffect(() => {
+    const handleResize = () => {
+      setResponsiveCollapsed(window.innerWidth < RESPONSIVE_COLLAPSE_WIDTH)
+    }
+    window.addEventListener("resize", handleResize)
+    return () => window.removeEventListener("resize", handleResize)
+  }, [])
 
-      const handleMouseMove = (e: MouseEvent) => {
-        if (!containerRef.current) return
-        const rect = containerRef.current.getBoundingClientRect()
+  useEffect(() => {
+    if (responsiveCollapsed) {
+      return
+    }
 
-        if (isDraggingLeft.current) {
-          const newWidth = e.clientX - rect.left
-          // Hard cap: 150 to 400px
-          setLeftWidth(Math.max(150, Math.min(400, newWidth)))
-        }
-        if (isDraggingRight.current) {
-          const newWidth = rect.right - e.clientX
-          // Hard cap: 250 to 50% of container
-          setRightWidth(Math.max(250, Math.min(rect.width * 0.5, newWidth)))
-        }
+    const frame = window.requestAnimationFrame(() => {
+      const width = panelGroupElementRef.current?.clientWidth ?? 0
+      const availableWidth = Math.max(1, width - PANEL_GAPS)
+      const layout = panelLayoutState.layout ?? (
+        width > 0
+          ? {
+              left: (LEFT_PANEL_MIN_SIZE / availableWidth) * 100,
+              center: (
+                (availableWidth - LEFT_PANEL_MIN_SIZE - RIGHT_PANEL_MIN_SIZE)
+                / availableWidth
+              ) * 100,
+              right: (RIGHT_PANEL_MIN_SIZE / availableWidth) * 100,
+            }
+          : null
+      )
+      if (layout) {
+        panelGroupRef.current?.setLayout({
+          left: layout.left,
+          center: layout.center,
+          right: layout.right,
+        })
       }
+    })
+    return () => window.cancelAnimationFrame(frame)
+  }, [panelLayoutState.leftCollapsed, panelLayoutState.rightCollapsed, responsiveCollapsed])
 
-      const handleMouseUp = () => {
-        isDraggingLeft.current = false
-        isDraggingRight.current = false
-        document.body.style.cursor = ""
-        document.body.style.userSelect = ""
-        delete document.body.dataset.panelResizing
-        document.removeEventListener("mousemove", handleMouseMove)
-        document.removeEventListener("mouseup", handleMouseUp)
-      }
+  useEffect(() => {
+    if (!currentCase || !workspaceSessionCasePath) {
+      return
+    }
 
-      document.addEventListener("mousemove", handleMouseMove)
-      document.addEventListener("mouseup", handleMouseUp)
-    },
-    []
-  )
+    const normalizedCasePath = normalizeWorkspaceCasePath(currentCase.path)
+    if (normalizedCasePath !== workspaceSessionCasePath) {
+      return
+    }
 
-  const showLeftPanel = activeView !== "assistant"
-  const showCollapsibleLeftPanel = showLeftPanel && !leftPanelCollapsed
-  const showRightPanel =
-    activeView !== "assistant" &&
-    activeView !== "settings" &&
-    activeView !== "contract-review" &&
-    activeView !== "document-desensitization"
+    const session: WorkspaceSessionV1 = {
+      version: 1,
+      tabs: workspaceTabs,
+      activeTabId: activeWorkspaceTabId,
+    }
+    void queueWorkspaceSessionSave(currentCase.path, session).catch((error) => {
+      reportPersistenceError("保存工作区标签失败", error)
+    })
+  }, [activeWorkspaceTabId, currentCase, workspaceSessionCasePath, workspaceTabs])
 
-  const handleToggleLeftPanel = useCallback(() => {
-    const nextCollapsed = !leftPanelCollapsed
+  const persistPanelState = useCallback((state: PanelLayoutState) => {
+    setPanelLayoutState(state)
+    void queuePanelLayoutStateSave(state).catch((error) => {
+      reportPersistenceError("保存面板布局失败", error)
+    })
+  }, [setPanelLayoutState])
+
+  const handleLayoutChanged = useCallback((layout: ResizableLayout, meta: { isUserInteraction: boolean }) => {
+    if (!meta.isUserInteraction) {
+      return
+    }
+
+    persistPanelState({
+      version: 1,
+      layout: {
+        left: layout.left ?? 0,
+        center: layout.center ?? 0,
+        right: layout.right ?? 0,
+      },
+      leftCollapsed: panelLayoutState.leftCollapsed,
+      rightCollapsed: panelLayoutState.rightCollapsed,
+    })
+  }, [panelLayoutState.leftCollapsed, panelLayoutState.rightCollapsed, persistPanelState])
+
+  const handleToggleLeft = useCallback(() => {
+    if (responsiveCollapsed) {
+      return
+    }
+    const nextCollapsed = !panelLayoutState.leftCollapsed
     setLeftPanelCollapsed(nextCollapsed)
-    void saveLeftPanelCollapsed(nextCollapsed)
-  }, [leftPanelCollapsed, setLeftPanelCollapsed])
+    persistPanelState({ ...panelLayoutState, leftCollapsed: nextCollapsed })
+  }, [panelLayoutState, persistPanelState, responsiveCollapsed, setLeftPanelCollapsed])
+
+  const handleToggleRight = useCallback(() => {
+    if (responsiveCollapsed) {
+      return
+    }
+    const nextCollapsed = !panelLayoutState.rightCollapsed
+    setRightPanelCollapsed(nextCollapsed)
+    persistPanelState({ ...panelLayoutState, rightCollapsed: nextCollapsed })
+  }, [panelLayoutState, persistPanelState, responsiveCollapsed, setRightPanelCollapsed])
+
+  const leftCollapsed = responsiveCollapsed || panelLayoutState.leftCollapsed
+  const rightCollapsed = responsiveCollapsed || panelLayoutState.rightCollapsed
+  const defaultLayout = panelLayoutState.layout
+    ? {
+        left: panelLayoutState.layout.left,
+        center: panelLayoutState.layout.center,
+        right: panelLayoutState.layout.right,
+      }
+    : undefined
 
   return (
-    <div className="flex h-screen bg-app-canvas text-foreground">
+    <div className="h-screen min-w-0 overflow-hidden bg-app-canvas p-2 text-foreground">
       <DocumentDesensitizationRunner />
       <AnnouncementPoller />
       <AnnouncementPopup />
-      <IconSidebar
-        onSwitchCase={onSwitchCase}
-        onToggleLeftPanel={handleToggleLeftPanel}
-      />
-      <div ref={containerRef} className="flex min-w-0 flex-1 overflow-hidden">
-        <SearchViewProvider>
-          {showCollapsibleLeftPanel && (
-            <>
-              <div
-                className="flex shrink-0 flex-col overflow-hidden border-r bg-left-sidebar"
-                style={{ width: leftWidth }}
-              >
-                <SidebarPanel />
+      <WorkspaceDialogs />
+
+      <ResizablePanelGroup
+        id="main-workspace-panels"
+        groupRef={panelGroupRef}
+        elementRef={panelGroupElementRef}
+        orientation="horizontal"
+        defaultLayout={defaultLayout}
+        resizeTargetMinimumSize={{ fine: 6, coarse: 24 }}
+        onLayoutChanged={handleLayoutChanged}
+        className="workspace-card-panel-group min-w-0 overflow-hidden"
+      >
+        <ResizablePanel
+          id="left"
+          defaultSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : LEFT_PANEL_MIN_SIZE}
+          minSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : LEFT_PANEL_MIN_SIZE}
+          maxSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : 320}
+          groupResizeBehavior="preserve-pixel-size"
+          className="min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-left-sidebar"
+        >
+          <IconSidebar
+            collapsed={leftCollapsed}
+            onSwitchCase={onSwitchCase}
+          />
+        </ResizablePanel>
+
+        <ResizableHandle
+          aria-label="调整左侧菜单宽度"
+          className="w-2.5 shrink-0 bg-transparent after:w-full"
+        />
+
+        <ResizablePanel
+          id="center"
+          minSize={CENTER_PANEL_MIN_SIZE}
+          className="min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-parent-tab"
+        >
+          <SearchViewProvider>
+            <WorkspaceTabs
+              leftCollapsed={leftCollapsed}
+              leftToggleDisabled={responsiveCollapsed}
+              onToggleLeft={handleToggleLeft}
+              rightCollapsed={rightCollapsed}
+              rightToggleDisabled={responsiveCollapsed}
+              onToggleRight={handleToggleRight}
+            >
+              <div className="h-full min-h-0 min-w-0 overflow-hidden">
+                <ErrorBoundary>
+                  <ContentArea />
+                </ErrorBoundary>
               </div>
-              <div
-                className="relative w-1.5 shrink-0 cursor-col-resize bg-transparent before:absolute before:inset-y-0 before:left-1/2 before:w-px before:-translate-x-1/2 before:bg-border before:content-[''] hover:before:bg-control-pressed active:before:bg-control-pressed"
-                onMouseDown={startDrag("left")}
-              />
-            </>
-          )}
+            </WorkspaceTabs>
+          </SearchViewProvider>
+        </ResizablePanel>
 
-          <div className="min-w-0 flex-1 overflow-hidden bg-workspace">
-            <ErrorBoundary>
-              <ContentArea />
-            </ErrorBoundary>
-          </div>
+        <ResizableHandle
+          aria-label="调整案件文件宽度"
+          disabled={rightCollapsed}
+          className={rightCollapsed
+            ? "w-0 shrink-0 bg-transparent after:hidden"
+            : "w-2.5 shrink-0 bg-transparent after:w-full"}
+        />
 
-          {showRightPanel && <RightPanel width={rightWidth} onResizeStart={startDrag("right")} />}
-        </SearchViewProvider>
-      </div>
+        <ResizablePanel
+          id="right"
+          defaultSize={rightCollapsed ? RIGHT_PANEL_COLLAPSED_SIZE : RIGHT_PANEL_MIN_SIZE}
+          minSize={rightCollapsed ? RIGHT_PANEL_COLLAPSED_SIZE : RIGHT_PANEL_MIN_SIZE}
+          maxSize={rightCollapsed ? RIGHT_PANEL_COLLAPSED_SIZE : 420}
+          groupResizeBehavior="preserve-pixel-size"
+          className={rightCollapsed
+            ? "min-w-0 overflow-hidden border-0 bg-transparent"
+            : "min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-file-tree"}
+        >
+          {rightCollapsed ? null : <WorkspaceFilesPanel />}
+        </ResizablePanel>
+      </ResizablePanelGroup>
     </div>
   )
 }

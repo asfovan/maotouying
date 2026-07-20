@@ -1,6 +1,5 @@
 import type { Case } from "@/types/case"
 import { getFileName, getFileStem, normalizePath, relativePath } from "@/lib/path-utils"
-import type { ActiveView } from "@/stores/app-store"
 import type { MessageReference, SkillExecutionMeta } from "@/stores/chat-store"
 import type { Skill } from "@/lib/skills-registry"
 
@@ -83,8 +82,7 @@ export async function runSkill(params: {
     renameConversation: (id: string, title: string) => void
   }
   appActions: {
-    setActiveView: (view: ActiveView) => void
-    setRightPanelCollapsed: (collapsed: boolean) => void
+    openAssistant: () => boolean
     setSelectedFile: (path: string | null) => void
   }
 }): Promise<void> {
@@ -125,9 +123,12 @@ export async function runSkill(params: {
   const resolvedConversationTitle =
     runtimeConversationTitle ?? renderTemplate(skill.conversationTitle, context, skillTemplateValues)
 
+  if (!appActions.openAssistant()) {
+    return
+  }
+
   const conversationId = chatActions.createConversation()
   chatActions.renameConversation(conversationId, resolvedConversationTitle)
-  appActions.setRightPanelCollapsed(false)
   appActions.setSelectedFile(selectedPath ?? null)
 
   await sendMessage(userMessage, {

@@ -6,9 +6,10 @@ import { useChatStore } from "@/stores/chat-store"
 import { ensureCaseSubdirs, listDirectory, openCase } from "@/commands/fs"
 import {
   getLastCase,
-  loadLeftPanelCollapsed,
   loadLlmConfig,
-  loadRightPanelCollapsed,
+  loadPanelLayoutState,
+  loadWorkspaceSession,
+  queueWorkspaceSessionSave,
   saveLastCase,
 } from "@/lib/project-store"
 import { loadChatHistory } from "@/lib/persist"
@@ -45,6 +46,13 @@ import { useRunSkill } from "@/hooks/use-run-skill"
 import { prepareDevelopmentCredentials } from "@/lib/development-credential-migration"
 import type { Case } from "@/types/case"
 import { AppLoadingScreen } from "@/components/app/app-loading-screen"
+import { normalizePath } from "@/lib/path-utils"
+import { flushWorkspacePersistence } from "@/lib/workspace-persistence-queue"
+import {
+  normalizeWorkspaceCasePath,
+  normalizeWorkspaceSession,
+} from "@/lib/workspace-session"
+import type { FileNode } from "@/types/case"
 
 const INIT_TIMEOUT_MS = 3000
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
@@ -99,7 +107,6 @@ function AuthenticatedApp() {
   const setFileTree = useAppStore((s) => s.setFileTree)
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
-  const setActiveView = useAppStore((s) => s.setActiveView)
   const setSearchQuery = useAppStore((s) => s.setSearchQuery)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
   const setDocumentDesensitizationFile = useAppStore((s) => s.setDocumentDesensitizationFile)
@@ -110,6 +117,34 @@ function AuthenticatedApp() {
   const [openCaseError, setOpenCaseError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const caseOpenGenerationRef = useRef(0)
+
+  function collectFilePaths(nodes: FileNode[], paths = new Set<string>()): Set<string> {
+    for (const node of nodes) {
+      if (node.is_dir) {
+        collectFilePaths(node.children ?? [], paths)
+      } else {
+        paths.add(normalizePath(node.path))
+      }
+    }
+    return paths
+  }
+
+  async function flushCurrentWorkspaceSession() {
+    const state = useAppStore.getState()
+    if (state.currentCase && state.workspaceSessionCasePath) {
+      const normalizedCasePath = normalizeWorkspaceCasePath(state.currentCase.path)
+      if (normalizedCasePath === state.workspaceSessionCasePath) {
+        void queueWorkspaceSessionSave(state.currentCase.path, {
+          version: 1,
+          tabs: state.workspaceTabs,
+          activeTabId: state.activeWorkspaceTabId,
+        }).catch((error) => {
+          console.error("Failed to save current workspace session:", error)
+        })
+      }
+    }
+    await flushWorkspacePersistence()
+  }
 
   useEffect(() => {
     return setupAutoSave()
@@ -213,15 +248,14 @@ function AuthenticatedApp() {
     async function init() {
       setLoading(true)
       try {
-        const [savedConfig, savedLeftPanelCollapsed, savedRightPanelCollapsed, lastCase] = await Promise.all([
+        const [savedConfig, savedPanelLayout, lastCase] = await Promise.all([
           loadLlmConfigWithRetry().catch((error) => {
             if (!cancelled) {
               showErrorToast(error, { operation: "加载 API 配置" })
             }
             return null
           }),
-          withTimeout(loadLeftPanelCollapsed(), null),
-          withTimeout(loadRightPanelCollapsed(), null),
+          withTimeout(loadPanelLayoutState(), null),
           withTimeout(getLastCase(), null),
         ])
 
@@ -232,11 +266,8 @@ function AuthenticatedApp() {
         if (savedConfig) {
           useAppStore.getState().setLlmConfig(savedConfig)
         }
-        if (savedLeftPanelCollapsed !== null) {
-          useAppStore.getState().setLeftPanelCollapsed(savedLeftPanelCollapsed)
-        }
-        if (savedRightPanelCollapsed !== null) {
-          useAppStore.getState().setRightPanelCollapsed(savedRightPanelCollapsed)
+        if (savedPanelLayout !== null) {
+          useAppStore.getState().setPanelLayoutState(savedPanelLayout)
         }
 
         if (lastCase) {
@@ -276,11 +307,12 @@ function AuthenticatedApp() {
     ) {
       return
     }
+    await flushCurrentWorkspaceSession()
     const generation = ++caseOpenGenerationRef.current
     setCurrentCase(nextCase)
+    useAppStore.getState().resetWorkspaceSession()
     setSelectedFile(null)
     setFileContent("")
-    setActiveView("overview")
     setSearchQuery("")
     setContractReviewFile(null)
     setDocumentDesensitizationFile(null)
@@ -298,12 +330,26 @@ function AuthenticatedApp() {
 
     try {
       await ensureCaseSubdirs(nextCase.path)
-      const tree = await listDirectory(nextCase.path)
+      const [tree, savedWorkspace] = await Promise.all([
+        listDirectory(nextCase.path),
+        loadWorkspaceSession(nextCase.path),
+      ])
       if (isCurrentRequest()) {
         setFileTree(tree)
+        const filePaths = collectFilePaths(tree)
+        const workspaceSession = await normalizeWorkspaceSession(
+          savedWorkspace,
+          (path) => filePaths.has(normalizePath(path)),
+        )
+        if (isCurrentRequest()) {
+          useAppStore.getState().restoreWorkspaceSession(nextCase.path, workspaceSession)
+        }
       }
     } catch (err) {
       console.error("Failed to load file tree:", err)
+      if (isCurrentRequest()) {
+        useAppStore.getState().resetWorkspaceSession(nextCase.path)
+      }
     }
 
     try {
@@ -351,7 +397,7 @@ function AuthenticatedApp() {
     }
   }
 
-  function handleSwitchCase() {
+  async function handleSwitchCase() {
     const activeCase = useAppStore.getState().currentCase
     if (
       activeCase
@@ -359,12 +405,13 @@ function AuthenticatedApp() {
     ) {
       return
     }
+    await flushCurrentWorkspaceSession()
     caseOpenGenerationRef.current += 1
     setCurrentCase(null)
     setFileTree([])
     setSelectedFile(null)
     setFileContent("")
-    setActiveView("overview")
+    useAppStore.getState().resetWorkspaceSession()
     setSearchQuery("")
     setContractReviewFile(null)
     setDocumentDesensitizationFile(null)

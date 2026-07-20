@@ -11,8 +11,7 @@ describe("skill-runner", () => {
     const sendMessage = vi.fn<Parameters<typeof runSkill>[0]["sendMessage"]>().mockResolvedValue(undefined)
     const createConversation = vi.fn().mockReturnValue("conv_1")
     const renameConversation = vi.fn()
-    const setActiveView = vi.fn()
-    const setRightPanelCollapsed = vi.fn()
+    const openAssistant = vi.fn().mockReturnValue(true)
     const setSelectedFile = vi.fn()
 
     await runSkill({
@@ -32,8 +31,7 @@ describe("skill-runner", () => {
         renameConversation,
       },
       appActions: {
-        setActiveView,
-        setRightPanelCollapsed,
+        openAssistant,
         setSelectedFile,
       },
     })
@@ -51,7 +49,7 @@ describe("skill-runner", () => {
         kind: "file",
       },
     ])
-    expect(setRightPanelCollapsed).toHaveBeenCalledWith(false)
+    expect(openAssistant).toHaveBeenCalledTimes(1)
     expect(setSelectedFile).toHaveBeenCalledWith("/cases/demo/materials/contracts/contract.pdf")
     expect(renameConversation).toHaveBeenCalledWith("conv_1", "总结文件：contract.pdf")
   })
@@ -89,8 +87,7 @@ describe("skill-runner", () => {
         renameConversation,
       },
       appActions: {
-        setActiveView: vi.fn(),
-        setRightPanelCollapsed: vi.fn(),
+        openAssistant: vi.fn().mockReturnValue(true),
         setSelectedFile: vi.fn(),
       },
     })

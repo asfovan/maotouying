@@ -104,7 +104,7 @@ async function resolveUniqueExportPath(casePath: string) {
 export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
   const currentCase = useAppStore((state) => state.currentCase)
   const setActiveView = useAppStore((state) => state.setActiveView)
-  const setSelectedFile = useAppStore((state) => state.setSelectedFile)
+  const openFileTab = useAppStore((state) => state.openFileTab)
   const setFileTree = useAppStore((state) => state.setFileTree)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
   const setPreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
@@ -122,8 +122,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
   }
 
   const openSourceFile = (relativeFilePath: string) => {
-    setSelectedFile(joinPath(casePath, relativeFilePath))
-    setActiveView("materials")
+    openFileTab(joinPath(casePath, relativeFilePath))
   }
 
   const handleExport = async () => {

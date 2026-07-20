@@ -1,4 +1,4 @@
-import { lazy, Suspense } from "react"
+import { lazy, Suspense, type ReactNode } from "react"
 import { ensurePdfJsCompatibility } from "@/lib/pdf-js-compat"
 import { PdfLoadingState } from "./pdf-preview-states"
 
@@ -14,6 +14,11 @@ export interface SafePdfPreviewProps {
   title: string
   version?: number
   className?: string
+  workspaceHeader?: {
+    action?: ReactNode
+    status?: ReactNode
+    statusVariant?: "default" | "error"
+  }
 }
 
 export function SafePdfPreview(props: SafePdfPreviewProps) {

@@ -19,8 +19,8 @@
   --crepe-color-surface-low: var(--accent);
   --crepe-color-on-surface: var(--foreground);
   --crepe-color-on-surface-variant: var(--muted-foreground);
-  --crepe-color-outline: var(--border);
-  --crepe-color-primary: var(--primary);
+  --crepe-color-outline: var(--muted-foreground);
+  --crepe-color-primary: var(--emphasis);
   --crepe-color-secondary: var(--secondary);
   --crepe-color-on-secondary: var(--secondary-foreground);
   --crepe-color-inverse: var(--foreground);
@@ -28,7 +28,7 @@
   --crepe-color-inline-code: var(--destructive);
   --crepe-color-error: var(--destructive);
   --crepe-color-hover: var(--accent);
-  --crepe-color-selected: var(--accent);
+  --crepe-color-selected: var(--control-pressed);
   --crepe-color-inline-area: var(--muted);
   --crepe-font-title: "Geist Variable", sans-serif;
   --crepe-font-default: "Geist Variable", sans-serif;
@@ -77,6 +77,19 @@
   line-height: 1.5;
 }
 
+.zhenguo-milkdown-editor .milkdown .ProseMirror blockquote::before {
+  background: var(--muted-foreground);
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-list-item-block li .label-wrapper {
+  color: var(--muted-foreground);
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-list-item-block li .label-wrapper svg {
+  color: currentColor;
+  fill: currentColor;
+}
+
 .zhenguo-milkdown-editor .milkdown .crepe-toolbar,
 .zhenguo-milkdown-editor .milkdown .crepe-link-tooltip,
 .zhenguo-milkdown-editor .milkdown .crepe-slash-menu,
@@ -108,9 +121,25 @@
 
 .zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-chevron svg,
 .zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-item svg {
+  width: 16px;
+  height: 16px;
   color: currentColor;
   fill: currentColor;
   stroke: currentColor;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-block-handle .operation-item svg,
+.zhenguo-milkdown-editor .milkdown .milkdown-slash-menu .menu-groups .menu-group li svg {
+  width: 16px;
+  height: 16px;
+  color: var(--muted-foreground);
+  fill: currentColor;
+}
+
+.zhenguo-milkdown-editor .milkdown .milkdown-block-handle .operation-item {
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .zhenguo-milkdown-editor .milkdown .milkdown-top-bar .top-bar-heading-button:hover,

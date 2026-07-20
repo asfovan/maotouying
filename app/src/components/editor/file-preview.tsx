@@ -9,19 +9,23 @@ import {
   FileQuestion,
   RefreshCw,
   ScanText,
+  X,
 } from "lucide-react"
 import { getFileCategory, getCodeLanguage } from "@/lib/file-types"
 import type { FileCategory } from "@/lib/file-types"
 import { createAppError, getLegacyOfficeHint, isLegacyOfficeExtension } from "@/lib/app-error"
 import { DocxPreview } from "@/components/editor/docx-preview"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
+import { WorkspaceFilePreviewHeader } from "@/components/editor/workspace-file-preview-header"
 import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { deleteFile, listDirectory } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getDocumentReadExtension, isImageOcrExtension } from "@/lib/document-read-strategy"
+import { shouldShowFilePreviewExtraction } from "@/lib/file-preview-actions"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
 import { extractAndOrganizeDocument } from "@/lib/document-extract-pipeline"
@@ -33,6 +37,9 @@ interface FilePreviewProps {
   filePath: string
   textContent: string
   hideContentHeader?: boolean
+  workspaceHeader?: {
+    onClose: () => void
+  }
 }
 
 function getExtractionTaskProgress(message: string) {
@@ -55,7 +62,12 @@ function getExtractionTaskProgress(message: string) {
   return { progress: message, progressRatio: 0.3 }
 }
 
-export function FilePreview({ filePath, textContent, hideContentHeader = false }: FilePreviewProps) {
+export function FilePreview({
+  filePath,
+  textContent,
+  hideContentHeader = false,
+  workspaceHeader,
+}: FilePreviewProps) {
   const category = getFileCategory(filePath)
   const fileName = getFileName(filePath)
   const currentCase = useAppStore((state) => state.currentCase)
@@ -72,12 +84,15 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
   const { addTask, updateTask, removeTask, getTaskForFile } = useBackgroundTaskStore()
   const activeTask = getTaskForFile(filePath)
 
-  const supportsExtraction = isExtractionSupported(filePath)
+  const showExtraction = shouldShowFilePreviewExtraction(filePath, currentCase?.path)
   const ocrAvailability = useOcrAvailability()
-  const extractionHint = supportsExtraction
+  const extractionHint = showExtraction
     ? getExtractionHint(filePath, ocrAvailability)
     : null
   const disableExtract = activeTask?.status === "running"
+  const workspaceStatus = activeTask?.status === "running"
+    ? activeTask.progress ?? "正文提取中..."
+    : extractionError ?? (activeTask?.status === "error" ? activeTask.error : null)
 
   async function refreshCaseTree() {
     if (!currentCase) {
@@ -94,8 +109,9 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
 
   function openGeneratedDraft(path: string, content: string) {
     const appState = useAppStore.getState()
-    appState.setSelectedFile(path)
-    appState.setFileContent(content)
+    if (appState.openFileTab(path)) {
+      appState.setFileContent(content)
+    }
   }
 
   async function handleExtract() {
@@ -193,6 +209,46 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
     }
   }
 
+  const workspaceAction = workspaceHeader ? (
+    showExtraction ? (
+      <Tooltip>
+        <TooltipTrigger
+          render={(
+            <button
+              type="button"
+              onClick={() => void handleExtract()}
+              disabled={disableExtract}
+              aria-label="提取正文"
+              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
+            />
+          )}
+        >
+          {activeTask?.status === "running" ? (
+            <RefreshCw className="size-3.5 animate-spin" />
+          ) : (
+            <ScanText className="size-3.5" />
+          )}
+        </TooltipTrigger>
+        <TooltipContent>提取正文</TooltipContent>
+      </Tooltip>
+    ) : (
+      <button
+        type="button"
+        onClick={workspaceHeader.onClose}
+        aria-label={`关闭 ${fileName}`}
+        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+      >
+        <X className="size-3.5" />
+      </button>
+    )
+  ) : null
+
+  const workspaceHeaderProps = workspaceHeader ? {
+    action: workspaceAction,
+    status: workspaceStatus,
+    statusVariant: activeTask?.status === "running" ? "default" as const : "error" as const,
+  } : undefined
+
   let previewContent: ReactNode
 
   switch (category) {
@@ -211,6 +267,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
           filePath={filePath}
           fileName={fileName}
           title={fileName}
+          workspaceHeader={workspaceHeaderProps}
         />
       )
       break
@@ -257,7 +314,14 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
 
   return (
     <div className="flex h-full flex-col">
-      {supportsExtraction && (
+      {workspaceHeader && category !== "pdf" ? (
+        <WorkspaceFilePreviewHeader
+          fileName={fileName}
+          filePath={filePath}
+          {...workspaceHeaderProps}
+        />
+      ) : null}
+      {showExtraction && !workspaceHeader ? (
         <div className="space-y-2 border-b px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <Button
@@ -291,7 +355,7 @@ export function FilePreview({ filePath, textContent, hideContentHeader = false }
             <p className="text-xs text-muted-foreground">{extractionHint}</p>
           ) : null}
         </div>
-      )}
+      ) : null}
       <div className="min-h-0 flex-1">{previewContent}</div>
     </div>
   )
@@ -446,11 +510,6 @@ function BinaryPlaceholder({
       </div>
     </div>
   )
-}
-
-function isExtractionSupported(filePath: string) {
-  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
-  return ["pdf", "docx", "jpg", "jpeg", "png"].includes(ext)
 }
 
 function getExtractButtonLabel() {

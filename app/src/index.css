@@ -64,7 +64,7 @@
 :root {
     color-scheme: light;
     --app-canvas: #F2EEE6;
-    --surface-hover: #EEEEEA;
+    --surface-hover: #EBEAE4;
     --left-sidebar: #F6F4EF;
     --selected-surface: #FAF9F5;
     --workspace: #FAF9F5;
@@ -88,7 +88,7 @@
     --secondary-foreground: #252622;
     --muted: #EEEEEA;
     --muted-foreground: #666761;
-    --accent: #EEEEEA;
+    --accent: #EBEAE4;
     --accent-foreground: #252622;
     --destructive: #B42318;
     --border: #E7E4DB;
@@ -104,10 +104,78 @@
     --sidebar-foreground: #252622;
     --sidebar-primary: #E7E4DB;
     --sidebar-primary-foreground: #252622;
-    --sidebar-accent: #EEEEEA;
+    --sidebar-accent: #EBEAE4;
     --sidebar-accent-foreground: #252622;
     --sidebar-border: #E7E4DB;
     --sidebar-ring: #4B4C47;
+}
+
+@layer components {
+  .workspace-card-panel-group > [data-panel] {
+    filter: drop-shadow(0 5px 12px rgb(37 38 34 / 8%));
+  }
+
+  .workspace-menu-item-active {
+    box-shadow:
+      inset 0 0 0 1px #D8D5CC,
+      0 2px 5px rgb(37 38 34 / 12%);
+  }
+
+  .workspace-parent-tab-active {
+    position: relative;
+    isolation: isolate;
+    background: var(--workspace);
+    border-radius: 0.625rem 0.625rem 0 0;
+  }
+
+  .workspace-parent-tab-active::before,
+  .workspace-parent-tab-active::after {
+    position: absolute;
+    bottom: 0;
+    z-index: -1;
+    width: 14px;
+    height: 14px;
+    content: "";
+    pointer-events: none;
+  }
+
+  .workspace-parent-tab-active::before {
+    left: -14px;
+    border-bottom-right-radius: 14px;
+    box-shadow: 7px 7px 0 7px var(--workspace);
+  }
+
+  .workspace-parent-tab-active::after {
+    right: -14px;
+    border-bottom-left-radius: 14px;
+    box-shadow: -7px 7px 0 7px var(--workspace);
+  }
+
+  .workspace-scrollbars,
+  .workspace-scrollbars * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+  }
+
+  .workspace-scrollbars::-webkit-scrollbar,
+  .workspace-scrollbars *::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  .workspace-scrollbars::-webkit-scrollbar-track,
+  .workspace-scrollbars *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .workspace-scrollbars::-webkit-scrollbar-thumb,
+  .workspace-scrollbars *::-webkit-scrollbar-thumb {
+    border: 1px solid transparent;
+    border-radius: 999px;
+    background: var(--border);
+    background-clip: padding-box;
+  }
+
 }
 
 .dark {

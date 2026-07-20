@@ -1,5 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useAppStore } from "@/stores/app-store"
+import { useEditorSessionStore } from "@/stores/editor-session-store"
 import type { MessageReference } from "@/stores/chat-store"
 import type { Case } from "@/types/case"
 
@@ -71,5 +72,107 @@ describe("app-store chat mention selection", () => {
 
     useAppStore.getState().setCurrentCase(caseB)
     expect(useAppStore.getState().pendingChatMentions).toEqual([])
+  })
+})
+
+describe("app-store workspace tabs", () => {
+  beforeEach(() => {
+    useEditorSessionStore.getState().clearMatching()
+    useAppStore.getState().setCurrentCase(caseA)
+    useAppStore.getState().resetWorkspaceSession(caseA.path)
+  })
+
+  afterEach(() => {
+    useEditorSessionStore.getState().clearMatching()
+    vi.unstubAllGlobals()
+  })
+
+  it("does not add or activate another tab when discarding dirty edits is cancelled", () => {
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    useEditorSessionStore.getState().markDirty({
+      casePath: caseA.path,
+      filePath: fileA.path,
+    })
+    const confirm = vi.fn().mockReturnValue(false)
+    vi.stubGlobal("window", { confirm })
+
+    expect(useAppStore.getState().openFileTab(fileB.path)).toBe(false)
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
+      "view:overview",
+      "file:/cases/demo/materials/材料A.pdf",
+    ])
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe(
+      "file:/cases/demo/materials/材料A.pdf",
+    )
+  })
+
+  it("keeps the selected case file in sync with the active file tab", () => {
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
+
+    expect(useAppStore.getState().activateWorkspaceTab(
+      "file:/cases/demo/materials/材料A.pdf",
+    )).toBe(true)
+
+    expect(useAppStore.getState().selectedFile).toBe(fileA.path)
+  })
+
+  it("closes every closable tab and activates the fixed overview", () => {
+    expect(useAppStore.getState().openWorkspaceView("search")).toBe(true)
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
+
+    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(true)
+
+    expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
+      "view:overview",
+    ])
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:overview")
+    expect(useAppStore.getState().activeView).toBe("overview")
+  })
+
+  it("does nothing when there are no closable tabs", () => {
+    const before = useAppStore.getState()
+
+    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(false)
+    expect(useAppStore.getState().workspaceTabs).toBe(before.workspaceTabs)
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe(before.activeWorkspaceTabId)
+  })
+
+  it("keeps tabs, active state, and dirty documents unchanged when close-all is cancelled", () => {
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
+    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileA.path })
+    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileB.path })
+    const confirm = vi.fn().mockReturnValue(false)
+    vi.stubGlobal("window", { confirm })
+    const before = useAppStore.getState()
+    const dirtyBefore = useEditorSessionStore.getState().dirtyDocuments
+
+    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(false)
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().workspaceTabs).toBe(before.workspaceTabs)
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe(before.activeWorkspaceTabId)
+    expect(useEditorSessionStore.getState().dirtyDocuments).toBe(dirtyBefore)
+  })
+
+  it("confirms dirty files once, clears them together, and then closes all tabs", () => {
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
+    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileA.path })
+    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileB.path })
+    const confirm = vi.fn().mockReturnValue(true)
+    vi.stubGlobal("window", { confirm })
+
+    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(true)
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(useEditorSessionStore.getState().dirtyDocuments).toEqual({})
+    expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
+      "view:overview",
+    ])
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:overview")
   })
 })

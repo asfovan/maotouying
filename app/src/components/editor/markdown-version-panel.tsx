@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { GitCompare, History, Trash2 } from "lucide-react"
+import { Check, GitCompare, History, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { deleteVersion, listVersions, readVersion, type SavedVersion } from "@/lib/draft-versions"
 import { showErrorToast } from "@/stores/toast-store"
@@ -92,13 +92,18 @@ export function MarkdownVersionPanel({
                 }`}
                 onClick={() => toggleSelect(version.id)}
               >
-                <div
-                  className={`mt-0.5 h-3 w-3 shrink-0 rounded-full border-2 ${
+                <span
+                  aria-hidden="true"
+                  className={`mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-[4px] border ${
                     selected.includes(version.id)
-                      ? "border-primary bg-primary"
-                      : "border-muted-foreground/40"
+                      ? "border-emphasis bg-emphasis text-background"
+                      : "border-muted-foreground/60 bg-background"
                   }`}
-                />
+                >
+                  {selected.includes(version.id) ? (
+                    <Check className="size-2.5 stroke-[2.5]" />
+                  ) : null}
+                </span>
                 <div className="min-w-0 flex-1 overflow-hidden">
                   <p className="truncate text-xs font-medium">{version.label}</p>
                   <p className="truncate text-[10px] text-muted-foreground">
