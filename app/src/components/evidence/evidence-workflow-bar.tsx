@@ -317,7 +317,8 @@ export function EvidenceWorkflowBar({
                         <Tooltip>
                           <TooltipTrigger
                             render={
-                              <button
+                              <Button unstyled
+                                variant="ghost"
                                 type="button"
                                 className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 aria-label={`${step.shortLabel}使用说明`}

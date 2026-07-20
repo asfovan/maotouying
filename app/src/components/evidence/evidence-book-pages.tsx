@@ -141,18 +141,20 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
       )}
     >
       <div className="flex items-stretch gap-1">
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           className="flex shrink-0 items-start px-3 py-3 text-muted-foreground/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring touch-none"
           aria-label={`拖动排序 ${getFileName(item.filePath)}`}
-          title="拖动调整顺序"
+          tooltip="拖动调整顺序"
           {...attributes}
           {...listeners}
         >
           <GripVertical className="mt-0.5 h-4 w-4 cursor-grab active:cursor-grabbing" />
-        </button>
+        </Button>
 
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={() => onPreview(item.filePath)}
           className="min-w-0 flex-1 px-1 py-3 pr-4 text-left"
@@ -183,7 +185,7 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
             <Eye className="h-3.5 w-3.5" />
             打开原件预览
           </div>
-        </button>
+        </Button>
       </div>
     </div>
   )

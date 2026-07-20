@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import type { ReactNode } from "react"
 import { History, List, SquarePlus } from "lucide-react"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
@@ -33,7 +34,8 @@ function ToolbarIconButton({
     <Tooltip>
       <TooltipTrigger
         render={
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             aria-label={ariaLabel}
             aria-pressed={active}

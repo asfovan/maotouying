@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useEffect, useState } from "react"
 import { Loader2, X } from "lucide-react"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -70,7 +71,8 @@ export function BackgroundTasksIndicator() {
                   已耗时 {formatElapsed(now - task.startedAt)}
                 </div>
               </div>
-              <button
+              <Button unstyled
+                variant="ghost"
                 type="button"
                 onClick={() => {
                   task.abort()
@@ -80,7 +82,7 @@ export function BackgroundTasksIndicator() {
                 aria-label="取消"
               >
                 <X className="h-3 w-3" />
-              </button>
+              </Button>
             </div>
           ))}
         </div>

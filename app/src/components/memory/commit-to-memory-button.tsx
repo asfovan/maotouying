@@ -4,6 +4,7 @@ import { ChatMessageActionButton } from "@/components/chat/chat-message-action-b
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -47,13 +48,13 @@ export function CommitToMemoryButton({ casePath, content }: CommitToMemoryButton
       />
 
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent size="lg">
           <DialogHeader>
             <DialogTitle>沉淀为案件记忆</DialogTitle>
             <DialogDescription>将本条 assistant 输出中的关键信息保存为案件级持久化记忆，并按类型归类。</DialogDescription>
           </DialogHeader>
 
-          <div className="space-y-4">
+          <DialogBody className="space-y-4 px-0.5">
             <MemoryKindField kind={kind} onChange={setKind} />
             <div className="space-y-2">
               <label className="text-sm font-medium">内容</label>
@@ -63,7 +64,7 @@ export function CommitToMemoryButton({ casePath, content }: CommitToMemoryButton
                 rows={10}
               />
             </div>
-          </div>
+          </DialogBody>
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setOpen(false)}>

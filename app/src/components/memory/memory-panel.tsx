@@ -3,6 +3,7 @@ import { Pencil, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -49,13 +50,13 @@ function MemoryFormDialog(props: {
 
   return (
     <Dialog open={props.open} onOpenChange={props.onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{props.initialValue ? "编辑记忆" : "新增记忆"}</DialogTitle>
           <DialogDescription>这些内容会在后续 AI 对话时自动注入到 system prompt。</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4">
+        <DialogBody className="space-y-4 px-0.5">
           <MemoryKindField kind={kind} onChange={setKind} label="类型" />
           <div className="space-y-2">
             <label className="text-sm font-medium">内容</label>
@@ -65,7 +66,7 @@ function MemoryFormDialog(props: {
               rows={8}
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => props.onOpenChange(false)}>
@@ -197,7 +198,7 @@ export function MemoryPanel() {
                   variant="ghost"
                   size="icon-xs"
                   aria-label="编辑记忆"
-                  title="编辑记忆"
+                  tooltip="编辑记忆"
                   onClick={() => {
                     setEditing(item)
                     setDialogOpen(true)
@@ -210,7 +211,7 @@ export function MemoryPanel() {
                   variant="destructive"
                   size="icon-xs"
                   aria-label="删除记忆"
-                  title="删除记忆"
+                  tooltip="删除记忆"
                   onClick={() => void handleDelete(item.id)}
                 >
                   <Trash2 />

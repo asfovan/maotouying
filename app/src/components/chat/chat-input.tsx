@@ -1,3 +1,4 @@
+import { Textarea } from "@/components/ui/textarea"
 import { useCallback, useRef, useState } from "react"
 import { Send, Square, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
@@ -90,29 +91,31 @@ export function ChatInput({
                 >
                   <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
                   <span>{mention.kind === "directory" ? `\`@${mention.title}/\`` : `\`@${mention.title}\``}</span>
-                  <button
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onClick={() => removePendingChatMention(mention.path)}
                     className="rounded p-0.5 opacity-70 hover:bg-surface-hover hover:opacity-100"
                     aria-label={`移除 ${mention.title}`}
                   >
                     <X className="h-3 w-3" />
-                  </button>
+                  </Button>
                 </span>
               ))}
             </div>
-            <button
+            <Button unstyled
+              variant="ghost"
               type="button"
               onClick={clearPendingChatMentions}
               className="absolute right-1.5 top-1.5 inline-flex h-6 w-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
               aria-label="移除全部引用文件"
-              title="全部移除"
+              tooltip="全部移除"
             >
               <Trash2 className="h-3.5 w-3.5" />
-            </button>
+            </Button>
           </div>
         )}
-        <textarea
+        <Textarea
           ref={textareaRef}
           value={value}
           onChange={handleInput}
@@ -120,7 +123,7 @@ export function ChatInput({
           placeholder={placeholder ?? "输入消息..."}
           disabled={isStreaming}
           rows={1}
-          className="w-full resize-none bg-transparent text-sm placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-0 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm placeholder:text-muted-foreground focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
           style={{ maxHeight: "120px", overflowY: "auto" }}
         />
         <ChatModelToolbar
@@ -137,7 +140,7 @@ export function ChatInput({
           size="icon"
           onClick={onStop}
           className="shrink-0"
-          title="停止生成"
+          tooltip="停止生成"
         >
           <Square className="h-4 w-4" />
         </Button>
@@ -147,7 +150,7 @@ export function ChatInput({
           onClick={handleSend}
           disabled={!value.trim()}
           className="shrink-0"
-          title="发送消息"
+          tooltip="发送消息"
         >
           <Send className="h-4 w-4" />
         </Button>

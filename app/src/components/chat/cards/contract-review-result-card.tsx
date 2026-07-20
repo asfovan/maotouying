@@ -193,14 +193,15 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
               </span>
             ))}
           </div>
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={openSourceFile}
             className="inline-flex max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
           >
             <span className="truncate">{data.result.fileLabel || getFileName(data.sourceFilePath)}</span>
             <ExternalLink className="h-3 w-3 shrink-0" />
-          </button>
+          </Button>
           <div className="text-xs text-muted-foreground">
             {formatReviewedAt(data.result.reviewedAt)} · {formatDuration(data.result.durationMs)}
           </div>
@@ -250,13 +251,14 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
                         {severityLabel(risk.severity)}
                       </span>
                       <span className="font-medium text-foreground">{risk.category ?? "未分类"}</span>
-                      <button
+                      <Button unstyled
+                        variant="ghost"
                         type="button"
                         onClick={openSourceFile}
                         className="text-xs text-muted-foreground hover:text-foreground"
                       >
                         {risk.clauseRef}
-                      </button>
+                      </Button>
                     </div>
                     <p className="mt-2 leading-6 text-foreground">{risk.issue}</p>
                     {risk.suggestion ? (

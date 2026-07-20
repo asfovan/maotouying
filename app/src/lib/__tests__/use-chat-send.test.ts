@@ -14,12 +14,10 @@ import {
   consumeToolUserNotice,
   shouldApplyChatRequestUpdate,
 } from "@/lib/use-chat-send"
-import { useToastStore } from "@/stores/toast-store"
 import { useToolBudgetDialogStore } from "@/stores/tool-budget-dialog-store"
 
 describe("use-chat-send helpers", () => {
   beforeEach(() => {
-    useToastStore.setState({ toasts: [] })
     useToolBudgetDialogStore.getState().close()
   })
 
@@ -192,7 +190,6 @@ describe("use-chat-send helpers", () => {
     notifyToolCallLimitExceeded(15)
 
     expect(useToolBudgetDialogStore.getState().hardLimit).toBe(15)
-    expect(useToastStore.getState().toasts).toEqual([])
   })
 
   it("keeps remote key rotation failures out of toast", () => {

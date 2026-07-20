@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { FileUp, Files, FolderOpen } from "lucide-react"
 import {
@@ -11,13 +11,14 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import {
   countFilesInTree,
@@ -49,6 +50,7 @@ export function ImportMaterialsDialog({
   lockTarget = false,
 }: ImportMaterialsDialogProps) {
   const setFileTree = useAppStore((s) => s.setFileTree)
+  const targetFieldId = useId()
   const defaultTarget: CaseImportTarget = initialTarget ?? "materials"
   const [target, setTarget] = useState<CaseImportTarget>(defaultTarget)
   const [selection, setSelection] = useState<ImportSelection | null>(null)
@@ -184,33 +186,39 @@ export function ImportMaterialsDialog({
 
   return (
     <Dialog open={isOpen} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl overflow-hidden">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>导入材料</DialogTitle>
         </DialogHeader>
 
-        <div className="min-w-0 space-y-4 py-2">
+        <DialogBody className="min-w-0 space-y-4 px-0.5 py-2">
           <div className="space-y-3">
-            <div className="space-y-2">
-              <Label htmlFor="import-target">目标目录</Label>
-              {lockTarget ? (
-                <div
-                  id="import-target"
-                  className="flex h-9 items-center rounded-md border bg-muted/40 px-3 text-sm text-foreground"
+            <div className="flex items-center gap-6">
+              <Label id={`${targetFieldId}-label`} className="shrink-0">目标目录</Label>
+              <RadioGroup
+                value={target}
+                disabled={lockTarget}
+                onValueChange={(value) => {
+                  if (value) setTarget(value as CaseImportTarget)
+                }}
+                aria-labelledby={`${targetFieldId}-label`}
+                className="flex w-auto flex-row gap-6"
+              >
+                <Label
+                  htmlFor={`${targetFieldId}-materials`}
+                  className={lockTarget ? "cursor-not-allowed opacity-60" : "cursor-pointer"}
                 >
-                  {target === "evidence" ? "evidence/ 证据材料" : "materials/ 原始材料"}
-                </div>
-              ) : (
-                <Select value={target} onValueChange={(value) => setTarget(value as CaseImportTarget)}>
-                  <SelectTrigger id="import-target">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="materials">materials/ 原始材料</SelectItem>
-                    <SelectItem value="evidence">evidence/ 证据材料</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
+                  <RadioGroupItem id={`${targetFieldId}-materials`} value="materials" />
+                  materials/ 原始材料
+                </Label>
+                <Label
+                  htmlFor={`${targetFieldId}-evidence`}
+                  className={lockTarget ? "cursor-not-allowed opacity-60" : "cursor-pointer"}
+                >
+                  <RadioGroupItem id={`${targetFieldId}-evidence`} value="evidence" />
+                  evidence/ 证据材料
+                </Label>
+              </RadioGroup>
             </div>
 
             <div className="flex items-center justify-between gap-2">
@@ -283,7 +291,7 @@ export function ImportMaterialsDialog({
               ))}
             </div>
           )}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={importing}>

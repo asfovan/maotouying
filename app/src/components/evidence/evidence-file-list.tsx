@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { Suspense, lazy, useEffect, useState } from "react"
 import { Link2, Loader2, RefreshCw, Unlink2, Upload } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
@@ -177,25 +178,27 @@ export function EvidenceFileList({
           ) : null}
         </div>
         <div className="flex items-center gap-1">
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={() => void loadFiles()}
             disabled={loading}
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
-            title="刷新文件列表"
+            tooltip="刷新文件列表"
             aria-label="刷新文件列表"
           >
             <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
-          </button>
-          <button
+          </Button>
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={() => setImportDialogOpen(true)}
             className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
-            title="导入文件到 evidence/"
+            tooltip="导入文件到 evidence/"
             aria-label="导入文件到 evidence/"
           >
             <Upload className="h-3.5 w-3.5" />
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -225,43 +228,46 @@ export function EvidenceFileList({
               >
                 {bindingTargetLive ? (
                   isBoundToTarget ? (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation()
                         void handleUnbind(file.path)
                       }}
                       className="rounded p-0.5 text-destructive transition-colors hover:bg-destructive/10"
-                      title="从当前条目移除此文件"
+                      tooltip="从当前条目移除此文件"
                     >
                       <Unlink2 className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                   ) : (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation()
                         void handleBind(file.path)
                       }}
                       className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-                      title="绑定到当前条目"
+                      tooltip="绑定到当前条目"
                     >
                       <Link2 className="h-3.5 w-3.5" />
-                    </button>
+                    </Button>
                   )
                 ) : (
                   <span className="h-4 w-4 shrink-0" />
                 )}
 
-                <button
+                <Button unstyled
+                  variant="ghost"
                   type="button"
                   onClick={() => onFileSelect(file.path)}
-                  title={file.displayName}
+                  tooltip={file.displayName}
                   className="flex min-w-0 flex-1 items-center gap-2 text-left"
                 >
                   <FileTypeIcon filePath={file.path} />
                   <span className="truncate">{file.displayName}</span>
-                </button>
+                </Button>
               </div>
             )
           })
@@ -273,7 +279,8 @@ export function EvidenceFileList({
           className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
           style={{ top: menu.y, left: menu.x }}
         >
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={() => {
               setMenu(null)
@@ -283,7 +290,7 @@ export function EvidenceFileList({
           >
             <RefreshCw className="h-4 w-4" />
             刷新
-          </button>
+          </Button>
         </div>
       )}
 

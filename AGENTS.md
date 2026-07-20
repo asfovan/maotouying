@@ -50,6 +50,13 @@
 - 分栏实现统一使用官方 `orientation`、`onLayoutChanged` 与 Panel ref API;布局持久化只响应 `meta.isUserInteraction`
 - 不引入 FlexLayout、Allotment 或其他重复的分栏依赖
 
+### PHASE 1 UI 收口门禁
+
+- PHASE 1 当前只能标记为“壳层已实现,UI 基础组件收口未完成”;在 UI 收口清单、自动检查、Windows 真机矩阵和用户明确验收全部完成前,禁止开始 PHASE 2
+- UI 基础组件、消费者、Dialog/AlertDialog 和显式例外统一登记在 `docs/development/ui-convergence-inventory.json`;状态只使用`待处理`、`已同步`/`已迁移`、`已真机验证`
+- 业务代码禁止直接导入 Base UI 或 `react-resizable-panels`,禁止新增未登记的原生 Button/Input/Textarea/Select/Checkbox/Radio 和交互控件 `title`
+- UI 相关修改至少执行 `npm run audit:ui`;PHASE 1 最终验收必须执行 `npm run audit:ui:gate`,该命令在清单待处理、真机矩阵未完成、例外未解释或用户未明确验收时必须失败
+
 ### 规则维护
 
 - 规则新增、变更或废弃一律修改本文件

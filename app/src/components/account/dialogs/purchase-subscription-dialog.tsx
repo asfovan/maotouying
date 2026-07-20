@@ -24,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -306,7 +307,7 @@ export function PurchaseSubscriptionDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-        <DialogContent className="max-w-lg">
+        <DialogContent size="md">
           {stage === "select" && plan ? (
             <SelectStage
               canCreateOrder={canCreateOrder}
@@ -401,7 +402,7 @@ function SelectStage({
         <DialogDescription>确认套餐后创建订单,并在当前窗口显示支付二维码。</DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4">
+      <DialogBody className="space-y-4 px-0.5">
         <div className="rounded-lg border bg-muted/20 p-4">
           <div className="flex items-start gap-3">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
@@ -426,7 +427,7 @@ function SelectStage({
           />
           <InfoItem label="支付方式" value="支付宝" />
         </div>
-      </div>
+      </DialogBody>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -443,13 +444,13 @@ function SelectStage({
 
 function CreatingStage() {
   return (
-    <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
+    <DialogBody className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
       <Loader2 className="h-8 w-8 animate-spin text-emphasis" />
       <div>
         <DialogTitle>正在创建订单...</DialogTitle>
         <DialogDescription className="mt-2">请稍候。</DialogDescription>
       </div>
-    </div>
+    </DialogBody>
   )
 }
 
@@ -477,7 +478,7 @@ function WaitingStage({
         <DialogDescription>使用手机支付宝扫描下方二维码,支付完成后将自动开通会员。</DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4">
+      <DialogBody className="space-y-4 px-0.5">
         <div className="flex flex-col items-center gap-3 rounded-lg border bg-muted/20 p-4">
           {qrPayload ? (
             <div className="rounded-md bg-white p-3 shadow-sm">
@@ -511,7 +512,7 @@ function WaitingStage({
           <Clock3 className="mt-0.5 h-4 w-4 shrink-0" />
           <span>每 3 秒自动验证一次支付状态,也可以手动立即验证。</span>
         </div>
-      </div>
+      </DialogBody>
 
       <DialogFooter className="sm:flex-wrap">
         <Button type="button" variant="outline" onClick={onCancel} disabled={verifying}>
@@ -546,7 +547,7 @@ function ResultStage({
   action,
 }: ResultStageProps) {
   return (
-    <div className="flex min-h-64 flex-col items-center justify-center gap-4 text-center">
+    <DialogBody className="flex min-h-64 flex-col items-center justify-center gap-4 text-center">
       <div className={cn("flex size-16 items-center justify-center rounded-full", iconClassName)}>
         {icon}
       </div>
@@ -555,7 +556,7 @@ function ResultStage({
         <DialogDescription className="mt-2">{description}</DialogDescription>
       </div>
       {action ? <div>{action}</div> : null}
-    </div>
+    </DialogBody>
   )
 }
 

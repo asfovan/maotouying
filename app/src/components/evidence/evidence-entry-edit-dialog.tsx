@@ -6,6 +6,7 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -59,12 +60,12 @@ export function EvidenceEntryEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>编辑内容和页码</DialogTitle>
         </DialogHeader>
 
-        <div className="grid gap-4 py-2">
+        <DialogBody className="grid gap-4 px-0.5 py-2">
           <div className="space-y-2">
             <Label htmlFor="evidence-entry-page-numbers">页码</Label>
             <Input
@@ -85,7 +86,7 @@ export function EvidenceEntryEditDialog({
               placeholder="证据主要内容及证明对象"
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

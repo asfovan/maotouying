@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useEffect, useState } from "react"
 import { Trash2 } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -143,18 +144,19 @@ export function DocumentDesensitizationHistorySidebar() {
                   <div className="mt-0.5 text-xs text-muted-foreground">
                     {formatDesensitizedAt(record.desensitizedAt)}
                   </div>
-                  <button
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onClick={(event) => {
                       event.stopPropagation()
                       void handleDelete(record.id)
                     }}
                     className="absolute right-2 top-2 hidden rounded p-0.5 text-muted-foreground transition-colors hover:text-destructive group-hover:flex"
-                    title="删除记录"
+                    tooltip="删除记录"
                     aria-label="删除记录"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                  </button>
+                  </Button>
                 </div>
               )
             })}

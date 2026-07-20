@@ -1,6 +1,7 @@
 import { RefreshCw, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import {
   SEARCH_FOLDER_FILTER_OPTIONS,
   formatSearchIndexedAt,
@@ -47,18 +48,24 @@ export function SearchTopBar() {
             disabled={searchDisabled}
             className="w-[280px] shrink-0"
           />
-          <select
+          <Select
             value={folderFilter}
-            onChange={(event) => setFolderFilter(event.target.value)}
+            onValueChange={(value) => {
+              if (value !== null) setFolderFilter(value)
+            }}
             disabled={searchDisabled}
-            className="h-9 w-[132px] shrink-0 rounded-lg border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {SEARCH_FOLDER_FILTER_OPTIONS.map((option) => (
-              <option key={option.value || "all"} value={option.value}>
-                {option.label}
-              </option>
-            ))}
-          </select>
+            <SelectTrigger className="w-[132px] shrink-0 bg-background">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {SEARCH_FOLDER_FILTER_OPTIONS.map((option) => (
+                <SelectItem key={option.value || "all"} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
           <Button
             type="button"
             onClick={() => void handleSearch()}

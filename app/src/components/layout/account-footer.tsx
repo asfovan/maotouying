@@ -47,7 +47,8 @@ export function AccountFooter() {
   if (!authenticated) {
     return (
       <div className="border-t bg-transparent">
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={handleOpenLogin}
           className="flex w-full items-center gap-2 px-3 py-2 text-left text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
@@ -56,7 +57,7 @@ export function AccountFooter() {
             <User className="h-4 w-4" />
           </span>
           <span className="min-w-0 flex-1 truncate">未登录</span>
-        </button>
+        </Button>
       </div>
     )
   }
@@ -66,17 +67,18 @@ export function AccountFooter() {
   return (
     <>
       <div className="flex items-center gap-2 border-t bg-transparent px-3 py-2">
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={handleGoAccount}
           className="flex min-w-0 flex-1 items-center gap-2 rounded-md px-1 py-1 text-left text-sm text-foreground transition-colors hover:bg-surface-hover"
-          title={displayName}
+          tooltip={displayName}
         >
           <span className="flex size-7 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-semibold text-foreground">
             {getInitial(displayName)}
           </span>
           <span className="min-w-0 flex-1 truncate">{displayName}</span>
-        </button>
+        </Button>
         <Button
           type="button"
           variant="ghost"

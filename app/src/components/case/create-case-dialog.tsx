@@ -6,6 +6,7 @@ import { getUserHome } from "@/commands/system"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -149,11 +150,12 @@ export function CreateCaseDialog({
       }}
     >
       <DialogContent
-        className="max-h-[calc(100dvh-2rem)] gap-0 overflow-y-auto p-0 sm:max-w-2xl"
+        size="lg"
+        className="gap-0 p-0"
         showCloseButton={!creating}
         aria-describedby="create-case-description"
       >
-        <form onSubmit={(event) => void handleCreate(event)}>
+        <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => void handleCreate(event)}>
           <DialogHeader className="border-b border-border/70 px-5 py-5 pr-14 sm:px-6">
             <div className="flex items-start gap-3">
               <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
@@ -168,7 +170,7 @@ export function CreateCaseDialog({
             </div>
           </DialogHeader>
 
-          <div className="space-y-5 px-5 py-5 sm:px-6 sm:py-6">
+          <DialogBody className="space-y-5 px-5 py-5 sm:px-6 sm:py-6">
             <div className="space-y-2">
               <Label htmlFor="case-name">
                 案件名称
@@ -284,7 +286,7 @@ export function CreateCaseDialog({
                 <p className="min-w-0 break-words leading-5">{error}</p>
               </div>
             ) : null}
-          </div>
+          </DialogBody>
 
           <DialogFooter className="m-0 rounded-none rounded-b-xl px-5 py-4 sm:px-6">
             <Button

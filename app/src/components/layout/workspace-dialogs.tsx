@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from "react"
-import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog"
+import { Dialog, DialogBody, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { useAppStore } from "@/stores/app-store"
 
 const AccountNav = lazy(() =>
@@ -44,16 +44,16 @@ function LargeWorkspaceDialog({
 }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="h-[min(780px,calc(100vh-3rem))] w-[min(1080px,calc(100vw-3rem))] max-w-none gap-0 overflow-hidden p-0 sm:max-w-none">
+      <DialogContent size="workspace" className="h-[min(780px,calc(100dvh-3rem))] w-[min(1080px,calc(100vw-3rem))] gap-0 p-0">
         <DialogTitle className="sr-only">{title}</DialogTitle>
-        <div className="grid h-full min-h-0 grid-cols-[232px_minmax(0,1fr)]">
+        <DialogBody className="grid h-full grid-cols-[232px_minmax(0,1fr)] overflow-hidden">
           <aside className="min-h-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar">
             <Suspense fallback={<LoadingPane />}>{nav}</Suspense>
           </aside>
           <main className="min-h-0 overflow-hidden bg-workspace">
             <Suspense fallback={<LoadingPane />}>{children}</Suspense>
           </main>
-        </div>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   )

@@ -303,7 +303,8 @@ export function LoginView({
         </form>
 
         <div className="mt-5 flex items-center justify-between gap-3 text-sm">
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={onGoRegister}
             className={cn(
@@ -312,8 +313,9 @@ export function LoginView({
             )}
           >
             注册
-          </button>
-          <button
+          </Button>
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={onGoForgotPassword}
             className={cn(
@@ -322,7 +324,7 @@ export function LoginView({
             )}
           >
             忘记密码?
-          </button>
+          </Button>
         </div>
       </div>
     </AuthSurface>

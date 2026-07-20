@@ -209,7 +209,7 @@ export function WalletTab() {
             <Button
               type="button"
               disabled={rechargeDisabled}
-              title="充值功能暂不可用"
+              tooltip="充值功能暂不可用"
             >
               <CreditCard className="h-4 w-4" />
               充值

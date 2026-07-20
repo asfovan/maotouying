@@ -159,10 +159,14 @@
 每个 PHASE 必须完成与其风险相称的自动化测试，并通过：
 
 ```bash
+npm run audit:ui
+npm run audit:ui:gate
 npm run typecheck
 npm test
 npm run build
 ```
+
+PHASE 1 的 `audit:ui:gate` 在 UI 组件和 30 个 Dialog/AlertDialog 尚未完成 Windows 真机矩阵、显式例外验证及用户明确验收时必须失败；不得以壳层部分验证替代该门禁。
 
 涉及 Rust 时还必须在 Windows 侧执行：
 

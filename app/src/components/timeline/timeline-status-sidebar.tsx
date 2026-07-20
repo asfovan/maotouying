@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useEffect, useMemo, useRef, useState } from "react"
 import { ChevronDown, ChevronRight, Folder } from "lucide-react"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
@@ -164,7 +165,8 @@ function TimelineTreeItem({
 
     return (
       <div>
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={() => onToggle(node.key)}
           className="flex w-full items-center gap-1 rounded-md py-1.5 pr-2 text-left text-sm text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
@@ -190,7 +192,7 @@ function TimelineTreeItem({
           >
             {node.eventCount}
           </Badge>
-        </button>
+        </Button>
 
         {isExpanded ? (
           <div className="space-y-px">
@@ -215,7 +217,8 @@ function TimelineTreeItem({
   const filePaddingLeft = 8 + Math.max(0, depth - 1) * 16
 
   return (
-    <button
+    <Button unstyled
+      variant="ghost"
       type="button"
       onClick={() => onFileSelect(node.absolutePath)}
       className={cn(
@@ -250,7 +253,7 @@ function TimelineTreeItem({
           </div>
         </div>
       </div>
-    </button>
+    </Button>
   )
 }
 

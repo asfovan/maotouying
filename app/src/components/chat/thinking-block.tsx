@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useState } from "react"
 import { Brain, ChevronDown, ChevronRight } from "lucide-react"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
@@ -34,7 +35,8 @@ export function ThinkingBlock({ blocks, defaultExpanded = false, className }: Th
       )}
     >
       {hasText ? (
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={() => setExpanded((v) => !v)}
           className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left font-mono uppercase tracking-wide hover:text-foreground"
@@ -47,7 +49,7 @@ export function ThinkingBlock({ blocks, defaultExpanded = false, className }: Th
           )}
           <Brain className="h-3 w-3" aria-hidden="true" />
           <span>{label}</span>
-        </button>
+        </Button>
       ) : (
         <div className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left font-mono uppercase tracking-wide">
           <Brain className="h-3 w-3" aria-hidden="true" />

@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
@@ -347,7 +348,8 @@ export function SettingsView() {
                 ? `${ocrConfiguredCount}/2`
                 : null
             return (
-              <button
+              <Button unstyled
+                variant="ghost"
                 key={section.id}
                 type="button"
                 onClick={() => setActiveSection(section.id)}
@@ -369,7 +371,7 @@ export function SettingsView() {
                     {trailing}
                   </span>
                 )}
-              </button>
+              </Button>
             )
           })}
         </nav>

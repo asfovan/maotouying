@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react"
 import {
   ArrowLeftRight,
   Bell,
@@ -51,6 +52,11 @@ export function IconSidebar({
   const runningTaskCount = useBackgroundTaskStore((state) =>
     state.tasks.filter((task) => task.status === "running").length,
   )
+  const [openTooltipKey, setOpenTooltipKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    setOpenTooltipKey(null)
+  }, [collapsed])
 
   function renderItem({
     key,
@@ -68,7 +74,19 @@ export function IconSidebar({
     onClick: () => void
   }) {
     return (
-      <Tooltip key={key}>
+      <Tooltip
+        key={key}
+        disabled={!collapsed}
+        open={collapsed && openTooltipKey === key}
+        onOpenChange={(open) => {
+          if (!collapsed) {
+            return
+          }
+          setOpenTooltipKey((current) =>
+            open ? key : current === key ? null : current,
+          )
+        }}
+      >
         <TooltipTrigger
           type="button"
           onClick={onClick}

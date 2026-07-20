@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { FolderOpen } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { getSkillGroups } from "@/lib/skills-registry"
@@ -16,7 +17,8 @@ export function SkillsTreeNav() {
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-2 p-3">
           {getSkillGroups().map((group) => (
-            <button
+            <Button unstyled
+              variant="ghost"
               key={group.label}
               type="button"
               onClick={() => setActiveSkillGroup(group.label)}
@@ -35,7 +37,7 @@ export function SkillsTreeNav() {
                 )}
               />
               <span className="font-medium">{group.label}</span>
-            </button>
+            </Button>
           ))}
         </div>
       </ScrollArea>

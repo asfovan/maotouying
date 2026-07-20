@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -50,7 +51,7 @@ export function EvidenceProofItemDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>
             {initialValue?.id ? `编辑 ${groupNumber}.${sequence} 证明条目` : `新增 ${groupNumber}.${sequence} 证明条目`}
@@ -58,7 +59,7 @@ export function EvidenceProofItemDialog({
           <DialogDescription>证明条目序号自动连续分配，建议每条只表达一个清晰的待证明事实。</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-2">
+        <DialogBody className="space-y-2 px-0.5">
           <Label>条目内容</Label>
           <Textarea
             value={content}
@@ -66,7 +67,7 @@ export function EvidenceProofItemDialog({
             rows={6}
             placeholder="如：申请人与原审第三人就十三套房产签订商品房买卖合同……"
           />
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

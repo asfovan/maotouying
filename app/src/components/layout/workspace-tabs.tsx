@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import {
   useCallback,
   useLayoutEffect,
@@ -24,7 +25,13 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import { calculateWorkspaceTabOverflow } from "@/lib/workspace-tab-overflow"
 import { useAppStore } from "@/stores/app-store"
@@ -87,7 +94,8 @@ function WorkspaceTabButton({
           <span className="min-w-0 truncate leading-5">{tab.title}</span>
         </TabsTrigger>
         {tab.closable ? (
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={(event) => {
               event.stopPropagation()
@@ -97,7 +105,7 @@ function WorkspaceTabButton({
             aria-label={`关闭 ${tab.title}`}
           >
             <X className="size-3.5" />
-          </button>
+          </Button>
         ) : null}
       </TooltipTrigger>
       <TooltipContent side="bottom" className="block max-w-sm whitespace-normal break-all">
@@ -193,43 +201,60 @@ export function WorkspaceTabs({
     : rightCollapsed ? "展开案件文件" : "折叠案件文件"
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col bg-parent-tab">
+    <TooltipProvider delay={300}>
+      <div className="flex h-full min-h-0 min-w-0 flex-col bg-parent-tab">
       <div className="relative flex h-[30px] shrink-0 items-end overflow-hidden">
-        <button
-          type="button"
-          disabled={leftToggleDisabled}
-          onClick={onToggleLeft}
-          className="ml-2 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
-          aria-label={leftToggleTitle}
-          title={leftToggleTitle}
-        >
-          {leftCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
-        </button>
+        <Tooltip>
+          <TooltipTrigger render={<span className="ml-2 inline-flex shrink-0" />}>
+            <Button unstyled
+              variant="ghost"
+              type="button"
+              disabled={leftToggleDisabled}
+              onClick={onToggleLeft}
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+              aria-label={leftToggleTitle}
+            >
+              {leftCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{leftToggleTitle}</TooltipContent>
+        </Tooltip>
         <div className="workspace-parent-tab-active z-10 ml-5 flex h-7 min-w-0 max-w-[min(32rem,70%)] items-center px-3 text-[13px] font-medium text-foreground">
-          <span className="truncate" title={currentCase?.name ?? "案件"}>
-            {currentCase?.name ?? "案件"}
-          </span>
+          <TruncatedTextTooltip
+            text={currentCase?.name ?? "案件"}
+            className="min-w-0 truncate"
+            side="bottom"
+          />
         </div>
-        <span className="relative z-20 ml-4" title="多案件工作区尚未开放">
-          <button
-            type="button"
-            disabled
-            className="flex size-7 cursor-not-allowed items-center justify-center rounded-md text-muted-foreground opacity-55"
-            aria-label="添加案件（尚未开放）"
-          >
-            <Plus className="size-4" />
-          </button>
-        </span>
-        <button
-          type="button"
-          disabled={rightToggleDisabled}
-          onClick={onToggleRight}
-          className="ml-auto mr-2 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
-          aria-label={rightToggleTitle}
-          title={rightToggleTitle}
-        >
-          {rightCollapsed ? <PanelRightOpen className="size-4" /> : <PanelRightClose className="size-4" />}
-        </button>
+        <Tooltip>
+          <TooltipTrigger render={<span className="relative z-20 ml-4 inline-flex" />}>
+            <Button unstyled
+              variant="ghost"
+              type="button"
+              disabled
+              className="flex size-7 cursor-not-allowed items-center justify-center rounded-md text-muted-foreground opacity-55"
+              aria-label="添加案件（尚未开放）"
+            >
+              <Plus className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">多案件工作区尚未开放</TooltipContent>
+        </Tooltip>
+        <Tooltip>
+          <TooltipTrigger render={<span className="ml-auto mr-2 inline-flex shrink-0" />}>
+            <Button unstyled
+              variant="ghost"
+              type="button"
+              disabled={rightToggleDisabled}
+              onClick={onToggleRight}
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+              aria-label={rightToggleTitle}
+            >
+              {rightCollapsed ? <PanelRightOpen className="size-4" /> : <PanelRightClose className="size-4" />}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom">{rightToggleTitle}</TooltipContent>
+        </Tooltip>
       </div>
 
       <div className="workspace-scrollbars min-h-0 min-w-0 flex-1 overflow-hidden rounded-[14px] bg-workspace">
@@ -265,70 +290,84 @@ export function WorkspaceTabs({
                 </TabsList>
 
                 {overflowTabs.length > 0 ? (
-                  <DropdownMenu>
-                    <DropdownMenuTrigger
-                      type="button"
-                      className="ml-1 flex h-7 w-9 shrink-0 items-center justify-center rounded-full border border-[#D8D5CC] bg-workspace px-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
-                      aria-label={`${overflowTabs.length} 个已收起标签`}
-                      title={`${overflowTabs.length} 个已收起标签`}
-                    >
-                      +{overflowTabs.length}
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-72">
-                      {overflowTabs.map((tab) => (
-                        <div key={tab.id} className="flex min-w-0 items-stretch" role="presentation">
-                          <DropdownMenuItem
-                            className="min-w-0 flex-1 py-1.5 text-xs"
-                            onClick={() => activateWorkspaceTab(tab.id)}
-                            title={tab.type === "file" ? tab.path : tab.title}
-                          >
-                            <WorkspaceTabIcon tab={tab} />
-                            <span className="truncate">{tab.title}</span>
-                          </DropdownMenuItem>
-                          {tab.closable ? (
-                            <DropdownMenuItem
-                              className="ml-0.5 w-8 shrink-0 justify-center px-0 py-1.5"
-                              onClick={(event) => {
-                                event.stopPropagation()
-                                closeWorkspaceTab(tab.id)
-                              }}
-                              aria-label={`关闭 ${tab.title}`}
-                            >
-                              <X className="size-3.5" />
-                            </DropdownMenuItem>
-                          ) : null}
-                        </div>
-                      ))}
-                    </DropdownMenuContent>
-                  </DropdownMenu>
+                  <Tooltip>
+                    <TooltipTrigger render={<span className="ml-1 inline-flex shrink-0" />}>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          type="button"
+                          className="flex h-7 w-9 items-center justify-center rounded-full border border-[#D8D5CC] bg-workspace px-1 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
+                          aria-label={`${overflowTabs.length} 个已收起标签`}
+                        >
+                          +{overflowTabs.length}
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-72">
+                          {overflowTabs.map((tab) => (
+                            <div key={tab.id} className="flex min-w-0 items-stretch" role="presentation">
+                              <DropdownMenuItem
+                                className="min-w-0 flex-1 py-1.5 text-xs"
+                                onClick={() => activateWorkspaceTab(tab.id)}
+                              >
+                                <WorkspaceTabIcon tab={tab} />
+                                <TruncatedTextTooltip
+                                  text={tab.title}
+                                  tooltipText={tab.type === "file" ? tab.path : tab.title}
+                                  className="flex-1"
+                                  side="left"
+                                />
+                              </DropdownMenuItem>
+                              {tab.closable ? (
+                                <DropdownMenuItem
+                                  className="ml-0.5 w-8 shrink-0 justify-center px-0 py-1.5"
+                                  onClick={(event) => {
+                                    event.stopPropagation()
+                                    closeWorkspaceTab(tab.id)
+                                  }}
+                                  aria-label={`关闭 ${tab.title}`}
+                                >
+                                  <X className="size-3.5" />
+                                </DropdownMenuItem>
+                              ) : null}
+                            </div>
+                          ))}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </TooltipTrigger>
+                    <TooltipContent side="bottom">
+                      {overflowTabs.length} 个已收起标签
+                    </TooltipContent>
+                  </Tooltip>
                 ) : null}
               </div>
             </div>
 
             <div className="flex min-w-0 items-center justify-end pr-[9px]">
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  type="button"
-                  className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
-                  aria-label="管理工作区标签"
-                  title="管理工作区标签"
-                >
-                  <Ellipsis className="size-4" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-36">
-                  <DropdownMenuItem
-                    disabled={!hasClosableTabs}
-                    onClick={() => closeAllWorkspaceTabs()}
-                  >
-                    <X className="size-4" />
-                    关闭全部
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem disabled className="text-xs text-muted-foreground">
-                    案件总览始终保留
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <DropdownMenu>
+                    <DropdownMenuTrigger
+                      type="button"
+                      className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
+                      aria-label="管理工作区标签"
+                    >
+                      <Ellipsis className="size-4" />
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-36">
+                      <DropdownMenuItem
+                        disabled={!hasClosableTabs}
+                        onClick={() => closeAllWorkspaceTabs()}
+                      >
+                        <X className="size-4" />
+                        关闭全部
+                      </DropdownMenuItem>
+                      <DropdownMenuSeparator />
+                      <DropdownMenuItem disabled className="text-xs text-muted-foreground">
+                        案件总览始终保留
+                      </DropdownMenuItem>
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">管理工作区标签</TooltipContent>
+              </Tooltip>
             </div>
           </div>
 
@@ -359,6 +398,7 @@ export function WorkspaceTabs({
           </div>
         </Tabs>
       </div>
-    </div>
+      </div>
+    </TooltipProvider>
   )
 }

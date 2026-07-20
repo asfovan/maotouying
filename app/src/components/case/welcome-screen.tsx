@@ -196,7 +196,7 @@ export function WelcomeScreen({
                   size="icon-sm"
                   onClick={() => void refreshRecentCases()}
                   aria-label="刷新最近案件"
-                  title="刷新最近案件"
+                  tooltip="刷新最近案件"
                 >
                   <RefreshCw className="size-3.5" aria-hidden="true" />
                 </Button>
@@ -249,7 +249,8 @@ export function WelcomeScreen({
                         key={targetCase.path}
                         className="group flex items-center gap-1 rounded-xl transition-colors hover:bg-surface-hover focus-within:bg-surface-hover"
                       >
-                        <button
+                        <Button unstyled
+                          variant="ghost"
                           type="button"
                           className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-55"
                           onClick={() => void handleOpenRecent(targetCase)}
@@ -275,7 +276,7 @@ export function WelcomeScreen({
                             </span>
                           </span>
                           <ArrowRight className="size-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
-                        </button>
+                        </Button>
                         <Button
                           type="button"
                           variant="ghost"
@@ -284,7 +285,7 @@ export function WelcomeScreen({
                           onClick={() => void handleRemoveRecent(targetCase.path)}
                           disabled={openingTarget !== null || removingPath !== null}
                           aria-label={`从最近案件中移除 ${targetCase.name}，不会删除本地文件`}
-                          title="移除记录（不会删除本地文件）"
+                          tooltip="移除记录（不会删除本地文件）"
                         >
                           {isRemoving ? (
                             <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />

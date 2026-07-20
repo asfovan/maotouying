@@ -1,4 +1,4 @@
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { LucideIcon } from "lucide-react"
 
@@ -31,29 +31,19 @@ export function ChatMessageActionButton({
     className,
   )
 
-  const button = (
-    <button
+  return (
+    <Button unstyled
+      variant="ghost"
       type="button"
       onClick={onClick}
       className={buttonClassName}
       aria-label={tooltip ?? title ?? label}
       aria-hidden={ariaHidden}
       tabIndex={tabIndex}
-      title={tooltip ? undefined : (title ?? label)}
+      tooltip={tooltip ?? title ?? (iconOnly ? label : undefined)}
     >
       <Icon className="h-3 w-3" />
       {!iconOnly && label}
-    </button>
-  )
-
-  if (!tooltip) {
-    return button
-  }
-
-  return (
-    <Tooltip>
-      <TooltipTrigger render={button} />
-      <TooltipContent>{tooltip}</TooltipContent>
-    </Tooltip>
+    </Button>
   )
 }

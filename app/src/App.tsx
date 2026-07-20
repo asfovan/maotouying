@@ -34,7 +34,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
-import { ToastRegion } from "@/components/ui/toast-region"
+import { Toaster } from "@/components/ui/sonner"
+import { TooltipProvider } from "@/components/ui/tooltip"
 import { AuthGate } from "@/components/auth/auth-gate"
 import { LoginDialog } from "@/components/auth/login-dialog"
 import { ToolBudgetDialog } from "@/components/chat/tool-budget-dialog"
@@ -450,7 +451,7 @@ function AuthenticatedApp() {
             if (!next) setOpenCaseError(null)
           }}
         >
-          <AlertDialogContent className="sm:max-w-lg">
+          <AlertDialogContent size="md">
             <AlertDialogHeader>
               <div className="flex items-start gap-3 pr-2">
                 <div className="flex size-9 shrink-0 items-center justify-center rounded-full bg-destructive/10 text-destructive">
@@ -605,15 +606,15 @@ function App() {
   }
 
   return (
-    <>
-      <ToastRegion />
+    <TooltipProvider delay={300}>
+      <Toaster />
       <AuthGate>
         <AuthenticatedApp />
       </AuthGate>
       <LoginDialog />
       <ToolBudgetDialog />
       <MandatoryUpdateDialog />
-    </>
+    </TooltipProvider>
   )
 }
 

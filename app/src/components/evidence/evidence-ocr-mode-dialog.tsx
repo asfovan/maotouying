@@ -2,6 +2,7 @@ import { Layers3, Sparkles } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -26,13 +27,14 @@ export function EvidenceOcrModeDialog({
 }: EvidenceOcrModeDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>选择 OCR 处理方式</DialogTitle>
         </DialogHeader>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <button
+        <DialogBody className="grid gap-3 px-0.5 sm:grid-cols-2">
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={() => onSelect("full")}
             className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-muted"
@@ -45,9 +47,10 @@ export function EvidenceOcrModeDialog({
               重新处理 `evidence/` 中全部文件，适合 OCR 配置调整、文本质量不理想或需要整体重跑时使用。
             </p>
             <div className="mt-3 text-xs text-muted-foreground">本次将处理 {totalFiles} 个文件</div>
-          </button>
+          </Button>
 
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={() => onSelect("incremental")}
             disabled={incrementalFiles === 0}
@@ -65,8 +68,8 @@ export function EvidenceOcrModeDialog({
                 ? `当前有 ${incrementalFiles} 个待处理文件`
                 : "当前没有待处理文件，如需重跑请选择全量处理"}
             </div>
-          </button>
-        </div>
+          </Button>
+        </DialogBody>
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

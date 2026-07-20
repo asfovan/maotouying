@@ -1,5 +1,15 @@
 # PHASE 1 — 主窗口壳层与文件工作区
 
+## 当前状态
+
+**壳层已实现，UI 基础组件收口进行中。禁止开始 PHASE 2。**
+
+- 机器可读清单：`docs/development/ui-convergence-inventory.json`
+- 人工检查表：`docs/development/ui-convergence-checklist.md`
+- 静态门禁：`npm run audit:ui`
+- 最终门禁：`npm run audit:ui:gate`；在 23 个 UI 组件、30 个 Dialog/AlertDialog、Windows 真机矩阵和用户明确验收完成前必须失败
+- 2026-07-19 的账户、设置和壳层真机记录仅视为部分验证，不再代表 PHASE 1 已完成
+
 ## 阶段目标
 
 将案件主窗口收敛为严格三栏：左侧单一菜单、中间案件工作区、右侧常驻文件树。引入父子级 Tab、每案件会话恢复和可持久化分栏，同时保持现有文件管理、编辑器、搜索、技能、AI 助手及法律工作流可用。
@@ -111,6 +121,8 @@
 
 ```bash
 cd app
+npm run audit:ui
+npm run audit:ui:gate
 npm run typecheck
 npm test
 npm run build
@@ -119,7 +131,9 @@ npm run bridge:windows:tauri:dev
 
 真机检查：默认窗口、640×520、Windows 125% 缩放；鼠标与键盘调整、两侧折叠/恢复、重启恢复、文件多开与脏文件取消、文件树右键操作、账户/设置 Dialog、AI 兼容 Tab，以及窗口级水平溢出。
 
-## 2026-07-19 实施验证
+## 2026-07-19 壳层部分验证
+
+以下记录在 UI 基础组件收口启动后只保留为壳层与账户/设置的部分验证；不得据此把 PHASE 1 标记为完成。
 
 - `npm run typecheck`：通过。
 - `npm test`：79 个测试文件、405 项测试通过。
@@ -134,3 +148,13 @@ npm run bridge:windows:tauri:dev
 - 显式折叠/隐藏：左栏为 208→52→208px；右栏为 288→0→288px，并同步隐藏/恢复右侧 Separator。
 - Tab：搜索与 AI 助手保持单例；同一文件重复点击只保留一个文件 Tab；目录点击不新增 Tab；“问 AI”激活助手 Tab。
 - Dialog：设置与账户均在主窗口显示大型 Dialog；设置 Dialog 实测约 1080×753px。
+
+## 2026-07-20 UI 收口自动验证
+
+- `npm run audit:ui`：通过；登记 23 个 UI 组件、30 个 Dialog/AlertDialog，未发现未登记原生控件、非法直接导入或交互控件 `title`。
+- `npm run typecheck`：通过。
+- `npm test`：84 个测试文件、451 项测试通过。
+- `npm run build`：通过，生产构建产物生成成功。
+- `npm run bridge:windows:tauri:dev`：Windows 原生 Vite、Cargo 与 `target\debug\zhenguo.exe` 启动成功；随后人工终止开发进程。
+- `npm run audit:ui:gate`：按设计失败；23 个组件、30 个弹窗、150 个弹窗状态项、强制升级例外、Windows 三档矩阵与用户明确验收仍待完成。
+- 本次只完成代码迁移、静态门禁和原生壳启动检查；未把任何项目伪标为“已真机验证”，PHASE 1 仍未完成。

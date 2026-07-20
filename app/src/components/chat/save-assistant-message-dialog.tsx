@@ -3,6 +3,7 @@ import { fileExists, saveAssistantContent } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogFooter,
   DialogHeader,
@@ -85,12 +86,12 @@ export function SaveAssistantMessageDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>保存到{getSaveTargetLabel(target)}</DialogTitle>
         </DialogHeader>
 
-        <div className="space-y-4 py-2">
+        <DialogBody className="space-y-4 px-0.5 py-2">
           <div className="space-y-2">
             <div className="text-sm font-medium">文件名</div>
             <div className="flex items-center gap-2">
@@ -117,7 +118,7 @@ export function SaveAssistantMessageDialog({
           </div>
 
           {error && <p className="text-sm text-destructive">{error}</p>}
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>

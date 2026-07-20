@@ -23,6 +23,7 @@ import {
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -354,7 +355,7 @@ export function RechargeDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-        <DialogContent className="max-w-lg">
+        <DialogContent size="md">
           {stage === "select" ? (
             <SelectStage
               amount={amount}
@@ -481,72 +482,74 @@ function SelectStage({
         <DialogDescription>选择充值金额后将打开支付宝支付窗口。</DialogDescription>
       </DialogHeader>
 
-      {checkoutLoading ? (
-        <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          加载充值配置...
-        </div>
-      ) : checkoutError ? (
-        <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
-          <div className="flex items-start gap-2 text-sm text-destructive">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-            <span>{checkoutError}</span>
+      <DialogBody className="px-0.5">
+        {checkoutLoading ? (
+          <div className="flex h-44 items-center justify-center text-sm text-muted-foreground">
+            <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+            加载充值配置...
           </div>
-          <Button type="button" variant="outline" size="sm" className="mt-4" onClick={onRetryCheckout}>
-            <RefreshCw className="h-4 w-4" />
-            重试
-          </Button>
-        </div>
-      ) : (
-        <div className="space-y-5">
-          <div className="grid grid-cols-4 gap-2">
-            {QUICK_AMOUNTS.map((value) => (
-              <Button
-                key={value}
-                type="button"
-                variant={amount === value ? "default" : "outline"}
-                onClick={() => onAmountInputChange(String(value))}
-              >
-                {formatCurrency(value)}
-              </Button>
-            ))}
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor="recharge-amount">自定义金额</Label>
-            <Input
-              id="recharge-amount"
-              type="number"
-              inputMode="decimal"
-              min={minAmount > 0 ? minAmount : undefined}
-              max={Number.isFinite(maxAmount) ? maxAmount : undefined}
-              step="0.01"
-              placeholder={formatAmountPlaceholder(minAmount, maxAmount, hasValidAmountRange)}
-              value={amountInput}
-              onChange={(event) => onAmountInputChange(event.target.value)}
-            />
-            <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-              <span>
-                单笔范围:
-                {hasValidAmountRange
-                  ? formatAmountRange(minAmount, maxAmount)
-                  : "充值配置暂不可用"}
-              </span>
-              <span>手续费率:{formatPercent(checkoutInfo?.recharge_fee_rate ?? alipayInfo?.fee_rate ?? 0)}</span>
-              <span>到账系数:{formatMultiplier(checkoutInfo?.balance_recharge_multiplier ?? 1)}</span>
+        ) : checkoutError ? (
+          <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
+            <div className="flex items-start gap-2 text-sm text-destructive">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{checkoutError}</span>
             </div>
-            {amountValidation ? (
-              <p className="text-xs text-destructive">{amountValidation}</p>
+            <Button type="button" variant="outline" size="sm" className="mt-4" onClick={onRetryCheckout}>
+              <RefreshCw className="h-4 w-4" />
+              重试
+            </Button>
+          </div>
+        ) : (
+          <div className="space-y-5">
+            <div className="grid grid-cols-4 gap-2">
+              {QUICK_AMOUNTS.map((value) => (
+                <Button
+                  key={value}
+                  type="button"
+                  variant={amount === value ? "default" : "outline"}
+                  onClick={() => onAmountInputChange(String(value))}
+                >
+                  {formatCurrency(value)}
+                </Button>
+              ))}
+            </div>
+
+            <div className="space-y-2">
+              <Label htmlFor="recharge-amount">自定义金额</Label>
+              <Input
+                id="recharge-amount"
+                type="number"
+                inputMode="decimal"
+                min={minAmount > 0 ? minAmount : undefined}
+                max={Number.isFinite(maxAmount) ? maxAmount : undefined}
+                step="0.01"
+                placeholder={formatAmountPlaceholder(minAmount, maxAmount, hasValidAmountRange)}
+                value={amountInput}
+                onChange={(event) => onAmountInputChange(event.target.value)}
+              />
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                <span>
+                  单笔范围:
+                  {hasValidAmountRange
+                    ? formatAmountRange(minAmount, maxAmount)
+                    : "充值配置暂不可用"}
+                </span>
+                <span>手续费率:{formatPercent(checkoutInfo?.recharge_fee_rate ?? alipayInfo?.fee_rate ?? 0)}</span>
+                <span>到账系数:{formatMultiplier(checkoutInfo?.balance_recharge_multiplier ?? 1)}</span>
+              </div>
+              {amountValidation ? (
+                <p className="text-xs text-destructive">{amountValidation}</p>
+              ) : null}
+            </div>
+
+            {checkoutInfo?.balance_disabled ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+                当前暂未开放余额充值。
+              </div>
             ) : null}
           </div>
-
-          {checkoutInfo?.balance_disabled ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-              当前暂未开放余额充值。
-            </div>
-          ) : null}
-        </div>
-      )}
+        )}
+      </DialogBody>
 
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
@@ -563,13 +566,13 @@ function SelectStage({
 
 function CreatingStage() {
   return (
-    <div className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
+    <DialogBody className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
       <Loader2 className="h-8 w-8 animate-spin text-emphasis" />
       <div>
         <DialogTitle>正在创建订单...</DialogTitle>
         <DialogDescription className="mt-2">请稍候。</DialogDescription>
       </div>
-    </div>
+    </DialogBody>
   )
 }
 
@@ -597,7 +600,7 @@ function WaitingStage({
         <DialogDescription>使用手机支付宝扫描下方二维码,支付完成后将自动到账。</DialogDescription>
       </DialogHeader>
 
-      <div className="space-y-4">
+      <DialogBody className="space-y-4 px-0.5">
         <div className="flex flex-col items-center gap-3 rounded-lg border bg-muted/20 p-4">
           {qrPayload ? (
             <div className="rounded-md bg-white p-3 shadow-sm">
@@ -631,7 +634,7 @@ function WaitingStage({
           <Clock3 className="mt-0.5 h-4 w-4 shrink-0" />
           <span>每 3 秒自动验证一次支付状态,也可以手动立即验证。</span>
         </div>
-      </div>
+      </DialogBody>
 
       <DialogFooter className="sm:flex-wrap">
         <Button type="button" variant="outline" onClick={onCancel} disabled={verifying}>
@@ -666,7 +669,7 @@ function ResultStage({
   action,
 }: ResultStageProps) {
   return (
-    <div className="flex min-h-64 flex-col items-center justify-center gap-4 text-center">
+    <DialogBody className="flex min-h-64 flex-col items-center justify-center gap-4 text-center">
       <div className={cn("flex size-16 items-center justify-center rounded-full", iconClassName)}>
         {icon}
       </div>
@@ -675,7 +678,7 @@ function ResultStage({
         <DialogDescription className="mt-2">{description}</DialogDescription>
       </div>
       {action ? <div>{action}</div> : null}
-    </div>
+    </DialogBody>
   )
 }
 

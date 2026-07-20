@@ -25,6 +25,7 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -182,7 +183,8 @@ function DirectoryPickerTreeItem({
           <span className="block h-7 w-7 shrink-0" aria-hidden="true" />
         )}
 
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={() => onSelect(node.path)}
           className={cn(
@@ -200,7 +202,7 @@ function DirectoryPickerTreeItem({
             side="right"
             align="start"
           />
-        </button>
+        </Button>
       </div>
 
       {hasChildren && isExpanded ? (
@@ -486,14 +488,15 @@ export function OcrCachePanel() {
       </AlertDialog>
 
       <Dialog open={directoryPickerOpen} onOpenChange={setDirectoryPickerOpen}>
-        <DialogContent className="max-w-2xl overflow-hidden p-0">
+        <DialogContent size="lg" className="gap-0 p-0">
           <DialogHeader className="px-5 pt-5">
             <DialogTitle>选择目录</DialogTitle>
             <DialogDescription>支持任意层级目录，只显示案件内相对层级，不展示绝对路径。</DialogDescription>
           </DialogHeader>
 
-          <div className="px-4">
-            <button
+          <DialogBody className="space-y-2 px-4 pb-4">
+            <Button unstyled
+              variant="ghost"
               type="button"
               onClick={() => handleSelectDirectory(casePath)}
               className={cn(
@@ -504,24 +507,24 @@ export function OcrCachePanel() {
             >
               <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
               <span className="font-medium text-foreground">案件根目录</span>
-            </button>
-          </div>
+            </Button>
 
-          <ScrollArea className="max-h-[24rem] px-4 pb-4">
-            <div className="space-y-1">
-              {directoryTree.map((node) => (
-                <DirectoryPickerTreeItem
-                  key={node.key}
-                  node={node}
-                  depth={0}
-                  expandedKeys={expandedDirectoryKeys}
-                  selectedPath={selectedTargetDir}
-                  onToggle={toggleDirectoryExpanded}
-                  onSelect={handleSelectDirectory}
-                />
-              ))}
-            </div>
-          </ScrollArea>
+            <ScrollArea className="max-h-[24rem]">
+              <div className="space-y-1">
+                {directoryTree.map((node) => (
+                  <DirectoryPickerTreeItem
+                    key={node.key}
+                    node={node}
+                    depth={0}
+                    expandedKeys={expandedDirectoryKeys}
+                    selectedPath={selectedTargetDir}
+                    onToggle={toggleDirectoryExpanded}
+                    onSelect={handleSelectDirectory}
+                  />
+                ))}
+              </div>
+            </ScrollArea>
+          </DialogBody>
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setDirectoryPickerOpen(false)}>
@@ -684,7 +687,8 @@ export function OcrCachePanel() {
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <button
+            <Button unstyled
+              variant="ghost"
               type="button"
               onClick={() => void handleStartOcr("full")}
               disabled={!canStartFull}
@@ -695,9 +699,10 @@ export function OcrCachePanel() {
                 重新整理当前目录内全部支持文件，适合 OCR 配置变化或需要整体重跑时使用。
               </p>
               <div className="mt-3 text-xs text-muted-foreground">本次将整理 {totalFiles} 个文件</div>
-            </button>
+            </Button>
 
-            <button
+            <Button unstyled
+              variant="ghost"
               type="button"
               onClick={() => void handleStartOcr("incremental")}
               disabled={!canStartIncremental}
@@ -712,7 +717,7 @@ export function OcrCachePanel() {
                   ? `当前有 ${incrementalFiles} 个待整理文件`
                   : "当前没有待整理文件，如需重跑请选择全量整理"}
               </div>
-            </button>
+            </Button>
           </div>
 
           {phase === "error" && (

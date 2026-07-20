@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { createPortal } from "react-dom"
 import { convertFileSrc } from "@tauri-apps/api/core"
@@ -137,7 +138,8 @@ function TreeNode({
   if (node.is_dir) {
     return (
       <div>
-        <button
+        <Button unstyled
+          variant="ghost"
           onClick={() => setExpanded((current) => !current)}
           onContextMenu={(event) => onOpenMenu(event, "dir", node)}
           className="flex w-full min-w-0 items-center gap-1 rounded-md border border-transparent py-1 pr-2 text-sm text-muted-foreground transition-[background-color,border-color,color] hover:bg-border hover:text-foreground"
@@ -156,7 +158,7 @@ function TreeNode({
             side="right"
             align="start"
           />
-        </button>
+        </Button>
         {expanded && node.children?.map((child) => (
           <TreeNode
             key={child.path}
@@ -174,7 +176,8 @@ function TreeNode({
   const isSelected = isSamePath(activeFilePath, node.path)
 
   return (
-    <button
+    <Button unstyled
+      variant="ghost"
       onClick={() => onSelectFile(node)}
       onContextMenu={(event) => {
         setSelectedFile(node.path)
@@ -195,7 +198,7 @@ function TreeNode({
         side="right"
         align="start"
       />
-    </button>
+    </Button>
   )
 }
 
@@ -575,7 +578,8 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   left: menuPosition?.left ?? menu.x,
                 }}
               >
-              <button
+              <Button unstyled
+                variant="ghost"
                 type="button"
                 onMouseEnter={closeSkillMenu}
                 onFocus={closeSkillMenu}
@@ -587,10 +591,11 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
               >
                 <RefreshCw className="h-4 w-4" />
                 刷新
-              </button>
+              </Button>
               {menu.target === "file" && menu.node && (
                 <>
-                  <button
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -602,11 +607,12 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <MessageSquarePlus className="h-4 w-4" />
                     问 AI
-                  </button>
+                  </Button>
                   {TIMELINE_SUPPORTED_EXTENSIONS.has(
                     (menu.node.path.split(".").pop() ?? "").toLowerCase(),
                   ) && (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       type="button"
                       onMouseEnter={closeSkillMenu}
                       onFocus={closeSkillMenu}
@@ -619,10 +625,11 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     >
                       <Timer className="h-4 w-4" />
                       生成时间线
-                    </button>
+                    </Button>
                   )}
                   {isContractFile(menu.node.path) && (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       type="button"
                       onMouseEnter={closeSkillMenu}
                       onFocus={closeSkillMenu}
@@ -635,10 +642,11 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     >
                       <FileSearch className="h-4 w-4" />
                       合同审查
-                    </button>
+                    </Button>
                   )}
                   {isDocumentDesensitizationFile(menu.node.path) && (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       type="button"
                       onMouseEnter={closeSkillMenu}
                       onFocus={closeSkillMenu}
@@ -651,9 +659,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     >
                       <ShieldCheck className="h-4 w-4" />
                       文档脱敏
-                    </button>
+                    </Button>
                   )}
-                  <button
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onClick={openSkillMenu}
                     onMouseEnter={openSkillMenu}
@@ -664,8 +673,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Sparkles className="h-4 w-4" />
                     应用技能 ▸
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -682,8 +692,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Copy className="h-4 w-4" />
                     复制路径
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -699,8 +710,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <ExternalLink className="h-4 w-4" />
                     打开所在位置
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -724,8 +736,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <SaveIcon className="h-4 w-4" />
                     另存为
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -744,8 +757,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Printer className="h-4 w-4" />
                     打印
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -754,12 +768,13 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Trash2 className="h-4 w-4" />
                     删除
-                  </button>
+                  </Button>
                 </>
               )}
               {menu.target === "dir" && menu.node && (
                 <>
-                  <button
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -771,8 +786,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <MessageSquarePlus className="h-4 w-4" />
                     问 AI
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -785,8 +801,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Timer className="h-4 w-4" />
                     生成时间线
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onClick={openSkillMenu}
                     onMouseEnter={openSkillMenu}
@@ -797,8 +814,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Sparkles className="h-4 w-4" />
                     应用技能 ▸
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -815,8 +833,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <Copy className="h-4 w-4" />
                     复制路径
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -832,8 +851,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <FolderOpen className="h-4 w-4" />
                     打开所在位置
-                  </button>
-                  <button
+                  </Button>
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onMouseEnter={closeSkillMenu}
                     onFocus={closeSkillMenu}
@@ -844,11 +864,11 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         ? "cursor-not-allowed text-muted-foreground opacity-50"
                         : "text-destructive hover:bg-destructive/10"
                     }`}
-                    title={isProtectedCaseDirectory(menu.node) ? "系统内置目录不可删除" : "删除"}
+                    tooltip={isProtectedCaseDirectory(menu.node) ? "系统内置目录不可删除" : "删除"}
                   >
                     <Trash2 className="h-4 w-4" />
                     删除
-                  </button>
+                  </Button>
                 </>
               )}
               </div>
@@ -864,7 +884,8 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   }}
                 >
                   {getSkillsForKind(menu.target === "file" ? "file" : "directory").map((skill) => (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       key={skill.id}
                       type="button"
                       onClick={() => {
@@ -878,7 +899,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     >
                       <skill.iconComponent className="h-4 w-4" />
                       {skill.name}
-                    </button>
+                    </Button>
                   ))}
                 </div>
               )}

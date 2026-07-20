@@ -2,6 +2,7 @@ import { Crown } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -36,7 +37,7 @@ export function VipRequiredDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
+      <DialogContent size="sm">
         <DialogHeader>
           <div className="flex items-start gap-3">
             <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-600 dark:bg-amber-500/10 dark:text-amber-400">
@@ -44,12 +45,14 @@ export function VipRequiredDialog({
             </div>
             <div className="min-w-0">
               <DialogTitle>{title}</DialogTitle>
-              <DialogDescription className="mt-2 leading-6">
-                VIP 套餐解锁全部官方工作流(合同审查、证据册、时间线等)。
-              </DialogDescription>
             </div>
           </div>
         </DialogHeader>
+        <DialogBody>
+          <DialogDescription className="leading-6">
+            VIP 套餐解锁全部官方工作流(合同审查、证据册、时间线等)。
+          </DialogDescription>
+        </DialogBody>
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
             取消

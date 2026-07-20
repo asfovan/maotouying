@@ -3,7 +3,7 @@ import { AlertTriangle, ChevronDown, ChevronRight, CircleHelp, FileSearch, Info,
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
@@ -172,14 +172,15 @@ export function EvidenceBookSetup({
                       <CircleHelp className="h-4 w-4" />
                       使用说明
                     </DialogTrigger>
-                    <DialogContent className="sm:max-w-lg">
+                    <DialogContent size="md">
                       <DialogHeader>
                         <DialogTitle>证据册使用说明</DialogTitle>
                         <DialogDescription>
                           按下面顺序准备材料和录入条目，生成的证据表会更准确，也更方便后续装册。
                         </DialogDescription>
                       </DialogHeader>
-                      <ol className="space-y-4 text-sm leading-6 text-foreground">
+                      <DialogBody>
+                        <ol className="space-y-4 text-sm leading-6 text-foreground">
                         <li>
                           <span className="font-medium">1. 流程顺序。</span>
                           <div className="mt-2 space-y-1 text-muted-foreground">
@@ -201,7 +202,8 @@ export function EvidenceBookSetup({
                             支持包含多页内容的 PDF 文件，系统会自动分页处理，无需提前拆分。
                           </div>
                         </li>
-                      </ol>
+                        </ol>
+                      </DialogBody>
                     </DialogContent>
                   </Dialog>
                 </div>
@@ -225,7 +227,8 @@ export function EvidenceBookSetup({
                 return (
                   <section key={group.id} className="rounded-2xl border bg-card shadow-sm">
                     <div className="flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4">
-                      <button
+                      <Button unstyled
+                        variant="ghost"
                         type="button"
                         onClick={() =>
                           setCollapsedGroups((current) => ({
@@ -244,7 +247,7 @@ export function EvidenceBookSetup({
                             {group.proves || "未填写证明对象"}
                           </div>
                         </div>
-                      </button>
+                      </Button>
 
                       <div className="flex shrink-0 items-center gap-1">
                         <EvidenceActionIconButton

@@ -5,6 +5,7 @@ import { listDirectory } from "@/commands/fs"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -163,12 +164,12 @@ export function MarkdownDocumentActions({
           }
         }}
       >
-        <DialogContent className="sm:max-w-md">
+        <DialogContent size="md">
           <DialogHeader>
             <DialogTitle>保存为版本</DialogTitle>
             <DialogDescription>输入版本名称后，将当前文档内容存入版本历史。</DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
+          <DialogBody className="space-y-2 px-0.5">
             <Label htmlFor="document-version-label">版本名称</Label>
             <Input
               id="document-version-label"
@@ -182,7 +183,7 @@ export function MarkdownDocumentActions({
                 }
               }}
             />
-          </div>
+          </DialogBody>
           <DialogFooter>
             <Button
               type="button"

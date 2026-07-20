@@ -21,7 +21,6 @@ import { getFileName } from "@/lib/path-utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { deleteFile, listDirectory } from "@/commands/fs"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getDocumentReadExtension, isImageOcrExtension } from "@/lib/document-read-strategy"
@@ -211,35 +210,30 @@ export function FilePreview({
 
   const workspaceAction = workspaceHeader ? (
     showExtraction ? (
-      <Tooltip>
-        <TooltipTrigger
-          render={(
-            <button
-              type="button"
-              onClick={() => void handleExtract()}
-              disabled={disableExtract}
-              aria-label="提取正文"
-              className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
-            />
-          )}
-        >
-          {activeTask?.status === "running" ? (
-            <RefreshCw className="size-3.5 animate-spin" />
-          ) : (
-            <ScanText className="size-3.5" />
-          )}
-        </TooltipTrigger>
-        <TooltipContent>提取正文</TooltipContent>
-      </Tooltip>
+      <Button unstyled
+        variant="ghost"
+        type="button"
+        onClick={() => void handleExtract()}
+        disabled={disableExtract}
+        aria-label="提取正文"
+        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
+      >
+        {activeTask?.status === "running" ? (
+          <RefreshCw className="size-3.5 animate-spin" />
+        ) : (
+          <ScanText className="size-3.5" />
+        )}
+      </Button>
     ) : (
-      <button
+      <Button unstyled
+        variant="ghost"
         type="button"
         onClick={workspaceHeader.onClose}
         aria-label={`关闭 ${fileName}`}
         className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <X className="size-3.5" />
-      </button>
+      </Button>
     )
   ) : null
 
@@ -317,7 +311,6 @@ export function FilePreview({
       {workspaceHeader && category !== "pdf" ? (
         <WorkspaceFilePreviewHeader
           fileName={fileName}
-          filePath={filePath}
           {...workspaceHeaderProps}
         />
       ) : null}

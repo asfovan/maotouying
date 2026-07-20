@@ -6,6 +6,7 @@ import { LazyMilkdownEditor } from "@/components/editor/lazy-milkdown-editor"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { joinPath } from "@/lib/path-utils"
 import { parseSkill, type ParsedSkill } from "@/lib/skill-parser"
 import type { SkillContextType } from "@/lib/skills-registry"
@@ -150,7 +151,7 @@ export function SkillEditorPanel({
       <div className="flex items-start justify-between gap-4 border-b px-8 py-6">
         <div className="space-y-2">
           <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="icon-sm" onClick={onCancel} title="返回技能列表">
+            <Button type="button" variant="ghost" size="icon-sm" onClick={onCancel} tooltip="返回技能列表">
               <ArrowLeft className="h-4 w-4" />
             </Button>
             <h2 className="text-3xl font-semibold tracking-tight">
@@ -194,21 +195,26 @@ export function SkillEditorPanel({
 
             <div className="space-y-2">
               <Label htmlFor="skill-context-type">所需上下文</Label>
-              <select
-                id="skill-context-type"
+              <Select
                 value={form.contextType}
-                onChange={(event) =>
-                  setForm((current) => ({
-                    ...current,
-                    contextType: event.target.value as SkillContextType,
-                  }))
-                }
-                className="flex h-9 w-full rounded-lg border border-input bg-background px-3 text-sm outline-none"
+                onValueChange={(value) => {
+                  if (value) {
+                    setForm((current) => ({
+                      ...current,
+                      contextType: value as SkillContextType,
+                    }))
+                  }
+                }}
               >
-                <option value="none">通用（无需选择文件）</option>
-                <option value="file">需要选择文件</option>
-                <option value="folder">需要选择文件夹</option>
-              </select>
+                <SelectTrigger id="skill-context-type" className="w-full bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">通用（无需选择文件）</SelectItem>
+                  <SelectItem value="file">需要选择文件</SelectItem>
+                  <SelectItem value="folder">需要选择文件夹</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
           </div>
 

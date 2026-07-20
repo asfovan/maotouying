@@ -1,3 +1,4 @@
+import { Textarea } from "@/components/ui/textarea"
 import type { KeyboardEvent } from "react"
 
 interface PlainTextEditorProps {
@@ -21,7 +22,7 @@ export function PlainTextEditor({
   }
 
   return (
-    <textarea
+    <Textarea
       value={value}
       disabled={disabled}
       onChange={(event) => onChange(event.target.value)}

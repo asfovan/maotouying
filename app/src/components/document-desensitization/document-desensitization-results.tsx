@@ -117,27 +117,29 @@ export function DocumentDesensitizationResults({
                 {result.organizedSourcePath && organizedSourceLabel ? (
                   <div className="space-y-1 py-3 text-sm">
                     <div className="text-muted-foreground">整理后正文</div>
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       type="button"
                       onClick={onOpenOrganizedSource}
                       className="block w-full truncate rounded-md text-left font-medium text-emphasis outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                      title={result.organizedSourcePath}
+                      tooltip={result.organizedSourcePath}
                     >
                       {organizedSourceLabel}
-                    </button>
+                    </Button>
                   </div>
                 ) : null}
                 <div className="space-y-1 py-3 text-sm">
                   <div className="text-muted-foreground">目标文件</div>
                   {result.outputPath && outputLabel ? (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       type="button"
                       onClick={onOpenOutput}
                       className="block w-full truncate rounded-md text-left font-medium text-emphasis outline-none hover:underline focus-visible:ring-2 focus-visible:ring-ring"
-                      title={result.outputPath}
+                      tooltip={result.outputPath}
                     >
                       {outputLabel}
-                    </button>
+                    </Button>
                   ) : (
                     <div className="text-muted-foreground">未保存</div>
                   )}

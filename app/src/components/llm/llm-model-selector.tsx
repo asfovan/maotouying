@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { useEffect, useMemo, type ReactNode } from "react"
 import { Brain, Globe } from "lucide-react"
 import {
@@ -238,7 +239,8 @@ function ThinkingToggle({ config, onChange }: ThinkingToggleProps) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             aria-label={tooltip}
             aria-pressed={active}
@@ -284,7 +286,8 @@ function WebSearchToggle({ config, provider, onChange }: WebSearchToggleProps) {
     <Tooltip>
       <TooltipTrigger
         render={
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             aria-label={tooltip}
             aria-pressed={active}

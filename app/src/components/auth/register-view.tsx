@@ -297,13 +297,14 @@ export function RegisterView({
         </form>
 
         <div className="mt-5 flex justify-center text-sm">
-          <button
+          <Button unstyled
+            variant="ghost"
             type="button"
             onClick={onBackToLogin}
             className="text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
           >
             返回登录
-          </button>
+          </Button>
         </div>
       </div>
     </AuthSurface>

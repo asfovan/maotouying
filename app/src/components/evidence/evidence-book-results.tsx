@@ -1,3 +1,4 @@
+import { Input } from "@/components/ui/input"
 import { useEffect, useMemo, useState } from "react"
 import { AlertTriangle, ChevronDown, ChevronRight, Crosshair, FilePen, Info, Minus, NotebookPen, Pencil, Plus, RefreshCw } from "lucide-react"
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
@@ -97,7 +98,7 @@ function hasEntrySavePatchChanges(entry: EvidenceTableEntry, patch: EntrySavePat
 }
 
 const INPUT_CLS =
-  "w-full rounded border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
+  "h-auto w-full rounded border border-input bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
 
 export function EvidenceBookResults({
   book,
@@ -234,7 +235,8 @@ export function EvidenceBookResults({
       <section key={group.id} className="rounded-2xl border bg-card shadow-sm">
         <div className="border-b px-5 py-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <button
+            <Button unstyled
+              variant="ghost"
               type="button"
               onClick={() =>
                 setCollapsedGroups((current) => ({
@@ -253,7 +255,7 @@ export function EvidenceBookResults({
                   证明对象：{group.proves || "未填写"}
                 </div>
               </div>
-            </button>
+            </Button>
             <div className="flex shrink-0 items-center gap-1">
               <EvidenceActionIconButton
                 icon={RefreshCw}
@@ -308,15 +310,17 @@ export function EvidenceBookResults({
                       {/* 编号 */}
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-1.5">
-                          <button
+                          <Button unstyled
+                            variant="ghost"
                             type="button"
                             onClick={() => void onRemoveEntry(group.id, entry.id)}
                             className="shrink-0 rounded p-0.5 text-muted-foreground/50 hover:text-destructive"
-                            title="删除此条目"
+                            tooltip="删除此条目"
                           >
                             <Minus className="h-3.5 w-3.5" />
-                          </button>
-                          <button
+                          </Button>
+                          <Button unstyled
+                            variant="ghost"
                             type="button"
                             onClick={() =>
                               setBindingTargetEntry(
@@ -329,18 +333,18 @@ export function EvidenceBookResults({
                                 ? "text-emphasis"
                                 : "text-muted-foreground/50 hover:text-emphasis",
                             )}
-                            title={isBindingTarget ? "取消当前目标条目" : "设为当前目标条目"}
+                            tooltip={isBindingTarget ? "取消当前目标条目" : "设为当前目标条目"}
                           >
                             <Crosshair className="h-3.5 w-3.5" />
-                          </button>
+                          </Button>
                           {entry.isPlaceholder && (
                             <span className="shrink-0 text-orange-500" title="待补充">⚠</span>
                           )}
-                          <input
+                          <Input
                             value={draft.number}
                             onChange={(e) => updateDraft(entry.id, { number: e.target.value })}
                             onBlur={() => void handleSaveEntry(group.id, entry)}
-                            className="w-14 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm font-medium text-foreground outline-none focus:border-input focus:bg-background"
+                            className="h-auto w-14 rounded border border-transparent bg-transparent px-1 py-0.5 text-sm font-medium text-foreground outline-none focus:border-input focus:bg-background"
                           />
                         </div>
                       </td>
@@ -348,7 +352,7 @@ export function EvidenceBookResults({
                       {/* 证据名称（名称 + 文件列表 + 日期） */}
                       <td className="px-4 py-3">
                         <div className="space-y-2">
-                          <input
+                          <Input
                             value={draft.name}
                             onChange={(e) => updateDraft(entry.id, { name: e.target.value })}
                             onBlur={() => void handleSaveEntry(group.id, entry)}
@@ -375,7 +379,7 @@ export function EvidenceBookResults({
                             )}
                           </div>
 
-                          <input
+                          <Input
                             value={draft.datesText}
                             onChange={(e) => updateDraft(entry.id, { datesText: e.target.value })}
                             onBlur={() => void handleSaveEntry(group.id, entry)}
@@ -387,11 +391,12 @@ export function EvidenceBookResults({
 
                       {/* 内容及证明对象 — 只读展示，点击打开编辑对话框 */}
                       <td className="px-4 py-3">
-                        <button
+                        <Button unstyled
+                          variant="ghost"
                           type="button"
                           onClick={() => openEntryDialog(group.id, entry)}
                           className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-surface-hover"
-                          title="点击编辑内容和页码"
+                          tooltip="点击编辑内容和页码"
                         >
                           {entry.content ? (
                             <span className="block whitespace-pre-wrap break-words text-sm leading-6 text-foreground">
@@ -403,7 +408,7 @@ export function EvidenceBookResults({
                               添加内容摘要…
                             </span>
                           )}
-                        </button>
+                        </Button>
                       </td>
 
                       {/* 来源 */}
@@ -428,11 +433,12 @@ export function EvidenceBookResults({
 
                       {/* 页码 */}
                       <td className="px-4 py-3">
-                        <button
+                        <Button unstyled
+                          variant="ghost"
                           type="button"
                           onClick={() => openEntryDialog(group.id, entry)}
                           className="w-full rounded border border-transparent px-2 py-1 text-left hover:border-input hover:bg-surface-hover"
-                          title="点击编辑页码"
+                          tooltip="点击编辑页码"
                         >
                           {effectivePageNumbers ? (
                             <span className="flex flex-wrap gap-1.5">
@@ -448,21 +454,22 @@ export function EvidenceBookResults({
                               填写页码…
                             </span>
                           )}
-                        </button>
+                        </Button>
                       </td>
                     </tr>,
 
                     // ─── Insert separator ────────────────────────────────────
                     <tr key={`ins-${entry.id}`}>
                       <td colSpan={5} className="h-4 p-0">
-                        <button
+                        <Button unstyled
+                          variant="ghost"
                           type="button"
                           onClick={() => void onAddEntry(group.id, entry.id)}
                           className="flex h-4 w-full items-center justify-start pl-5 text-muted-foreground/50 hover:text-emphasis"
-                          title="在此处插入新行"
+                          tooltip="在此处插入新行"
                         >
                           <Plus className="h-3 w-3" />
-                        </button>
+                        </Button>
                       </td>
                     </tr>,
                   ]
@@ -473,14 +480,15 @@ export function EvidenceBookResults({
                     <td colSpan={5} className="px-4 py-10 text-center text-sm text-muted-foreground">
                       <div className="space-y-3">
                         <div>该组尚未生成证据表条目。</div>
-                        <button
+                        <Button unstyled
+                          variant="ghost"
                           type="button"
                           onClick={() => void onAddEntry(group.id, "")}
                           className="inline-flex items-center gap-1 rounded border border-dashed px-3 py-1.5 text-sm text-muted-foreground hover:border-primary hover:text-emphasis"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           手工添加条目
-                        </button>
+                        </Button>
                       </div>
                     </td>
                   </tr>
@@ -601,7 +609,8 @@ export function EvidenceBookResults({
 
             {hasUntrackedFiles ? (
               <section className="rounded-2xl border bg-card p-4 shadow-sm">
-                <button
+                <Button unstyled
+                  variant="ghost"
                   type="button"
                   onClick={() => setUntrackedFilesExpanded((current) => !current)}
                   className="flex w-full items-start gap-2 text-left text-xs leading-5 text-muted-foreground"
@@ -613,7 +622,7 @@ export function EvidenceBookResults({
                   <span className="mt-0.5 shrink-0 text-muted-foreground">
                     {untrackedFilesExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </span>
-                </button>
+                </Button>
 
                 {untrackedFilesExpanded ? (
                   <div className="mt-3 border-t pt-3">
@@ -631,7 +640,8 @@ export function EvidenceBookResults({
 
             {hasStalePaths ? (
               <section className="rounded-2xl border bg-card p-4 shadow-sm">
-                <button
+                <Button unstyled
+                  variant="ghost"
                   type="button"
                   onClick={() => setStalePathsExpanded((current) => !current)}
                   className="flex w-full items-start gap-2 text-left text-xs leading-5 text-amber-700 dark:text-amber-400"
@@ -643,7 +653,7 @@ export function EvidenceBookResults({
                   <span className="mt-0.5 shrink-0 text-muted-foreground">
                     {stalePathsExpanded ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}
                   </span>
-                </button>
+                </Button>
 
                 {stalePathsExpanded ? (
                   <div className="mt-3 border-t pt-3">

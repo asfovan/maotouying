@@ -1,0 +1,897 @@
+{
+  "schemaVersion": 1,
+  "phase": "PHASE 1",
+  "phaseStatus": "壳层已实现，UI 基础组件收口进行中",
+  "upstream": {
+    "shadcn": "4.1.2",
+    "style": "base-nova",
+    "checkedAt": "2026-07-20"
+  },
+  "toastSelection": {
+    "selected": "emilkowalski/sonner@2.0.7",
+    "reason": "shadcn base-nova 官方集成，API 小且可保留现有 showToast/showErrorToast 兼容入口。",
+    "candidates": [
+      {
+        "repository": "emilkowalski/sonner",
+        "version": "2.0.7",
+        "license": "MIT",
+        "stars": 12674,
+        "pushedAt": "2025-12-23",
+        "result": "采用"
+      },
+      {
+        "repository": "timolins/react-hot-toast",
+        "version": "2.6.0",
+        "license": "MIT",
+        "stars": 10957,
+        "pushedAt": "2025-08-16",
+        "result": "未采用：需自行维护 shadcn 视觉适配"
+      },
+      {
+        "repository": "fkhadra/react-toastify",
+        "version": "11.1.0",
+        "license": "MIT",
+        "stars": 13437,
+        "pushedAt": "2026-04-19",
+        "result": "未采用：能力和样式层较重"
+      }
+    ]
+  },
+  "components": [
+    {
+      "module": "alert-dialog",
+      "upstream": "shadcn@4.1.2 base-nova/alert-dialog",
+      "status": "已同步",
+      "consumers": [
+        "src/App.tsx",
+        "src/components/account/dialogs/purchase-subscription-dialog.tsx",
+        "src/components/account/dialogs/recharge-dialog.tsx",
+        "src/components/account/dialogs/regenerate-key-dialog.tsx",
+        "src/components/account/tabs/wallet-tab.tsx",
+        "src/components/layout/account-footer.tsx",
+        "src/components/layout/file-tree.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx"
+      ],
+      "modifications": "同步 Base UI 结构，增加视口高度保护与 size 数据属性。"
+    },
+    {
+      "module": "badge",
+      "upstream": "shadcn@4.1.2 base-nova/badge",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/tabs/keys-tab.tsx",
+        "src/components/account/tabs/membership-tab.tsx",
+        "src/components/account/tabs/redeem-tab.tsx",
+        "src/components/account/tabs/wallet-tab.tsx",
+        "src/components/chat/file-output-card.tsx",
+        "src/components/chat/patch-proposal-card.tsx",
+        "src/components/evidence/evidence-book-catalog.tsx",
+        "src/components/evidence/evidence-book-pages.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
+        "src/components/evidence/evidence-book-setup.tsx",
+        "src/components/memory/memory-panel.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/ocr-cache/ocr-cache-sidebar.tsx",
+        "src/components/timeline/timeline-status-sidebar.tsx"
+      ],
+      "modifications": "保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。"
+    },
+    {
+      "module": "button",
+      "upstream": "shadcn@4.1.2 base-nova/button",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/account-auth-empty.tsx",
+        "src/components/account/account-nav.tsx",
+        "src/components/account/dialogs/purchase-subscription-dialog.tsx",
+        "src/components/account/dialogs/recharge-dialog.tsx",
+        "src/components/account/tabs/keys-tab.tsx",
+        "src/components/account/tabs/membership-tab.tsx",
+        "src/components/account/tabs/profile-tab.tsx",
+        "src/components/account/tabs/redeem-tab.tsx",
+        "src/components/account/tabs/usage-tab.tsx",
+        "src/components/account/tabs/wallet-tab.tsx",
+        "src/components/announcements/announcement-popup.tsx",
+        "src/components/auth/forgot-password-view.tsx",
+        "src/components/auth/login-view.tsx",
+        "src/components/auth/register-view.tsx",
+        "src/components/case/case-overview.tsx",
+        "src/components/case/create-case-dialog.tsx",
+        "src/components/case/import-materials-dialog.tsx",
+        "src/components/case/welcome-screen.tsx",
+        "src/components/chat/cards/contract-review-result-card.tsx",
+        "src/components/chat/cards/timeline-events-card.tsx",
+        "src/components/chat/chat-input.tsx",
+        "src/components/chat/chat-message-action-button.tsx",
+        "src/components/chat/chat-model-toolbar.tsx",
+        "src/components/chat/chat-panel.tsx",
+        "src/components/chat/diff-preview.tsx",
+        "src/components/chat/file-output-card.tsx",
+        "src/components/chat/patch-proposal-card.tsx",
+        "src/components/chat/permission-inline-prompt.tsx",
+        "src/components/chat/save-assistant-message-dialog.tsx",
+        "src/components/chat/thinking-block.tsx",
+        "src/components/chat/tool-budget-dialog.tsx",
+        "src/components/contract-review/contract-review-config.tsx",
+        "src/components/contract-review/contract-review-history-sidebar.tsx",
+        "src/components/contract-review/contract-review-panel.tsx",
+        "src/components/contract-review/contract-review-results.tsx",
+        "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+        "src/components/document-desensitization/document-desensitization-panel.tsx",
+        "src/components/document-desensitization/document-desensitization-progress.tsx",
+        "src/components/document-desensitization/document-desensitization-results.tsx",
+        "src/components/editor/file-preview.tsx",
+        "src/components/editor/markdown-diff-viewer.tsx",
+        "src/components/editor/markdown-document-actions.tsx",
+        "src/components/editor/markdown-editor-toolbar.tsx",
+        "src/components/editor/markdown-version-panel.tsx",
+        "src/components/editor/pdf-canvas-preview.tsx",
+        "src/components/editor/pdf-preview-states.tsx",
+        "src/components/error-boundary.tsx",
+        "src/components/evidence/evidence-action-icon-button.tsx",
+        "src/components/evidence/evidence-book-catalog.tsx",
+        "src/components/evidence/evidence-book-pages.tsx",
+        "src/components/evidence/evidence-book-panel.tsx",
+        "src/components/evidence/evidence-book-progress.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
+        "src/components/evidence/evidence-book-setup.tsx",
+        "src/components/evidence/evidence-entry-edit-dialog.tsx",
+        "src/components/evidence/evidence-file-list.tsx",
+        "src/components/evidence/evidence-group-dialog.tsx",
+        "src/components/evidence/evidence-meta-dialog.tsx",
+        "src/components/evidence/evidence-ocr-mode-dialog.tsx",
+        "src/components/evidence/evidence-proof-item-dialog.tsx",
+        "src/components/evidence/evidence-workflow-bar.tsx",
+        "src/components/layout/account-footer.tsx",
+        "src/components/layout/background-tasks-indicator.tsx",
+        "src/components/layout/file-tree.tsx",
+        "src/components/layout/workspace-files-panel.tsx",
+        "src/components/layout/workspace-tabs.tsx",
+        "src/components/llm/llm-model-selector.tsx",
+        "src/components/memory/commit-to-memory-button.tsx",
+        "src/components/memory/memory-panel.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/search/search-result-item.tsx",
+        "src/components/search/search-top-bar.tsx",
+        "src/components/settings/permissions-panel.tsx",
+        "src/components/settings/provider-key-row.tsx",
+        "src/components/settings/settings-about.tsx",
+        "src/components/settings/settings-nav.tsx",
+        "src/components/settings/settings-view.tsx",
+        "src/components/skills/skill-card.tsx",
+        "src/components/skills/skill-editor-panel.tsx",
+        "src/components/skills/skills-panel.tsx",
+        "src/components/skills/skills-tree-nav.tsx",
+        "src/components/timeline/timeline-event-edit-dialog.tsx",
+        "src/components/timeline/timeline-panel.tsx",
+        "src/components/timeline/timeline-status-sidebar.tsx",
+        "src/components/ui/alert-dialog.tsx",
+        "src/components/ui/dialog.tsx",
+        "src/components/update/mandatory-update-dialog.tsx",
+        "src/components/workflows/vip-required-dialog.tsx",
+        "src/components/workflows/workflow-card.tsx",
+        "src/components/workflows/workflow-frame.tsx",
+        "src/components/workflows/workflow-vip-guard.tsx",
+        "src/components/workflows/workflows-nav.tsx",
+        "src/components/workflows/workflows-view.tsx",
+        "src/main.tsx"
+      ],
+      "modifications": "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。"
+    },
+    {
+      "module": "checkbox",
+      "upstream": "shadcn@4.1.2 base-nova/checkbox",
+      "status": "已同步",
+      "consumers": [
+        "src/components/document-desensitization/document-desensitization-config.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "collapsible",
+      "upstream": "shadcn@4.1.2 base-nova/collapsible",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/tabs/profile-tab.tsx",
+        "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/settings/provider-key-row.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "dialog",
+      "upstream": "shadcn@4.1.2 base-nova/dialog",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/dialogs/purchase-subscription-dialog.tsx",
+        "src/components/account/dialogs/recharge-dialog.tsx",
+        "src/components/announcements/announcement-popup.tsx",
+        "src/components/auth/login-dialog.tsx",
+        "src/components/case/create-case-dialog.tsx",
+        "src/components/case/import-materials-dialog.tsx",
+        "src/components/chat/save-assistant-message-dialog.tsx",
+        "src/components/chat/tool-budget-dialog.tsx",
+        "src/components/editor/markdown-document-actions.tsx",
+        "src/components/evidence/evidence-book-setup.tsx",
+        "src/components/evidence/evidence-entry-edit-dialog.tsx",
+        "src/components/evidence/evidence-group-dialog.tsx",
+        "src/components/evidence/evidence-meta-dialog.tsx",
+        "src/components/evidence/evidence-ocr-mode-dialog.tsx",
+        "src/components/evidence/evidence-proof-item-dialog.tsx",
+        "src/components/layout/workspace-dialogs.tsx",
+        "src/components/memory/commit-to-memory-button.tsx",
+        "src/components/memory/memory-panel.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/timeline/timeline-event-edit-dialog.tsx",
+        "src/components/workflows/vip-required-dialog.tsx"
+      ],
+      "modifications": "新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。"
+    },
+    {
+      "module": "dropdown-menu",
+      "upstream": "shadcn@4.1.2 base-nova/dropdown-menu",
+      "status": "已同步",
+      "consumers": [
+        "src/components/layout/workspace-tabs.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "file-type-icon",
+      "upstream": "本地扩展",
+      "status": "已同步",
+      "consumers": [
+        "src/components/evidence/evidence-file-list.tsx",
+        "src/components/layout/file-tree.tsx",
+        "src/components/layout/workspace-tabs.tsx",
+        "src/components/timeline/timeline-status-sidebar.tsx",
+        "src/components/ui/__tests__/file-type-icon.test.ts"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "input",
+      "upstream": "shadcn@4.1.2 base-nova/input",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/dialogs/recharge-dialog.tsx",
+        "src/components/account/tabs/profile-tab.tsx",
+        "src/components/account/tabs/redeem-tab.tsx",
+        "src/components/account/tabs/usage-tab.tsx",
+        "src/components/auth/forgot-password-view.tsx",
+        "src/components/auth/login-view.tsx",
+        "src/components/auth/register-view.tsx",
+        "src/components/case/create-case-dialog.tsx",
+        "src/components/chat/save-assistant-message-dialog.tsx",
+        "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/editor/markdown-document-actions.tsx",
+        "src/components/editor/pdf-canvas-preview.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
+        "src/components/evidence/evidence-entry-edit-dialog.tsx",
+        "src/components/evidence/evidence-meta-dialog.tsx",
+        "src/components/search/search-top-bar.tsx",
+        "src/components/settings/provider-key-row.tsx",
+        "src/components/settings/settings-view.tsx",
+        "src/components/skills/skill-editor-panel.tsx",
+        "src/components/timeline/timeline-event-edit-dialog.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "label",
+      "upstream": "shadcn@4.1.2 base-nova/label",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/dialogs/recharge-dialog.tsx",
+        "src/components/account/tabs/profile-tab.tsx",
+        "src/components/account/tabs/redeem-tab.tsx",
+        "src/components/account/tabs/usage-tab.tsx",
+        "src/components/auth/forgot-password-view.tsx",
+        "src/components/auth/login-view.tsx",
+        "src/components/auth/register-view.tsx",
+        "src/components/case/create-case-dialog.tsx",
+        "src/components/case/import-materials-dialog.tsx",
+        "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/editor/markdown-document-actions.tsx",
+        "src/components/evidence/evidence-entry-edit-dialog.tsx",
+        "src/components/evidence/evidence-group-dialog.tsx",
+        "src/components/evidence/evidence-meta-dialog.tsx",
+        "src/components/evidence/evidence-proof-item-dialog.tsx",
+        "src/components/memory/memory-kind-field.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/settings/provider-key-row.tsx",
+        "src/components/settings/settings-view.tsx",
+        "src/components/skills/skill-editor-panel.tsx",
+        "src/components/timeline/timeline-event-edit-dialog.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "loading-state",
+      "upstream": "本地扩展",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/account-view.tsx",
+        "src/components/account/tabs/keys-tab.tsx",
+        "src/components/account/tabs/membership-tab.tsx",
+        "src/components/account/tabs/profile-tab.tsx",
+        "src/components/account/tabs/redeem-tab.tsx",
+        "src/components/account/tabs/usage-tab.tsx",
+        "src/components/account/tabs/wallet-tab.tsx",
+        "src/components/workflows/workflow-vip-guard.tsx",
+        "src/components/workflows/workflows-nav.tsx",
+        "src/components/workflows/workflows-view.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "progress",
+      "upstream": "shadcn@4.1.2 base-nova/progress",
+      "status": "已同步",
+      "consumers": [
+        "src/components/editor/file-preview.tsx",
+        "src/components/evidence/evidence-book-progress.tsx",
+        "src/components/settings/settings-about.tsx",
+        "src/components/update/mandatory-update-dialog.tsx"
+      ],
+      "modifications": "改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。"
+    },
+    {
+      "module": "radio-group",
+      "upstream": "shadcn@4.1.2 base-nova/radio-group",
+      "status": "已同步",
+      "consumers": [
+        "src/components/case/import-materials-dialog.tsx",
+        "src/components/memory/memory-kind-field.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "resizable",
+      "upstream": "shadcn@4.1.2 base-nova/resizable",
+      "status": "已同步",
+      "consumers": [
+        "src/components/evidence/evidence-book-panel.tsx",
+        "src/components/layout/app-layout.tsx",
+        "src/components/timeline/timeline-panel.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "scroll-area",
+      "upstream": "shadcn@4.1.2 base-nova/scroll-area",
+      "status": "已同步",
+      "consumers": [
+        "src/components/contract-review/contract-review-history-sidebar.tsx",
+        "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+        "src/components/evidence/evidence-book-pages.tsx",
+        "src/components/layout/file-tree.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/skills/skills-panel.tsx",
+        "src/components/skills/skills-tree-nav.tsx",
+        "src/components/timeline/timeline-panel.tsx",
+        "src/components/timeline/timeline-status-sidebar.tsx"
+      ],
+      "modifications": "保留 hideScrollbar 兼容属性。"
+    },
+    {
+      "module": "select",
+      "upstream": "shadcn@4.1.2 base-nova/select",
+      "status": "已同步",
+      "consumers": [
+        "src/components/account/tabs/usage-tab.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
+        "src/components/llm/llm-model-selector.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/search/search-top-bar.tsx",
+        "src/components/settings/settings-view.tsx",
+        "src/components/skills/skill-editor-panel.tsx",
+        "src/components/timeline/timeline-event-edit-dialog.tsx"
+      ],
+      "modifications": "同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API。"
+    },
+    {
+      "module": "separator",
+      "upstream": "shadcn@4.1.2 base-nova/separator",
+      "status": "已同步",
+      "consumers": [],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "sonner",
+      "upstream": "shadcn@4.1.2 base-nova/sonner",
+      "status": "已同步",
+      "consumers": [
+        "src/App.tsx"
+      ],
+      "modifications": "不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。"
+    },
+    {
+      "module": "switch",
+      "upstream": "shadcn@4.1.2 base-nova/switch",
+      "status": "已同步",
+      "consumers": [
+        "src/components/settings/settings-view.tsx"
+      ],
+      "modifications": "同步 Base UI 状态属性并把选中面接入 control-pressed token。"
+    },
+    {
+      "module": "tabs",
+      "upstream": "shadcn@4.1.2 base-nova/tabs",
+      "status": "已同步",
+      "consumers": [
+        "src/components/layout/workspace-tabs.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "textarea",
+      "upstream": "shadcn@4.1.2 base-nova/textarea",
+      "status": "已同步",
+      "consumers": [
+        "src/components/chat/chat-input.tsx",
+        "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/editor/lazy-milkdown-editor.tsx",
+        "src/components/editor/plain-text-editor.tsx",
+        "src/components/evidence/evidence-entry-edit-dialog.tsx",
+        "src/components/evidence/evidence-group-dialog.tsx",
+        "src/components/evidence/evidence-proof-item-dialog.tsx",
+        "src/components/memory/commit-to-memory-button.tsx",
+        "src/components/memory/memory-panel.tsx",
+        "src/components/timeline/timeline-event-edit-dialog.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "tooltip",
+      "upstream": "shadcn@4.1.2 base-nova/tooltip",
+      "status": "已同步",
+      "consumers": [
+        "src/App.tsx",
+        "src/components/chat/chat-model-toolbar.tsx",
+        "src/components/editor/markdown-document-actions.tsx",
+        "src/components/editor/markdown-editor-toolbar.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
+        "src/components/evidence/evidence-book-setup.tsx",
+        "src/components/evidence/evidence-workflow-bar.tsx",
+        "src/components/layout/background-tasks-indicator.tsx",
+        "src/components/layout/icon-sidebar.tsx",
+        "src/components/layout/workspace-files-panel.tsx",
+        "src/components/layout/workspace-tabs.tsx",
+        "src/components/llm/llm-model-selector.tsx",
+        "src/components/skills/skills-panel.tsx",
+        "src/components/ui/button.tsx",
+        "src/components/ui/truncated-text-tooltip.tsx"
+      ],
+      "modifications": "保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。"
+    },
+    {
+      "module": "truncated-text-tooltip",
+      "upstream": "本地扩展",
+      "status": "已同步",
+      "consumers": [
+        "src/components/case/import-materials-dialog.tsx",
+        "src/components/contract-review/contract-review-history-sidebar.tsx",
+        "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+        "src/components/layout/background-tasks-indicator.tsx",
+        "src/components/layout/file-tree.tsx",
+        "src/components/layout/workspace-tabs.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/timeline/timeline-status-sidebar.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    }
+  ],
+  "dialogs": [
+    {
+      "id": "src/App.tsx#AlertDialog#1",
+      "file": "src/App.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/account/dialogs/purchase-subscription-dialog.tsx#AlertDialog#1",
+      "file": "src/components/account/dialogs/purchase-subscription-dialog.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/account/dialogs/purchase-subscription-dialog.tsx#Dialog#1",
+      "file": "src/components/account/dialogs/purchase-subscription-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/account/dialogs/recharge-dialog.tsx#AlertDialog#1",
+      "file": "src/components/account/dialogs/recharge-dialog.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/account/dialogs/recharge-dialog.tsx#Dialog#1",
+      "file": "src/components/account/dialogs/recharge-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/account/dialogs/regenerate-key-dialog.tsx#AlertDialog#1",
+      "file": "src/components/account/dialogs/regenerate-key-dialog.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/account/tabs/wallet-tab.tsx#AlertDialog#1",
+      "file": "src/components/account/tabs/wallet-tab.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/announcements/announcement-popup.tsx#Dialog#1",
+      "file": "src/components/announcements/announcement-popup.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/auth/login-dialog.tsx#Dialog#1",
+      "file": "src/components/auth/login-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/case/create-case-dialog.tsx#Dialog#1",
+      "file": "src/components/case/create-case-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/case/import-materials-dialog.tsx#Dialog#1",
+      "file": "src/components/case/import-materials-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/chat/save-assistant-message-dialog.tsx#Dialog#1",
+      "file": "src/components/chat/save-assistant-message-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/chat/tool-budget-dialog.tsx#Dialog#1",
+      "file": "src/components/chat/tool-budget-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/editor/markdown-document-actions.tsx#Dialog#1",
+      "file": "src/components/editor/markdown-document-actions.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-book-setup.tsx#Dialog#1",
+      "file": "src/components/evidence/evidence-book-setup.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-entry-edit-dialog.tsx#Dialog#1",
+      "file": "src/components/evidence/evidence-entry-edit-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-group-dialog.tsx#Dialog#1",
+      "file": "src/components/evidence/evidence-group-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-meta-dialog.tsx#Dialog#1",
+      "file": "src/components/evidence/evidence-meta-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-ocr-mode-dialog.tsx#Dialog#1",
+      "file": "src/components/evidence/evidence-ocr-mode-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-proof-item-dialog.tsx#Dialog#1",
+      "file": "src/components/evidence/evidence-proof-item-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/layout/account-footer.tsx#AlertDialog#1",
+      "file": "src/components/layout/account-footer.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/layout/file-tree.tsx#AlertDialog#1",
+      "file": "src/components/layout/file-tree.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/layout/workspace-dialogs.tsx#Dialog#1",
+      "file": "src/components/layout/workspace-dialogs.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/memory/commit-to-memory-button.tsx#Dialog#1",
+      "file": "src/components/memory/commit-to-memory-button.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/memory/memory-panel.tsx#Dialog#1",
+      "file": "src/components/memory/memory-panel.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/ocr-cache/ocr-cache-panel.tsx#AlertDialog#1",
+      "file": "src/components/ocr-cache/ocr-cache-panel.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/ocr-cache/ocr-cache-panel.tsx#AlertDialog#2",
+      "file": "src/components/ocr-cache/ocr-cache-panel.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/ocr-cache/ocr-cache-panel.tsx#Dialog#1",
+      "file": "src/components/ocr-cache/ocr-cache-panel.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/timeline/timeline-event-edit-dialog.tsx#Dialog#1",
+      "file": "src/components/timeline/timeline-event-edit-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/workflows/vip-required-dialog.tsx#Dialog#1",
+      "file": "src/components/workflows/vip-required-dialog.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    }
+  ],
+  "exceptions": {
+    "nativeControls": [],
+    "overlays": [
+      {
+        "id": "mandatory-update-alertdialog",
+        "file": "src/components/update/mandatory-update-dialog.tsx",
+        "role": "alertdialog",
+        "count": 1,
+        "reason": "强制升级不可关闭，需要专用 z-index、阻止 Esc，并在下载/安装期间持续锁定主应用。",
+        "status": "已迁移"
+      }
+    ]
+  },
+  "windowsMatrix": {
+    "defaultWindow": "待处理",
+    "min640x520": "待处理",
+    "scale125": "待处理"
+  },
+  "userAccepted": false
+}

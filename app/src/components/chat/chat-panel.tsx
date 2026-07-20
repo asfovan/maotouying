@@ -54,7 +54,8 @@ function ConversationSidebar() {
           sorted.map((conversation) => {
             const isActive = conversation.id === activeConversationId
             return (
-              <button
+              <Button unstyled
+                variant="ghost"
                 key={conversation.id}
                 onClick={() => setActiveConversation(conversation.id)}
                 className={`group mx-1 my-0.5 flex w-[calc(100%-0.5rem)] items-start justify-between rounded-md px-2 py-2 text-left text-xs transition-colors ${
@@ -84,7 +85,7 @@ function ConversationSidebar() {
                 >
                   <Trash2 className="h-3 w-3" />
                 </span>
-              </button>
+              </Button>
             )
           })
         )}

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -50,13 +51,13 @@ export function EvidenceMetaDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-xl">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>编辑证据册元信息</DialogTitle>
           <DialogDescription>填写证据册页眉所需的基础信息，后续可随时修改。</DialogDescription>
         </DialogHeader>
 
-        <div className="grid gap-4">
+        <DialogBody className="grid gap-4 px-0.5">
           <div className="space-y-2">
             <Label>页眉（左）</Label>
             <Input
@@ -73,7 +74,7 @@ export function EvidenceMetaDialog({
               placeholder="请输入页眉右侧内容"
             />
           </div>
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

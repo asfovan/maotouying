@@ -2,6 +2,7 @@ import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -48,13 +49,13 @@ export function EvidenceGroupDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent size="lg">
         <DialogHeader>
           <DialogTitle>{initialValue?.id ? `编辑第 ${groupNumber} 组` : `新增第 ${groupNumber} 组`}</DialogTitle>
           <DialogDescription>组号自动连续分配，不允许跳号。请填写该组整体证明对象。</DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-2">
+        <DialogBody className="space-y-2 px-0.5">
           <Label>证明对象</Label>
           <Textarea
             value={proves}
@@ -62,7 +63,7 @@ export function EvidenceGroupDialog({
             rows={8}
             placeholder="如：申请人已经达到行政诉讼起诉和立案的标准……"
           />
-        </div>
+        </DialogBody>
 
         <DialogFooter>
           <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>

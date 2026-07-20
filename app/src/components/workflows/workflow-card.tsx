@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { Lock } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { WorkflowConfig } from "@/lib/api/workflows"
@@ -14,7 +15,8 @@ export function WorkflowCard({ meta, config, locked, onEnter }: WorkflowCardProp
   const Icon = meta.icon
 
   return (
-    <button
+    <Button unstyled
+      variant="ghost"
       type="button"
       onClick={onEnter}
       className={cn(
@@ -49,7 +51,7 @@ export function WorkflowCard({ meta, config, locked, onEnter }: WorkflowCardProp
       </div>
 
       <p className="text-sm leading-6 text-muted-foreground">{meta.description}</p>
-    </button>
+    </Button>
   )
 }
 

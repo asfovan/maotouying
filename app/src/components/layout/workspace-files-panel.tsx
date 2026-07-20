@@ -2,6 +2,12 @@ import { lazy, Suspense, useState } from "react"
 import { FolderTree, RefreshCw, Upload } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast } from "@/stores/toast-store"
 import { FileTree } from "./file-tree"
@@ -51,28 +57,40 @@ export function WorkspaceFilesPanel() {
             <FolderTree className="size-4 shrink-0 text-muted-foreground" />
             <span className="truncate text-sm font-medium">案件文件</span>
           </div>
-          <div className="flex items-center gap-0.5">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => void handleRefresh()}
-              disabled={refreshing || !currentCase}
-              title="刷新文件树"
-            >
-              <RefreshCw className={refreshing ? "animate-spin" : ""} />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => setImportDialogOpen(true)}
-              disabled={!currentCase}
-              title="导入材料"
-            >
-              <Upload />
-            </Button>
-          </div>
+          <TooltipProvider delay={300}>
+            <div className="flex items-center gap-0.5">
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => void handleRefresh()}
+                    disabled={refreshing || !currentCase}
+                    aria-label="刷新文件树"
+                  >
+                    <RefreshCw className={refreshing ? "animate-spin" : ""} />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">刷新文件树</TooltipContent>
+              </Tooltip>
+              <Tooltip>
+                <TooltipTrigger render={<span className="inline-flex" />}>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setImportDialogOpen(true)}
+                    disabled={!currentCase}
+                    aria-label="导入材料"
+                  >
+                    <Upload />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">导入材料</TooltipContent>
+              </Tooltip>
+            </div>
+          </TooltipProvider>
         </div>
         <div className="min-h-0 flex-1 overflow-hidden p-2">
           <FileTree onRefresh={handleRefresh} />

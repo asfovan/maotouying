@@ -184,7 +184,8 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
                     </span>
                   ))}
                   {event.refs.slice(0, 2).map((ref) => (
-                    <button
+                    <Button unstyled
+                      variant="ghost"
                       key={ref}
                       type="button"
                       onClick={() => openSourceFile(ref)}
@@ -192,7 +193,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
                     >
                       <span className="truncate">{getFileName(ref)}</span>
                       <ExternalLink className="h-3 w-3 shrink-0" />
-                    </button>
+                    </Button>
                   ))}
                 </div>
               ) : null}
@@ -212,7 +213,8 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
           </summary>
           <div className="mt-3 flex flex-wrap gap-2">
             {sourceFiles.map((filePath) => (
-              <button
+              <Button unstyled
+                variant="ghost"
                 key={filePath}
                 type="button"
                 onClick={() => openSourceFile(filePath)}
@@ -220,7 +222,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
               >
                 <span className="truncate">{filePath}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
-              </button>
+              </Button>
             ))}
           </div>
         </details>

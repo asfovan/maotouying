@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { Fragment } from "react"
 import { FileText } from "lucide-react"
 import type { FtsChunkMatch } from "@/commands/fts"
@@ -23,7 +24,8 @@ function renderHighlightedSnippet(snippet: string) {
 
 export function SearchResultItem({ match, onOpen }: SearchResultItemProps) {
   return (
-    <button
+    <Button unstyled
+      variant="ghost"
       type="button"
       onClick={onOpen}
       className="w-full rounded-2xl border bg-card p-3 text-left shadow-sm transition-colors hover:border-primary/40 hover:bg-surface-hover"
@@ -35,6 +37,6 @@ export function SearchResultItem({ match, onOpen }: SearchResultItemProps) {
       <div className="mt-2 text-sm leading-6 text-muted-foreground">
         {renderHighlightedSnippet(match.snippet)}
       </div>
-    </button>
+    </Button>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react"
 import {
   Dialog,
+  DialogBody,
   DialogContent,
   DialogDescription,
   DialogFooter,
@@ -59,14 +60,14 @@ export function AnnouncementPopup() {
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="max-w-lg">
+      <DialogContent size="md">
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription className="sr-only">系统通知</DialogDescription>
         </DialogHeader>
-        <div className="max-h-[60vh] overflow-y-auto">
+        <DialogBody className="px-0.5">
           <MarkdownContentRenderer content={content} />
-        </div>
+        </DialogBody>
         <DialogFooter>
           <Button
             type="button"

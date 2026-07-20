@@ -162,14 +162,15 @@ function TimelineEventCard({
   return (
     <div className="group rounded-xl border bg-background/90 px-3 py-2.5">
       <div className="flex items-start gap-2">
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={() => onRemove(event.id)}
           className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
-          title="删除"
+          tooltip="删除"
         >
           <Minus className="h-3.5 w-3.5" />
-        </button>
+        </Button>
 
         <div className="min-w-0 flex-1">
           <p className="text-sm leading-6 text-foreground">{event.event}</p>
@@ -184,14 +185,15 @@ function TimelineEventCard({
           ) : null}
         </div>
 
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={() => onEdit(event)}
           className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-accent group-hover:opacity-100"
-          title="编辑"
+          tooltip="编辑"
         >
           <Pencil className="h-3.5 w-3.5" />
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -222,14 +224,15 @@ function TimelineMonthSection({
           <div key={day.dayKey} className="grid gap-2 md:grid-cols-[112px_1fr] md:items-start">
             <div className="flex items-center justify-between gap-2 pt-1">
               <span className="text-sm font-medium text-foreground">{day.dayLabel}</span>
-              <button
+              <Button unstyled
+                variant="ghost"
                 type="button"
                 onClick={() => onAddEventForDate(day.dayKey)}
                 className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                title="在此日期下新增事件"
+                tooltip="在此日期下新增事件"
               >
                 <Plus className="h-3.5 w-3.5" />
-              </button>
+              </Button>
             </div>
 
             <div className="space-y-2">
@@ -546,7 +549,8 @@ export function TimelinePanel() {
                       return (
                         <section key={group.yearKey} className="relative pb-5 last:pb-0">
                           <div className="absolute left-0 top-0 flex w-16 justify-center sm:w-20">
-                            <button
+                            <Button unstyled
+                              variant="ghost"
                               type="button"
                               onClick={() => toggleExpanded(group.yearKey)}
                               className={cn(
@@ -557,11 +561,12 @@ export function TimelinePanel() {
                               )}
                             >
                               {group.yearLabel}
-                            </button>
+                            </Button>
                           </div>
 
                           <div className="ml-20 rounded-2xl border bg-card shadow-sm sm:ml-24">
-                            <button
+                            <Button unstyled
+                              variant="ghost"
                               type="button"
                               onClick={() => toggleExpanded(group.yearKey)}
                               className="flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
@@ -591,7 +596,7 @@ export function TimelinePanel() {
                                   <ChevronRight className="h-4 w-4" />
                                 )}
                               </div>
-                            </button>
+                            </Button>
 
                             {isExpanded ? (
                               <div className="space-y-4 border-t px-4 py-4">
@@ -670,9 +675,9 @@ function TimelinePreviewPanel({
     <div className="flex h-full min-w-0 flex-col bg-background">
       <div className="flex items-center justify-between border-b px-3 py-2">
         <span className="truncate text-sm font-medium">{fileName}</span>
-        <button type="button" onClick={onClose} className="ml-2 shrink-0 rounded p-0.5 hover:bg-accent">
+        <Button unstyled variant="ghost" type="button" onClick={onClose} className="ml-2 shrink-0 rounded p-0.5 hover:bg-accent">
           <X className="h-3.5 w-3.5" />
-        </button>
+        </Button>
       </div>
 
       <div className="min-h-0 flex-[3] overflow-auto border-b">

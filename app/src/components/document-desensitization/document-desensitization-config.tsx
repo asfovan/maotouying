@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Collapsible,
   CollapsibleContent,
@@ -71,12 +72,11 @@ function PresetFieldCard({
       } ${disabled ? "opacity-60" : ""}`}
     >
       <div className="flex items-start gap-3 border-b px-4 py-3">
-        <input
-          type="checkbox"
-          className="mt-1 h-4 w-4 accent-primary"
+        <Checkbox
+          className="mt-1"
           checked={checked}
           disabled={disabled}
-          onChange={() => onToggle(fieldId)}
+          onCheckedChange={() => onToggle(fieldId)}
           aria-label={`启用${field.title}`}
         />
         <CollapsibleTrigger className="group flex min-w-0 flex-1 items-start gap-2 text-left">
@@ -145,7 +145,7 @@ function CustomFieldCard({
           size="icon-sm"
           onClick={() => onRemove(field.id)}
           disabled={disabled}
-          title="删除自定义字段"
+          tooltip="删除自定义字段"
         >
           <Trash2 className="h-4 w-4" />
         </Button>

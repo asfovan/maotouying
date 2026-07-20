@@ -440,7 +440,8 @@ export function EvidenceBookPanel() {
           <>
             <div className="border-b bg-background/95 px-6 py-3 backdrop-blur">
               <div className="flex gap-2">
-                <button
+                <Button unstyled
+                  variant="ghost"
                   type="button"
                   onClick={() => setActiveTab("book")}
                   className={cn(
@@ -451,8 +452,9 @@ export function EvidenceBookPanel() {
                   )}
                 >
                   证据册
-                </button>
-                <button
+                </Button>
+                <Button unstyled
+                  variant="ghost"
                   type="button"
                   onClick={() => setActiveTab("table")}
                   className={cn(
@@ -463,8 +465,9 @@ export function EvidenceBookPanel() {
                   )}
                 >
                   证据表
-                </button>
-                <button
+                </Button>
+                <Button unstyled
+                  variant="ghost"
                   type="button"
                   onClick={handleOpenCatalogTab}
                   className={cn(
@@ -477,8 +480,9 @@ export function EvidenceBookPanel() {
                   )}
                 >
                   目录
-                </button>
-                <button
+                </Button>
+                <Button unstyled
+                  variant="ghost"
                   type="button"
                   onClick={handleOpenPagesTab}
                   className={cn(
@@ -491,7 +495,7 @@ export function EvidenceBookPanel() {
                   )}
                 >
                   装册
-                </button>
+                </Button>
               </div>
             </div>
 
@@ -678,13 +682,14 @@ function EvidencePreviewPanel({
         <span className="flex-1 truncate text-xs text-muted-foreground" title={filePath}>
           {getFileName(filePath)}
         </span>
-        <button
+        <Button unstyled
+          variant="ghost"
           type="button"
           onClick={onClose}
           className="ml-2 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent"
         >
           <X className="h-3.5 w-3.5" />
-        </button>
+        </Button>
       </div>
       <div className="flex-1 overflow-auto">
         <FilePreview key={filePath} filePath={filePath} textContent={textContent} hideContentHeader />

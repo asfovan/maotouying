@@ -261,7 +261,6 @@ export function PdfCanvasPreview({
         ? (
             <WorkspaceFilePreviewHeader
               fileName={fileName}
-              filePath={filePath}
               controls={loadError ? undefined : toolbar}
               {...workspaceHeader}
             />

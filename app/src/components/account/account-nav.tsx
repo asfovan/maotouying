@@ -1,3 +1,4 @@
+import { Button } from "@/components/ui/button"
 import { BarChart3, Crown, KeyRound, Ticket, UserRound, Wallet } from "lucide-react"
 import { AccountAuthEmpty } from "@/components/account/account-auth-empty"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
@@ -28,7 +29,8 @@ export function AccountNav() {
           {ITEMS.map(({ id, label, icon: Icon }) => {
             const active = accountTab === id
             return (
-              <button
+              <Button unstyled
+                variant="ghost"
                 key={id}
                 type="button"
                 onClick={() => setAccountTab(id)}
@@ -40,7 +42,7 @@ export function AccountNav() {
               >
                 <Icon className="h-4 w-4 shrink-0" />
                 <span>{label}</span>
-              </button>
+              </Button>
             )
           })}
         </div>

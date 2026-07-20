@@ -1,70 +1,33 @@
-import { create } from "zustand"
+import { createElement } from "react"
+import { AlertTriangle, FileQuestion, Info, Settings, Wifi, type LucideIcon } from "lucide-react"
+import { toast } from "sonner"
 
 import { toAppError, type AppError, type AppErrorCode } from "@/lib/app-error"
 
 export type ToastVariant = "success" | "error" | "info" | "warning"
 
-export interface ToastItem {
-  id: number
-  message: string
-  variant: ToastVariant
-  /** 可选粗体标题，与 message 一同展示 */
-  title?: string
-  /** 可选灰色辅助行，常用于行动建议 */
-  hint?: string
-  /** 仅 error 类 toast 设置，便于 UI 标注分类（图标/颜色等） */
-  errorCode?: AppErrorCode
-}
-
-interface ToastInput {
-  message: string
-  variant?: ToastVariant
-  title?: string
-  hint?: string
-  errorCode?: AppErrorCode
-  durationMs?: number
-}
-
-interface ToastState {
-  toasts: ToastItem[]
-  pushToast: (input: ToastInput) => number
-  dismissToast: (id: number) => void
-}
-
 const DEFAULT_DURATION_MS = 3000
 const ERROR_DURATION_MS = 6000
 
-let toastCounter = 0
-
-export const useToastStore = create<ToastState>((set) => ({
-  toasts: [],
-  pushToast: ({ message, variant = "info", title, hint, errorCode, durationMs }) => {
-    toastCounter += 1
-    const id = toastCounter
-
-    const item: ToastItem = { id, message, variant }
-    if (title !== undefined) item.title = title
-    if (hint !== undefined) item.hint = hint
-    if (errorCode !== undefined) item.errorCode = errorCode
-
-    set((state) => ({ toasts: [...state.toasts, item] }))
-
-    const ttl =
-      durationMs ?? (variant === "error" ? ERROR_DURATION_MS : DEFAULT_DURATION_MS)
-    window.setTimeout(() => {
-      useToastStore.getState().dismissToast(id)
-    }, ttl)
-
-    return id
-  },
-  dismissToast: (id) =>
-    set((state) => ({
-      toasts: state.toasts.filter((toast) => toast.id !== id),
-    })),
-}))
+const ERROR_ICONS: Record<AppErrorCode, LucideIcon> = {
+  UNSUPPORTED_FORMAT: FileQuestion,
+  MISSING_CONFIG: Settings,
+  INPUT_TOO_HEAVY: AlertTriangle,
+  UPSTREAM_FAILURE: Wifi,
+  FILE_NOT_FOUND: FileQuestion,
+  PERMISSION_DENIED: FileQuestion,
+  FILE_EXISTS: AlertTriangle,
+  FILE_CONFLICT: AlertTriangle,
+  JSON_PARSE: AlertTriangle,
+  INVALID_CASE_NAME: AlertTriangle,
+  PATH_OUT_OF_CASE: AlertTriangle,
+  FILE_IO: FileQuestion,
+  ABORTED: Info,
+  UNKNOWN: AlertTriangle,
+}
 
 export function showToast(message: string, variant: ToastVariant = "info") {
-  return useToastStore.getState().pushToast({ message, variant })
+  return toast[variant](message, { duration: DEFAULT_DURATION_MS })
 }
 
 export interface ShowErrorToastOptions {
@@ -102,12 +65,12 @@ export function showErrorToast(
       ? `${options.operation}失败：${appError.title}`
       : appError.title)
 
-  useToastStore.getState().pushToast({
-    message: appError.detail,
-    variant: "error",
-    title,
-    ...(appError.hint !== undefined ? { hint: appError.hint } : {}),
-    errorCode: appError.code,
+  toast.error(title, {
+    description: appError.hint
+      ? `${appError.detail}\n${appError.hint}`
+      : appError.detail,
+    duration: ERROR_DURATION_MS,
+    icon: createElement(ERROR_ICONS[appError.code], { className: "size-4" }),
   })
 
   return appError

@@ -71,7 +71,8 @@ export function WorkflowsNav() {
               const active = activeView === meta.view
               return (
                 <li key={config.key}>
-                  <button
+                  <Button unstyled
+                    variant="ghost"
                     type="button"
                     onClick={() => handleEnter(meta, config)}
                     className={cn(
@@ -86,7 +87,7 @@ export function WorkflowsNav() {
                     {locked ? (
                       <Lock className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
                     ) : null}
-                  </button>
+                  </Button>
                 </li>
               )
             })}

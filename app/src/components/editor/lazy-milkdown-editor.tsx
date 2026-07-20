@@ -1,3 +1,4 @@
+import { Textarea } from "@/components/ui/textarea"
 import { useEffect, useState, type ComponentType } from "react"
 import type { MilkdownEditorProps } from "@/components/editor/milkdown-editor"
 
@@ -39,7 +40,7 @@ export function LazyMilkdownEditor(props: MilkdownEditorProps) {
 
   if (loadError) {
     return (
-      <textarea
+      <Textarea
         value={props.initialValue}
         onChange={(event) => props.onChange(event.target.value)}
         disabled={props.disabled}
