@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog"
 import { Badge } from "@/components/ui/badge"
 import { MemoryKindField } from "@/components/memory/memory-kind-field"
+import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { MEMORY_KIND_DEFINITIONS } from "@/lib/memory-kind"
 import { addMemoryItem, deleteMemoryItem, readMemory, updateMemoryItem } from "@/lib/memory-store"
@@ -20,6 +21,11 @@ import { showToast } from "@/stores/toast-store"
 import type { MemoryItem } from "@/types/memory"
 
 type MemoryFilter = "all" | MemoryItem["kind"]
+
+const MEMORY_FILTER_DEFINITIONS: Array<{ key: MemoryFilter; label: string }> = [
+  { key: "all", label: "全部" },
+  ...MEMORY_KIND_DEFINITIONS.map(({ key, label }) => ({ key, label })),
+]
 
 function MemoryFormDialog(props: {
   open: boolean
@@ -163,69 +169,83 @@ export function MemoryPanel() {
         </Button>
       </div>
 
-      <div className="flex flex-wrap gap-1" role="group" aria-label="案件记忆类型筛选">
-        {([
-          { key: "all" as const, label: "全部" },
-          ...MEMORY_KIND_DEFINITIONS,
-        ]).map((definition) => (
-          <Button
-            key={definition.key}
-            type="button"
-            size="xs"
-            variant={filter === definition.key ? "secondary" : "ghost"}
-            aria-pressed={filter === definition.key}
-            onClick={() => setFilter(definition.key)}
-          >
-            {definition.label}
-          </Button>
-        ))}
-      </div>
+      <Tabs
+        value={filter}
+        onValueChange={(value) => setFilter(value as MemoryFilter)}
+        className="gap-3"
+      >
+        <TabsList
+          aria-label="案件记忆类型筛选"
+          className="relative max-w-full justify-start gap-[15px]"
+        >
+          <TabsIndicator className="bg-white dark:bg-white" />
+          {MEMORY_FILTER_DEFINITIONS.map((definition) => (
+            <TabsTrigger
+              key={definition.key}
+              value={definition.key}
+              className="z-10 flex-none text-xs font-normal data-active:bg-transparent data-active:font-normal group-data-[variant=default]/tabs-list:data-active:shadow-none dark:data-active:bg-transparent dark:data-active:text-[#1f2a24]"
+            >
+              {definition.label}
+            </TabsTrigger>
+          ))}
+        </TabsList>
 
-      <div className="space-y-2">
-        {visibleItems.map((item) => {
-          const definition = MEMORY_KIND_DEFINITIONS.find((candidate) => candidate.key === item.kind)
-          return (
-            <article key={item.id} className="flex items-start gap-2 rounded-lg border bg-background px-3 py-2.5">
-              <Badge variant="muted" size="xs" className="mt-0.5 shrink-0">
-                {definition?.label ?? item.kind}
-              </Badge>
-              <div className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-5">
-                {item.content}
+        {MEMORY_FILTER_DEFINITIONS.map((filterDefinition) => (
+          <TabsContent
+            key={filterDefinition.key}
+            value={filterDefinition.key}
+            className="transition-[opacity,transform] duration-200 ease-out data-starting-style:opacity-0 data-[activation-direction=right]:data-starting-style:translate-x-3 data-[activation-direction=left]:data-starting-style:-translate-x-3 motion-reduce:transition-none motion-reduce:data-starting-style:translate-x-0 motion-reduce:data-starting-style:opacity-100"
+          >
+            {filter === filterDefinition.key ? (
+              <div className="space-y-2">
+                {visibleItems.map((item) => {
+                  const definition = MEMORY_KIND_DEFINITIONS.find((candidate) => candidate.key === item.kind)
+                  return (
+                    <article key={item.id} className="flex items-start gap-2 rounded-lg border bg-background px-3 py-2.5">
+                      <Badge variant="muted" size="xs" className="mt-0.5 shrink-0">
+                        {definition?.label ?? item.kind}
+                      </Badge>
+                      <div className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap break-words text-sm leading-5">
+                        {item.content}
+                      </div>
+                      <div className="flex shrink-0 gap-0.5">
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          aria-label="编辑记忆"
+                          tooltip="编辑记忆"
+                          onClick={() => {
+                            setEditing(item)
+                            setDialogOpen(true)
+                          }}
+                        >
+                          <Pencil />
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          size="icon-xs"
+                          aria-label="删除记忆"
+                          tooltip="删除记忆"
+                          onClick={() => void handleDelete(item.id)}
+                        >
+                          <Trash2 />
+                        </Button>
+                      </div>
+                    </article>
+                  )
+                })}
+                {visibleItems.length === 0 ? (
+                  <div className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
+                    {filter === "all" ? "暂无案件记忆。" : "当前筛选暂无案件记忆。"}
+                  </div>
+                ) : null}
               </div>
-              <div className="flex shrink-0 gap-0.5">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-xs"
-                  aria-label="编辑记忆"
-                  tooltip="编辑记忆"
-                  onClick={() => {
-                    setEditing(item)
-                    setDialogOpen(true)
-                  }}
-                >
-                  <Pencil />
-                </Button>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="icon-xs"
-                  aria-label="删除记忆"
-                  tooltip="删除记忆"
-                  onClick={() => void handleDelete(item.id)}
-                >
-                  <Trash2 />
-                </Button>
-              </div>
-            </article>
-          )
-        })}
-        {visibleItems.length === 0 ? (
-          <div className="rounded-lg border border-dashed px-3 py-4 text-center text-xs text-muted-foreground">
-            {filter === "all" ? "暂无案件记忆。" : "当前筛选暂无案件记忆。"}
-          </div>
-        ) : null}
-      </div>
+            ) : null}
+          </TabsContent>
+        ))}
+      </Tabs>
 
       <MemoryFormDialog
         open={dialogOpen}

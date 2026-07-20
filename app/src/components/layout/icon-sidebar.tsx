@@ -15,6 +15,7 @@ import { useUnreadAnnouncementCount } from "@/stores/announcement-store"
 import { useAuthStore } from "@/stores/auth-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import type { WorkspaceView } from "@/types/workspace"
+import mainLogoUrl from "../../../logo.png"
 
 const NAV_ITEMS: readonly {
   view: WorkspaceView
@@ -42,7 +43,12 @@ export function IconSidebar({
   collapsed,
   onSwitchCase,
 }: IconSidebarProps) {
-  const activeView = useAppStore((state) => state.activeView)
+  const activeWorkspaceView = useAppStore((state) => {
+    const activeTab = state.workspaceTabs.find(
+      (tab) => tab.id === state.activeWorkspaceTabId,
+    )
+    return activeTab?.type === "view" ? activeTab.view : null
+  })
   const openWorkspaceView = useAppStore((state) => state.openWorkspaceView)
   const setAccountDialogOpen = useAppStore((state) => state.setAccountDialogOpen)
   const setSettingsDialogOpen = useAppStore((state) => state.setSettingsDialogOpen)
@@ -118,8 +124,22 @@ export function IconSidebar({
   return (
     <TooltipProvider delay={300}>
       <div className="flex h-full min-w-0 flex-col bg-left-sidebar p-1.5">
-        <div className={cn("mb-1 flex h-10 shrink-0 items-center", collapsed ? "justify-center" : "px-2")}>
-          {!collapsed ? <span className="truncate text-sm font-semibold">猫头鹰</span> : null}
+        <div
+          className={cn(
+            "mb-1 flex h-10 shrink-0 items-center",
+            collapsed ? "justify-center" : "gap-2 px-2",
+          )}
+        >
+          <img
+            src={mainLogoUrl}
+            alt="猫头鹰 Logo"
+            className="size-7 shrink-0 object-contain"
+          />
+          {!collapsed ? (
+            <span className="ml-auto truncate text-right text-xs text-muted-foreground">
+              ZhenGuo.ai
+            </span>
+          ) : null}
         </div>
 
         <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-y-auto overflow-x-hidden">
@@ -128,7 +148,7 @@ export function IconSidebar({
               key: view,
               label,
               icon,
-              active: activeView === view,
+              active: activeWorkspaceView === view,
               onClick: () => openWorkspaceView(view),
             }),
           )}
@@ -146,7 +166,7 @@ export function IconSidebar({
             key: "notifications",
             label: "公告",
             icon: Bell,
-            active: activeView === "notifications",
+            active: activeWorkspaceView === "notifications",
             badge: unreadAnnouncements > 0
               ? unreadAnnouncements > 99 ? "99+" : String(unreadAnnouncements)
               : undefined,

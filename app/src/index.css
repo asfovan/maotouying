@@ -113,6 +113,11 @@
 @layer components {
   .workspace-card-panel-group > [data-panel] {
     filter: drop-shadow(0 5px 12px rgb(37 38 34 / 8%));
+    transition: flex-grow 180ms ease-out;
+  }
+
+  .workspace-card-panel-group:has(> [data-separator="active"]) > [data-panel] {
+    transition: none;
   }
 
   .workspace-menu-item-active {
@@ -258,6 +263,13 @@
     background: var(--control-pressed);
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-card-panel-group > [data-panel] {
+    transition: none;
+  }
+}
+
 @media print {
   body > #root > * { display: none !important; }
   .draft-print-target { display: block !important; }

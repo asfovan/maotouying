@@ -422,9 +422,10 @@
       "upstream": "shadcn@4.1.2 base-nova/tabs",
       "status": "已同步",
       "consumers": [
-        "src/components/layout/workspace-tabs.tsx"
+        "src/components/layout/workspace-tabs.tsx",
+        "src/components/memory/memory-panel.tsx"
       ],
-      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+      "modifications": "同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。"
     },
     {
       "module": "textarea",

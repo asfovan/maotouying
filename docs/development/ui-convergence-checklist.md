@@ -38,7 +38,7 @@
 | separator | shadcn@4.1.2 base-nova/separator | 已同步 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | sonner | shadcn@4.1.2 base-nova/sonner | 已同步 | 1 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
 | switch | shadcn@4.1.2 base-nova/switch | 已同步 | 2 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
-| tabs | shadcn@4.1.2 base-nova/tabs | 已同步 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| tabs | shadcn@4.1.2 base-nova/tabs | 已同步 | 2 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
 | textarea | shadcn@4.1.2 base-nova/textarea | 已同步 | 10 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | tooltip | shadcn@4.1.2 base-nova/tooltip | 已同步 | 15 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。 |
 | truncated-text-tooltip | 本地扩展 | 已同步 | 8 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |

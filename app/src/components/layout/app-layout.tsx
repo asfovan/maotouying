@@ -31,6 +31,7 @@ const RIGHT_PANEL_COLLAPSED_SIZE = 0
 const CENTER_PANEL_MIN_SIZE = 320
 const APP_HORIZONTAL_PADDING = 16
 const PANEL_GAPS = 20
+const PANEL_COLLAPSE_TRANSITION_MS = 180
 const RESPONSIVE_COLLAPSE_WIDTH =
   LEFT_PANEL_MIN_SIZE
   + RIGHT_PANEL_MIN_SIZE
@@ -61,6 +62,21 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   const [responsiveCollapsed, setResponsiveCollapsed] = useState(
     () => typeof window !== "undefined" && window.innerWidth < RESPONSIVE_COLLAPSE_WIDTH,
   )
+  const leftCollapsed = responsiveCollapsed || panelLayoutState.leftCollapsed
+  const rightCollapsed = responsiveCollapsed || panelLayoutState.rightCollapsed
+  const [keepRightPanelMounted, setKeepRightPanelMounted] = useState(() => !rightCollapsed)
+
+  useEffect(() => {
+    if (!rightCollapsed) {
+      setKeepRightPanelMounted(true)
+      return
+    }
+
+    const timer = window.setTimeout(() => {
+      setKeepRightPanelMounted(false)
+    }, PANEL_COLLAPSE_TRANSITION_MS)
+    return () => window.clearTimeout(timer)
+  }, [rightCollapsed])
 
   useEffect(() => {
     function handleKeyDown(event: KeyboardEvent) {
@@ -175,8 +191,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     persistPanelState({ ...panelLayoutState, rightCollapsed: nextCollapsed })
   }, [panelLayoutState, persistPanelState, responsiveCollapsed, setRightPanelCollapsed])
 
-  const leftCollapsed = responsiveCollapsed || panelLayoutState.leftCollapsed
-  const rightCollapsed = responsiveCollapsed || panelLayoutState.rightCollapsed
+  const showRightPanelContent = !rightCollapsed || keepRightPanelMounted
   const defaultLayout = panelLayoutState.layout
     ? {
         left: panelLayoutState.layout.left,
@@ -247,9 +262,11 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
         <ResizableHandle
           aria-label="调整案件文件宽度"
           disabled={rightCollapsed}
-          className={rightCollapsed
-            ? "w-0 shrink-0 bg-transparent after:hidden"
-            : "w-2.5 shrink-0 bg-transparent after:w-full"}
+          className={`shrink-0 bg-transparent transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none ${
+            rightCollapsed
+              ? "w-0 opacity-0 after:hidden"
+              : "w-2.5 opacity-100 after:w-full"
+          }`}
         />
 
         <ResizablePanel
@@ -258,11 +275,11 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           minSize={rightCollapsed ? RIGHT_PANEL_COLLAPSED_SIZE : RIGHT_PANEL_MIN_SIZE}
           maxSize={rightCollapsed ? RIGHT_PANEL_COLLAPSED_SIZE : 420}
           groupResizeBehavior="preserve-pixel-size"
-          className={rightCollapsed
+          className={!showRightPanelContent
             ? "min-w-0 overflow-hidden border-0 bg-transparent"
             : "min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-file-tree"}
         >
-          {rightCollapsed ? null : <WorkspaceFilesPanel />}
+          {showRightPanelContent ? <WorkspaceFilesPanel /> : null}
         </ResizablePanel>
       </ResizablePanelGroup>
     </div>
