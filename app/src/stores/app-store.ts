@@ -48,6 +48,7 @@ interface LlmConfig {
 
 type ActiveView = WorkspaceView | "account" | "settings"
 type SettingsSection = "llm" | "permissions" | "about"
+type LlmSettingsSection = "chat-model" | "api-keys" | "ocr" | "advanced"
 type AccountTab = "profile" | "keys" | "wallet" | "membership" | "redeem" | "usage"
 
 interface AppState {
@@ -65,6 +66,7 @@ interface AppState {
   accountDialogOpen: boolean
   settingsDialogOpen: boolean
   settingsSection: SettingsSection
+  llmSettingsSection: LlmSettingsSection
   accountTab: AccountTab
   searchQuery: string
   contractReviewFile: string | null
@@ -97,6 +99,7 @@ interface AppState {
   setAccountDialogOpen: (open: boolean) => void
   setSettingsDialogOpen: (open: boolean) => void
   setSettingsSection: (section: SettingsSection) => void
+  setLlmSettingsSection: (section: LlmSettingsSection) => void
   setAccountTab: (tab: AccountTab) => void
   setSearchQuery: (query: string) => void
   setContractReviewFile: (path: string | null) => void
@@ -175,6 +178,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   accountDialogOpen: false,
   settingsDialogOpen: false,
   settingsSection: "llm",
+  llmSettingsSection: "chat-model",
   accountTab: "profile",
   searchQuery: "",
   contractReviewFile: null,
@@ -406,6 +410,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setAccountDialogOpen: (accountDialogOpen) => set({ accountDialogOpen }),
   setSettingsDialogOpen: (settingsDialogOpen) => set({ settingsDialogOpen }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
+  setLlmSettingsSection: (llmSettingsSection) => set({ llmSettingsSection }),
   setAccountTab: (accountTab) => set({ accountTab }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
   setContractReviewFile: (contractReviewFile) => set({ contractReviewFile }),
@@ -433,7 +438,15 @@ export const useAppStore = create<AppState>((set, get) => ({
 }))
 
 export { DEFAULT_LLM_CONFIG, THINKING_LEVELS }
-export type { AccountTab, AppState, ActiveView, LlmConfig, SettingsSection, ThinkingLevel }
+export type {
+  AccountTab,
+  AppState,
+  ActiveView,
+  LlmConfig,
+  LlmSettingsSection,
+  SettingsSection,
+  ThinkingLevel,
+}
 
 if (import.meta.env.DEV && typeof window !== "undefined") {
   void import("@/stores/auth-store")

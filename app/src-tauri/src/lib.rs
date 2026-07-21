@@ -45,6 +45,7 @@ pub fn run() {
             commands::fs::list_directory_entries,
             commands::fs::read_text_file_range,
             commands::fs::get_file_fingerprint,
+            commands::ocr_stats::scan_ocr_directory_stats,
             commands::fs::authorize_case_assets,
             commands::fs::copy_file,
             commands::fs::copy_directory,

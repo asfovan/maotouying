@@ -158,10 +158,7 @@ export function IconSidebar({
         </div>
 
         {runningTaskCount > 0 ? (
-          <div className={cn("flex h-10 shrink-0 items-center", collapsed ? "justify-center" : "px-1")}>
-            <BackgroundTasksIndicator />
-            {!collapsed ? <span className="ml-1.5 text-sm text-muted-foreground">后台任务</span> : null}
-          </div>
+          <BackgroundTasksIndicator collapsed={collapsed} />
         ) : null}
 
         <div className="flex shrink-0 flex-col gap-1 border-t border-[#E7E4DB] pt-1.5">

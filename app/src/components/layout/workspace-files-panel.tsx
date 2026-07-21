@@ -21,6 +21,7 @@ const ImportMaterialsDialog = lazy(() =>
 export function WorkspaceFilesPanel() {
   const currentCase = useAppStore((state) => state.currentCase)
   const setFileTree = useAppStore((state) => state.setFileTree)
+  const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
   const [refreshing, setRefreshing] = useState(false)
   const [importDialogOpen, setImportDialogOpen] = useState(false)
 
@@ -32,6 +33,7 @@ export function WorkspaceFilesPanel() {
     setRefreshing(true)
     try {
       setFileTree(await listDirectory(currentCase.path))
+      bumpDataVersion()
     } catch (error) {
       showErrorToast(error, { operation: "刷新文件树" })
     } finally {

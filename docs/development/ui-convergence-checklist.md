@@ -22,7 +22,7 @@
 | 模块 | 上游 | 状态 | 延后验证 | 消费者数 | 本地改造 |
 | --- | --- | --- | --- | ---: | --- |
 | alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 10 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性。 |
-| badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 14 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
+| badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 13 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
 | button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 96 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
 | checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | PHASE 9：当前仅由文档脱敏配置使用，随 PHASE 9 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 4 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
@@ -30,9 +30,9 @@
 | dropdown-menu | shadcn@4.1.2 base-nova/dropdown-menu | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | file-type-icon | 本地扩展 | 已真机验证 | — | 6 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | input | shadcn@4.1.2 base-nova/input | 已真机验证 | — | 21 | 保留既有业务 API；默认激活态使用与输入框边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
-| label | shadcn@4.1.2 base-nova/label | 已真机验证 | — | 21 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| label | shadcn@4.1.2 base-nova/label | 已真机验证 | — | 20 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | loading-state | 本地扩展 | 已真机验证 | — | 10 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 4 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
+| progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 5 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
 | radio-group | shadcn@4.1.2 base-nova/radio-group | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 4 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | scroll-area | shadcn@4.1.2 base-nova/scroll-area | 已真机验证 | — | 7 | 保留 hideScrollbar 兼容属性。 |

@@ -436,8 +436,10 @@ fn ensure_extracted_text_budget(text: String, label: &str) -> Result<String, Str
 }
 
 #[tauri::command]
-pub fn get_file_fingerprint(path: String) -> Result<FileFingerprint, String> {
-    compute_file_fingerprint(Path::new(&path))
+pub async fn get_file_fingerprint(path: String) -> Result<FileFingerprint, String> {
+    tauri::async_runtime::spawn_blocking(move || compute_file_fingerprint(Path::new(&path)))
+        .await
+        .map_err(|error| format!("FILE_IO: 文件指纹线程失败：{}", error))?
 }
 
 #[tauri::command]
@@ -727,8 +729,7 @@ pub fn write_case_file(
     )
 }
 
-#[tauri::command]
-pub fn write_case_file_if_fingerprint(
+fn write_case_file_if_fingerprint_sync(
     case_path: String,
     path: String,
     contents: String,
@@ -744,6 +745,20 @@ pub fn write_case_file_if_fingerprint(
     }
     write_case_bytes(&case_path, &path, contents.as_bytes(), true)?;
     compute_file_fingerprint(&target)
+}
+
+#[tauri::command]
+pub async fn write_case_file_if_fingerprint(
+    case_path: String,
+    path: String,
+    contents: String,
+    expected: FileFingerprint,
+) -> Result<FileFingerprint, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        write_case_file_if_fingerprint_sync(case_path, path, contents, expected)
+    })
+    .await
+    .map_err(|error| format!("FILE_IO: 文件校验写入线程失败：{}", error))?
 }
 
 #[tauri::command]
@@ -1412,7 +1427,7 @@ mod tests {
         let expected = compute_file_fingerprint(&target).expect("expected fingerprint");
         fs::write(&target, b"external").expect("external edit");
 
-        let error = write_case_file_if_fingerprint(
+        let error = write_case_file_if_fingerprint_sync(
             directory.path().to_string_lossy().to_string(),
             target.to_string_lossy().to_string(),
             "editor save".to_string(),

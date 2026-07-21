@@ -1,5 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+const appState = vi.hoisted(() => ({
+  currentCase: null as { path: string } | null,
+  dataVersion: 0,
+  bumpDataVersion: vi.fn(() => { appState.dataVersion += 1 }),
+  setActiveView: vi.fn(),
+}))
+
+const backgroundState = vi.hoisted(() => ({
+  addTask: vi.fn(),
+  updateTask: vi.fn(),
+  removeTask: vi.fn(),
+}))
+
 const mocks = vi.hoisted(() => ({
   beginSharedOcrBatch: vi.fn(),
   getOcrAvailability: vi.fn(),
@@ -9,12 +22,12 @@ const mocks = vi.hoisted(() => ({
   getOcrDirectoryStats: vi.fn(),
   isOcrConflictErrorMessage: vi.fn(),
   runOcrCache: vi.fn(),
-  bumpDataVersion: vi.fn(),
 }))
 
-vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
-  getOcrAvailability: mocks.getOcrAvailability,
-}))
+vi.mock("@/hooks/use-llm-config-for-ocr", async (importOriginal) => {
+  const original = await importOriginal<typeof import("@/hooks/use-llm-config-for-ocr")>()
+  return { ...original, getOcrAvailability: mocks.getOcrAvailability }
+})
 
 vi.mock("@/lib/ocr-cache", () => ({
   beginSharedOcrBatch: mocks.beginSharedOcrBatch,
@@ -28,163 +41,271 @@ vi.mock("@/lib/ocr-cache", () => ({
 
 vi.mock("@/stores/app-store", () => ({
   useAppStore: {
-    getState: () => ({
-      bumpDataVersion: mocks.bumpDataVersion,
-    }),
+    getState: () => appState,
+    subscribe: vi.fn(() => () => {}),
   },
+}))
+
+vi.mock("@/stores/background-task-store", () => ({
+  useBackgroundTaskStore: { getState: () => backgroundState },
 }))
 
 import { useOcrCacheStore } from "@/stores/ocr-cache-store"
 
+const OCR_CONFIG = {
+  glm: { engine: "glm" as const, apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+  acceptedBackends: ["glm:glm-ocr"],
+}
+
+function stats(totalFiles: number, incrementalFiles: number) {
+  return {
+    totalFiles,
+    incrementalFiles,
+    cachedFiles: totalFiles - incrementalFiles,
+    staleCacheFiles: 0,
+    durationMs: 12,
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
+function resetStore() {
+  useOcrCacheStore.setState({
+    casePath: "",
+    phase: "idle",
+    targetDir: "",
+    progress: null,
+    abortController: null,
+    lastMode: "full",
+    executionError: null,
+    statsStatus: "idle",
+    statsSnapshot: null,
+    statsSnapshots: {},
+    activeStatsKey: null,
+    scanError: null,
+    taskId: null,
+    startedAt: null,
+    runTargetDir: null,
+  })
+}
+
 describe("ocr-cache-store", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    appState.currentCase = null
+    appState.dataVersion = 0
+    mocks.getOcrAvailability.mockReturnValue({ engine: "glm", config: OCR_CONFIG })
+    mocks.beginSharedOcrBatch.mockReturnValue({ token: "batch", casePath: "/cases/demo" })
     mocks.isOcrConflictErrorMessage.mockReturnValue(false)
-    useOcrCacheStore.setState({
-      casePath: "",
-      phase: "idle",
-      targetDir: "",
-      progress: null,
-      abortController: null,
-      lastMode: "full",
-      error: null,
-      totalFiles: 0,
-      incrementalFiles: 0,
-      staleCacheFiles: 0,
+    mocks.clearGlobalOcrCacheForDirectory.mockResolvedValue({ deletedCount: 0 })
+    mocks.clearInvalidGlobalOcrCacheForDirectory.mockResolvedValue({ deletedCount: 0 })
+    resetStore()
+  })
+
+  it("reuses the in-memory snapshot for the same case, directory, data version and OCR config", async () => {
+    mocks.getOcrDirectoryStats.mockResolvedValue(stats(4, 2))
+    const store = useOcrCacheStore.getState()
+
+    store.initializeForCase("/cases/demo")
+    await store.scanDir("/cases/demo", "/cases/demo")
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo")
+
+    expect(mocks.getOcrDirectoryStats).toHaveBeenCalledTimes(1)
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      statsStatus: "ready",
+      statsSnapshot: { totalFiles: 4, incrementalFiles: 2, cachedFiles: 2 },
     })
   })
 
-  it("keeps an active OCR task when the same case view remounts", () => {
-    const controller = new AbortController()
+  it("refreshes when the directory, data version or OCR compatibility signature changes", async () => {
+    mocks.getOcrDirectoryStats.mockResolvedValue(stats(2, 1))
+    const store = useOcrCacheStore.getState()
+    store.initializeForCase("/cases/demo")
 
-    useOcrCacheStore.setState({
-      casePath: "/cases/demo",
-      phase: "processing",
-      targetDir: "/cases/demo/materials",
-      progress: {
-        done: 1,
-        total: 3,
-        currentFile: "materials/合同.pdf",
-        failures: [],
-      },
-      abortController: controller,
-      lastMode: "incremental",
-      totalFiles: 3,
-      incrementalFiles: 2,
-      staleCacheFiles: 0,
+    await store.scanDir("/cases/demo", "/cases/demo")
+    store.setTargetDir("/cases/demo/materials")
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo/materials")
+    appState.dataVersion += 1
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo/materials")
+    mocks.getOcrAvailability.mockReturnValue({
+      engine: "baidu",
+      config: { ...OCR_CONFIG, acceptedBackends: ["baidu:document_parse"] },
+    })
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo/materials")
+
+    expect(mocks.getOcrDirectoryStats).toHaveBeenCalledTimes(4)
+  })
+
+  it("keeps the previous snapshot visible during a forced refresh", async () => {
+    mocks.getOcrDirectoryStats.mockResolvedValueOnce(stats(5, 3))
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo")
+    const refresh = deferred<ReturnType<typeof stats>>()
+    mocks.getOcrDirectoryStats.mockReturnValueOnce(refresh.promise)
+
+    const pending = useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo", { force: true })
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      statsStatus: "refreshing",
+      statsSnapshot: { totalFiles: 5, incrementalFiles: 3 },
     })
 
-    useOcrCacheStore.getState().initializeForCase("/cases/demo")
+    refresh.resolve(stats(6, 1))
+    await pending
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      statsStatus: "ready",
+      statsSnapshot: { totalFiles: 6, incrementalFiles: 1 },
+    })
+  })
+
+  it("does not let an older directory response overwrite the latest target", async () => {
+    const first = deferred<ReturnType<typeof stats>>()
+    const second = deferred<ReturnType<typeof stats>>()
+    mocks.getOcrDirectoryStats
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+
+    const firstPending = useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo")
+    useOcrCacheStore.getState().setTargetDir("/cases/demo/materials")
+    const secondPending = useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo/materials")
+    second.resolve(stats(3, 1))
+    await secondPending
+    first.resolve(stats(99, 99))
+    await firstPending
 
     expect(useOcrCacheStore.getState()).toMatchObject({
-      casePath: "/cases/demo",
-      phase: "processing",
       targetDir: "/cases/demo/materials",
-      progress: {
-        done: 1,
-        total: 3,
-        currentFile: "materials/合同.pdf",
-        failures: [],
-      },
-      abortController: controller,
-      lastMode: "incremental",
+      statsSnapshot: { totalFiles: 3, incrementalFiles: 1 },
     })
   })
 
-  it("aborts and resets OCR state when switching to another case", () => {
+  it("retains the old snapshot when a refresh fails", async () => {
+    mocks.getOcrDirectoryStats.mockResolvedValueOnce(stats(7, 2))
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo")
+    mocks.getOcrDirectoryStats.mockRejectedValueOnce(new Error("scan failed"))
+
+    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo", { force: true })
+
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      statsStatus: "error",
+      scanError: "scan failed",
+      statsSnapshot: { totalFiles: 7, incrementalFiles: 2 },
+    })
+  })
+
+  it("keeps OCR running in the store, publishes background progress, and opens the OCR view", async () => {
+    const run = deferred<{ succeededCount: number; failures: [] }>()
+    mocks.runOcrCache.mockImplementation(async (_casePath, _targetDir, _config, options) => {
+      options.onProgress({ done: 1, total: 3, currentFile: "materials/a.pdf", failures: [] })
+      return run.promise
+    })
+    mocks.getOcrDirectoryStats.mockResolvedValue(stats(3, 0))
+    useOcrCacheStore.setState({ casePath: "/cases/demo", targetDir: "/cases/demo/materials" })
+
+    const pending = useOcrCacheStore.getState().startOcr("/cases/demo", "incremental")
+    await vi.waitFor(() => expect(backgroundState.addTask).toHaveBeenCalledTimes(1))
+    const task = backgroundState.addTask.mock.calls[0]?.[0]
+    task.open()
+
+    expect(appState.setActiveView).toHaveBeenCalledWith("ocr-cache")
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      phase: "processing",
+      progress: { done: 1, total: 3, currentFile: "materials/a.pdf" },
+    })
+    expect(backgroundState.updateTask).toHaveBeenCalledWith(
+      expect.any(String),
+      expect.objectContaining({ progressRatio: 1 / 3 }),
+    )
+
+    run.resolve({ succeededCount: 3, failures: [] })
+    await pending
+    expect(useOcrCacheStore.getState().phase).toBe("done")
+    expect(backgroundState.updateTask).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ status: "done", progressRatio: 1 }),
+    )
+  })
+
+  it("synchronizes cancellation to the page and background task", async () => {
+    mocks.runOcrCache.mockImplementation(async (_casePath, _targetDir, _config, options) => (
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")))
+      })
+    ))
+    useOcrCacheStore.setState({ casePath: "/cases/demo", targetDir: "/cases/demo/materials" })
+
+    const pending = useOcrCacheStore.getState().startOcr("/cases/demo", "full")
+    await vi.waitFor(() => expect(useOcrCacheStore.getState().phase).toBe("processing"))
+    const taskId = useOcrCacheStore.getState().taskId
+    useOcrCacheStore.getState().cancelOcr()
+
+    expect(useOcrCacheStore.getState().phase).toBe("cancelling")
+    expect(backgroundState.updateTask).toHaveBeenCalledWith(taskId, {
+      progress: "正在停止 OCR 任务…",
+    })
+
+    await pending
+
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      phase: "cancelled",
+      abortController: null,
+      taskId: null,
+    })
+    expect(backgroundState.updateTask).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ status: "done", progress: "OCR 任务已取消" }),
+    )
+  })
+
+  it("keeps execution errors separate from directory scan errors", async () => {
+    mocks.runOcrCache.mockRejectedValue(new Error("OCR provider failed"))
+    useOcrCacheStore.setState({
+      casePath: "/cases/demo",
+      targetDir: "/cases/demo/materials",
+      scanError: "previous scan issue",
+    })
+
+    await useOcrCacheStore.getState().startOcr("/cases/demo", "full")
+
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      phase: "error",
+      executionError: "OCR provider failed",
+      scanError: "previous scan issue",
+    })
+    expect(backgroundState.updateTask).toHaveBeenLastCalledWith(
+      expect.any(String),
+      expect.objectContaining({ status: "error", error: "OCR provider failed" }),
+    )
+  })
+
+  it("aborts and removes the old case task when switching cases", () => {
     const controller = new AbortController()
     const abortSpy = vi.spyOn(controller, "abort")
-
     useOcrCacheStore.setState({
       casePath: "/cases/old",
       phase: "processing",
       targetDir: "/cases/old/materials",
-      progress: {
-        done: 2,
-        total: 5,
-        currentFile: "materials/旧合同.pdf",
-        failures: [],
-      },
       abortController: controller,
-      error: "old error",
-      totalFiles: 5,
-      incrementalFiles: 3,
-      staleCacheFiles: 1,
+      taskId: "ocr-old",
+      statsSnapshots: { old: { ...stats(1, 1), key: "old", casePath: "/cases/old", targetDir: "/cases/old", dataVersion: 0, configSignature: "x", scannedAt: 1 } },
     })
 
     useOcrCacheStore.getState().initializeForCase("/cases/new")
 
     expect(abortSpy).toHaveBeenCalledTimes(1)
+    expect(backgroundState.removeTask).toHaveBeenCalledWith("ocr-old")
     expect(useOcrCacheStore.getState()).toMatchObject({
       casePath: "/cases/new",
       phase: "idle",
       targetDir: "/cases/new",
-      progress: null,
-      abortController: null,
-      error: null,
-      totalFiles: 0,
-      incrementalFiles: 0,
-      staleCacheFiles: 0,
-    })
-  })
-
-  it("does not rescan over an active OCR task for the same case and directory", async () => {
-    useOcrCacheStore.setState({
-      casePath: "/cases/demo",
-      phase: "processing",
-      targetDir: "/cases/demo/materials",
-      progress: {
-        done: 1,
-        total: 4,
-        currentFile: "materials/合同.pdf",
-        failures: [],
-      },
-      abortController: new AbortController(),
-    })
-
-    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo/materials")
-
-    expect(mocks.getOcrDirectoryStats).not.toHaveBeenCalled()
-    expect(useOcrCacheStore.getState()).toMatchObject({
-      casePath: "/cases/demo",
-      phase: "processing",
-      targetDir: "/cases/demo/materials",
-      progress: {
-        done: 1,
-        total: 4,
-        currentFile: "materials/合同.pdf",
-        failures: [],
-      },
-    })
-  })
-
-  it("does not rescan over an active OCR task for the same case even if another directory is requested", async () => {
-    useOcrCacheStore.setState({
-      casePath: "/cases/demo",
-      phase: "processing",
-      targetDir: "/cases/demo/materials",
-      progress: {
-        done: 2,
-        total: 6,
-        currentFile: "materials/合同.pdf",
-        failures: [],
-      },
-      abortController: new AbortController(),
-    })
-
-    await useOcrCacheStore.getState().scanDir("/cases/demo", "/cases/demo")
-
-    expect(mocks.getOcrDirectoryStats).not.toHaveBeenCalled()
-    expect(useOcrCacheStore.getState()).toMatchObject({
-      casePath: "/cases/demo",
-      phase: "processing",
-      targetDir: "/cases/demo/materials",
-      progress: {
-        done: 2,
-        total: 6,
-        currentFile: "materials/合同.pdf",
-        failures: [],
-      },
+      taskId: null,
+      statsSnapshots: {},
     })
   })
 })

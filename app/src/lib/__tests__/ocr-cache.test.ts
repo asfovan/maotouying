@@ -140,6 +140,48 @@ describe("ocr-cache shared coordination", () => {
     )
   })
 
+  it("stops waiting for a slow fingerprint as soon as OCR is cancelled", async () => {
+    const controller = new AbortController()
+    let resolveFingerprint!: (value: {
+      sizeBytes: number
+      modifiedNs: string
+      sha256: string
+    }) => void
+    const fingerprint = new Promise<{
+      sizeBytes: number
+      modifiedNs: string
+      sha256: string
+    }>((resolve) => {
+      resolveFingerprint = resolve
+    })
+    mocks.getFileFingerprint.mockReturnValueOnce(fingerprint)
+
+    const pending = ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      ocrConfig: {
+        engine: "glm",
+        apiUrl: "https://example.com/ocr",
+        apiKey: "key",
+        model: "glm-ocr",
+      },
+      owner: "assistant",
+      signal: controller.signal,
+    })
+
+    await vi.waitFor(() => expect(mocks.getFileFingerprint).toHaveBeenCalledTimes(1))
+    controller.abort()
+
+    await expect(pending).rejects.toThrow("OCR cancelled")
+    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
+
+    resolveFingerprint({
+      sizeBytes: 8,
+      modifiedNs: "1234567890",
+      sha256: "b".repeat(64),
+    })
+  })
+
   it("records the actual OCR backend in cache metadata", async () => {
     mocks.readDocumentAsMarkdown.mockResolvedValue({
       markdown: "百度 OCR text",

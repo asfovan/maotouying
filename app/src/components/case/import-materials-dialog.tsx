@@ -168,6 +168,7 @@ export function ImportMaterialsDialog({
       setErrors(nextErrors)
 
       if (importedCount > 0) {
+        useAppStore.getState().bumpDataVersion()
         if (nextErrors.length === 0) {
           onOpenChange(false)
         }

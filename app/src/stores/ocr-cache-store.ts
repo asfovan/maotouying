@@ -1,5 +1,9 @@
 import { create } from "zustand"
-import { getOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
+import {
+  getOcrAvailability,
+  getOcrCacheExpectation,
+  type OcrConfig,
+} from "@/hooks/use-llm-config-for-ocr"
 import {
   beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory,
@@ -8,13 +12,25 @@ import {
   getOcrDirectoryStats,
   isOcrConflictErrorMessage,
   runOcrCache,
+  type OcrDirectoryStats,
   type OcrRunProgress,
 } from "@/lib/ocr-cache"
-import { relativePath } from "@/lib/path-utils"
+import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
+import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import type { OcrProcessingMode } from "@/stores/evidence-book-store"
 
-export type OcrCachePhase = "idle" | "scanning" | "processing" | "done" | "error"
+export type OcrCachePhase = "idle" | "processing" | "cancelling" | "done" | "cancelled" | "error"
+export type OcrStatsStatus = "idle" | "loading" | "refreshing" | "ready" | "error"
+
+export interface OcrDirectoryStatsSnapshot extends OcrDirectoryStats {
+  key: string
+  casePath: string
+  targetDir: string
+  dataVersion: number
+  configSignature: string
+  scannedAt: number
+}
 
 interface OcrCacheState {
   casePath: string
@@ -23,16 +39,21 @@ interface OcrCacheState {
   progress: OcrRunProgress | null
   abortController: AbortController | null
   lastMode: OcrProcessingMode
-  error: string | null
-  totalFiles: number
-  incrementalFiles: number
-  staleCacheFiles: number
+  executionError: string | null
+  statsStatus: OcrStatsStatus
+  statsSnapshot: OcrDirectoryStatsSnapshot | null
+  statsSnapshots: Record<string, OcrDirectoryStatsSnapshot>
+  activeStatsKey: string | null
+  scanError: string | null
+  taskId: string | null
+  startedAt: number | null
+  runTargetDir: string | null
 }
 
 interface OcrCacheActions {
   initializeForCase: (casePath: string) => void
   setTargetDir: (dir: string) => void
-  scanDir: (casePath: string, targetDir: string) => Promise<void>
+  scanDir: (casePath: string, targetDir: string, options?: { force?: boolean }) => Promise<void>
   clearCacheForDir: (casePath: string) => Promise<{ deletedCount: number }>
   clearInvalidCacheForDir: (casePath: string) => Promise<{ deletedCount: number }>
   startOcr: (casePath: string, mode: OcrProcessingMode) => Promise<void>
@@ -40,62 +61,167 @@ interface OcrCacheActions {
   reset: () => void
 }
 
-const DEFAULT_STATE: OcrCacheState = {
+const DEFAULT_RUNTIME_STATE: Omit<OcrCacheState, "statsSnapshots"> = {
   casePath: "",
   phase: "idle",
   targetDir: "",
   progress: null,
   abortController: null,
   lastMode: "full",
-  error: null,
-  totalFiles: 0,
-  incrementalFiles: 0,
-  staleCacheFiles: 0,
+  executionError: null,
+  statsStatus: "idle",
+  statsSnapshot: null,
+  activeStatsKey: null,
+  scanError: null,
+  taskId: null,
+  startedAt: null,
+  runTargetDir: null,
 }
 
 let scanRequestToken = 0
 
+function normalizeSnapshotPath(path: string) {
+  const normalized = resolvePath(normalizePath(path)).replace(/\/+$/, "")
+  return normalized.replace(/^([a-z]):\//, (_, drive: string) => `${drive.toUpperCase()}:/`)
+}
+
+export function getOcrStatsConfigSignature(ocrConfig: OcrConfig | undefined): string {
+  const expectation = getOcrCacheExpectation(ocrConfig)
+  return JSON.stringify({
+    ocrBackends: expectation.ocrBackends
+      ? [...new Set(expectation.ocrBackends.map((backend) => backend.trim()).filter(Boolean))].sort()
+      : null,
+    ocrModel: expectation.ocrModel?.trim() || null,
+  })
+}
+
+export function buildOcrStatsSnapshotKey(
+  casePath: string,
+  targetDir: string,
+  dataVersion: number,
+  configSignature: string,
+) {
+  return [
+    normalizeSnapshotPath(casePath),
+    normalizeSnapshotPath(targetDir),
+    String(dataVersion),
+    configSignature,
+  ].join("::")
+}
+
+function currentStatsIdentity(casePath: string, targetDir: string) {
+  const appState = useAppStore.getState()
+  const configSignature = getOcrStatsConfigSignature(getOcrAvailability().config)
+  const dataVersion = appState.dataVersion
+  return {
+    dataVersion,
+    configSignature,
+    key: buildOcrStatsSnapshotKey(casePath, targetDir, dataVersion, configSignature),
+  }
+}
+
+function isAbortError(error: unknown, controller: AbortController) {
+  return controller.signal.aborted
+    || (error instanceof DOMException && error.name === "AbortError")
+    || (error instanceof Error && error.message.includes("ABORTED"))
+}
+
+function scheduleTaskRemoval(taskId: string, delayMs: number) {
+  globalThis.setTimeout(() => {
+    useBackgroundTaskStore.getState().removeTask(taskId)
+  }, delayMs)
+}
+
 export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, get) => ({
-  ...DEFAULT_STATE,
+  ...DEFAULT_RUNTIME_STATE,
+  statsSnapshots: {},
 
   initializeForCase: (casePath) => {
     const state = get()
 
     if (state.casePath && state.casePath !== casePath) {
+      scanRequestToken += 1
       state.abortController?.abort()
+      if (state.taskId) {
+        useBackgroundTaskStore.getState().removeTask(state.taskId)
+      }
       set({
-        ...DEFAULT_STATE,
+        ...DEFAULT_RUNTIME_STATE,
         casePath,
         targetDir: casePath,
+        statsSnapshots: {},
       })
       return
     }
 
     if (state.casePath !== casePath || !state.targetDir) {
-      set({
-        casePath,
-        targetDir: casePath,
-      })
+      set({ casePath, targetDir: casePath })
     }
   },
 
-  setTargetDir: (targetDir) => set({ targetDir }),
+  setTargetDir: (targetDir) => {
+    const state = get()
+    if (state.targetDir === targetDir) {
+      return
+    }
 
-  scanDir: async (casePath, targetDir) => {
+    const casePath = state.casePath
+    const identity = casePath ? currentStatsIdentity(casePath, targetDir) : null
+    const cached = identity ? state.statsSnapshots[identity.key] ?? null : null
+    set({
+      targetDir,
+      phase: state.phase === "processing" || state.phase === "cancelling" ? state.phase : "idle",
+      progress: state.phase === "processing" || state.phase === "cancelling" ? state.progress : null,
+      executionError: null,
+      statsSnapshot: cached,
+      statsStatus: cached ? "ready" : "idle",
+      scanError: null,
+    })
+  },
+
+  scanDir: async (casePath, targetDir, options = {}) => {
     const currentState = get()
-    if (currentState.phase === "processing" && currentState.casePath === casePath) {
+    if (
+      (currentState.phase === "processing" || currentState.phase === "cancelling")
+      && currentState.casePath === casePath
+    ) {
+      return
+    }
+
+    const identity = currentStatsIdentity(casePath, targetDir)
+    const cached = currentState.statsSnapshots[identity.key]
+    if (!options.force && cached) {
+      set({
+        casePath,
+        targetDir,
+        statsSnapshot: cached,
+        statsStatus: "ready",
+        activeStatsKey: null,
+        scanError: null,
+      })
+      return
+    }
+    if (
+      !options.force
+      && currentState.activeStatsKey === identity.key
+      && (currentState.statsStatus === "loading" || currentState.statsStatus === "refreshing")
+    ) {
       return
     }
 
     const requestToken = ++scanRequestToken
+    const retainedSnapshot = currentState.statsSnapshot?.casePath === casePath
+      && currentState.statsSnapshot.targetDir === targetDir
+      ? currentState.statsSnapshot
+      : null
 
     set({
       casePath,
-      phase: "scanning",
       targetDir,
-      progress: null,
-      abortController: null,
-      error: null,
+      statsSnapshot: retainedSnapshot,
+      statsStatus: retainedSnapshot ? "refreshing" : "loading",
+      activeStatsKey: identity.key,
+      scanError: null,
     })
 
     try {
@@ -105,34 +231,43 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         getOcrAvailability().config,
       )
 
-      if (requestToken !== scanRequestToken) {
+      const latestState = get()
+      if (
+        requestToken !== scanRequestToken
+        || latestState.casePath !== casePath
+        || latestState.targetDir !== targetDir
+      ) {
         return
       }
 
-      set({
+      const snapshot: OcrDirectoryStatsSnapshot = {
+        ...stats,
+        ...identity,
         casePath,
-        phase: "idle",
         targetDir,
-        totalFiles: stats.totalFiles,
-        incrementalFiles: stats.incrementalFiles,
-        staleCacheFiles: stats.staleCacheFiles,
-        error: null,
-      })
+        scannedAt: Date.now(),
+      }
+      set((state) => ({
+        statsSnapshot: snapshot,
+        statsSnapshots: { ...state.statsSnapshots, [identity.key]: snapshot },
+        statsStatus: "ready",
+        activeStatsKey: null,
+        scanError: null,
+      }))
     } catch (error) {
-      if (requestToken !== scanRequestToken) {
+      const latestState = get()
+      if (
+        requestToken !== scanRequestToken
+        || latestState.casePath !== casePath
+        || latestState.targetDir !== targetDir
+      ) {
         return
       }
 
       set({
-        casePath,
-        phase: "error",
-        targetDir,
-        progress: null,
-        abortController: null,
-        totalFiles: 0,
-        incrementalFiles: 0,
-        staleCacheFiles: 0,
-        error: error instanceof Error ? error.message : String(error),
+        statsStatus: "error",
+        activeStatsKey: null,
+        scanError: error instanceof Error ? error.message : String(error),
       })
     }
   },
@@ -140,24 +275,31 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
   clearCacheForDir: async (casePath) => {
     const { targetDir } = get()
     const result = await clearGlobalOcrCacheForDirectory(casePath, targetDir)
-    await get().scanDir(casePath, targetDir)
+    if (result.deletedCount > 0) {
+      useAppStore.getState().bumpDataVersion()
+    }
+    await get().scanDir(casePath, targetDir, { force: true })
     return result
   },
 
   clearInvalidCacheForDir: async (casePath) => {
     const { targetDir } = get()
     const result = await clearInvalidGlobalOcrCacheForDirectory(casePath, targetDir)
-    await get().scanDir(casePath, targetDir)
+    if (result.deletedCount > 0) {
+      useAppStore.getState().bumpDataVersion()
+    }
+    await get().scanDir(casePath, targetDir, { force: true })
     return result
   },
 
   startOcr: async (casePath, mode) => {
-    const { targetDir } = get()
+    const currentState = get()
+    if (currentState.phase === "processing" || currentState.phase === "cancelling") {
+      return
+    }
+    const { targetDir } = currentState
     if (!targetDir) {
-      set({
-        phase: "error",
-        error: "请先选择要执行 OCR 预处理的目录。",
-      })
+      set({ phase: "error", executionError: "请先选择要执行 OCR 预处理的目录。" })
       return
     }
 
@@ -165,49 +307,68 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
     if (!ocrAvailability.config) {
       set({
         phase: "error",
-        error: ocrAvailability.message ?? "请先在设置中完成 OCR 配置。",
+        executionError: ocrAvailability.message ?? "请先在设置中完成 OCR 配置。",
       })
       return
     }
 
-    let batch = null
     const controller = new AbortController()
+    const startedAt = Date.now()
+    const taskId = `ocr-cache-${startedAt}-${Math.random().toString(36).slice(2, 8)}`
+    const scopeLabel = relativePath(casePath, targetDir)
+      ? `${relativePath(casePath, targetDir)}/`
+      : "案件根目录"
+    let batch = null
+    let taskRegistered = false
 
     try {
-      batch = beginSharedOcrBatch(
-        casePath,
-        "ocr-cache",
-        relativePath(casePath, targetDir) ? `${relativePath(casePath, targetDir)}/` : "案件根目录",
-      )
+      batch = beginSharedOcrBatch(casePath, "ocr-cache", scopeLabel)
 
       set({
         casePath,
         phase: "processing",
-        progress: {
-          done: 0,
-          total: 0,
-          currentFile: "",
-          failures: [],
-        },
+        progress: { done: 0, total: 0, currentFile: "", failures: [] },
         abortController: controller,
         lastMode: mode,
-        error: null,
+        executionError: null,
+        taskId,
+        startedAt,
+        runTargetDir: targetDir,
       })
+
+      useBackgroundTaskStore.getState().addTask({
+        id: taskId,
+        taskType: "ocr",
+        label: `OCR 文档预处理：${scopeLabel}`,
+        sourceFilePath: targetDir,
+        startedAt,
+        abort: () => useOcrCacheStore.getState().cancelOcr(),
+        open: () => useAppStore.getState().setActiveView("ocr-cache"),
+      })
+      taskRegistered = true
 
       const result = await runOcrCache(casePath, targetDir, ocrAvailability.config, {
         mode,
         signal: controller.signal,
         batch,
         onProgress: (progress) => {
+          const latestState = get()
+          if (latestState.taskId !== taskId || latestState.phase !== "processing") {
+            return
+          }
           set({ progress })
+          useBackgroundTaskStore.getState().updateTask(taskId, {
+            progress: progress.currentFile
+              ? `已处理 ${progress.done}/${progress.total}：${progress.currentFile}`
+              : `正在准备 ${progress.total} 个文件`,
+            progressRatio: progress.total > 0 ? progress.done / progress.total : 0,
+          })
         },
       })
-      const stats = await getOcrDirectoryStats(
-        targetDir,
-        casePath,
-        ocrAvailability.config,
-      )
 
+      if (get().taskId !== taskId) {
+        return
+      }
       if (result.succeededCount > 0) {
         useAppStore.getState().bumpDataVersion()
       }
@@ -215,41 +376,104 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       set({
         phase: "done",
         abortController: null,
-        totalFiles: stats.totalFiles,
-        incrementalFiles: stats.incrementalFiles,
-        staleCacheFiles: stats.staleCacheFiles,
+        taskId: null,
+        executionError: null,
       })
+      useBackgroundTaskStore.getState().updateTask(taskId, {
+        status: "done",
+        progress: result.failures.length > 0
+          ? `OCR 已完成，${result.failures.length} 个文件失败`
+          : "OCR 已全部完成",
+        progressRatio: 1,
+      })
+      scheduleTaskRemoval(taskId, 5_000)
+      await get().scanDir(casePath, targetDir, { force: true })
     } catch (error) {
-      if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
-        set({
-          phase: "idle",
-          progress: null,
-          abortController: null,
-          staleCacheFiles: get().staleCacheFiles,
-          error: null,
-        })
+      if (get().taskId !== taskId && taskRegistered) {
         return
       }
 
-      if (isOcrConflictErrorMessage(error instanceof Error ? error.message : String(error))) {
-        throw error
+      if (isAbortError(error, controller)) {
+        set({
+          phase: "cancelled",
+          abortController: null,
+          taskId: null,
+          executionError: null,
+        })
+        if (taskRegistered) {
+          useBackgroundTaskStore.getState().updateTask(taskId, {
+            status: "done",
+            progress: "OCR 任务已取消",
+          })
+          scheduleTaskRemoval(taskId, 1_000)
+        }
+        globalThis.setTimeout(() => {
+          const state = get()
+          if (state.phase === "cancelled" && state.casePath === casePath) {
+            set({ phase: "idle", progress: null, startedAt: null, runTargetDir: null })
+          }
+        }, 2_500)
+        return
       }
 
+      const message = error instanceof Error ? error.message : String(error)
       set({
         phase: "error",
         abortController: null,
-        error: error instanceof Error ? error.message : String(error),
+        taskId: null,
+        executionError: message,
       })
+      if (taskRegistered) {
+        useBackgroundTaskStore.getState().updateTask(taskId, {
+          status: "error",
+          error: message,
+          progress: `OCR 处理失败：${message}`,
+        })
+        scheduleTaskRemoval(taskId, 5_000)
+      }
+      if (isOcrConflictErrorMessage(message)) {
+        throw error
+      }
     } finally {
       finishSharedOcrBatch(batch)
     }
   },
 
   cancelOcr: () => {
-    get().abortController?.abort()
+    const state = get()
+    if (state.phase !== "processing" || !state.abortController) {
+      return
+    }
+
+    state.abortController.abort()
+    set({ phase: "cancelling" })
+    if (state.taskId) {
+      useBackgroundTaskStore.getState().updateTask(state.taskId, {
+        progress: "正在停止 OCR 任务…",
+      })
+    }
   },
 
   reset: () => {
-    set(DEFAULT_STATE)
+    const state = get()
+    scanRequestToken += 1
+    state.abortController?.abort()
+    if (state.taskId) {
+      useBackgroundTaskStore.getState().removeTask(state.taskId)
+    }
+    set({ ...DEFAULT_RUNTIME_STATE, statsSnapshots: {} })
   },
 }))
+
+useAppStore.subscribe((state, previousState) => {
+  const nextCasePath = state.currentCase?.path ?? ""
+  const previousCasePath = previousState.currentCase?.path ?? ""
+  if (nextCasePath === previousCasePath) {
+    return
+  }
+  if (nextCasePath) {
+    useOcrCacheStore.getState().initializeForCase(nextCasePath)
+  } else {
+    useOcrCacheStore.getState().reset()
+  }
+})

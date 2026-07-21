@@ -38,9 +38,6 @@ const EvidenceFileList = lazy(() =>
 const OcrCachePanel = lazy(() =>
   import("@/components/ocr-cache/ocr-cache-panel").then((module) => ({ default: module.OcrCachePanel })),
 )
-const OcrCacheSidebar = lazy(() =>
-  import("@/components/ocr-cache/ocr-cache-sidebar").then((module) => ({ default: module.OcrCacheSidebar })),
-)
 const TimelinePanel = lazy(() =>
   import("@/components/timeline/timeline-panel").then((module) => ({ default: module.TimelinePanel })),
 )
@@ -197,11 +194,7 @@ export function ContentArea() {
         </CompatibilityColumns>
       )
     case "ocr-cache":
-      return (
-        <CompatibilityColumns sidebar={<OcrCacheSidebar />}>
-          {renderLazyView(<OcrCachePanel />)}
-        </CompatibilityColumns>
-      )
+      return renderLazyView(<OcrCachePanel />)
     case "notifications":
       return (
         <CompatibilityColumns sidebar={<CustomerServiceContactNav />} sidebarClassName="w-[300px]">

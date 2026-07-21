@@ -73,7 +73,6 @@
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
-        "src/components/ocr-cache/ocr-cache-sidebar.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx"
       ],
       "modifications": "保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。"
@@ -198,6 +197,7 @@
       "consumers": [
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/layout/background-tasks-indicator.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/skills/skill-editor-panel.tsx"
       ],
@@ -308,7 +308,6 @@
         "src/components/evidence/evidence-meta-dialog.tsx",
         "src/components/evidence/evidence-proof-item-dialog.tsx",
         "src/components/memory/memory-kind-field.tsx",
-        "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
@@ -341,6 +340,7 @@
       "consumers": [
         "src/components/editor/file-preview.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/settings/settings-about.tsx",
         "src/components/update/mandatory-update-dialog.tsx"
       ],

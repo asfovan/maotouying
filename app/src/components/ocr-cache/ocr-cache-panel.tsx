@@ -3,14 +3,15 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Clock3,
   Folder,
   Loader2,
   RefreshCw,
   ScanText,
+  Settings2,
+  Square,
   TriangleAlert,
 } from "lucide-react"
-import { listDirectory } from "@/commands/fs"
-import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progress"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,14 +33,20 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
-import { Label } from "@/components/ui/label"
+import { Progress } from "@/components/ui/progress"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
+import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { basename, joinPath, relativePath } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
-import { useOcrCacheStore, type OcrCachePhase } from "@/stores/ocr-cache-store"
+import {
+  getOcrStatsConfigSignature,
+  useOcrCacheStore,
+  type OcrCachePhase,
+  type OcrStatsStatus,
+} from "@/stores/ocr-cache-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { OcrProcessingMode } from "@/stores/evidence-book-store"
 import type { FileNode } from "@/types/case"
@@ -63,11 +70,7 @@ interface DirectoryTreeNode {
 
 function buildTargetDirLabel(casePath: string, targetDir: string) {
   const pathLabel = relativePath(casePath, targetDir)
-  if (!pathLabel) {
-    return "案件根目录"
-  }
-
-  return `${basename(targetDir)}/`
+  return pathLabel ? `${pathLabel}/` : "案件根目录"
 }
 
 function collectDirectoryGroups(nodes: FileNode[]): DirectoryGroup[] {
@@ -80,10 +83,7 @@ function collectDirectoryGroups(nodes: FileNode[]): DirectoryGroup[] {
       children: (directory.children ?? [])
         .filter((child) => child.is_dir)
         .sort((left, right) => left.name.localeCompare(right.name, "zh-CN"))
-        .map((child) => ({
-          label: child.name,
-          value: child.path,
-        })),
+        .map((child) => ({ label: child.name, value: child.path })),
     }))
 }
 
@@ -109,39 +109,62 @@ function findAncestorKeys(nodes: DirectoryTreeNode[], targetPath: string): strin
     if (node.path === targetPath) {
       return []
     }
-
     const childMatch = findAncestorKeys(node.children, targetPath)
     if (childMatch.length > 0 || node.children.some((child) => child.path === targetPath)) {
       return [node.key, ...childMatch]
     }
   }
-
   return []
 }
 
-function getPhaseBadge(phase: OcrCachePhase) {
-  switch (phase) {
-    case "processing":
-      return { label: "整理中", variant: "pending" as const }
-    case "scanning":
-      return { label: "扫描中", variant: "warning" as const }
-    case "done":
-      return { label: "已完成", variant: "success" as const }
-    case "error":
-      return { label: "异常", variant: "destructive" as const }
-    case "idle":
-    default:
-      return { label: "待整理", variant: "muted" as const }
+function formatElapsed(ms: number) {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return minutes > 0 ? `${minutes} 分 ${seconds} 秒` : `${seconds} 秒`
+}
+
+function getStatusMeta(phase: OcrCachePhase, statsStatus: OcrStatsStatus) {
+  if (phase === "processing") return { label: "整理中", variant: "pending" as const }
+  if (phase === "cancelling") return { label: "正在停止", variant: "warning" as const }
+  if (phase === "done") return { label: "已完成", variant: "success" as const }
+  if (phase === "cancelled") return { label: "已取消", variant: "muted" as const }
+  if (phase === "error") return { label: "处理异常", variant: "destructive" as const }
+  if (statsStatus === "loading" || statsStatus === "refreshing") {
+    return { label: statsStatus === "loading" ? "统计中" : "更新中", variant: "warning" as const }
   }
+  if (statsStatus === "error") return { label: "统计异常", variant: "destructive" as const }
+  return { label: "待整理", variant: "muted" as const }
 }
 
 function EmptyCaseState() {
   return (
-    <div className="flex h-full items-center justify-center p-8">
-      <div className="max-w-md space-y-3 text-center">
-        <h2 className="text-xl font-semibold">未打开案件</h2>
-        <p className="text-sm text-muted-foreground">请先打开案件，再执行 OCR 文档预处理。</p>
+    <div className="skills-reference-surface flex h-full items-center justify-center bg-[var(--skill-canvas)] p-8">
+      <div className="max-w-md space-y-2 text-center">
+        <h2 className="text-lg font-semibold">未打开案件</h2>
+        <p className="text-sm text-[var(--skill-muted-foreground)]">请先打开案件，再执行 OCR 文档预处理。</p>
       </div>
+    </div>
+  )
+}
+
+function StatCard({ label, value, loading, suffix }: {
+  label: string
+  value: number
+  loading: boolean
+  suffix?: string
+}) {
+  return (
+    <div className="min-w-0 rounded-[18px] border border-[var(--skill-border)] bg-[#EEEEEA] px-4 py-3 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] dark:bg-[var(--skill-muted)]">
+      <div className="text-[11px] text-[var(--skill-muted-foreground)]">{label}</div>
+      {loading ? (
+        <div className="mt-2 h-6 w-14 animate-pulse rounded-md bg-[var(--skill-muted)]" />
+      ) : (
+        <div className="mt-1 flex items-baseline gap-1">
+          <span className="text-xl font-semibold tabular-nums text-[var(--skill-foreground)]">{value}</span>
+          {suffix ? <span className="text-[11px] text-[var(--skill-muted-foreground)]">{suffix}</span> : null}
+        </div>
+      )}
     </div>
   )
 }
@@ -164,47 +187,38 @@ function DirectoryPickerTreeItem({
   const hasChildren = node.children.length > 0
   const isExpanded = expandedKeys.has(node.key)
   const isSelected = selectedPath === node.path
-  const paddingLeft = 4 + depth * 16
 
   return (
     <div>
-      <div className="flex items-center gap-1" style={{ paddingLeft }}>
+      <div className="flex items-center gap-1" style={{ paddingLeft: 4 + depth * 16 }}>
         {hasChildren ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => onToggle(node.key)}
-            className="shrink-0"
-          >
-            {isExpanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          <Button type="button" variant="ghost" size="icon-sm" onClick={() => onToggle(node.key)}>
+            {isExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </Button>
         ) : (
-          <span className="block h-7 w-7 shrink-0" aria-hidden="true" />
+          <span className="block size-7 shrink-0" aria-hidden="true" />
         )}
-
-        <Button unstyled
+        <Button
+          unstyled
           variant="ghost"
           type="button"
           onClick={() => onSelect(node.path)}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-[background-color,color,transform,box-shadow] hover:bg-surface-hover",
-            isSelected &&
-              "-translate-y-px bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
+            "flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--skill-muted)]",
+            isSelected && "bg-[var(--skill-accent-soft)] text-[var(--skill-accent)]",
           )}
         >
-          <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
+          <Folder className="size-4 shrink-0 text-[var(--skill-muted-foreground)]" />
           <TruncatedTextTooltip
             text={node.name}
             tooltipText={`${node.relativePath.split("/").filter(Boolean).join(" / ")}/`}
-            className="min-w-0 flex-1 text-sm font-medium text-foreground"
+            className="min-w-0 flex-1 text-sm font-medium"
             tooltipClassName="max-w-md"
             side="right"
             align="start"
           />
         </Button>
       </div>
-
       {hasChildren && isExpanded ? (
         <div className="mt-0.5 space-y-px">
           {node.children.map((child) => (
@@ -226,13 +240,22 @@ function DirectoryPickerTreeItem({
 
 export function OcrCachePanel() {
   const currentCase = useAppStore((state) => state.currentCase)
+  const fileTree = useAppStore((state) => state.fileTree)
+  const dataVersion = useAppStore((state) => state.dataVersion)
+  const setSettingsDialogOpen = useAppStore((state) => state.setSettingsDialogOpen)
+  const setSettingsSection = useAppStore((state) => state.setSettingsSection)
+  const setLlmSettingsSection = useAppStore((state) => state.setLlmSettingsSection)
+  const ocrAvailability = useOcrAvailability()
+  const ocrConfigSignature = getOcrStatsConfigSignature(ocrAvailability.config)
+
   const phase = useOcrCacheStore((state) => state.phase)
   const targetDir = useOcrCacheStore((state) => state.targetDir)
   const progress = useOcrCacheStore((state) => state.progress)
-  const error = useOcrCacheStore((state) => state.error)
-  const totalFiles = useOcrCacheStore((state) => state.totalFiles)
-  const incrementalFiles = useOcrCacheStore((state) => state.incrementalFiles)
-  const staleCacheFiles = useOcrCacheStore((state) => state.staleCacheFiles)
+  const executionError = useOcrCacheStore((state) => state.executionError)
+  const statsStatus = useOcrCacheStore((state) => state.statsStatus)
+  const statsSnapshot = useOcrCacheStore((state) => state.statsSnapshot)
+  const scanError = useOcrCacheStore((state) => state.scanError)
+  const startedAt = useOcrCacheStore((state) => state.startedAt)
   const initializeForCase = useOcrCacheStore((state) => state.initializeForCase)
   const setTargetDir = useOcrCacheStore((state) => state.setTargetDir)
   const scanDir = useOcrCacheStore((state) => state.scanDir)
@@ -242,131 +265,131 @@ export function OcrCachePanel() {
   const cancelOcr = useOcrCacheStore((state) => state.cancelOcr)
   const reset = useOcrCacheStore((state) => state.reset)
 
-  const [directoryGroups, setDirectoryGroups] = useState<DirectoryGroup[]>([])
-  const [directoryTree, setDirectoryTree] = useState<DirectoryTreeNode[]>([])
-  const [directoryOptionsLoading, setDirectoryOptionsLoading] = useState(false)
   const [directoryPickerOpen, setDirectoryPickerOpen] = useState(false)
   const [expandedDirectoryKeys, setExpandedDirectoryKeys] = useState<Set<string>>(new Set())
   const [clearConfirmOpen, setClearConfirmOpen] = useState(false)
   const [clearInvalidConfirmOpen, setClearInvalidConfirmOpen] = useState(false)
+  const [clearing, setClearing] = useState<"all" | "invalid" | null>(null)
+  const [now, setNow] = useState(Date.now())
 
   const casePath = currentCase?.path ?? ""
   const selectedTargetDir = casePath ? targetDir || casePath : ""
-  const effectiveProgress = progress ?? {
-    done: 0,
-    total: 0,
-    currentFile: "",
-    failures: [],
-  }
-  const successCount = Math.max(0, effectiveProgress.done - effectiveProgress.failures.length)
-  const selectedRelativePath = casePath ? relativePath(casePath, selectedTargetDir) ?? "" : ""
-  const selectedSegments = selectedRelativePath.split("/").filter(Boolean)
-  const selectedFirstLevelPath = selectedSegments[0] ? joinPath(casePath, selectedSegments[0]) : casePath
+  const directoryGroups = useMemo(() => collectDirectoryGroups(fileTree), [fileTree])
+  const directoryTree = useMemo(() => buildDirectoryTree(casePath, fileTree), [casePath, fileTree])
   const allDirectoryValues = useMemo(
     () => new Set(casePath ? [casePath, ...collectDirectoryValues(directoryTree)] : []),
     [casePath, directoryTree],
   )
-  const isScanning = phase === "scanning"
-  const isProcessing = phase === "processing"
-  const canStart = Boolean(casePath) && Boolean(selectedTargetDir) && !directoryOptionsLoading
-  const canStartFull = canStart && !isScanning && totalFiles > 0
-  const canStartIncremental = canStartFull && incrementalFiles > 0
-  const cachedCount = Math.max(0, totalFiles - incrementalFiles)
-  const phaseBadge = getPhaseBadge(phase)
+  const selectedRelativePath = casePath ? relativePath(casePath, selectedTargetDir) ?? "" : ""
+  const selectedSegments = selectedRelativePath.split("/").filter(Boolean)
+  const selectedFirstLevelPath = selectedSegments[0] ? joinPath(casePath, selectedSegments[0]) : casePath
   const shortcutDirectoryLabel = selectedFirstLevelPath === casePath
-    ? "案件根目录"
+    ? "全部"
     : `${basename(selectedFirstLevelPath)}/`
   const targetDisplayLabel = casePath ? buildTargetDirLabel(casePath, selectedTargetDir) : ""
+  const effectiveProgress = progress ?? { done: 0, total: 0, currentFile: "", failures: [] }
+  const totalFiles = statsSnapshot?.totalFiles ?? 0
+  const cachedFiles = statsSnapshot?.cachedFiles ?? 0
+  const incrementalFiles = statsSnapshot?.incrementalFiles ?? 0
+  const staleCacheFiles = statsSnapshot?.staleCacheFiles ?? 0
+  const coverage = totalFiles > 0 ? Math.round((cachedFiles / totalFiles) * 100) : 0
+  const isProcessing = phase === "processing" || phase === "cancelling"
+  const isCancelling = phase === "cancelling"
+  const isStatsBusy = statsStatus === "loading" || statsStatus === "refreshing"
+  const isInitialStatsLoading = !statsSnapshot && (statsStatus === "idle" || statsStatus === "loading")
+  const canStartFull = Boolean(ocrAvailability.config)
+    && Boolean(statsSnapshot)
+    && !isStatsBusy
+    && !isProcessing
+    && totalFiles > 0
+  const canStartIncremental = canStartFull && incrementalFiles > 0
+  const progressPercent = effectiveProgress.total > 0
+    ? Math.round((effectiveProgress.done / effectiveProgress.total) * 100)
+    : 0
+  const successCount = Math.max(0, effectiveProgress.done - effectiveProgress.failures.length)
+  const statusMeta = getStatusMeta(phase, statsStatus)
+  const elapsed = startedAt ? formatElapsed(now - startedAt) : "0 秒"
 
   useEffect(() => {
     if (!casePath) {
       reset()
-      setDirectoryGroups([])
-      setDirectoryTree([])
       return
     }
-
-    let cancelled = false
-
     initializeForCase(casePath)
-    setDirectoryOptionsLoading(true)
-
-    listDirectory(casePath)
-      .then((entries) => {
-        if (cancelled) {
-          return
-        }
-
-        setDirectoryGroups(collectDirectoryGroups(entries))
-        setDirectoryTree(buildDirectoryTree(casePath, entries))
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setDirectoryGroups([])
-          setDirectoryTree([])
-        }
-      })
-      .finally(() => {
-        if (!cancelled) {
-          setDirectoryOptionsLoading(false)
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
   }, [casePath, initializeForCase, reset])
 
   useEffect(() => {
-    if (!casePath || directoryOptionsLoading || !selectedTargetDir || isProcessing) {
+    if (
+      !casePath
+      || !selectedTargetDir
+      || isProcessing
+      || (fileTree.length > 0 && !allDirectoryValues.has(selectedTargetDir))
+    ) {
       return
     }
+    void scanDir(casePath, selectedTargetDir)
+  }, [
+    allDirectoryValues,
+    casePath,
+    dataVersion,
+    fileTree.length,
+    isProcessing,
+    ocrConfigSignature,
+    scanDir,
+    selectedTargetDir,
+  ])
 
-    if (!allDirectoryValues.has(selectedTargetDir)) {
+  useEffect(() => {
+    if (
+      casePath
+      && fileTree.length > 0
+      && !isProcessing
+      && selectedTargetDir
+      && !allDirectoryValues.has(selectedTargetDir)
+    ) {
       setTargetDir(casePath)
     }
-  }, [allDirectoryValues, casePath, directoryOptionsLoading, isProcessing, selectedTargetDir, setTargetDir])
+  }, [allDirectoryValues, casePath, fileTree.length, isProcessing, selectedTargetDir, setTargetDir])
 
   useEffect(() => {
-    if (!casePath || !selectedTargetDir || isProcessing) {
-      return
-    }
-
-    void scanDir(casePath, selectedTargetDir)
-  }, [casePath, isProcessing, scanDir, selectedTargetDir])
-
-  useEffect(() => {
-    if (!directoryPickerOpen) {
-      return
-    }
-
-    const nextExpandedKeys = new Set(directoryTree.map((node) => node.key))
-    for (const key of findAncestorKeys(directoryTree, selectedTargetDir)) {
-      nextExpandedKeys.add(key)
-    }
-    setExpandedDirectoryKeys(nextExpandedKeys)
+    if (!directoryPickerOpen) return
+    const expanded = new Set(directoryTree.map((node) => node.key))
+    for (const key of findAncestorKeys(directoryTree, selectedTargetDir)) expanded.add(key)
+    setExpandedDirectoryKeys(expanded)
   }, [directoryPickerOpen, directoryTree, selectedTargetDir])
 
-  if (!currentCase) {
-    return <EmptyCaseState />
+  useEffect(() => {
+    if (!isProcessing || !startedAt) return
+    setNow(Date.now())
+    const interval = globalThis.setInterval(() => setNow(Date.now()), 1_000)
+    return () => globalThis.clearInterval(interval)
+  }, [isProcessing, startedAt])
+
+  if (!currentCase) return <EmptyCaseState />
+
+  function openOcrSettings() {
+    setSettingsSection("llm")
+    setLlmSettingsSection("ocr")
+    setSettingsDialogOpen(true)
   }
 
   async function handleStartOcr(mode: OcrProcessingMode) {
-    if (isScanning) {
+    if (!ocrAvailability.config) {
+      openOcrSettings()
+      return
+    }
+    if (isStatsBusy || !statsSnapshot) {
       showToast("目录统计尚未完成，请稍候。", "info")
       return
     }
-
     if (totalFiles === 0) {
-      showToast("所选目录中没有可进行 OCR 的 PDF、DOCX、XLSX 或图片文件。", "error")
+      showToast("所选目录中没有可处理的 PDF、DOCX、JPG、JPEG 或 PNG 文件。", "error")
       return
     }
-
     if (mode === "incremental" && incrementalFiles === 0) {
-      showToast("当前没有待整理的新文件，如需重跑请选择全量整理。", "info")
+      showToast("当前没有待整理文件，如需重跑请选择全量整理。", "info")
       return
     }
-
     try {
       await startOcr(casePath, mode)
     } catch (error) {
@@ -375,59 +398,36 @@ export function OcrCachePanel() {
   }
 
   async function handleClearCache() {
-    if (!currentCase) {
-      return
-    }
-
+    setClearing("all")
     try {
-      if (
-        !window.confirm(
-          `请再次确认：这会清除「${targetDisplayLabel}」目录下 ${cachedCount} 个已缓存文件，下次预处理将重新 OCR。`,
-        )
-      ) {
-        return
-      }
-      const result = await clearCacheForDir(currentCase.path)
+      const result = await clearCacheForDir(casePath)
       setClearConfirmOpen(false)
       showToast(`已清除 ${result.deletedCount} 个 OCR 缓存文件。`, "success")
     } catch (error) {
       showErrorToast(error)
+    } finally {
+      setClearing(null)
     }
   }
 
   async function handleClearInvalidCache() {
-    if (!currentCase) {
-      return
-    }
-
+    setClearing("invalid")
     try {
-      if (
-        !window.confirm(
-          `请再次确认：这会清除「${targetDisplayLabel}」目录下 ${staleCacheFiles} 个无效缓存文件。对应源文件已经不存在。`,
-        )
-      ) {
-        return
-      }
-      const result = await clearInvalidCacheForDir(currentCase.path)
+      const result = await clearInvalidCacheForDir(casePath)
       setClearInvalidConfirmOpen(false)
       showToast(`已清除 ${result.deletedCount} 个无效 OCR 缓存文件。`, "success")
     } catch (error) {
       showErrorToast(error)
+    } finally {
+      setClearing(null)
     }
-  }
-
-  function handleRetry() {
-    void scanDir(casePath, selectedTargetDir)
   }
 
   function toggleDirectoryExpanded(key: string) {
     setExpandedDirectoryKeys((current) => {
       const next = new Set(current)
-      if (next.has(key)) {
-        next.delete(key)
-      } else {
-        next.add(key)
-      }
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
@@ -437,32 +437,20 @@ export function OcrCachePanel() {
     setDirectoryPickerOpen(false)
   }
 
-  if (isProcessing) {
-    return (
-      <EvidenceBookProgress
-        type="ocr"
-        done={effectiveProgress.done}
-        total={effectiveProgress.total}
-        current={effectiveProgress.currentFile}
-        onCancel={cancelOcr}
-      />
-    )
-  }
-
   return (
-    <div className="h-full overflow-y-auto p-6">
+    <div className="skills-reference-surface h-full min-h-0 min-w-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
       <AlertDialog open={clearConfirmOpen} onOpenChange={setClearConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>清除 OCR 缓存</AlertDialogTitle>
             <AlertDialogDescription>
-              即将清除「{targetDisplayLabel}」目录下 {cachedCount} 个已缓存文件。清除后下次预处理将重新 OCR
-              所有文件。
+              即将清除「{targetDisplayLabel}」范围内 {cachedFiles} 个已缓存文件。清除后再次预处理时会重新生成正文缓存。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleClearCache()}>
+            <AlertDialogCancel disabled={clearing !== null}>取消</AlertDialogCancel>
+            <AlertDialogAction disabled={clearing !== null} onClick={() => void handleClearCache()}>
+              {clearing === "all" ? <Loader2 className="animate-spin" /> : null}
               确认清除
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -474,13 +462,13 @@ export function OcrCachePanel() {
           <AlertDialogHeader>
             <AlertDialogTitle>清除无效 OCR 缓存</AlertDialogTitle>
             <AlertDialogDescription>
-              即将清除「{targetDisplayLabel}」目录下 {staleCacheFiles} 个无效缓存文件。
-              这些缓存对应的源文件已经不存在，建议清理以释放空间并避免误读旧 OCR 文本。
+              即将清除「{targetDisplayLabel}」范围内 {staleCacheFiles} 个无效缓存文件。这些缓存对应的源文件已经不存在。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleClearInvalidCache()}>
+            <AlertDialogCancel disabled={clearing !== null}>取消</AlertDialogCancel>
+            <AlertDialogAction disabled={clearing !== null} onClick={() => void handleClearInvalidCache()}>
+              {clearing === "invalid" ? <Loader2 className="animate-spin" /> : null}
               确认清除
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -488,29 +476,27 @@ export function OcrCachePanel() {
       </AlertDialog>
 
       <Dialog open={directoryPickerOpen} onOpenChange={setDirectoryPickerOpen}>
-        <DialogContent size="lg" className="gap-0 p-0">
+        <DialogContent size="lg" className="skills-reference-surface gap-0 p-0">
           <DialogHeader className="px-5 pt-5">
-            <DialogTitle>选择目录</DialogTitle>
-            <DialogDescription>支持任意层级目录，只显示案件内相对层级，不展示绝对路径。</DialogDescription>
+            <DialogTitle>选择处理目录</DialogTitle>
+            <DialogDescription>仅显示当前案件内的相对目录。</DialogDescription>
           </DialogHeader>
-
           <DialogBody className="space-y-2 px-4 pb-4">
-            <Button unstyled
+            <Button
+              unstyled
               variant="ghost"
               type="button"
               onClick={() => handleSelectDirectory(casePath)}
               className={cn(
-                "flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left transition-[background-color,color,transform,box-shadow] hover:bg-surface-hover",
-                selectedTargetDir === casePath &&
-                  "-translate-y-px bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
+                "flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--skill-muted)]",
+                selectedTargetDir === casePath && "bg-[var(--skill-accent-soft)] text-[var(--skill-accent)]",
               )}
             >
-              <Folder className="h-4 w-4 shrink-0 text-muted-foreground" />
-              <span className="font-medium text-foreground">案件根目录</span>
+              <Folder className="size-4 shrink-0 text-[var(--skill-muted-foreground)]" />
+              <span className="font-medium">案件根目录</span>
             </Button>
-
-            <ScrollArea className="max-h-[24rem]">
-              <div className="space-y-1">
+            <ScrollArea className="max-h-[min(24rem,55dvh)]">
+              <div className="space-y-1 pr-2">
                 {directoryTree.map((node) => (
                   <DirectoryPickerTreeItem
                     key={node.key}
@@ -522,243 +508,272 @@ export function OcrCachePanel() {
                     onSelect={handleSelectDirectory}
                   />
                 ))}
+                {directoryTree.length === 0 ? (
+                  <div className="px-3 py-8 text-center text-sm text-[var(--skill-muted-foreground)]">
+                    案件目录正在加载，或当前没有子目录。
+                  </div>
+                ) : null}
               </div>
             </ScrollArea>
           </DialogBody>
-
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDirectoryPickerOpen(false)}>
-              关闭
-            </Button>
+            <Button type="button" variant="outline" onClick={() => setDirectoryPickerOpen(false)}>关闭</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
 
-      <div className="mx-auto flex w-full max-w-5xl flex-col gap-5">
-        <div className="rounded-2xl border bg-card p-5 shadow-sm">
-          <div className="flex items-start gap-4">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-muted text-emphasis">
-              <ScanText className="h-5 w-5" />
+      <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <header className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
+              <ScanText className="size-5" />
             </div>
-            <div className="space-y-2">
-              <h1 className="text-2xl font-semibold tracking-tight">OCR 文档预处理</h1>
-              <p className="text-sm text-muted-foreground">
-                选择案件内的目录，为支持文件预先生成 OCR 缓存。
+            <div className="min-w-0">
+              <h1 className="truncate text-lg font-semibold tracking-tight">OCR 文档预处理</h1>
+              <p className="mt-0.5 text-xs text-[var(--skill-muted-foreground)]">
+                预先整理 PDF、DOCX、JPG、JPEG、PNG，供检索和 AI 办案复用。
               </p>
-              <div className="flex items-center gap-2">
-                <Badge variant={phaseBadge.variant}>{phaseBadge.label}</Badge>
-                {isScanning && <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />}
-              </div>
             </div>
           </div>
-        </div>
+          <div className="flex shrink-0 items-center gap-2">
+            <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
+              onClick={() => void scanDir(casePath, selectedTargetDir, { force: true })}
+              disabled={isProcessing || isStatsBusy}
+            >
+              <RefreshCw className={cn("size-3.5", isStatsBusy && "animate-spin")} />
+              刷新统计
+            </Button>
+          </div>
+        </header>
 
-        {phase === "done" && (
-          <div className="rounded-2xl border bg-card p-5 shadow-sm">
-            <div className="flex items-start gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-emerald-500/10 text-emerald-600">
-                <CheckCircle2 className="h-5 w-5" />
-              </div>
-              <div className="space-y-1.5">
-                <h2 className="text-xl font-semibold tracking-tight">整理完成</h2>
-                <p className="text-sm text-muted-foreground">处理目录：{targetDisplayLabel}</p>
-                <p className="text-sm text-muted-foreground">
-                  成功：{successCount} 个文件 / 失败：{effectiveProgress.failures.length} 个文件
-                </p>
-              </div>
+        <section className="min-w-0 space-y-2">
+          <div className="flex items-center gap-2 px-1">
+            <span className="text-[10px] font-semibold tracking-[0.16em] text-[var(--skill-accent)]">STEP 1</span>
+            <h2 className="text-sm font-semibold">选择需要处理的目录</h2>
+          </div>
+          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+            <Select
+              value={selectedFirstLevelPath}
+              onValueChange={(value) => value && setTargetDir(value)}
+              disabled={isProcessing}
+            >
+              <SelectTrigger className="h-8 w-28 rounded-full border-[var(--skill-border)] bg-transparent text-[12px] font-normal shadow-none">
+                <SelectValue placeholder="快捷目录">{shortcutDirectoryLabel}</SelectValue>
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={casePath} className="text-[12px] font-normal">全部</SelectItem>
+                {directoryGroups.map((group) => (
+                  <SelectItem key={group.value} value={group.value} className="text-[12px] font-normal">
+                    {group.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-8 w-28 rounded-full border-[var(--skill-border)] bg-transparent px-3 text-[12px] font-normal shadow-none"
+              onClick={() => setDirectoryPickerOpen(true)}
+              disabled={isProcessing}
+            >
+              选择更多目录
+            </Button>
+            <div className="flex min-w-0 flex-1 items-center text-[11px] text-[var(--skill-muted-foreground)]">
+              <span className="shrink-0">已选择：</span>
+              <span className="min-w-0 truncate text-[var(--skill-foreground)]">{targetDisplayLabel}</span>
             </div>
           </div>
-        )}
+        </section>
 
-        {phase === "error" && (
-          <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-5 shadow-sm">
-            <div className="flex items-start gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
-                <TriangleAlert className="h-5 w-5" />
-              </div>
-              <div className="space-y-1.5">
-                <h2 className="text-xl font-semibold tracking-tight">处理失败</h2>
-                <p className="text-sm text-muted-foreground">{error ?? "OCR 预处理执行失败。"}</p>
-              </div>
-            </div>
+        <section className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+          <StatCard label="支持文件" value={totalFiles} loading={isInitialStatsLoading} suffix="个" />
+          <StatCard label="已缓存" value={cachedFiles} loading={isInitialStatsLoading} suffix="个" />
+          <StatCard label="待整理" value={incrementalFiles} loading={isInitialStatsLoading} suffix="个" />
+          <StatCard label="无效缓存" value={staleCacheFiles} loading={isInitialStatsLoading} suffix="个" />
+          <StatCard label="缓存覆盖率" value={coverage} loading={isInitialStatsLoading} suffix="%" />
+        </section>
+
+        {statsStatus === "refreshing" ? (
+          <div className="flex items-center gap-2 px-1 text-xs text-[var(--skill-muted-foreground)]">
+            <Loader2 className="size-3.5 animate-spin" />
+            正在后台更新统计，当前数字暂时保留。
           </div>
-        )}
+        ) : null}
 
-        <div className="space-y-4 rounded-2xl border bg-card p-5 shadow-sm">
-          <div className="space-y-2">
-            <Label htmlFor="ocr-target-level-1">快捷目录</Label>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-              <Select
-                value={selectedFirstLevelPath}
-                onValueChange={(value) => {
-                  if (value) {
-                    setTargetDir(value)
-                  }
-                }}
-              >
-                <SelectTrigger
-                  id="ocr-target-level-1"
-                  className="w-full sm:max-w-sm"
-                  disabled={directoryOptionsLoading}
-                >
-                  <SelectValue placeholder="请选择目录">
-                    {shortcutDirectoryLabel}
-                  </SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={casePath}>案件根目录</SelectItem>
-                  {directoryGroups.map((group) => (
-                    <SelectItem key={group.value} value={group.value}>
-                      {group.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                type="button"
-                variant="outline"
-                size="default"
-                className="w-full sm:w-auto"
-                onClick={() => setDirectoryPickerOpen(true)}
-              >
-                更多目录…
-              </Button>
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-muted/40 px-4 py-3">
-            <div className="flex items-center justify-between gap-3">
+        {!ocrAvailability.config ? (
+          <section className="flex flex-col gap-3 rounded-[18px] border border-amber-200 bg-amber-50 px-4 py-3 text-amber-950 dark:border-amber-900/50 dark:bg-amber-950/25 dark:text-amber-100 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 gap-3">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0" />
               <div className="min-w-0">
-                <div className="text-xs text-muted-foreground">当前目标</div>
-                <div className="mt-1 text-sm font-medium text-foreground">{targetDisplayLabel}</div>
+                <p className="text-sm font-medium">尚未配置文档 OCR</p>
+                <p className="mt-0.5 text-xs opacity-80">{ocrAvailability.message ?? "请先完成 OCR 配置。"}</p>
               </div>
-              <div className="flex items-center gap-2">
-                {(cachedCount > 0 && phase === "idle") && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setClearConfirmOpen(true)}
-                  >
-                    清除缓存
-                  </Button>
-                )}
-                {(staleCacheFiles > 0 && phase === "idle") && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setClearInvalidConfirmOpen(true)}
-                  >
-                    清除无效缓存
-                  </Button>
-                )}
+            </div>
+            <Button type="button" variant="outline" size="sm" className="shrink-0 bg-white/70 dark:bg-transparent" onClick={openOcrSettings}>
+              <Settings2 className="size-3.5" />
+              打开文档 OCR 设置
+            </Button>
+          </section>
+        ) : null}
+
+        {scanError ? (
+          <section className="flex flex-col gap-3 rounded-[18px] border border-destructive/30 bg-destructive/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex min-w-0 gap-3">
+              <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+              <div className="min-w-0">
+                <p className="text-sm font-medium">目录统计失败</p>
+                <p className="mt-0.5 break-words text-xs text-[var(--skill-muted-foreground)]">{scanError}</p>
+              </div>
+            </div>
+            <Button type="button" variant="outline" size="sm" onClick={() => void scanDir(casePath, selectedTargetDir, { force: true })}>
+              重试统计
+            </Button>
+          </section>
+        ) : null}
+
+        <section className="min-w-0 space-y-2">
+          <div className="flex items-center gap-2 px-1">
+            <span className="text-[10px] font-semibold tracking-[0.16em] text-[var(--skill-accent)]">STEP 2</span>
+            <h2 className="text-sm font-semibold">开始预处理</h2>
+          </div>
+
+          {isProcessing ? (
+            <div className="rounded-[22px] border border-[var(--skill-border)] bg-transparent p-4 sm:p-5">
+              <div className="flex min-w-0 items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold">
+                    {isCancelling ? "正在停止 OCR 任务" : "正在整理当前目录"}
+                  </h2>
+                  <TruncatedTextTooltip
+                    text={effectiveProgress.currentFile || "正在准备文件列表…"}
+                    className="mt-1 block min-w-0 text-xs text-[var(--skill-muted-foreground)]"
+                    tooltipClassName="max-w-lg"
+                  />
+                </div>
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => void scanDir(casePath, selectedTargetDir)}
-                  disabled={isScanning}
+                  className="shrink-0"
+                  onClick={cancelOcr}
+                  disabled={isCancelling}
                 >
-                  <RefreshCw className={`h-4 w-4 ${isScanning ? "animate-spin" : ""}`} />
-                  刷新统计
+                  {isCancelling ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3 fill-current" />}
+                  {isCancelling ? "正在停止" : "取消"}
                 </Button>
               </div>
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="rounded-xl border bg-card p-3">
-              <div className="text-xs text-muted-foreground">支持文件</div>
-              <div className="mt-1 text-xl font-semibold text-foreground">{totalFiles}</div>
-            </div>
-            <div className="rounded-xl border bg-card p-3">
-              <div className="text-xs text-muted-foreground">已缓存</div>
-              <div className="mt-1 text-xl font-semibold text-foreground">{cachedCount}</div>
-            </div>
-            <div className="rounded-xl border bg-card p-3">
-              <div className="text-xs text-muted-foreground">待整理</div>
-              <div className="mt-1 text-xl font-semibold text-foreground">{incrementalFiles}</div>
-            </div>
-            <div className="rounded-xl border bg-card p-3">
-              <div className="text-xs text-muted-foreground">无效缓存</div>
-              <div className="mt-1 text-xl font-semibold text-foreground">{staleCacheFiles}</div>
-            </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Button unstyled
-              variant="ghost"
-              type="button"
-              onClick={() => void handleStartOcr("full")}
-              disabled={!canStartFull}
-              className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-muted disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
-            >
-              <div className="font-medium text-foreground">全量整理</div>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                重新整理当前目录内全部支持文件，适合 OCR 配置变化或需要整体重跑时使用。
-              </p>
-              <div className="mt-3 text-xs text-muted-foreground">本次将整理 {totalFiles} 个文件</div>
-            </Button>
-
-            <Button unstyled
-              variant="ghost"
-              type="button"
-              onClick={() => void handleStartOcr("incremental")}
-              disabled={!canStartIncremental}
-              className="rounded-xl border bg-card p-4 text-left transition-colors hover:border-primary hover:bg-muted disabled:cursor-not-allowed disabled:border-border disabled:bg-muted/20 disabled:opacity-60"
-            >
-              <div className="font-medium text-foreground">增量整理</div>
-              <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                只整理还没有缓存结果的新文件或补充文件，不覆盖已有 OCR 缓存。
-              </p>
-              <div className="mt-3 text-xs text-muted-foreground">
-                {incrementalFiles > 0
-                  ? `当前有 ${incrementalFiles} 个待整理文件`
-                  : "当前没有待整理文件，如需重跑请选择全量整理"}
+              <Progress value={progressPercent} className="mt-4 h-2" />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--skill-muted-foreground)]">
+                <span>已处理 {effectiveProgress.done}/{effectiveProgress.total}，成功 {successCount}，失败 {effectiveProgress.failures.length}</span>
+                <span className="flex items-center gap-1"><Clock3 className="size-3.5" />已耗时 {elapsed}</span>
               </div>
-            </Button>
-          </div>
-
-          {phase === "error" && (
-            <div className="flex justify-end">
-              <Button type="button" variant="outline" onClick={handleRetry}>
-                重试统计
-              </Button>
+            </div>
+          ) : (
+            <div className="rounded-[22px] border border-[var(--skill-border)] bg-transparent p-4 sm:p-5">
+              <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+                <div className="min-w-0">
+                  <h3 className="text-sm font-semibold">选择整理方式</h3>
+                  <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">
+                    全量会重跑全部支持文件；增量只处理新增、变更或缓存不兼容的文件。
+                  </p>
+                </div>
+                <div className="grid shrink-0 grid-cols-1 gap-2 sm:grid-cols-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-11 justify-between gap-4 rounded-xl px-4 py-2 text-left"
+                    onClick={() => void handleStartOcr("full")}
+                    disabled={!canStartFull}
+                  >
+                    <span>
+                      <span className="block text-sm font-medium">全量整理</span>
+                      <span className="block text-[10px] font-normal text-muted-foreground">{totalFiles} 个文件</span>
+                    </span>
+                    <ScanText className="size-4" />
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="h-auto min-h-11 justify-between gap-4 rounded-xl px-4 py-2 text-left"
+                    onClick={() => void handleStartOcr("incremental")}
+                    disabled={!canStartIncremental}
+                  >
+                    <span>
+                      <span className="block text-sm font-medium">增量整理</span>
+                      <span className="block text-[10px] font-normal text-muted-foreground">{incrementalFiles} 个待整理</span>
+                    </span>
+                    <RefreshCw className="size-4" />
+                  </Button>
+                </div>
+              </div>
             </div>
           )}
+        </section>
 
-          {effectiveProgress.failures.length > 0 && (
-            <div className="rounded-xl border border-destructive/20 bg-card p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <div className="text-sm font-medium text-foreground">失败文件</div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    以下文件未完成 OCR，可检查源文件或调整 OCR 配置后重试。
+        {phase === "done" ? (
+          <section className="flex items-start gap-3 rounded-[18px] border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/25 dark:text-emerald-100">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+            <div>
+              <p className="text-sm font-medium">整理完成</p>
+              <p className="mt-0.5 text-xs opacity-80">成功 {successCount} 个，失败 {effectiveProgress.failures.length} 个。</p>
+            </div>
+          </section>
+        ) : null}
+
+        {phase === "cancelled" ? (
+          <section className="rounded-[18px] border border-[var(--skill-border)] bg-[var(--skill-muted)] px-4 py-3 text-sm">
+            OCR 任务已取消，已完成的缓存会保留。
+          </section>
+        ) : null}
+
+        {executionError ? (
+          <section className="flex items-start gap-3 rounded-[18px] border border-destructive/30 bg-destructive/5 px-4 py-3">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
+            <div className="min-w-0">
+              <p className="text-sm font-medium">OCR 处理失败</p>
+              <p className="mt-0.5 break-words text-xs text-[var(--skill-muted-foreground)]">{executionError}</p>
+            </div>
+          </section>
+        ) : null}
+
+        {effectiveProgress.failures.length > 0 ? (
+          <section className="rounded-[22px] border border-destructive/20 bg-[var(--skill-card)] p-4 shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-semibold">失败文件</h2>
+                <p className="mt-0.5 text-xs text-[var(--skill-muted-foreground)]">已完成的文件不会回滚，可处理问题后再次增量整理。</p>
+              </div>
+              <Badge variant="destructive">{effectiveProgress.failures.length}</Badge>
+            </div>
+            <ScrollArea className="mt-3 max-h-64">
+              <div className="space-y-2 pr-3">
+                {effectiveProgress.failures.map((failure) => (
+                  <div key={`${failure.filePath}-${failure.message}`} className="rounded-xl bg-[var(--skill-muted)] px-3 py-2">
+                    <div className="break-all text-xs font-medium">{failure.filePath}</div>
+                    <div className="mt-1 break-words text-[11px] leading-5 text-[var(--skill-muted-foreground)]">{failure.message}</div>
                   </div>
-                </div>
-                <Badge variant="destructive">{effectiveProgress.failures.length}</Badge>
+                ))}
               </div>
-              <ScrollArea className="mt-3 max-h-60">
-                <div className="space-y-2 pr-3">
-                  {effectiveProgress.failures.map((failure) => (
-                    <div
-                      key={`${failure.filePath}-${failure.message}`}
-                      className="rounded-lg bg-muted/40 px-3 py-2"
-                    >
-                      <div className="break-all text-sm font-medium text-foreground">
-                        {failure.filePath}
-                      </div>
-                      <div className="mt-1 text-xs leading-5 text-muted-foreground">
-                        {failure.message}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </ScrollArea>
-            </div>
-          )}
-        </div>
+            </ScrollArea>
+          </section>
+        ) : null}
+
+        <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2 text-[11px] text-[var(--skill-muted-foreground)]">
+          <span>统计只读取文件元数据；实际使用缓存时仍会校验完整 SHA-256。</span>
+          <div className="flex items-center gap-2">
+            {cachedFiles > 0 && !isProcessing ? (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setClearConfirmOpen(true)}>清除缓存</Button>
+            ) : null}
+            {staleCacheFiles > 0 && !isProcessing ? (
+              <Button type="button" variant="ghost" size="sm" onClick={() => setClearInvalidConfirmOpen(true)}>清除无效缓存</Button>
+            ) : null}
+          </div>
+        </footer>
       </div>
     </div>
   )

@@ -1,5 +1,6 @@
 import { readDocumentAsMarkdown, type DocumentReadProgress, type DocumentReadResult } from "@/commands/documents"
 import { ftsIndexFile } from "@/commands/fts"
+import { scanOcrDirectoryStats } from "@/commands/ocr"
 import {
   deleteFile,
   fileExists,
@@ -108,6 +109,7 @@ export interface OcrDirectoryStats {
   incrementalFiles: number
   cachedFiles: number
   staleCacheFiles: number
+  durationMs: number
 }
 
 interface EnsureSharedOcrTextOptions {
@@ -192,6 +194,34 @@ function throwIfAborted(signal?: AbortSignal) {
   if (signal?.aborted) {
     throw new DOMException("OCR cancelled", "AbortError")
   }
+}
+
+async function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) {
+    return promise
+  }
+
+  throwIfAborted(signal)
+  return new Promise<T>((resolve, reject) => {
+    let settled = false
+    const finish = (callback: () => void) => {
+      if (settled) {
+        return
+      }
+      settled = true
+      signal.removeEventListener("abort", handleAbort)
+      callback()
+    }
+    const handleAbort = () => {
+      finish(() => reject(new DOMException("OCR cancelled", "AbortError")))
+    }
+
+    signal.addEventListener("abort", handleAbort, { once: true })
+    promise.then(
+      (value) => finish(() => resolve(value)),
+      (error) => finish(() => reject(error)),
+    )
+  })
 }
 
 function isAbortError(error: unknown): boolean {
@@ -370,8 +400,9 @@ export async function hasGlobalOcrCache(
   casePath: string,
   absoluteFilePath: string,
   expectation: OcrCacheReadExpectation = {},
+  signal?: AbortSignal,
 ): Promise<boolean> {
-  const cached = await readGlobalOcrCache(casePath, absoluteFilePath, expectation)
+  const cached = await readGlobalOcrCache(casePath, absoluteFilePath, expectation, signal)
   return Boolean(cached)
 }
 
@@ -379,28 +410,36 @@ export async function readGlobalOcrCache(
   casePath: string,
   absoluteFilePath: string,
   expectation: OcrCacheReadExpectation = {},
+  signal?: AbortSignal,
 ): Promise<string | null> {
+  throwIfAborted(signal)
   const relativeSourcePath = assertCaseRelativePath(casePath, absoluteFilePath)
-  const metadata = await readJsonFile<OcrCacheMetadata | null>(
-    buildGlobalOcrCacheMetadataPath(casePath, absoluteFilePath),
-    null,
-  ).catch((error) => {
-    if (toAppError(error).code === "JSON_PARSE" || isCacheMissError(error)) {
-      return null
-    }
-    throw error
-  })
+  const metadata = await awaitWithAbort(
+    readJsonFile<OcrCacheMetadata | null>(
+      buildGlobalOcrCacheMetadataPath(casePath, absoluteFilePath),
+      null,
+    ).catch((error) => {
+      if (toAppError(error).code === "JSON_PARSE" || isCacheMissError(error)) {
+        return null
+      }
+      throw error
+    }),
+    signal,
+  )
   if (!metadata) {
     return null
   }
 
-  const sourceFingerprint = await getFileFingerprint(absoluteFilePath)
+  const sourceFingerprint = await awaitWithAbort(getFileFingerprint(absoluteFilePath), signal)
   if (!isValidCacheMetadata(metadata, relativeSourcePath, sourceFingerprint, expectation)) {
     return null
   }
 
   try {
-    const contents = await readFile(buildGlobalOcrCachePath(casePath, absoluteFilePath))
+    const contents = await awaitWithAbort(
+      readFile(buildGlobalOcrCachePath(casePath, absoluteFilePath)),
+      signal,
+    )
     const trimmed = contents.trim()
     return trimmed ? trimmed : null
   } catch (error) {
@@ -449,8 +488,12 @@ export async function persistGlobalOcrCacheArtifact(
   }
 
   throwIfAborted(options.signal)
-  const sourceFingerprint = options.sourceFingerprint ?? await getFileFingerprint(absoluteFilePath)
-  const currentFingerprint = await getFileFingerprint(absoluteFilePath)
+  const sourceFingerprint = options.sourceFingerprint
+    ?? await awaitWithAbort(getFileFingerprint(absoluteFilePath), options.signal)
+  const currentFingerprint = await awaitWithAbort(
+    getFileFingerprint(absoluteFilePath),
+    options.signal,
+  )
   if (!fingerprintsEqual(sourceFingerprint, currentFingerprint)) {
     throw createAppError(
       "FILE_IO",
@@ -468,7 +511,7 @@ export async function persistGlobalOcrCacheArtifact(
   throwIfAborted(options.signal)
 
   if (options.reindex !== false) {
-    await ftsIndexFile(casePath, absoluteFilePath).catch(() => {})
+    await awaitWithAbort(ftsIndexFile(casePath, absoluteFilePath).catch(() => {}), options.signal)
   }
   throwIfAborted(options.signal)
 
@@ -500,6 +543,7 @@ export async function ensureSharedOcrText(
       casePath,
       absoluteFilePath,
       getOcrCacheExpectation(ocrConfig),
+      signal,
     )
     throwIfAborted(signal)
     if (cached) {
@@ -532,6 +576,7 @@ export async function ensureSharedOcrText(
         casePath,
         absoluteFilePath,
         getOcrCacheExpectation(ocrConfig),
+        signal,
       )
       throwIfAborted(signal)
       if (cached) {
@@ -543,13 +588,13 @@ export async function ensureSharedOcrText(
       }
     }
 
-    const sourceFingerprint = await getFileFingerprint(absoluteFilePath)
+    const sourceFingerprint = await awaitWithAbort(getFileFingerprint(absoluteFilePath), signal)
     throwIfAborted(signal)
     const extension = getDocumentReadExtension(absoluteFilePath)
     if (isNativeParseExtension(extension)) {
       throwIfAborted(signal)
       const parsed = normalizeExtractedDocumentText(
-        await preprocessFile(absoluteFilePath),
+        await awaitWithAbort(preprocessFile(absoluteFilePath), signal),
         emptyTextFallback,
       )
       throwIfAborted(signal)
@@ -743,8 +788,10 @@ export async function clearInvalidGlobalOcrCacheForDirectory(
 export async function listOcrCandidates(
   targetDir: string,
   casePath: string,
+  signal?: AbortSignal,
 ): Promise<OcrFileEntry[]> {
-  const entries = flattenFileTree(await listDirectory(targetDir))
+  const entries = flattenFileTree(await awaitWithAbort(listDirectory(targetDir), signal))
+  throwIfAborted(signal)
 
   return entries
     .filter((entry) => !entry.is_dir && isOcrSupportedFile(entry.path))
@@ -761,18 +808,22 @@ export async function filterUncachedFiles(
   files: OcrFileEntry[],
   casePath: string,
   ocrConfig?: OcrAvailabilityConfig,
+  signal?: AbortSignal,
 ): Promise<OcrFileEntry[]> {
+  throwIfAborted(signal)
   const uncached = await Promise.all(
     files.map(async (file) =>
       (await hasGlobalOcrCache(
         casePath,
         file.absolutePath,
         getOcrCacheExpectation(ocrConfig),
+        signal,
       ))
         ? null
         : file,
     ),
   )
+  throwIfAborted(signal)
 
   return uncached.filter((file): file is OcrFileEntry => file !== null)
 }
@@ -782,17 +833,11 @@ export async function getOcrDirectoryStats(
   casePath: string,
   ocrConfig?: OcrAvailabilityConfig,
 ): Promise<OcrDirectoryStats> {
-  const files = await listOcrCandidates(targetDir, casePath)
-  const uncached = await filterUncachedFiles(files, casePath, ocrConfig)
-  const cachedFiles = Math.max(0, files.length - uncached.length)
-  const staleCacheEntries = await listInvalidGlobalOcrCacheEntriesForDirectory(casePath, targetDir)
-
-  return {
-    totalFiles: files.length,
-    incrementalFiles: uncached.length,
-    cachedFiles,
-    staleCacheFiles: staleCacheEntries.length,
-  }
+  return scanOcrDirectoryStats(
+    casePath,
+    targetDir,
+    getOcrCacheExpectation(ocrConfig),
+  )
 }
 
 export async function runOcrCache(
@@ -801,11 +846,13 @@ export async function runOcrCache(
   ocrConfig: OcrAvailabilityConfig,
   options: OcrRunOptions,
 ): Promise<{ succeededCount: number; failures: OcrRunProgress["failures"] }> {
-  const candidates = await listOcrCandidates(targetDir, casePath)
+  const candidates = await listOcrCandidates(targetDir, casePath, options.signal)
+  throwIfAborted(options.signal)
   const files =
     options.mode === "incremental"
-      ? await filterUncachedFiles(candidates, casePath, ocrConfig)
+      ? await filterUncachedFiles(candidates, casePath, ocrConfig, options.signal)
       : candidates
+  throwIfAborted(options.signal)
   const failures: OcrRunProgress["failures"] = []
   let succeededCount = 0
 

@@ -1,7 +1,7 @@
 import { Button } from "@/components/ui/button"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
-import type { LlmConfig } from "@/stores/app-store"
+import type { LlmConfig, LlmSettingsSection } from "@/stores/app-store"
 import { saveLlmConfig } from "@/lib/project-store"
 import { providerSupportsWebSearch } from "@/lib/llm-providers"
 import { showToast } from "@/stores/toast-store"
@@ -229,7 +229,7 @@ const GLM_OCR_ROW: ProviderKeyRowData = {
   help: GLM_HELP,
 }
 
-type SectionId = "chat-model" | "api-keys" | "ocr" | "advanced"
+type SectionId = LlmSettingsSection
 
 interface SectionDef {
   id: SectionId
@@ -246,12 +246,12 @@ const SECTIONS: readonly SectionDef[] = [
 export function SettingsView() {
   const llmConfig = useAppStore((state) => state.llmConfig)
   const setLlmConfig = useAppStore((state) => state.setLlmConfig)
+  const activeSection = useAppStore((state) => state.llmSettingsSection)
+  const setActiveSection = useAppStore((state) => state.setLlmSettingsSection)
 
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
   const [baiduOcr, setBaiduOcr] = useState<BaiduOcrSettings>(() => ({ ...llmConfig.baiduOcr }))
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
-  const [activeSection, setActiveSection] = useState<SectionId>("chat-model")
-
   const lastSavedSnapshot = useRef<string>("")
 
   useEffect(() => {
