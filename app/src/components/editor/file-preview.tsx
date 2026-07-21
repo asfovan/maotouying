@@ -7,6 +7,7 @@ import {
   Music,
   FileSpreadsheet,
   FileQuestion,
+  ExternalLink,
   RefreshCw,
   ScanText,
   X,
@@ -38,6 +39,9 @@ interface FilePreviewProps {
   hideContentHeader?: boolean
   workspaceHeader?: {
     onClose: () => void
+    onOpenInTab?: () => void
+    status?: ReactNode
+    statusVariant?: "default" | "error"
   }
 }
 
@@ -91,7 +95,9 @@ export function FilePreview({
   const disableExtract = activeTask?.status === "running"
   const workspaceStatus = activeTask?.status === "running"
     ? activeTask.progress ?? "正文提取中..."
-    : extractionError ?? (activeTask?.status === "error" ? activeTask.error : null)
+    : extractionError
+      ?? (activeTask?.status === "error" ? activeTask.error : null)
+      ?? workspaceHeader?.status
 
   async function refreshCaseTree() {
     if (!currentCase) {
@@ -209,39 +215,57 @@ export function FilePreview({
   }
 
   const workspaceAction = workspaceHeader ? (
-    showExtraction ? (
-      <Button unstyled
-        variant="ghost"
-        type="button"
-        onClick={() => void handleExtract()}
-        disabled={disableExtract}
-        aria-label="提取正文"
-        tooltip="提取正文"
-        className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
-      >
-        {activeTask?.status === "running" ? (
-          <RefreshCw className="size-3.5 animate-spin" />
-        ) : (
-          <ScanText className="size-3.5" />
-        )}
-      </Button>
-    ) : (
+    <div className="flex shrink-0 items-center gap-1">
+      {showExtraction ? (
+        <Button unstyled
+          variant="ghost"
+          type="button"
+          onClick={() => void handleExtract()}
+          disabled={disableExtract}
+          aria-label="提取正文"
+          tooltip="提取正文"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
+        >
+          {activeTask?.status === "running" ? (
+            <RefreshCw className="size-3.5 animate-spin" />
+          ) : (
+            <ScanText className="size-3.5" />
+          )}
+        </Button>
+      ) : null}
+      {workspaceHeader.onOpenInTab ? (
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={workspaceHeader.onOpenInTab}
+          className="rounded-full px-2.5"
+        >
+          <ExternalLink className="size-3.5" />
+          在标签页打开
+        </Button>
+      ) : null}
       <Button unstyled
         variant="ghost"
         type="button"
         onClick={workspaceHeader.onClose}
         aria-label={`关闭 ${fileName}`}
+        tooltip="关闭预览"
         className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
       >
         <X className="size-3.5" />
       </Button>
-    )
+    </div>
   ) : null
 
   const workspaceHeaderProps = workspaceHeader ? {
     action: workspaceAction,
     status: workspaceStatus,
-    statusVariant: activeTask?.status === "running" ? "default" as const : "error" as const,
+    statusVariant: activeTask?.status === "running"
+      ? "default" as const
+      : extractionError || activeTask?.status === "error"
+        ? "error" as const
+        : workspaceHeader.statusVariant ?? "default" as const,
   } : undefined
 
   let previewContent: ReactNode

@@ -1,7 +1,10 @@
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
+  useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react"
@@ -12,46 +15,54 @@ import {
   type FtsSearchResult,
 } from "@/commands/fts"
 import { useIndexCase } from "@/hooks/use-index-case"
+import { toAppError } from "@/lib/app-error"
+import { normalizePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { Case } from "@/types/case"
-
-export const SEARCH_FOLDER_FILTER_OPTIONS = [
-  { label: "全部文件", value: "" },
-  { label: "原始材料", value: "materials/" },
-  { label: "草稿", value: "drafts/" },
-  { label: "笔记", value: "notes/" },
-  { label: "导出", value: "exports/" },
-]
-
-export function formatSearchIndexStatus(status: FtsIndexStatus | null) {
-  if (!status) {
-    return "索引状态尚未生成"
-  }
-
-  return `已索引 ${status.indexed_files}/${status.total_files} 个文件 · 搜索待 OCR ${status.needs_ocr} 个`
-}
+import {
+  buildSearchDirectoryTree,
+  collectSearchDirectoryPaths,
+  createSearchSubmission,
+  haveSearchConditionsChanged,
+  isLatestSearchRequest,
+  type SearchDirectoryNode,
+  type SearchSubmission,
+} from "./search-utils"
 
 export function formatSearchIndexedAt(lastIndexed: number | null) {
   if (!lastIndexed) {
     return "尚未完成索引"
   }
 
-  return `最近一次索引：${new Date(lastIndexed * 1000).toLocaleString("zh-CN")}`
+  return new Date(lastIndexed * 1000).toLocaleString("zh-CN")
+}
+
+function formatSearchError(error: unknown) {
+  const appError = toAppError(error)
+  return appError.hint
+    ? `${appError.title}：${appError.detail}（${appError.hint}）`
+    : `${appError.title}：${appError.detail}`
 }
 
 interface SearchViewContextValue {
   currentCase: Case | null
   searchQuery: string
   setSearchQuery: (query: string) => void
-  folderFilter: string
-  setFolderFilter: (value: string) => void
+  selectedDirectory: string
+  setSelectedDirectory: (directory: string) => void
+  directoryTree: SearchDirectoryNode[]
+  submittedSearch: SearchSubmission | null
+  conditionsChanged: boolean
   indexStatus: FtsIndexStatus | null
   results: FtsSearchResult | null
+  searchError: string | null
   searching: boolean
   loadingStatus: boolean
   isIndexing: boolean
+  drawerFilePath: string | null
+  setDrawerFilePath: (filePath: string | null) => void
   handleSearch: () => Promise<void>
   handleRebuildIndex: () => Promise<void>
 }
@@ -61,43 +72,97 @@ const SearchViewContext = createContext<SearchViewContextValue | null>(null)
 export function SearchViewProvider({ children }: { children: ReactNode }) {
   const activeView = useAppStore((state) => state.activeView)
   const currentCase = useAppStore((state) => state.currentCase)
+  const fileTree = useAppStore((state) => state.fileTree)
   const searchQuery = useAppStore((state) => state.searchQuery)
   const setSearchQuery = useAppStore((state) => state.setSearchQuery)
   const dataVersion = useAppStore((state) => state.dataVersion)
   const tasks = useBackgroundTaskStore((state) => state.tasks)
   const { startIndexing } = useIndexCase()
-  const [folderFilter, setFolderFilter] = useState("")
+  const [selectedDirectory, setSelectedDirectory] = useState("")
+  const [submittedSearch, setSubmittedSearch] = useState<SearchSubmission | null>(null)
   const [indexStatus, setIndexStatus] = useState<FtsIndexStatus | null>(null)
   const [results, setResults] = useState<FtsSearchResult | null>(null)
+  const [searchError, setSearchError] = useState<string | null>(null)
   const [searching, setSearching] = useState(false)
   const [loadingStatus, setLoadingStatus] = useState(false)
+  const [drawerFilePath, setDrawerFilePath] = useState<string | null>(null)
+  const searchRequestRef = useRef(0)
+  const statusRequestRef = useRef(0)
+  const currentCasePathRef = useRef(currentCase?.path ?? "")
+  currentCasePathRef.current = currentCase?.path ?? ""
+
+  const directoryTree = useMemo(
+    () => buildSearchDirectoryTree(currentCase?.path ?? "", fileTree),
+    [currentCase?.path, fileTree],
+  )
+
+  const conditionsChanged = useMemo(
+    () => currentCase
+      ? haveSearchConditionsChanged(
+          submittedSearch,
+          currentCase.path,
+          searchQuery,
+          selectedDirectory || currentCase.path,
+        )
+      : false,
+    [currentCase, searchQuery, selectedDirectory, submittedSearch],
+  )
 
   const isIndexing = tasks.some(
     (task) =>
-      task.taskType === "index" &&
-      task.sourceFilePath === currentCase?.path &&
-      task.status === "running",
+      task.taskType === "index"
+      && task.sourceFilePath === currentCase?.path
+      && task.status === "running",
   )
 
-  async function loadIndexStatus(casePath: string) {
-    setLoadingStatus(true)
-    try {
-      setIndexStatus(await ftsGetIndexStatus(casePath))
-    } catch (error) {
-      setIndexStatus(null)
-      showErrorToast(error, { operation: "读取索引状态" })
-    } finally {
-      setLoadingStatus(false)
+  const loadIndexStatus = useCallback(async (casePath: string) => {
+    const requestId = ++statusRequestRef.current
+    if (currentCasePathRef.current === casePath) {
+      setLoadingStatus(true)
     }
-  }
+
+    try {
+      const status = await ftsGetIndexStatus(casePath)
+      if (
+        requestId === statusRequestRef.current
+        && currentCasePathRef.current === casePath
+      ) {
+        setIndexStatus(status)
+      }
+      return status
+    } catch (error) {
+      if (
+        requestId === statusRequestRef.current
+        && currentCasePathRef.current === casePath
+      ) {
+        setIndexStatus(null)
+        showErrorToast(error, { operation: "读取索引状态" })
+      }
+      return null
+    } finally {
+      if (
+        requestId === statusRequestRef.current
+        && currentCasePathRef.current === casePath
+      ) {
+        setLoadingStatus(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
-    setFolderFilter("")
+    const nextCasePath = currentCase?.path ?? ""
+    searchRequestRef.current += 1
+    statusRequestRef.current += 1
+    setSearchQuery("")
+    setSelectedDirectory(nextCasePath)
+    setSubmittedSearch(null)
     setIndexStatus(null)
     setResults(null)
+    setSearchError(null)
     setSearching(false)
     setLoadingStatus(false)
-  }, [currentCase?.path])
+    setDrawerFilePath(null)
+  }, [currentCase?.path, setSearchQuery])
 
   useEffect(() => {
     if (!currentCase || activeView !== "search") {
@@ -105,7 +170,28 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
     }
 
     void loadIndexStatus(currentCase.path)
-  }, [activeView, currentCase?.path, dataVersion])
+  }, [activeView, currentCase, dataVersion, loadIndexStatus])
+
+  useEffect(() => {
+    if (activeView !== "search") {
+      setDrawerFilePath(null)
+    }
+  }, [activeView])
+
+  useEffect(() => {
+    if (!currentCase || !selectedDirectory || fileTree.length === 0) {
+      return
+    }
+
+    const normalizeDirectory = (path: string) => normalizePath(path).replace(/\/+$/, "")
+    const validDirectories = new Set([
+      normalizeDirectory(currentCase.path),
+      ...collectSearchDirectoryPaths(directoryTree).map(normalizeDirectory),
+    ])
+    if (!validDirectories.has(normalizeDirectory(selectedDirectory))) {
+      setSelectedDirectory(currentCase.path)
+    }
+  }, [currentCase, directoryTree, fileTree.length, selectedDirectory])
 
   async function handleSearch() {
     if (!currentCase) {
@@ -113,33 +199,82 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
       return
     }
 
-    const trimmedQuery = searchQuery.trim()
-    if (!trimmedQuery) {
-      setResults({
-        matches: [],
-        total: 0,
-        truncated: false,
-      })
+    const casePath = currentCase.path
+    const submission = createSearchSubmission(
+      casePath,
+      searchQuery,
+      selectedDirectory || casePath,
+    )
+    const requestId = ++searchRequestRef.current
+
+    setSubmittedSearch(submission)
+    setDrawerFilePath(null)
+    setResults(null)
+    setSearchError(null)
+
+    if (!submission.query) {
+      setSearching(false)
+      setResults({ matches: [], total: 0, truncated: false })
       return
     }
 
     setSearching(true)
     try {
-      if (!indexStatus || indexStatus.total_files === 0) {
-        await startIndexing(currentCase.path)
-        await loadIndexStatus(currentCase.path)
+      const effectiveStatus = await loadIndexStatus(casePath)
+      if (!isLatestSearchRequest(
+        requestId,
+        searchRequestRef.current,
+        casePath,
+        currentCasePathRef.current,
+      )) {
+        return
+      }
+
+      if (!effectiveStatus || effectiveStatus.total_files === 0) {
+        await startIndexing(casePath)
+        if (!isLatestSearchRequest(
+          requestId,
+          searchRequestRef.current,
+          casePath,
+          currentCasePathRef.current,
+        )) {
+          return
+        }
+        await loadIndexStatus(casePath)
       }
 
       const nextResults = await ftsSearch(
-        currentCase.path,
-        trimmedQuery,
-        folderFilter || undefined,
+        casePath,
+        submission.query,
+        submission.relativeFilter || undefined,
       )
-      setResults(nextResults)
+      if (isLatestSearchRequest(
+        requestId,
+        searchRequestRef.current,
+        casePath,
+        currentCasePathRef.current,
+      )) {
+        setResults(nextResults)
+      }
     } catch (error) {
-      showErrorToast(error, { operation: "搜索" })
+      if (isLatestSearchRequest(
+        requestId,
+        searchRequestRef.current,
+        casePath,
+        currentCasePathRef.current,
+      )) {
+        setSearchError(formatSearchError(error))
+        showErrorToast(error, { operation: "搜索" })
+      }
     } finally {
-      setSearching(false)
+      if (isLatestSearchRequest(
+        requestId,
+        searchRequestRef.current,
+        casePath,
+        currentCasePathRef.current,
+      )) {
+        setSearching(false)
+      }
     }
   }
 
@@ -148,9 +283,13 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
       return
     }
 
+    const casePath = currentCase.path
     try {
-      await startIndexing(currentCase.path)
-      await loadIndexStatus(currentCase.path)
+      await startIndexing(casePath)
+      if (currentCasePathRef.current !== casePath) {
+        return
+      }
+      await loadIndexStatus(casePath)
       if (searchQuery.trim()) {
         await handleSearch()
       }
@@ -165,13 +304,19 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
         currentCase,
         searchQuery,
         setSearchQuery,
-        folderFilter,
-        setFolderFilter,
+        selectedDirectory: selectedDirectory || currentCase?.path || "",
+        setSelectedDirectory,
+        directoryTree,
+        submittedSearch,
+        conditionsChanged,
         indexStatus,
         results,
+        searchError,
         searching,
         loadingStatus,
         isIndexing,
+        drawerFilePath,
+        setDrawerFilePath,
         handleSearch,
         handleRebuildIndex,
       }}

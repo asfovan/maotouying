@@ -17,6 +17,7 @@ const localUiModules = new Set(["file-type-icon", "loading-state", "truncated-te
 const componentModifications = {
   button: "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。",
   dialog: "新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。",
+  drawer: "同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索预览使用右向侧滑、模态遮罩、65%/960px 宽度和窄窗口全宽回退。",
   "alert-dialog": "同步 Base UI 结构，增加视口高度保护与 size 数据属性。",
   badge: "保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。",
   input: "保留既有业务 API；默认激活态使用与输入框边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。",

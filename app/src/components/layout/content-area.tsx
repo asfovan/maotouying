@@ -56,9 +56,6 @@ const DocumentDesensitizationPanel = lazy(() =>
 const DocumentDesensitizationHistorySidebar = lazy(() =>
   import("@/components/document-desensitization/document-desensitization-history-sidebar").then((module) => ({ default: module.DocumentDesensitizationHistorySidebar })),
 )
-const SearchTopBar = lazy(() =>
-  import("@/components/search/search-top-bar").then((module) => ({ default: module.SearchTopBar })),
-)
 const SearchPanel = lazy(() =>
   import("@/components/search/search-panel").then((module) => ({ default: module.SearchPanel })),
 )
@@ -166,23 +163,7 @@ export function ContentArea() {
     case "overview":
       return renderLazyView(<CaseOverview />)
     case "search":
-      return (
-        <div className="flex h-full min-h-0 flex-col">
-          {renderLazyView(<SearchTopBar />)}
-          <div className="min-h-0 flex-1">
-            <CompatibilityColumns sidebar={<SearchPanel />} sidebarClassName="w-[320px]">
-              <div className="flex h-full items-center justify-center p-8 text-center">
-                <div className="max-w-md space-y-2">
-                  <h2 className="text-lg font-semibold">全文搜索</h2>
-                  <p className="text-sm text-muted-foreground">
-                    在左侧查看结果；点击结果会打开或激活对应文件标签。
-                  </p>
-                </div>
-              </div>
-            </CompatibilityColumns>
-          </div>
-        </div>
-      )
+      return renderLazyView(<SearchPanel />)
     case "assistant":
       return renderLazyView(<ChatPanel />)
     case "commands":

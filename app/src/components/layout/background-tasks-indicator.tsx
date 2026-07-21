@@ -69,7 +69,7 @@ export function BackgroundTasksIndicator({ collapsed }: { collapsed: boolean }) 
         <Tooltip>
           <TooltipTrigger
             onClick={() => firstOpenTask?.open?.()}
-            className="relative flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+            className="relative flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
             aria-label={`${running.length} 个后台任务运行中`}
           >
             <Loader2 className="size-5 animate-spin" />
@@ -91,7 +91,7 @@ export function BackgroundTasksIndicator({ collapsed }: { collapsed: boolean }) 
       onOpenChange={setExpanded}
       className="mb-1 w-full shrink-0 rounded-md border border-[#E4DDD1] bg-[#F2EEE6] p-1 dark:border-border dark:bg-muted"
     >
-      <CollapsibleTrigger className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-muted-foreground transition-colors hover:bg-black/5 hover:text-foreground dark:hover:bg-white/5">
+      <CollapsibleTrigger className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-muted-foreground transition-colors hover:text-foreground">
         <Loader2 className="size-3.5 shrink-0 animate-spin" />
         <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">后台任务</span>
         <span className="text-[10px] tabular-nums">{running.length}</span>

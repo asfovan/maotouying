@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "phase": "PHASE 1",
-  "phaseStatus": "批次 1-5 已真机验收；PHASE 3 技能中心代码已完成，新增交互等待 Windows 真机验收",
+  "phaseStatus": "批次 1-5 已真机验收；PHASE 5 全文搜索单画布与文件 Drawer 代码已完成，等待 Windows 真机验收",
   "upstream": {
     "shadcn": "4.1.2",
     "style": "base-nova",
@@ -154,8 +154,8 @@
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/search/search-panel.tsx",
         "src/components/search/search-result-item.tsx",
-        "src/components/search/search-top-bar.tsx",
         "src/components/settings/permissions-panel.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-about.tsx",
@@ -227,12 +227,22 @@
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/search/search-panel.tsx",
         "src/components/skills/skill-editor-panel.tsx",
         "src/components/skills/skill-material-dialog.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx",
         "src/components/workflows/vip-required-dialog.tsx"
       ],
       "modifications": "新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。"
+    },
+    {
+      "module": "drawer",
+      "upstream": "shadcn@4.1.2 base-nova/drawer",
+      "status": "已同步",
+      "consumers": [
+        "src/components/search/search-file-drawer.tsx"
+      ],
+      "modifications": "同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索预览使用右向侧滑、模态遮罩、65%/960px 宽度和窄窗口全宽回退。"
     },
     {
       "module": "dropdown-menu",
@@ -252,6 +262,7 @@
         "src/components/evidence/evidence-file-list.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/layout/workspace-tabs.tsx",
+        "src/components/search/search-result-item.tsx",
         "src/components/skills/skill-material-dialog.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx",
         "src/components/ui/__tests__/file-type-icon.test.ts"
@@ -278,7 +289,7 @@
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/evidence/evidence-entry-edit-dialog.tsx",
         "src/components/evidence/evidence-meta-dialog.tsx",
-        "src/components/search/search-top-bar.tsx",
+        "src/components/search/search-panel.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
@@ -364,6 +375,7 @@
         "src/components/chat/chat-panel.tsx",
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/layout/app-layout.tsx",
+        "src/components/search/search-panel.tsx",
         "src/components/timeline/timeline-panel.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
@@ -378,6 +390,7 @@
         "src/components/evidence/evidence-book-pages.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/search/search-panel.tsx",
         "src/components/timeline/timeline-panel.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx"
       ],
@@ -392,7 +405,7 @@
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/llm/llm-model-selector.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
-        "src/components/search/search-top-bar.tsx",
+        "src/components/search/search-panel.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx"
@@ -493,6 +506,7 @@
         "src/components/layout/file-tree.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/search/search-panel.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
@@ -877,6 +891,19 @@
       }
     },
     {
+      "id": "src/components/search/search-panel.tsx#Dialog#1",
+      "file": "src/components/search/search-panel.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
       "id": "src/components/skills/skill-card.tsx#AlertDialog#1",
       "file": "src/components/skills/skill-card.tsx",
       "kind": "AlertDialog",
@@ -989,6 +1016,10 @@
       "separator": {
         "phase": "PHASE 11",
         "reason": "当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。"
+      },
+      "drawer": {
+        "phase": "PHASE 5",
+        "reason": "全文搜索文件 Drawer 的右侧弹出、Esc/遮罩/侧滑关闭、宽度回退和多格式预览等待 PHASE 5 Windows 真机验收。"
       }
     },
     "dialogs": {
@@ -1035,6 +1066,10 @@
       "src/components/ocr-cache/ocr-cache-panel.tsx#Dialog#1": {
         "phase": "PHASE 4",
         "reason": "OCR 目录选择随 PHASE 4 验收。"
+      },
+      "src/components/search/search-panel.tsx#Dialog#1": {
+        "phase": "PHASE 5",
+        "reason": "全文搜索的案件相对目录树选择弹窗等待 PHASE 5 Windows 真机验收。"
       },
       "src/components/layout/file-tree.tsx#AlertDialog#2": {
         "phase": "PHASE 3",
