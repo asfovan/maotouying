@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react"
 import {
   ChevronDown,
   ChevronRight,
-  CircleAlert,
   File,
   Folder,
 } from "lucide-react"
@@ -17,16 +16,13 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
-import {
-  buildFolderSkillWarningMessage,
-  findNodeByPath,
-  useRunSkill,
-} from "@/hooks/use-run-skill"
+import { findNodeByPath, useRunSkill } from "@/hooks/use-run-skill"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import type { Skill } from "@/lib/skill-types"
 import type { FileNode } from "@/types/case"
 import type { FolderSkillExecutionPlan } from "@/lib/folder-skill-types"
+import { FolderSkillPlanSummary } from "@/components/skills/folder-skill-plan-summary"
 
 function MaterialTreeNode({
   node,
@@ -50,7 +46,7 @@ function MaterialTreeNode({
     <div>
       <div
         className={cn(
-          "flex min-w-0 items-center rounded-lg border border-transparent",
+          "group flex min-w-0 items-center rounded-lg border border-transparent transition-colors hover:bg-[#E7E4DB]",
           selected && "border-border bg-selected-surface shadow-[0_1px_2px_rgb(37_38_34_/_10%)]",
         )}
         style={{ paddingLeft: 6 + depth * 16 }}
@@ -60,7 +56,7 @@ function MaterialTreeNode({
             unstyled
             type="button"
             variant="ghost"
-            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-surface-hover hover:text-foreground"
+            className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground group-hover:text-foreground"
             aria-label={expanded ? `收起 ${node.name}` : `展开 ${node.name}`}
             onClick={() => setExpanded((current) => !current)}
           >
@@ -79,7 +75,7 @@ function MaterialTreeNode({
           className={cn(
             "flex min-w-0 flex-1 items-center gap-2 rounded-md px-2 py-2 text-left text-sm",
             selectable
-              ? "text-foreground hover:bg-surface-hover"
+              ? "text-foreground"
               : "cursor-default text-muted-foreground",
           )}
           aria-pressed={selectable ? selected : undefined}
@@ -94,7 +90,9 @@ function MaterialTreeNode({
             <span
               className={cn(
                 "size-3.5 shrink-0 rounded-full border",
-                selected ? "border-primary bg-primary shadow-[inset_0_0_0_3px_white]" : "border-border",
+                selected
+                  ? "border-[#4B4C47] bg-[#4B4C47] shadow-[inset_0_0_0_3px_#FFFFFF]"
+                  : "border-[#A6A49B] bg-white",
               )}
               aria-hidden="true"
             />
@@ -181,16 +179,25 @@ export function SkillMaterialDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg" className="h-[min(720px,calc(100dvh-2rem))]">
+      <DialogContent
+        size="lg"
+        className={pendingPlan ? undefined : "h-[min(720px,calc(100dvh-2rem))]"}
+      >
         <DialogHeader>
-          <DialogTitle>选择要用于「{skill.name}」的材料</DialogTitle>
+          <DialogTitle>
+            {pendingPlan ? `确认「${skill.name}」的处理范围` : `选择要用于「${skill.name}」的材料`}
+          </DialogTitle>
           <DialogDescription>
-            {requiredKind === "file" ? "请选择一个案件文件。" : "请选择一个案件文件夹。"}
+            {pendingPlan
+              ? `已完成目录预检，请确认处理方式与覆盖范围。目标：${selectedNode?.name ?? "所选文件夹"}`
+              : requiredKind === "file" ? "请选择一个案件文件。" : "请选择一个案件文件夹。"}
           </DialogDescription>
         </DialogHeader>
 
-        <DialogBody className="rounded-xl border bg-background p-2">
-          {fileTree.length > 0 ? (
+        <DialogBody className={pendingPlan ? "px-0.5" : "rounded-xl border bg-background p-2"}>
+          {pendingPlan ? (
+            <FolderSkillPlanSummary plan={pendingPlan} />
+          ) : fileTree.length > 0 ? (
             <div className="space-y-0.5 py-1">
               {fileTree.map((node) => (
                 <MaterialTreeNode
@@ -214,19 +221,21 @@ export function SkillMaterialDialog({
           )}
         </DialogBody>
 
-        {pendingPlan ? (
-          <div className="flex shrink-0 gap-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">
-            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <div className="space-y-1">
-              <p className="whitespace-pre-line">{buildFolderSkillWarningMessage(pendingPlan)}</p>
-            </div>
-          </div>
-        ) : null}
-
         <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={running}>
-            取消
-          </Button>
+          {pendingPlan ? (
+            <>
+              <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={running}>
+                取消
+              </Button>
+              <Button type="button" variant="outline" onClick={() => setPendingPlan(null)} disabled={running}>
+                返回重选
+              </Button>
+            </>
+          ) : (
+            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={running}>
+              取消
+            </Button>
+          )}
           <Button
             type="button"
             onClick={() => void handleRun()}

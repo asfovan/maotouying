@@ -29,6 +29,15 @@ describe("skills-registry", () => {
     expect(getSkill("summarize_file")?.name).toBe("总结当前文件")
   })
 
+  it("delegates folder coverage to the execution plan without a fixed sample limit", () => {
+    const skill = getSkill("summarize_folder")
+
+    expect(skill?.userPromptTemplate).toContain("文件数量、批次与覆盖范围以执行计划为准")
+    expect(skill?.userPromptTemplate).not.toMatch(/至多 8 个|文件超过 8 个/)
+    expect(skill?.systemAddon).toContain("全面模式不得抽样或遗漏支持文件")
+    expect(skill?.systemAddon).not.toMatch(/至多 8 个|文件超过 8 个/)
+  })
+
   it("groups skills in the planned order", () => {
     const groups = getSkillGroups()
 

@@ -129,8 +129,12 @@
     --skill-icon: #D9963B;
   }
 
-  .skill-workflow-editor .zhenguo-milkdown-editor .milkdown .ProseMirror {
-    padding-bottom: 32px;
+  .skill-workflow-editor {
+    --background: #FFFFFF;
+  }
+
+  .assistant-response-bubble {
+    --markdown-inline-code-background: #D8D5CC;
   }
 
   .workspace-card-panel-group > [data-panel] {

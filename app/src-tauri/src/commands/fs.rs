@@ -30,8 +30,6 @@ const LEGACY_DOC_EXTS: &[&str] = &[
 ];
 const DIRECTORY_ENTRIES_DEFAULT_MAX: usize = 100;
 const DIRECTORY_ENTRIES_HARD_MAX: usize = 5_000;
-const DIRECTORY_ENTRIES_DEFAULT_DEPTH: usize = 1;
-const DIRECTORY_ENTRIES_HARD_DEPTH: usize = 8;
 const TEXT_RANGE_DEFAULT_LIMIT: u64 = 8192;
 const TEXT_RANGE_HARD_LIMIT: u64 = 1024 * 1024;
 const MAX_DIRECT_TEXT_BYTES: u64 = 32 * 1024 * 1024;
@@ -1270,6 +1268,34 @@ mod tests {
     }
 
     #[test]
+    fn recursive_directory_listing_has_no_implicit_depth_limit() {
+        let directory = tempdir().expect("temp dir");
+        let mut nested = directory.path().to_path_buf();
+        for depth in 1..=12 {
+            nested = nested.join(format!("level-{depth}"));
+            fs::create_dir(&nested).expect("create nested directory");
+        }
+        let deepest_file = nested.join("deep.txt");
+        fs::write(&deepest_file, b"deep content").expect("seed deepest file");
+        let deepest_path = deepest_file.to_string_lossy().to_string();
+
+        let result = list_directory_entries(
+            directory.path().to_string_lossy().to_string(),
+            Some(true),
+            Some(5_000),
+            None,
+        )
+        .expect("recursive listing");
+
+        assert!(!result.truncated);
+        assert!(!result.depth_limit_reached);
+        assert!(result
+            .entries
+            .iter()
+            .any(|entry| entry.path == deepest_path));
+    }
+
+    #[test]
     fn pdf_binary_reader_accepts_pdf_and_rejects_other_extensions() {
         let directory = tempdir().expect("temp dir");
         let pdf_path = directory.path().join("document.PDF");
@@ -2062,9 +2088,7 @@ pub fn list_directory_entries(
     let max_entries = max_entries
         .unwrap_or(DIRECTORY_ENTRIES_DEFAULT_MAX)
         .clamp(1, DIRECTORY_ENTRIES_HARD_MAX);
-    let max_depth = max_depth
-        .unwrap_or(DIRECTORY_ENTRIES_DEFAULT_DEPTH)
-        .clamp(1, DIRECTORY_ENTRIES_HARD_DEPTH);
+    let max_depth = max_depth.map(|value| value.max(1));
     let mut collector = DirectoryEntryCollector {
         recursive,
         max_entries,
@@ -2089,7 +2113,7 @@ pub fn list_directory_entries(
 struct DirectoryEntryCollector {
     recursive: bool,
     max_entries: usize,
-    max_depth: usize,
+    max_depth: Option<usize>,
     nodes: Vec<FileNode>,
     total: usize,
     truncated: bool,
@@ -2099,7 +2123,7 @@ struct DirectoryEntryCollector {
 
 impl DirectoryEntryCollector {
     fn collect(&mut self, dir: &Path, depth: usize) -> Result<(), String> {
-        if depth >= self.max_depth {
+        if matches!(self.max_depth, Some(max_depth) if depth >= max_depth) {
             self.depth_limit_reached = true;
             self.truncated = true;
             return Ok(());
@@ -2179,11 +2203,7 @@ impl DirectoryEntryCollector {
             }
             let name = entry.file_name().to_str().unwrap_or("").to_string();
             let is_dir = file_type.is_dir();
-            let size = if is_dir {
-                None
-            } else {
-                Some(metadata.len())
-            };
+            let size = if is_dir { None } else { Some(metadata.len()) };
             let modified_ns = metadata_modified_ns(&metadata, &entry_path).ok();
 
             self.total += 1;
@@ -2201,7 +2221,7 @@ impl DirectoryEntryCollector {
             }
 
             if self.recursive && is_dir {
-                if depth + 1 >= self.max_depth {
+                if matches!(self.max_depth, Some(max_depth) if depth + 1 >= max_depth) {
                     self.depth_limit_reached = true;
                     self.truncated = true;
                 } else {

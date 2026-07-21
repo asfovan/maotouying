@@ -135,7 +135,7 @@ export function ChatMessage({
             className={`rounded-lg px-3 py-2 text-sm ${
               isUser
                 ? "bg-primary text-primary-foreground"
-                : "bg-[#F2EEE6] text-foreground"
+                : "assistant-response-bubble bg-[#F2EEE6] text-foreground"
             }`}
           >
             {isUser ? (

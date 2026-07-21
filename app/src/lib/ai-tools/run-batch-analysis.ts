@@ -927,7 +927,6 @@ async function createCheckpoint(
   const listing = await listDirectoryEntries(scopePath, {
     recursive: true,
     maxEntries: BATCH_MAX_MANIFEST_ENTRIES,
-    maxDepth: 8,
   })
   if (listing.truncated) {
     throw createAppError(

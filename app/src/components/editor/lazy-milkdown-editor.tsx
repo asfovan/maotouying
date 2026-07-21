@@ -43,7 +43,7 @@ export function LazyMilkdownEditor({
 
   if (EditorComponent) {
     return (
-      <div className={`skill-workflow-editor min-w-0 ${fillAvailableSpace ? "h-full" : "h-60"}`}>
+      <div className={`skill-workflow-editor min-w-0 ${fillAvailableSpace ? "h-full min-h-0 flex-1" : "h-60"}`}>
         <EditorComponent {...props} />
       </div>
     )
@@ -55,13 +55,13 @@ export function LazyMilkdownEditor({
         value={props.initialValue}
         onChange={(event) => props.onChange(event.target.value)}
         disabled={props.disabled}
-        className={`${fillAvailableSpace ? "h-full" : "h-60"} min-h-0 w-full rounded-xl border border-input bg-background px-4 py-3 text-sm outline-none`}
+        className={`${fillAvailableSpace ? "h-full min-h-0 flex-1" : "h-60"} w-full rounded-xl border border-input bg-white px-4 py-3 text-sm outline-none dark:bg-white`}
       />
     )
   }
 
   return (
-    <div className={`flex ${fillAvailableSpace ? "h-full" : "h-60"} items-center justify-center rounded-xl border bg-background text-sm text-muted-foreground`}>
+    <div className={`flex ${fillAvailableSpace ? "h-full min-h-0 flex-1" : "h-60"} items-center justify-center rounded-xl border bg-white text-sm text-muted-foreground dark:bg-white`}>
       正在加载编辑器...
     </div>
   )

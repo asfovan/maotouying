@@ -50,11 +50,7 @@ import {
   relativePath,
   resolvePath,
 } from "@/lib/path-utils"
-import {
-  buildFolderSkillWarningMessage,
-  useRunSkill,
-  type SkillRunTarget,
-} from "@/hooks/use-run-skill"
+import { useRunSkill, type SkillRunTarget } from "@/hooks/use-run-skill"
 import { useAppStore } from "@/stores/app-store"
 import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
@@ -69,6 +65,7 @@ import {
 import type { FileNode } from "@/types/case"
 import type { Skill } from "@/lib/skill-types"
 import type { FolderSkillExecutionPlan } from "@/lib/folder-skill-types"
+import { FolderSkillPlanSummary } from "@/components/skills/folder-skill-plan-summary"
 
 type ContextMenuState =
   | {
@@ -582,11 +579,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
           <AlertDialogHeader>
             <AlertDialogTitle>仍然运行「{largeFolderSkill?.skillName ?? "技能"}」？</AlertDialogTitle>
             <AlertDialogDescription>
-              {largeFolderSkill
-                ? buildFolderSkillWarningMessage(largeFolderSkill.plan)
-                : ""}
+              已完成目录预检。请确认下面的处理策略、工作量和覆盖范围。
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {largeFolderSkill ? <FolderSkillPlanSummary plan={largeFolderSkill.plan} /> : null}
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
             <AlertDialogAction

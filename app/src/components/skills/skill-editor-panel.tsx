@@ -314,18 +314,14 @@ export function SkillEditorPanel() {
                   : <Maximize2 className="size-3.5" aria-hidden="true" />}
               </Button>
             </div>
-            <div
-              className={`min-w-0 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-3 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] sm:p-4 ${workflowExpanded ? "min-h-0 flex-1" : ""}`}
-            >
-              <LazyMilkdownEditor
-                editorKey={`skill-editor-${mode}-${draft.id}`}
-                initialValue={draft.userPromptTemplate}
-                disabled={saving}
-                fillAvailableSpace={workflowExpanded}
-                onChange={(next) => updateDraft({ userPromptTemplate: next })}
-                onError={(message) => showToast(message, "error")}
-              />
-            </div>
+            <LazyMilkdownEditor
+              editorKey={`skill-editor-${mode}-${draft.id}`}
+              initialValue={draft.userPromptTemplate}
+              disabled={saving}
+              fillAvailableSpace={workflowExpanded}
+              onChange={(next) => updateDraft({ userPromptTemplate: next })}
+              onError={(message) => showToast(message, "error")}
+            />
           </section>
 
           <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>

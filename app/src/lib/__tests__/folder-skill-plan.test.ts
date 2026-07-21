@@ -102,9 +102,16 @@ describe("folder skill planning", () => {
           size: 8192,
           modified_ns: "3000",
         },
+        {
+          name: "scan.jpg",
+          path: `${TARGET_PATH}/scan.jpg`,
+          is_dir: false,
+          size: 2048,
+          modified_ns: "4000",
+        },
       ],
       truncated: false,
-      total: 3,
+      total: 4,
       depthLimitReached: false,
       issues: [],
     })
@@ -118,15 +125,19 @@ describe("folder skill planning", () => {
     expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(TARGET_PATH, {
       recursive: true,
       maxEntries: 5_000,
-      maxDepth: 8,
     })
     expect(result.workload).toMatchObject({
-      totalFiles: 3,
-      supportedFiles: 2,
+      totalFiles: 4,
+      supportedFiles: 3,
       unsupportedFiles: 1,
-      totalBytes: 13_312,
+      totalBytes: 15_360,
       pdfTotalPages: 42,
     })
+    expect(result.workload.files).toContainEqual(expect.objectContaining({
+      relativePath: "materials/scan.jpg",
+      extension: "jpg",
+      supported: true,
+    }))
     expect(result.directoryFingerprint).toHaveLength(16)
   })
 
@@ -217,18 +228,18 @@ describe("folder skill planning", () => {
       "文件数超过 20 个",
       "材料总大小超过 100 MB",
       "PDF 总页数超过 200 页",
-      "存在 1 个不支持的文件",
+      "有 1 个文件格式暂不支持，将跳过",
       "存在无法读取或无法完整统计的材料",
     ]))
     expect(plan.estimatedBatchCount).toBe(2)
   })
 
-  it("rejects a directory that exceeds the manifest or depth hard limit", async () => {
+  it("rejects a directory that exceeds the manifest entry hard limit", async () => {
     mocks.listDirectoryEntries.mockResolvedValue({
       entries: entries(2),
       truncated: true,
       total: 5_001,
-      depthLimitReached: true,
+      depthLimitReached: false,
       issues: [],
     })
 

@@ -120,6 +120,7 @@ describe("skill-runner", () => {
     expect(execution.folderPlan).toEqual(plan)
     expect(execution.skillMeta.folderPlan).toEqual(plan)
     expect(execution.systemAddon).toContain("folder-plan-1")
+    expect(execution.systemAddon).toContain("文件数量、批大小和覆盖范围只以本执行计划为准")
     expect(execution.systemAddon).toContain("不得只处理首批")
   })
 })

@@ -3,7 +3,6 @@ export const FOLDER_SKILL_CONFIRM_FILE_COUNT = 20
 export const FOLDER_SKILL_CONFIRM_TOTAL_BYTES = 100 * 1024 * 1024
 export const FOLDER_SKILL_CONFIRM_PDF_PAGES = 200
 export const FOLDER_SKILL_MAX_ENTRIES = 5_000
-export const FOLDER_SKILL_MAX_DEPTH = 8
 
 export const FOLDER_SKILL_SUPPORTED_EXTENSIONS = [
   "txt",
@@ -17,6 +16,9 @@ export const FOLDER_SKILL_SUPPORTED_EXTENSIONS = [
   "xml",
   "html",
   "pdf",
+  "jpg",
+  "jpeg",
+  "png",
   "docx",
   "pptx",
   "xlsx",

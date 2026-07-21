@@ -13,7 +13,6 @@ import {
   FOLDER_SKILL_CONFIRM_FILE_COUNT,
   FOLDER_SKILL_CONFIRM_PDF_PAGES,
   FOLDER_SKILL_CONFIRM_TOTAL_BYTES,
-  FOLDER_SKILL_MAX_DEPTH,
   FOLDER_SKILL_MAX_ENTRIES,
   FOLDER_SKILL_SUPPORTED_EXTENSIONS,
   type FolderSkillExecutionPlan,
@@ -234,12 +233,11 @@ export async function scanFolderSkillWorkload(params: {
   const listing = await listDirectoryEntries(targetDirectory, {
     recursive: true,
     maxEntries: FOLDER_SKILL_MAX_ENTRIES,
-    maxDepth: FOLDER_SKILL_MAX_DEPTH,
   })
-  if (listing.truncated || listing.depthLimitReached) {
+  if (listing.truncated) {
     throw createAppError(
       "INPUT_TOO_HEAVY",
-      `目录超过 ${FOLDER_SKILL_MAX_ENTRIES.toLocaleString()} 个条目或 ${FOLDER_SKILL_MAX_DEPTH} 层深度的处理上限。`,
+      `目录超过 ${FOLDER_SKILL_MAX_ENTRIES.toLocaleString()} 个条目的处理上限。`,
       { hint: "请缩小到更具体的子文件夹后重试。" },
     )
   }
@@ -325,7 +323,7 @@ function confirmationReasons(workload: FolderSkillWorkload): string[] {
     reasons.push(`PDF 总页数超过 ${FOLDER_SKILL_CONFIRM_PDF_PAGES} 页`)
   }
   if (workload.unsupportedFiles > 0) {
-    reasons.push(`存在 ${workload.unsupportedFiles} 个不支持的文件`)
+    reasons.push(`有 ${workload.unsupportedFiles} 个文件格式暂不支持，将跳过`)
   }
   if (
     workload.unreadableFiles > 0
@@ -421,6 +419,7 @@ export function buildFolderSkillExecutionAddon(
     `目标目录：${plan.targetDirectory}`,
     `策略：${plan.strategy}`,
     `策略原因：${plan.strategyReason}`,
+    "文件数量、批大小和覆盖范围只以本执行计划为准；技能正文中的固定抽样数量或旧版 read_file 建议一律忽略。",
     strategyInstruction,
     `调用 run_batch_analysis 时必须传 folder_plan_id=${plan.planId}${resumeTaskId ? `、resume_task_id=${resumeTaskId}` : ""}。`,
     "批处理返回后，最终答复必须按返回的覆盖报告明确列出总数、完成、失败、跳过、待处理和处理模式；只有全面模式且 pending=0、failed=0、无未确认跳过时，才可称为全面分析完成。",

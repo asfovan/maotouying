@@ -160,7 +160,7 @@ function createFolderPlan(
     relativePath,
     sizeBytes: 100,
     modifiedNs: "1000",
-    extension: "txt",
+    extension: relativePath.split(".").pop()?.toLowerCase() ?? "",
     supported: true,
     pdfPages: 0,
   }))
@@ -229,6 +229,10 @@ describe("run_batch_analysis", () => {
       warnings: [],
     }))
     mocks.readFile.mockImplementation(async (path: string) => `正文：${path}`)
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "统一文档正文",
+      source: "native",
+    })
     mocks.readTextFileRange.mockImplementation(async (
       _path: string,
       offset: number,
@@ -347,6 +351,69 @@ describe("run_batch_analysis", () => {
       },
     })
     expect(mocks.readFile).toHaveBeenCalledTimes(30)
+  })
+
+  it("processes JPG files through the shared OCR document reader", async () => {
+    const paths = ["materials/scan.jpg"]
+    setFiles(paths)
+    const plan = createFolderPlan(paths)
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "OCR 提取的图片正文",
+      source: "ocr",
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: plan.targetDirectory,
+        folder_plan_id: plan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: plan },
+    ))
+
+    expect(result).toMatchObject({
+      status: "completed",
+      completedFiles: 1,
+      failedFiles: 0,
+      skippedFiles: 0,
+    })
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith(expect.objectContaining({
+      casePath: CASE_PATH,
+      absoluteFilePath: `${CASE_PATH}/materials/scan.jpg`,
+      owner: "assistant",
+    }))
+    expect(mocks.readFile).not.toHaveBeenCalled()
+  })
+
+  it("reports a JPG OCR error as failed instead of unsupported or skipped", async () => {
+    const paths = ["materials/scan.jpg"]
+    setFiles(paths)
+    const plan = createFolderPlan(paths)
+    mocks.readCaseDocumentText.mockRejectedValue(new Error("OCR 请求失败"))
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: plan.targetDirectory,
+        folder_plan_id: plan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: plan },
+    ))
+
+    expect(result).toMatchObject({
+      status: "partial",
+      completedFiles: 0,
+      failedFiles: 1,
+      skippedFiles: 0,
+      pendingFiles: 0,
+      folderSkill: {
+        coverage: {
+          failed: 1,
+          skipped: 0,
+          completeCoverage: false,
+        },
+      },
+    })
   })
 
   it("reads only retrieval hits and labels the result as non-comprehensive", async () => {

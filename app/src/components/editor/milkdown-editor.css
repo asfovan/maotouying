@@ -227,3 +227,49 @@
 .zhenguo-milkdown-editor .milkdown .crepe-placeholder::before {
   color: var(--muted-foreground);
 }
+
+/*
+ * The skill editor has a fixed-height workflow field. Keep every Milkdown
+ * wrapper inside that height and let only the document body scroll. These
+ * rules live in this unlayered stylesheet so they load after Crepe's theme;
+ * putting them in index.css's components layer cannot override Crepe's
+ * unlayered min-height declarations.
+ */
+.skill-workflow-editor {
+  overflow: hidden;
+}
+
+.skill-workflow-editor .zhenguo-milkdown-editor {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.skill-workflow-editor .zhenguo-milkdown-editor [data-milkdown-root] {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: auto;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.skill-workflow-editor .zhenguo-milkdown-editor .milkdown {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.skill-workflow-editor .zhenguo-milkdown-editor .milkdown .milkdown-top-bar {
+  flex: 0 0 auto;
+}
+
+.skill-workflow-editor .zhenguo-milkdown-editor .milkdown .ProseMirror {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: 32px;
+}
