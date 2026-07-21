@@ -15,6 +15,7 @@ import { useUnreadAnnouncementCount } from "@/stores/announcement-store"
 import { useAuthStore } from "@/stores/auth-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import type { WorkspaceView } from "@/types/workspace"
+import { openAssistantWindow } from "@/lib/assistant-window"
 import mainLogoUrl from "../../../logo.png"
 
 const NAV_ITEMS: readonly {
@@ -148,8 +149,10 @@ export function IconSidebar({
               key: view,
               label,
               icon,
-              active: activeWorkspaceView === view,
-              onClick: () => openWorkspaceView(view),
+              active: view !== "assistant" && activeWorkspaceView === view,
+              onClick: view === "assistant"
+                ? () => void openAssistantWindow()
+                : () => openWorkspaceView(view),
             }),
           )}
         </div>

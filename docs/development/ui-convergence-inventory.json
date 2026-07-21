@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "phase": "PHASE 1",
-  "phaseStatus": "批次 1-4 已真机验收，后续功能批次按所属 PHASE 延后验证",
+  "phaseStatus": "批次 1-5 已真机验收，后续功能批次按所属 PHASE 延后验证",
   "upstream": {
     "shadcn": "4.1.2",
     "style": "base-nova",
@@ -353,6 +353,7 @@
       "upstream": "shadcn@4.1.2 base-nova/resizable",
       "status": "已真机验证",
       "consumers": [
+        "src/components/chat/chat-panel.tsx",
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/layout/app-layout.tsx",
         "src/components/timeline/timeline-panel.tsx"
@@ -404,7 +405,8 @@
       "upstream": "shadcn@4.1.2 base-nova/sonner",
       "status": "已真机验证",
       "consumers": [
-        "src/App.tsx"
+        "src/App.tsx",
+        "src/components/assistant/assistant-window-app.tsx"
       ],
       "modifications": "不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。"
     },
@@ -453,7 +455,9 @@
       "status": "已真机验证",
       "consumers": [
         "src/App.tsx",
+        "src/components/assistant/assistant-window-app.tsx",
         "src/components/chat/chat-model-toolbar.tsx",
+        "src/components/chat/chat-panel.tsx",
         "src/components/editor/markdown-document-actions.tsx",
         "src/components/editor/markdown-editor-toolbar.tsx",
         "src/components/evidence/evidence-book-results.tsx",
@@ -635,26 +639,26 @@
       "id": "src/components/chat/save-assistant-message-dialog.tsx#Dialog#1",
       "file": "src/components/chat/save-assistant-message-dialog.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
       "id": "src/components/chat/tool-budget-dialog.tsx#Dialog#1",
       "file": "src/components/chat/tool-budget-dialog.tsx",
       "kind": "Dialog",
-      "status": "已迁移",
+      "status": "已真机验证",
       "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
+        "normal": "已真机验证",
+        "disabled": "已真机验证",
+        "loading": "已真机验证",
+        "error": "已真机验证",
+        "longContent": "已真机验证"
       }
     },
     {
@@ -901,7 +905,8 @@
     1,
     2,
     3,
-    4
+    4,
+    5
   ],
   "deferredVerification": {
     "components": {
@@ -922,14 +927,6 @@
       "src/components/announcements/announcement-popup.tsx#Dialog#1": {
         "phase": "PHASE 10",
         "reason": "公告入口随账户、设置与公告阶段验收。"
-      },
-      "src/components/chat/save-assistant-message-dialog.tsx#Dialog#1": {
-        "phase": "PHASE 2",
-        "reason": "保存助手消息随原生 AI 助手窗口验收。"
-      },
-      "src/components/chat/tool-budget-dialog.tsx#Dialog#1": {
-        "phase": "PHASE 2",
-        "reason": "工具预算提示随原生 AI 助手窗口验收。"
       },
       "src/components/evidence/evidence-book-setup.tsx#Dialog#1": {
         "phase": "PHASE 7",

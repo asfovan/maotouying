@@ -80,14 +80,14 @@ export function ChatInput({
 
   return (
     <div className="flex items-end gap-2 p-3">
-      <div className="flex-1 rounded-md border bg-background px-3 py-2">
+      <div className="flex-1 rounded-md border bg-transparent px-3 py-2">
         {pendingChatMentions.length > 0 && (
           <div className="relative mb-2 rounded-md border bg-muted/20 p-2 pr-9">
             <div className="flex flex-wrap gap-2">
               {pendingChatMentions.map((mention) => (
                 <span
                   key={mention.path}
-                  className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300"
+                  className="inline-flex items-center gap-1 rounded-md bg-[#E7E4DB] px-2 py-1 font-mono text-xs text-slate-700 dark:text-slate-300"
                 >
                   <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
                   <span>{mention.kind === "directory" ? `\`@${mention.title}/\`` : `\`@${mention.title}\``}</span>

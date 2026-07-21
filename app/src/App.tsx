@@ -54,6 +54,7 @@ import {
   normalizeWorkspaceSession,
 } from "@/lib/workspace-session"
 import type { FileNode } from "@/types/case"
+import { setupMainAssistantWindowBridge } from "@/lib/assistant-window"
 
 const INIT_TIMEOUT_MS = 3000
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
@@ -149,6 +150,22 @@ function AuthenticatedApp() {
 
   useEffect(() => {
     return setupAutoSave()
+  }, [])
+
+  useEffect(() => {
+    let disposed = false
+    let cleanup: (() => void) | undefined
+    void setupMainAssistantWindowBridge().then((nextCleanup) => {
+      if (disposed) {
+        nextCleanup()
+        return
+      }
+      cleanup = nextCleanup
+    })
+    return () => {
+      disposed = true
+      cleanup?.()
+    }
   }, [])
 
   useEffect(() => {

@@ -112,7 +112,7 @@ export function ChatMessage({
             {message.mentionedFiles.map((mention) => (
               <span
                 key={mention.path}
-                className="inline-flex items-center gap-1 rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground"
+                className="inline-flex items-center gap-1 rounded-md bg-[#E7E4DB] px-2 py-1 font-mono text-xs text-muted-foreground"
               >
                 <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
                 <span>{mention.kind === "directory" ? `@${mention.title}/` : `@${mention.title}`}</span>
@@ -133,7 +133,7 @@ export function ChatMessage({
             className={`rounded-lg px-3 py-2 text-sm ${
               isUser
                 ? "bg-primary text-primary-foreground"
-                : "bg-muted text-foreground"
+                : "bg-[#F2EEE6] text-foreground"
             }`}
           >
             {isUser ? (
@@ -248,7 +248,7 @@ export function StreamingMessage({
       </div>
       <div className="max-w-[85%] space-y-2">
         {thinkingBlocks?.length ? <ThinkingBlock blocks={thinkingBlocks} /> : null}
-        <div className="rounded-lg bg-muted px-3 py-2 text-sm text-foreground">
+        <div className="rounded-lg bg-[#F2EEE6] px-3 py-2 text-sm text-foreground">
           <p className="whitespace-pre-wrap break-words leading-7">{content || "思考中..."}</p>
         </div>
       </div>
@@ -272,7 +272,6 @@ function CopyButton({ content }: { content: string }) {
       onClick={() => {
         void handleCopy()
       }}
-      title="复制"
     />
   )
 }

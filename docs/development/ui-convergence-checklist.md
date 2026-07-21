@@ -3,10 +3,10 @@
 > 本文由 `app/scripts/audit-ui.mjs --update-inventory` 生成；完整机器可读清单见 `ui-convergence-inventory.json`。
 > Windows 真机入口与操作步骤见 `ui-convergence-windows-guide.md`。
 
-- 当前状态：批次 1-4 已真机验收，后续功能批次按所属 PHASE 延后验证
+- 当前状态：批次 1-5 已真机验收，后续功能批次按所属 PHASE 延后验证
 - UI 组件：21/23 已真机验证
-- Dialog/AlertDialog：15/30 已真机验证
-- 已验收批次：1、2、3、4
+- Dialog/AlertDialog：17/30 已真机验证
+- 已验收批次：1、2、3、4、5
 - 当前门禁范围用户明确验收：是
 
 ## Toast 开源方案
@@ -34,15 +34,15 @@
 | loading-state | 本地扩展 | 已真机验证 | — | 10 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 4 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
 | radio-group | shadcn@4.1.2 base-nova/radio-group | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 4 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | scroll-area | shadcn@4.1.2 base-nova/scroll-area | 已真机验证 | — | 9 | 保留 hideScrollbar 兼容属性。 |
 | select | shadcn@4.1.2 base-nova/select | 已真机验证 | — | 8 | 同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API。 |
 | separator | shadcn@4.1.2 base-nova/separator | 已同步 | PHASE 11：当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| sonner | shadcn@4.1.2 base-nova/sonner | 已真机验证 | — | 1 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
+| sonner | shadcn@4.1.2 base-nova/sonner | 已真机验证 | — | 2 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
 | switch | shadcn@4.1.2 base-nova/switch | 已真机验证 | — | 2 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
 | tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
 | textarea | shadcn@4.1.2 base-nova/textarea | 已真机验证 | — | 11 | 保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
-| tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 15 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。 |
+| tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 17 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。 |
 | truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 8 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 
 ## Dialog / AlertDialog
@@ -60,8 +60,8 @@
 | src/components/auth/login-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
 | src/components/case/create-case-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
 | src/components/case/import-materials-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
-| src/components/chat/save-assistant-message-dialog.tsx | Dialog | 已迁移 | PHASE 2：保存助手消息随原生 AI 助手窗口验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/chat/tool-budget-dialog.tsx | Dialog | 已迁移 | PHASE 2：工具预算提示随原生 AI 助手窗口验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/chat/save-assistant-message-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/chat/tool-budget-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
 | src/components/editor/markdown-document-actions.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
 | src/components/evidence/evidence-book-setup.tsx | Dialog | 已迁移 | PHASE 7：证据册说明随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-entry-edit-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据内容和页码编辑随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |

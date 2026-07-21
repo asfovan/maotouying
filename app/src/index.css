@@ -120,6 +120,24 @@
     transition: none;
   }
 
+  .assistant-history-panel-group > [data-panel] {
+    transition: flex-grow 180ms ease-out;
+  }
+
+  .assistant-history-toggle {
+    transition:
+      left 180ms ease-out,
+      transform 180ms ease-out,
+      color 150ms ease-out,
+      background-color 150ms ease-out,
+      box-shadow 150ms ease-out;
+  }
+
+  .assistant-history-layout:has([data-separator="active"]) .assistant-history-toggle,
+  .assistant-history-panel-group:has(> [data-separator="active"]) > [data-panel] {
+    transition: none;
+  }
+
   .workspace-menu-item-active {
     box-shadow:
       inset 0 0 0 1px #D8D5CC,
@@ -265,7 +283,9 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .workspace-card-panel-group > [data-panel] {
+  .workspace-card-panel-group > [data-panel],
+  .assistant-history-panel-group > [data-panel],
+  .assistant-history-toggle {
     transition: none;
   }
 }

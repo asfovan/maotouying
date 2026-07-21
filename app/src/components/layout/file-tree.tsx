@@ -57,6 +57,7 @@ import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
+import { openAssistantWindow } from "@/lib/assistant-window"
 import {
   getDirtyDocuments,
   useEditorSessionStore,
@@ -331,7 +332,6 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
-  const openWorkspaceView = useAppStore((s) => s.openWorkspaceView)
   const openFileTab = useAppStore((s) => s.openFileTab)
   const removeFileTabsUnderPath = useAppStore((s) => s.removeFileTabsUnderPath)
   const contractReviewFile = useAppStore((s) => s.contractReviewFile)
@@ -473,9 +473,8 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   }
 
   function askAiAboutNode(node: FileNode, kind: "file" | "directory") {
-    if (openWorkspaceView("assistant")) {
-      addNodeToChat(node, kind)
-    }
+    addNodeToChat(node, kind)
+    void openAssistantWindow()
   }
 
   function handleSelectFile(node: FileNode) {

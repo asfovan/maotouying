@@ -23,6 +23,10 @@ import {
 import { normalizeBaiduOcrSettings } from "@/lib/ocr-providers"
 import { enqueueWorkspacePersistence } from "@/lib/workspace-persistence-queue"
 import {
+  normalizeAssistantWindowLayoutState,
+  type AssistantWindowLayoutState,
+} from "@/lib/assistant-window-layout"
+import {
   normalizePanelLayoutState,
   normalizeWorkspaceCasePath,
 } from "@/lib/workspace-session"
@@ -34,6 +38,7 @@ const LAST_CASE_KEY = "lastCase"
 const DISMISSED_ANNOUNCEMENT_POPUP_IDS_KEY = "dismissedAnnouncementPopupIds"
 const WORKSPACE_SESSIONS_V1_KEY = "workspaceSessionsV1"
 const PANEL_LAYOUT_V1_KEY = "panelLayoutV1"
+const ASSISTANT_WINDOW_LAYOUT_V1_KEY = "assistantWindowLayoutV1"
 
 async function getStore() {
   return load(STORE_NAME, { defaults: {}, autoSave: true })
@@ -101,6 +106,28 @@ async function savePanelLayoutState(state: PanelLayoutState): Promise<void> {
 
 export function queuePanelLayoutStateSave(state: PanelLayoutState): Promise<void> {
   return enqueueWorkspacePersistence(() => savePanelLayoutState(state))
+}
+
+export async function loadAssistantWindowLayoutState(): Promise<AssistantWindowLayoutState> {
+  const store = await getStore()
+  const saved = await store.get<unknown>(ASSISTANT_WINDOW_LAYOUT_V1_KEY)
+  return normalizeAssistantWindowLayoutState(saved)
+}
+
+async function saveAssistantWindowLayoutState(
+  state: AssistantWindowLayoutState,
+): Promise<void> {
+  const store = await getStore()
+  await store.set(
+    ASSISTANT_WINDOW_LAYOUT_V1_KEY,
+    normalizeAssistantWindowLayoutState(state),
+  )
+}
+
+export function queueAssistantWindowLayoutStateSave(
+  state: AssistantWindowLayoutState,
+): Promise<void> {
+  return enqueueWorkspacePersistence(() => saveAssistantWindowLayoutState(state))
 }
 
 export async function loadDismissedAnnouncementPopupIds(): Promise<number[]> {

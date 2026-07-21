@@ -7,6 +7,7 @@ import { readEvidenceBook } from "@/lib/evidence-book-store"
 import { readTimelineEvents } from "@/lib/timeline-events-persistence"
 import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
+import { openAssistantWindow } from "@/lib/assistant-window"
 
 interface StatCard {
   key: "materials" | "drafts" | "notes" | "exports"
@@ -116,7 +117,7 @@ export function CaseOverview() {
             <Search />
             搜索
           </Button>
-          <Button size="sm" variant="outline" onClick={() => setActiveView("assistant")}>
+          <Button size="sm" variant="outline" onClick={() => void openAssistantWindow()}>
             <MessageSquare />
             AI 助手
           </Button>
