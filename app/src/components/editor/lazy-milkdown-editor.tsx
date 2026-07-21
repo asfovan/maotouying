@@ -2,7 +2,14 @@ import { Textarea } from "@/components/ui/textarea"
 import { useEffect, useState, type ComponentType } from "react"
 import type { MilkdownEditorProps } from "@/components/editor/milkdown-editor"
 
-export function LazyMilkdownEditor(props: MilkdownEditorProps) {
+interface LazyMilkdownEditorProps extends MilkdownEditorProps {
+  fillAvailableSpace?: boolean
+}
+
+export function LazyMilkdownEditor({
+  fillAvailableSpace = false,
+  ...props
+}: LazyMilkdownEditorProps) {
   const [EditorComponent, setEditorComponent] = useState<ComponentType<MilkdownEditorProps> | null>(
     null,
   )
@@ -35,7 +42,11 @@ export function LazyMilkdownEditor(props: MilkdownEditorProps) {
   }, [loadError, props.onError])
 
   if (EditorComponent) {
-    return <EditorComponent {...props} />
+    return (
+      <div className={`skill-workflow-editor min-w-0 ${fillAvailableSpace ? "h-full" : "h-60"}`}>
+        <EditorComponent {...props} />
+      </div>
+    )
   }
 
   if (loadError) {
@@ -44,13 +55,13 @@ export function LazyMilkdownEditor(props: MilkdownEditorProps) {
         value={props.initialValue}
         onChange={(event) => props.onChange(event.target.value)}
         disabled={props.disabled}
-        className="min-h-[320px] w-full rounded-xl border border-input bg-background px-4 py-3 text-sm outline-none"
+        className={`${fillAvailableSpace ? "h-full" : "h-60"} min-h-0 w-full rounded-xl border border-input bg-background px-4 py-3 text-sm outline-none`}
       />
     )
   }
 
   return (
-    <div className="flex min-h-[320px] items-center justify-center rounded-xl border bg-background text-sm text-muted-foreground">
+    <div className={`flex ${fillAvailableSpace ? "h-full" : "h-60"} items-center justify-center rounded-xl border bg-background text-sm text-muted-foreground`}>
       正在加载编辑器...
     </div>
   )

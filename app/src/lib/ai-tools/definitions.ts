@@ -234,6 +234,10 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
             type: "string",
             description: "恢复既有 checkpoint 时填写；恢复时 scope/path/instruction 可省略。",
           },
+          folder_plan_id: {
+            type: "string",
+            description: "文件夹技能执行计划 ID；仅由系统生成的文件夹技能计划使用。",
+          },
           retry_failed: {
             type: "boolean",
             default: true,
@@ -247,7 +251,7 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
           max_files_per_run: {
             type: "integer",
             default: 20,
-            description: "本次高层调用最多处理文件数，默认 20，上限 50；剩余文件保留为 pending，可用 taskId 继续。",
+            description: "普通批处理本次最多处理文件数，默认 20，上限 50；文件夹技能计划固定每批 20 个并在同一任务内自动继续。",
           },
         },
       },

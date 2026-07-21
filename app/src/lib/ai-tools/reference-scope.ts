@@ -116,7 +116,13 @@ export async function getReferenceScopeDenial(
 
   if (toolName === "run_batch_analysis") {
     if (typeof args.resume_task_id === "string" && args.resume_task_id.trim()) {
-      return buildDeniedResult("恢复历史全案或目录批量分析")
+      const requestedPlanId = typeof args.folder_plan_id === "string"
+        ? args.folder_plan_id.trim()
+        : ""
+      if (!context.folderSkillPlan || requestedPlanId !== context.folderSkillPlan.planId) {
+        return buildDeniedResult("恢复历史全案或目录批量分析")
+      }
+      return validatePathAccess(context.folderSkillPlan.targetDirectory, "directory", context)
     }
     if (args.scope === "case") {
       return buildDeniedResult("进行全案批量分析")

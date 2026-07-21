@@ -12,6 +12,7 @@ const mocks = vi.hoisted(() => ({
     return vi.fn()
   }),
   showErrorToast: vi.fn(),
+  showToast: vi.fn(),
 }))
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -31,11 +32,13 @@ vi.mock("@tauri-apps/api/window", () => ({
 
 vi.mock("@/stores/toast-store", () => ({
   showErrorToast: mocks.showErrorToast,
+  showToast: mocks.showToast,
 }))
 
 import {
   applyAssistantWindowContextState,
   openAssistantWindow,
+  runSkillInAssistantWindow,
   setupMainAssistantWindowBridge,
 } from "@/lib/assistant-window"
 import { useAppStore } from "@/stores/app-store"
@@ -192,5 +195,56 @@ describe("assistant window lifecycle", () => {
     expect(useAppStore.getState().pendingChatMentions).toEqual([
       expect.objectContaining({ path: "E:/cases/demo/materials/付款记录.xlsx" }),
     ])
+  })
+
+  it("queues the first skill request until the assistant listener reports ready", async () => {
+    const existingWindow = {
+      isMinimized: vi.fn(async () => false),
+      unminimize: vi.fn(async () => {}),
+      show: vi.fn(async () => {}),
+      setFocus: vi.fn(async () => {}),
+    }
+    mocks.getByLabel.mockResolvedValue(existingWindow)
+    const stop = await setupMainAssistantWindowBridge()
+
+    await expect(runSkillInAssistantWindow({
+      requestId: "skill-1",
+      casePath: "E:/cases/demo",
+      execution: {
+        userMessage: "请总结合同。",
+        displayContent: "已应用技能：合同总结",
+        conversationTitle: "合同总结",
+        mentionedFiles: [],
+        systemAddon: "仅总结材料。",
+        skillMeta: {
+          skillId: "user-summary",
+          skillName: "合同总结",
+          systemAddon: "仅总结材料。",
+          defaultFilename: "result",
+          defaultTarget: "notes",
+        },
+      },
+    })).resolves.toBe(true)
+
+    expect(mocks.emitTo).not.toHaveBeenCalledWith(
+      "assistant",
+      "assistant-window:run-skill",
+      expect.anything(),
+    )
+
+    mocks.listeners.get("assistant-window:ready")?.({ payload: undefined })
+
+    await vi.waitFor(() => {
+      expect(mocks.emitTo).toHaveBeenCalledWith(
+        "assistant",
+        "assistant-window:run-skill",
+        expect.objectContaining({
+          requestId: "skill-1",
+          casePath: "e:/cases/demo",
+        }),
+      )
+    })
+
+    stop()
   })
 })

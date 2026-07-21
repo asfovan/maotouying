@@ -95,6 +95,66 @@ describe("chat A/B snapshots", () => {
     })
   })
 
+  it("keeps custom skill snapshots while remaining compatible with old skill history", async () => {
+    const skillMessages: DisplayMessage[] = [
+      {
+        ...messages[0]!,
+        id: "old-skill",
+        skillMeta: {
+          skillId: "legacy-skill",
+          defaultFilename: "legacy-result",
+          defaultTarget: "notes",
+        },
+      },
+      {
+        ...messages[0]!,
+        id: "snapshot-skill",
+        skillMeta: {
+          skillId: "user-skill",
+          skillName: "庭审提纲",
+          systemAddon: "只使用已引用材料。",
+          defaultFilename: "hearing-outline",
+          defaultTarget: "drafts",
+          folderCoverage: {
+            mode: "retrieval",
+            label: "相关材料分析",
+            status: "completed",
+            total: 10,
+            completed: 2,
+            failed: 0,
+            skipped: 8,
+            pending: 0,
+            completeCoverage: false,
+            userConfirmedSkipped: true,
+          },
+        },
+      },
+    ]
+    mocks.readJsonFile.mockImplementation(async (path: string) => {
+      if (path.endsWith("conversations.json")) {
+        return { schemaVersion: 2, revision: "a", conversations }
+      }
+      return skillMessages
+    })
+
+    const loaded = await loadChatHistory("/cases/demo")
+
+    expect(loaded.messages[0]?.skillMeta).toEqual({
+      skillId: "legacy-skill",
+      defaultFilename: "legacy-result",
+      defaultTarget: "notes",
+    })
+    expect(loaded.messages[1]?.skillMeta).toEqual(expect.objectContaining({
+      skillName: "庭审提纲",
+      systemAddon: "只使用已引用材料。",
+      folderCoverage: expect.objectContaining({
+        label: "相关材料分析",
+        completed: 2,
+        pending: 0,
+      }),
+    }))
+  })
+
   it("rejects an incomplete committed snapshot instead of returning empty chat", async () => {
     mocks.readJsonFile.mockImplementation(async (path: string) => {
       if (path.endsWith("conversations.json")) {

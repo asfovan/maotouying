@@ -1,7 +1,6 @@
 import { create } from "zustand"
 import type { Case, FileNode } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
-import { getDefaultSkillGroup, type SkillGroupLabel } from "@/lib/skills-registry"
 import { confirmDiscardDirtyDocuments } from "@/stores/editor-session-store"
 import { normalizePath, relativePath } from "@/lib/path-utils"
 import {
@@ -65,7 +64,6 @@ interface AppState {
   panelLayoutState: PanelLayoutState
   accountDialogOpen: boolean
   settingsDialogOpen: boolean
-  activeSkillGroup: SkillGroupLabel
   settingsSection: SettingsSection
   accountTab: AccountTab
   searchQuery: string
@@ -75,8 +73,6 @@ interface AppState {
   documentDesensitizationRunPending: boolean
   llmConfig: LlmConfig
   dataVersion: number
-  skillsVersion: number
-  skillReloadToken: number
 
   setCurrentCase: (targetCase: Case | null) => void
   setFileTree: (tree: FileNode[]) => void
@@ -100,7 +96,6 @@ interface AppState {
   setPanelLayoutState: (state: PanelLayoutState) => void
   setAccountDialogOpen: (open: boolean) => void
   setSettingsDialogOpen: (open: boolean) => void
-  setActiveSkillGroup: (group: SkillGroupLabel) => void
   setSettingsSection: (section: SettingsSection) => void
   setAccountTab: (tab: AccountTab) => void
   setSearchQuery: (query: string) => void
@@ -110,8 +105,6 @@ interface AppState {
   consumeDocumentDesensitizationRun: (token: number) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
-  notifySkillsChanged: () => void
-  reloadSkills: () => void
 }
 
 const DEFAULT_LLM_CONFIG: LlmConfig = {
@@ -181,7 +174,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   accountDialogOpen: false,
   settingsDialogOpen: false,
-  activeSkillGroup: getDefaultSkillGroup(),
   settingsSection: "llm",
   accountTab: "profile",
   searchQuery: "",
@@ -192,8 +184,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   llmConfig: DEFAULT_LLM_CONFIG,
 
   dataVersion: 0,
-  skillsVersion: 0,
-  skillReloadToken: 0,
 
   setCurrentCase: (currentCase) =>
     set((state) => {
@@ -415,7 +405,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   setPanelLayoutState: (panelLayoutState) => set({ panelLayoutState }),
   setAccountDialogOpen: (accountDialogOpen) => set({ accountDialogOpen }),
   setSettingsDialogOpen: (settingsDialogOpen) => set({ settingsDialogOpen }),
-  setActiveSkillGroup: (activeSkillGroup) => set({ activeSkillGroup }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setAccountTab: (accountTab) => set({ accountTab }),
   setSearchQuery: (searchQuery) => set({ searchQuery }),
@@ -441,8 +430,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     )),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
-  notifySkillsChanged: () => set((state) => ({ skillsVersion: state.skillsVersion + 1 })),
-  reloadSkills: () => set((state) => ({ skillReloadToken: state.skillReloadToken + 1 })),
 }))
 
 export { DEFAULT_LLM_CONFIG, THINKING_LEVELS }

@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react"
 import { parseSkill, SkillParseError } from "@/lib/skill-parser"
-import type { Skill } from "@/lib/skills-registry"
+import type { Skill } from "@/lib/skill-types"
 import summarizeFileDefinition from "./summarize-file"
 import summarizeFolderDefinition from "./summarize-folder"
 

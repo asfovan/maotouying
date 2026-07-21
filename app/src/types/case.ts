@@ -28,5 +28,6 @@ export interface FileNode {
   path: string
   is_dir: boolean
   size?: number
+  modified_ns?: string
   children?: FileNode[]
 }

@@ -5,10 +5,14 @@ import { TextPart } from "@/components/chat/parts/text-part"
 import { ToolStatusBar } from "@/components/chat/parts/tool-status-bar"
 import { TaskProgressInline } from "@/components/chat/parts/task-progress-inline"
 import { AnalysisResultPart } from "@/components/chat/parts/analysis-result-part"
+import { FolderSkillCoverageCard } from "@/components/chat/folder-skill-coverage-card"
+import type { SkillExecutionMeta } from "@/stores/chat-store"
 
 interface MessagePartsRendererProps {
   parts: MessagePart[]
   onRegenerate?: () => void
+  messageId: string
+  skillMeta?: SkillExecutionMeta
 }
 
 export function hasRenderableParts(parts?: MessagePart[]): boolean {
@@ -20,6 +24,8 @@ export function hasRenderableParts(parts?: MessagePart[]): boolean {
 export function MessagePartsRenderer({
   parts,
   onRegenerate,
+  messageId,
+  skillMeta,
 }: MessagePartsRendererProps) {
   return (
     <div className="space-y-2">
@@ -43,6 +49,15 @@ export function MessagePartsRenderer({
             return <TaskProgressInline key={`task-${part.taskId}`} part={part} />
           case "analysis_result":
             return <AnalysisResultPart key={`analysis-${part.resultId}`} part={part} />
+          case "folder_skill_coverage":
+            return (
+              <FolderSkillCoverageCard
+                key={`folder-coverage-${part.coverage.taskId ?? index}`}
+                part={part}
+                messageId={messageId}
+                skillMeta={skillMeta}
+              />
+            )
           default:
             return <UnknownPartFallback key={`unknown-${index}`} part={part} />
         }

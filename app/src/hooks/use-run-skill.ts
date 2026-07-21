@@ -1,23 +1,49 @@
 import { useCallback } from "react"
-import { runSkill, renderTemplate, type SkillContext } from "@/lib/skill-runner"
-import { useChatSend } from "@/lib/use-chat-send"
+import { buildSkillExecution, type SkillContext } from "@/lib/skill-runner"
 import { getSkill } from "@/lib/skills-registry"
+import {
+  createAssistantSkillRequestId,
+  runSkillInAssistantWindow,
+} from "@/lib/assistant-window"
+import { normalizePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
-import { useChatStore } from "@/stores/chat-store"
 import { showErrorToast } from "@/stores/toast-store"
 import { createAppError } from "@/lib/app-error"
 import type { FileNode } from "@/types/case"
+import {
+  createFolderSkillExecutionPlan,
+  refreshFolderSkillExecutionPlan,
+} from "@/lib/folder-skill-plan"
+import {
+  FOLDER_SKILL_CONFIRM_FILE_COUNT,
+  type FolderSkillExecutionPlan,
+} from "@/lib/folder-skill-types"
 
-export const FOLDER_SKILL_WARN_FILE_COUNT = 20
+export const FOLDER_SKILL_WARN_FILE_COUNT = FOLDER_SKILL_CONFIRM_FILE_COUNT
 
-function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
+export interface SkillRunTarget {
+  path: string
+  kind: "file" | "directory"
+}
+
+export type RunSkillResult =
+  | { status: "started" }
+  | {
+      status: "requires-confirmation"
+      plan: FolderSkillExecutionPlan
+      target: SkillRunTarget
+    }
+  | { status: "rejected" }
+
+export function findNodeByPath(nodes: FileNode[], targetPath: string): FileNode | null {
+  const normalizedTarget = normalizePath(targetPath)
   for (const node of nodes) {
-    if (node.path === targetPath) {
+    if (normalizePath(node.path) === normalizedTarget) {
       return node
     }
 
     if (node.children?.length) {
-      const nested = findNodeByPath(node.children, targetPath)
+      const nested = findNodeByPath(node.children, normalizedTarget)
       if (nested) {
         return nested
       }
@@ -35,134 +61,144 @@ export function countFilesRecursive(node: FileNode): number {
   return (node.children ?? []).reduce((sum, child) => sum + countFilesRecursive(child), 0)
 }
 
-export function buildFolderSkillWarningMessage(fileCount: number): string {
-  return `当前文件夹包含 ${fileCount} 个文件，数量较多。文件过多会使 AI 处理时间显著增加，并可能超出上下文限制、降低分析准确度。建议精简至 ${FOLDER_SKILL_WARN_FILE_COUNT} 个以内，或选择子文件夹分批处理。`
+export function formatFolderSkillBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) {
+    return `${Math.max(0, Math.round(bytes / 1024)).toLocaleString()} KB`
+  }
+  return `${(bytes / 1024 / 1024).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`
+}
+
+export function buildFolderSkillWarningMessage(plan: FolderSkillExecutionPlan): string {
+  const workload = plan.workload
+  const strategy = plan.strategy === "comprehensive" ? "全面分批" : "检索精读"
+  return [
+    `已递归预检 ${workload.totalFiles} 个文件，共 ${formatFolderSkillBytes(workload.totalBytes)}，PDF 共 ${workload.pdfTotalPages} 页。`,
+    `将采用“${strategy}”策略，预计 ${plan.estimatedBatchCount} 批，每批最多 ${plan.batchSize} 个支持文件。`,
+    `策略原因：${plan.strategyReason}`,
+    plan.confirmationReasons.length > 0
+      ? `需要确认：${plan.confirmationReasons.join("；")}。`
+      : "工作量在自动处理范围内。",
+    plan.strategy === "retrieval"
+      ? "结果将标记为“相关材料分析”，不承诺覆盖全部材料。"
+      : "系统会自动继续后续批次，并在结束时展示完整覆盖报告。",
+  ].join("\n")
 }
 
 export function useRunSkill() {
-  const { sendMessage } = useChatSend()
+  const runSkill = useCallback(async (
+    skillId: string,
+    options: {
+      target?: SkillRunTarget
+      confirmedPlan?: FolderSkillExecutionPlan
+      confirmedPlanId?: string
+    } = {},
+  ): Promise<RunSkillResult> => {
+    const skill = getSkill(skillId)
+    if (!skill) {
+      showErrorToast(createAppError("UNKNOWN", `技能不存在：${skillId}`, {
+        hint: "请刷新技能目录，或确认技能尚未被删除。",
+      }))
+      return { status: "rejected" }
+    }
 
-  const executeSkill = useCallback(
-    async (
-      skillId: string,
-      options?: {
-        runtimeConversationTitle?: string
-        runtimeUserMessage?: string
-        runtimeDisplayContent?: string
-        runtimeSkillMeta?: {
-          defaultFilename?: string
-          defaultTarget?: "drafts" | "notes"
-        }
-      },
-    ) => {
-      const skill = getSkill(skillId)
-      if (!skill) {
-        showErrorToast(createAppError("UNKNOWN", `技能不存在：${skillId}`, { hint: "请检查技能是否被删除或重命名。" }))
-        return
+    const appState = useAppStore.getState()
+    const currentCase = appState.currentCase
+    if (!currentCase) {
+      showErrorToast(createAppError("MISSING_CONFIG", "请先打开案件后再运行技能。"))
+      return { status: "rejected" }
+    }
+
+    let selectedNode: FileNode | null = null
+    let target: SkillRunTarget | undefined
+
+    if (skill.contextType !== "none") {
+      target = options.target
+      if (!target) {
+        showErrorToast(createAppError(
+          "MISSING_CONFIG",
+          skill.contextType === "file" ? "此技能需要选择文件。" : "此技能需要选择文件夹。",
+        ))
+        return { status: "rejected" }
       }
 
-      const appState = useAppStore.getState()
-      const currentCase = appState.currentCase
-      if (!currentCase) {
-        showErrorToast(createAppError("MISSING_CONFIG", "请先打开案件后再运行技能。"))
-        return
+      selectedNode = findNodeByPath(appState.fileTree, target.path)
+      if (!selectedNode) {
+        showErrorToast(createAppError("FILE_NOT_FOUND", "所选材料已不存在，请刷新文件树后重试。"))
+        return { status: "rejected" }
       }
 
-      const selectedPath = appState.selectedFile ?? undefined
-      const selectedNode = selectedPath ? findNodeByPath(appState.fileTree, selectedPath) : null
-      const selectedKind = selectedNode ? (selectedNode.is_dir ? "directory" : "file") : undefined
-
-      if (skill.contextType !== "none" && !selectedPath) {
-        showErrorToast(createAppError("MISSING_CONFIG", "请先在文件树选择文件/文件夹。"))
-        return
+      const actualKind = selectedNode.is_dir ? "directory" : "file"
+      if (target.kind !== actualKind) {
+        showErrorToast(createAppError("MISSING_CONFIG", "所选材料类型已变化，请重新选择。"))
+        return { status: "rejected" }
       }
-
-      if (skill.contextType === "file" && selectedKind !== "file") {
+      if (skill.contextType === "file" && actualKind !== "file") {
         showErrorToast(createAppError("MISSING_CONFIG", "此技能需要选择文件。"))
-        return
+        return { status: "rejected" }
       }
-
-      if (skill.contextType === "folder" && selectedKind !== "directory") {
+      if (skill.contextType === "folder" && actualKind !== "directory") {
         showErrorToast(createAppError("MISSING_CONFIG", "此技能需要选择文件夹。"))
-        return
+        return { status: "rejected" }
       }
 
-      if (skill.contextType === "folder" && selectedNode?.is_dir) {
-        const fileCount = countFilesRecursive(selectedNode)
-        if (fileCount > FOLDER_SKILL_WARN_FILE_COUNT) {
-          const context: SkillContext = {
-            currentCase,
-            selectedPath,
-            selectedKind,
-          }
-          if (!appState.openWorkspaceView("assistant")) {
-            return
-          }
-          const chatState = useChatStore.getState()
-          const conversationId = chatState.createConversation()
+      target = {
+        path: normalizePath(selectedNode.path),
+        kind: actualKind,
+      }
+    }
 
-          chatState.renameConversation(
-            conversationId,
-            options?.runtimeConversationTitle ?? renderTemplate(skill.conversationTitle, context),
-          )
-          chatState.addMessageToConversation(
-            conversationId,
-            "assistant",
-            buildFolderSkillWarningMessage(fileCount),
-          )
-          appState.setSelectedFile(selectedPath ?? null)
-          return
+    const context: SkillContext = {
+      currentCase,
+      selectedPath: target?.path,
+      selectedKind: target?.kind,
+    }
+    let folderPlan: FolderSkillExecutionPlan | undefined
+    if (skill.contextType === "folder" && target) {
+      try {
+        if (options.confirmedPlan) {
+          if (
+            options.confirmedPlanId !== options.confirmedPlan.planId
+            || normalizePath(options.confirmedPlan.casePath) !== normalizePath(currentCase.path)
+            || normalizePath(options.confirmedPlan.targetDirectory) !== normalizePath(target.path)
+          ) {
+            showErrorToast(createAppError("FILE_CONFLICT", "文件夹技能执行计划与当前案件或目录不匹配，请重新运行。"))
+            return { status: "rejected" }
+          }
+          const refreshed = await refreshFolderSkillExecutionPlan(options.confirmedPlan)
+          if (refreshed.directoryFingerprint !== options.confirmedPlan.directoryFingerprint) {
+            return { status: "requires-confirmation", plan: refreshed, target }
+          }
+          folderPlan = {
+            ...options.confirmedPlan,
+            userConfirmedSkipped: true,
+          }
+        } else {
+          const rendered = buildSkillExecution({ skill, context })
+          folderPlan = await createFolderSkillExecutionPlan({
+            casePath: currentCase.path,
+            targetDirectory: target.path,
+            skill,
+            renderedWorkflow: [rendered.userMessage, rendered.systemAddon].filter(Boolean).join("\n\n"),
+          })
+          if (folderPlan.requiresConfirmation) {
+            return { status: "requires-confirmation", plan: folderPlan, target }
+          }
         }
+      } catch (error) {
+        showErrorToast(error, { operation: "预检文件夹技能" })
+        return { status: "rejected" }
       }
+    }
 
-      const context: SkillContext = {
-        currentCase,
-        selectedPath,
-        selectedKind,
-      }
+    const execution = buildSkillExecution({ skill, context, folderPlan })
+    const accepted = await runSkillInAssistantWindow({
+      requestId: createAssistantSkillRequestId(),
+      casePath: currentCase.path,
+      execution,
+    })
 
-      await runSkill({
-        skill,
-        context,
-        runtimeConversationTitle: options?.runtimeConversationTitle,
-        runtimeUserMessage: options?.runtimeUserMessage,
-        runtimeDisplayContent: options?.runtimeDisplayContent,
-        runtimeSkillMeta: options?.runtimeSkillMeta,
-        sendMessage: async (text, messageOptions) => {
-          await sendMessage(text, messageOptions)
-        },
-        chatActions: {
-          createConversation: useChatStore.getState().createConversation,
-          renameConversation: useChatStore.getState().renameConversation,
-        },
-        appActions: {
-          openAssistant: () => appState.openWorkspaceView("assistant"),
-          setSelectedFile: appState.setSelectedFile,
-        },
-      })
-    },
-    [sendMessage],
-  )
+    return { status: accepted ? "started" : "rejected" }
+  }, [])
 
-  const runSkillById = useCallback(
-    async (skillId: string) => {
-      const skill = getSkill(skillId)
-      if (!skill) {
-        showErrorToast(createAppError("UNKNOWN", `技能不存在：${skillId}`, { hint: "请检查技能是否被删除或重命名。" }))
-        return
-      }
-
-      const appState = useAppStore.getState()
-      const currentCase = appState.currentCase
-      if (!currentCase) {
-        showErrorToast(createAppError("MISSING_CONFIG", "请先打开案件后再运行技能。"))
-        return
-      }
-
-      await executeSkill(skillId)
-    },
-    [executeSkill],
-  )
-
-  return { runSkill: runSkillById }
+  return { runSkill }
 }

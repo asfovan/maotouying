@@ -18,12 +18,6 @@ import {
   confirmDiscardDirtyDocuments,
   getDirtyDocuments,
 } from "@/stores/editor-session-store"
-import { loadExternalSkills } from "@/lib/external-skills-loader"
-import {
-  getSkillLoadErrors,
-  setExternalSkillLoadErrors,
-  setExternalSkills,
-} from "@/lib/skills-registry"
 import { WelcomeScreen } from "@/components/case/welcome-screen"
 import {
   AlertDialog,
@@ -43,7 +37,6 @@ import { MandatoryUpdateDialog } from "@/components/update/mandatory-update-dial
 import { checkForUpdate } from "@/lib/updater"
 import { useUpdateStore } from "@/stores/update-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
-import { useRunSkill } from "@/hooks/use-run-skill"
 import { prepareDevelopmentCredentials } from "@/lib/development-credential-migration"
 import type { Case } from "@/types/case"
 import { AppLoadingScreen } from "@/components/app/app-loading-screen"
@@ -55,6 +48,7 @@ import {
 } from "@/lib/workspace-session"
 import type { FileNode } from "@/types/case"
 import { setupMainAssistantWindowBridge } from "@/lib/assistant-window"
+import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
 
 const INIT_TIMEOUT_MS = 3000
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
@@ -112,9 +106,7 @@ function AuthenticatedApp() {
   const setSearchQuery = useAppStore((s) => s.setSearchQuery)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
   const setDocumentDesensitizationFile = useAppStore((s) => s.setDocumentDesensitizationFile)
-  const skillReloadToken = useAppStore((s) => s.skillReloadToken)
-  const notifySkillsChanged = useAppStore((s) => s.notifySkillsChanged)
-  const { runSkill } = useRunSkill()
+  const refreshSkills = useSkillCatalogStore((state) => state.refresh)
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [openCaseError, setOpenCaseError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
@@ -181,84 +173,8 @@ function AuthenticatedApp() {
   }, [])
 
   useEffect(() => {
-    const appWindow = window as Window & {
-      __runSkill?: (skillId: string) => Promise<void>
-    }
-
-    appWindow.__runSkill = runSkill
-
-    return () => {
-      delete appWindow.__runSkill
-    }
-  }, [runSkill])
-
-  useEffect(() => {
-    for (const error of getSkillLoadErrors()) {
-      showErrorToast(error, { operation: "技能加载" })
-    }
-  }, [])
-
-  useEffect(() => {
-    let cancelled = false
-
-    async function syncSkills() {
-      const skillErrors: string[] = []
-
-      try {
-        const userResult = await loadExternalSkills({ scope: "user" })
-        if (cancelled) {
-          return
-        }
-        await setExternalSkills("user", userResult.skills)
-        setExternalSkillLoadErrors("user", userResult.errors)
-        skillErrors.push(...userResult.errors.map((error) => error.message))
-      } catch (error) {
-        const message = `无法获取用户目录，已跳过用户级技能：${error instanceof Error ? error.message : String(error)}`
-        setExternalSkillLoadErrors("user", [
-          {
-            source: "user",
-            skillPath: "",
-            message,
-          },
-        ])
-        skillErrors.push(message)
-      }
-
-      const activeCase = useAppStore.getState().currentCase
-
-      if (activeCase) {
-        const caseResult = await loadExternalSkills({
-          scope: "case",
-          casePath: activeCase.path,
-        })
-        if (cancelled) {
-          return
-        }
-        await setExternalSkills("case", caseResult.skills)
-        setExternalSkillLoadErrors("case", caseResult.errors)
-        skillErrors.push(...caseResult.errors.map((error) => error.message))
-      } else {
-        await setExternalSkills("case", [])
-        setExternalSkillLoadErrors("case", [])
-      }
-
-      if (cancelled) {
-        return
-      }
-
-      notifySkillsChanged()
-
-      for (const error of skillErrors) {
-        showErrorToast(error, { operation: "技能加载" })
-      }
-    }
-
-    void syncSkills()
-
-    return () => {
-      cancelled = true
-    }
-  }, [currentCase?.path, notifySkillsChanged, skillReloadToken])
+    void refreshSkills()
+  }, [refreshSkills])
 
   useEffect(() => {
     let cancelled = false

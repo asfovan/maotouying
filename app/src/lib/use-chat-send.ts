@@ -31,6 +31,7 @@ import {
   type AddMessageOptions,
 } from "@/stores/chat-store"
 import type { ToolCallRequest } from "@/lib/llm-client"
+import type { FolderSkillCoverageReport } from "@/lib/folder-skill-types"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -301,11 +302,13 @@ function buildAssistantParts(content: string, calls: ToolCallRequest[]): Message
       name: call.function.name,
       status: "pending",
     })
-    if (call.function.name === "run_timeline_extraction") {
+    if (call.function.name === "run_timeline_extraction" || call.function.name === "run_batch_analysis") {
       parts.push({
         type: "task_progress",
         taskId: call.id,
-        label: "正在提取时间事件...",
+        label: call.function.name === "run_timeline_extraction"
+          ? "正在提取时间事件..."
+          : "正在分批分析材料...",
         progressRatio: 0,
         status: "running",
       })
@@ -398,9 +401,51 @@ function appendArtifactPartForToolResult(
       status: resultHasError(result) ? "error" : "done",
     })
   }
+  if (call.function.name === "run_batch_analysis") {
+    nextParts = updateTaskProgressPart(nextParts, call.id, {
+      message: resultHasError(result) ? "批量材料分析失败" : "批量材料分析已结束",
+      progressRatio: resultHasError(result) ? undefined : 1,
+      status: resultHasError(result) ? "error" : "done",
+    })
+  }
   const parsed = parseJsonObject(result)
   if (!parsed || parsed.error) {
     return nextParts
+  }
+
+  if (call.function.name === "run_batch_analysis") {
+    const folderSkill = parsed.folderSkill as Record<string, unknown> | undefined
+    const coverage = folderSkill?.coverage
+    const plan = folderSkill?.plan
+    if (
+      coverage
+      && typeof coverage === "object"
+      && plan
+      && typeof plan === "object"
+    ) {
+      const typedCoverage = coverage as Extract<MessagePart, { type: "folder_skill_coverage" }>["coverage"]
+      const handled = typedCoverage.completed + typedCoverage.failed + typedCoverage.skipped
+      nextParts = updateTaskProgressPart(nextParts, call.id, {
+        message: typedCoverage.status === "paused"
+          ? "目录范围变化，当前批次完成后已暂停"
+          : `${typedCoverage.label}：完成 ${typedCoverage.completed}/${typedCoverage.total}`,
+        progressRatio: typedCoverage.total > 0 ? handled / typedCoverage.total : 1,
+        status: "done",
+      })
+      return [
+        ...nextParts,
+        {
+          type: "folder_skill_coverage",
+          coverage: typedCoverage,
+          plan: plan as Extract<MessagePart, { type: "folder_skill_coverage" }>["plan"],
+          ...(folderSkill?.continuation && typeof folderSkill.continuation === "object"
+            ? {
+                continuation: folderSkill.continuation as Extract<MessagePart, { type: "folder_skill_coverage" }>["continuation"],
+              }
+            : {}),
+        },
+      ]
+    }
   }
 
   if (call.function.name === "write_text_file") {
@@ -705,7 +750,6 @@ export async function buildSystemMessages(params: {
 }
 
 export function useChatSend() {
-  const currentCase = useAppStore((state) => state.currentCase)
   const setFileTree = useAppStore((state) => state.setFileTree)
   const addMessage = useChatStore((state) => state.addMessage)
   const setStreaming = useChatStore((state) => state.setStreaming)
@@ -741,6 +785,7 @@ export function useChatSend() {
     async (text: string, options: SendMessageOptions = {}) => {
       const mentions = options.mentionedFiles ?? []
       const requestId = ++activeRequestId
+      const currentCase = useAppStore.getState().currentCase
 
       if (!currentCase) {
         if (!useChatStore.getState().activeConversationId) {
@@ -870,6 +915,7 @@ export function useChatSend() {
 
             return executeToolCall(call, currentCase.path, {
               mentionedFiles: mentions,
+              folderSkillPlan: options.skillMeta?.folderPlan,
               signal: controller.signal,
               conversationId,
               messageId: toolCallMessageIds.get(call.id),
@@ -890,7 +936,7 @@ export function useChatSend() {
                     userNotice,
                   )
                 }
-                if (call.function.name === "run_timeline_extraction") {
+                if (call.function.name === "run_timeline_extraction" || call.function.name === "run_batch_analysis") {
                   const messageId = toolCallMessageIds.get(call.id)
                   if (messageId) {
                     updateMessageParts(messageId, (parts) =>
@@ -986,6 +1032,13 @@ export function useChatSend() {
               return
             }
             const args = safeParseToolArgs(call.function.arguments)
+            if (call.function.name === "run_batch_analysis" && options.skillMeta) {
+              const parsedResult = parseJsonObject(result)
+              const coverage = (parsedResult?.folderSkill as { coverage?: unknown } | undefined)?.coverage
+              if (coverage && typeof coverage === "object") {
+                options.skillMeta.folderCoverage = coverage as FolderSkillCoverageReport
+              }
+            }
             const refIdPromise = resultHasError(result)
               ? Promise.resolve<string | undefined>(undefined)
               : registerToolResultRef({
@@ -1151,7 +1204,6 @@ export function useChatSend() {
       clearStreamingContent,
       clearStreamingStatusText,
       createConversation,
-      currentCase,
       finalizeAssistantResponse,
       finalizeStream,
       maxHistoryMessages,
@@ -1206,7 +1258,8 @@ export function useChatSend() {
       mentionedFiles: lastUserMessage.mentionedFiles,
       skillMeta: lastUserMessage.skillMeta,
       systemAddon: lastUserMessage.skillMeta
-        ? getSkill(lastUserMessage.skillMeta.skillId)?.systemAddon
+        ? lastUserMessage.skillMeta.systemAddon
+          ?? getSkill(lastUserMessage.skillMeta.skillId)?.systemAddon
         : undefined,
     })
   }, [sendMessage])

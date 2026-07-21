@@ -3,6 +3,8 @@ import {
   getFileFingerprint,
   listDirectoryEntries,
   readFile,
+  readTextFileRange,
+  searchInDirectory,
   type FileFingerprint,
 } from "@/commands/fs"
 import { getPdfPageCount, readPdfPagesAsMarkdown } from "@/commands/documents"
@@ -26,12 +28,21 @@ import { validateChatLlmConfig } from "@/lib/llm-config"
 import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
+import {
+  refreshFolderSkillExecutionPlan,
+  scanFolderSkillWorkload,
+} from "@/lib/folder-skill-plan"
+import {
+  FOLDER_SKILL_BATCH_SIZE,
+  FOLDER_SKILL_SUPPORTED_EXTENSIONS,
+  type FolderSkillCoverageReport,
+  type FolderSkillExecutionPlan,
+} from "@/lib/folder-skill-types"
 
 const BATCH_SCHEMA_VERSION = 2
 const BATCH_MAX_MANIFEST_ENTRIES = 5_000
 const BATCH_DEFAULT_FILES_PER_RUN = 20
 const BATCH_MAX_FILES_PER_RUN = 50
-const BATCH_MAX_FILE_CHARS = 120_000
 const BATCH_MAX_RUN_CHARS = 600_000
 const BATCH_CHUNK_CHARS = 12_000
 const BATCH_CHUNK_OVERLAP = 800
@@ -41,26 +52,9 @@ const BATCH_RESULT_MAX_BYTES = 16 * 1024
 const BATCH_INSTRUCTION_LIMIT = 2_000
 const BATCH_FILE_SIZE_LIMIT = 32 * 1024 * 1024
 const BATCH_PDF_PAGE_WINDOW = 12
-const BATCH_SUPPORTED_EXTENSIONS = new Set([
-  "txt",
-  "md",
-  "markdown",
-  "csv",
-  "tsv",
-  "json",
-  "yaml",
-  "yml",
-  "xml",
-  "html",
-  "pdf",
-  "docx",
-  "pptx",
-  "xlsx",
-  "xls",
-  "odt",
-  "ods",
-  "odp",
-])
+const BATCH_TEXT_BYTE_WINDOW = 1024 * 1024
+const BATCH_SUPPORTED_EXTENSIONS = new Set<string>(FOLDER_SKILL_SUPPORTED_EXTENSIONS)
+let folderSkillExecutionActive = false
 
 type BatchFileStatus = "pending" | "processing" | "completed" | "failed" | "skipped"
 type BatchTaskStatus = "pending" | "running" | "partial" | "completed"
@@ -89,6 +83,7 @@ interface BatchManifestFile {
   result?: BatchAnalysisResult
   error?: string
   pdfPageAnalysis?: PdfPageAnalysisProgress
+  textRangeAnalysis?: TextRangeAnalysisProgress
 }
 
 interface PdfPageAnalysisWindow {
@@ -101,6 +96,18 @@ interface PdfPageAnalysisProgress {
   pageCount: number
   nextPage: number
   windows: PdfPageAnalysisWindow[]
+}
+
+interface TextRangeAnalysisWindow {
+  startByte: number
+  endByte: number
+  result: BatchAnalysisResult
+}
+
+interface TextRangeAnalysisProgress {
+  totalBytes: number
+  nextOffset: number
+  windows: TextRangeAnalysisWindow[]
 }
 
 interface BatchCheckpoint {
@@ -116,6 +123,15 @@ interface BatchCheckpoint {
   finalResult?: BatchAnalysisResult
   createdAt: string
   updatedAt: string
+  folderSkill?: FolderSkillCheckpoint
+}
+
+interface FolderSkillCheckpoint {
+  source: "folder-skill-plan"
+  plan: FolderSkillExecutionPlan
+  selectedPaths: string[]
+  pendingPlan?: FolderSkillExecutionPlan
+  pauseReason?: string
 }
 
 interface BatchArgs {
@@ -124,6 +140,7 @@ interface BatchArgs {
   instruction?: string
   extensions?: string[]
   resumeTaskId?: string
+  folderPlanId?: string
   retryFailed: boolean
   allowSkipped: boolean
   maxFilesPerRun: number
@@ -156,6 +173,7 @@ function parseArgs(args: Record<string, unknown>): BatchArgs {
     instruction: asOptionalString(args.instruction),
     extensions,
     resumeTaskId: asOptionalString(args.resume_task_id),
+    folderPlanId: asOptionalString(args.folder_plan_id),
     retryFailed: args.retry_failed !== false,
     allowSkipped: args.allow_skipped === true,
     maxFilesPerRun: clampInteger(
@@ -326,13 +344,6 @@ function splitText(text: string): TextChunk[] {
   const normalized = text.trim()
   if (!normalized) {
     return []
-  }
-  if (normalized.length > BATCH_MAX_FILE_CHARS) {
-    throw createAppError(
-      "INPUT_TOO_HEAVY",
-      `文件正文约 ${normalized.length.toLocaleString()} 字符，超过 ${BATCH_MAX_FILE_CHARS.toLocaleString()} 字符批处理上限。`,
-      { hint: "请拆分该文件后重试；系统不会静默截断。" },
-    )
   }
   const chunks: TextChunk[] = []
   const step = BATCH_CHUNK_CHARS - BATCH_CHUNK_OVERLAP
@@ -584,6 +595,70 @@ async function analyzeLargePdf(
   )
 }
 
+async function analyzeLargeTextFile(
+  file: BatchManifestFile,
+  checkpoint: BatchCheckpoint,
+  config: LlmConfig,
+  reserveChars: (count: number) => boolean,
+  persistProgress: () => Promise<void>,
+  signal?: AbortSignal,
+): Promise<BatchAnalysisResult | null> {
+  if (
+    !file.textRangeAnalysis
+    || file.textRangeAnalysis.totalBytes !== file.sizeBytes
+    || file.textRangeAnalysis.nextOffset < 0
+    || !Array.isArray(file.textRangeAnalysis.windows)
+  ) {
+    file.textRangeAnalysis = {
+      totalBytes: file.sizeBytes,
+      nextOffset: 0,
+      windows: [],
+    }
+    await persistProgress()
+  }
+  const progress = file.textRangeAnalysis
+  while (progress.nextOffset < progress.totalBytes) {
+    throwIfAborted(signal)
+    const startByte = progress.nextOffset
+    const range = await readTextFileRange(
+      file.absolutePath,
+      startByte,
+      BATCH_TEXT_BYTE_WINDOW,
+    )
+    if (range.nextOffset <= startByte) {
+      throw createAppError("FILE_IO", `大文本文件读取没有向前推进：${file.relativePath}`)
+    }
+    const result = await analyzeText(
+      range.text,
+      checkpoint.instruction,
+      `${file.relativePath}#bytes=${startByte}-${range.nextOffset}`,
+      config,
+      reserveChars,
+      signal,
+    )
+    if (result === null) {
+      return null
+    }
+    progress.windows.push({
+      startByte,
+      endByte: range.nextOffset,
+      result,
+    })
+    progress.totalBytes = range.totalBytes
+    progress.nextOffset = range.nextOffset
+    await persistProgress()
+  }
+  return reduceResults(
+    checkpoint.instruction,
+    progress.windows.map((window) => ({
+      path: `${file.relativePath}#bytes=${window.startByte}-${window.endByte}`,
+      result: window.result,
+    })),
+    config,
+    signal,
+  )
+}
+
 async function analyzeFile(
   file: BatchManifestFile,
   checkpoint: BatchCheckpoint,
@@ -597,14 +672,12 @@ async function analyzeFile(
   const extension = getExtension(file.absolutePath).replace(/^\./, "").toLowerCase()
   const currentFingerprint = await getFileFingerprint(file.absolutePath)
   const isLargePdf = extension === "pdf" && currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT
-  if (!isLargePdf && currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT) {
-    throw createAppError(
-      "INPUT_TOO_HEAVY",
-      `文件超过 ${BATCH_FILE_SIZE_LIMIT / 1024 / 1024} MB 批处理上限：${file.relativePath}`,
-    )
-  }
+  const isLargePlainText = !UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)
+    && currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT
   if (!fingerprintsEqual(file.fingerprint, currentFingerprint)) {
     file.fingerprint = currentFingerprint
+    delete file.pdfPageAnalysis
+    delete file.textRangeAnalysis
   }
   if (isLargePdf) {
     const result = await analyzeLargePdf(
@@ -614,6 +687,28 @@ async function analyzeFile(
       reserveChars,
       persistProgress,
       onPageProgress,
+      signal,
+    )
+    if (result === null) {
+      return null
+    }
+    const afterFingerprint = await getFileFingerprint(file.absolutePath)
+    if (!fingerprintsEqual(currentFingerprint, afterFingerprint)) {
+      throw createAppError(
+        "FILE_CONFLICT",
+        `文件在批处理期间发生变化：${file.relativePath}`,
+        { hint: "请等待外部编辑或同步完成后重试该任务。" },
+      )
+    }
+    return result
+  }
+  if (isLargePlainText) {
+    const result = await analyzeLargeTextFile(
+      file,
+      checkpoint,
+      config,
+      reserveChars,
+      persistProgress,
       signal,
     )
     if (result === null) {
@@ -652,11 +747,167 @@ async function analyzeFile(
   return result
 }
 
+function sameNormalizedPath(left: string, right: string): boolean {
+  return resolvePath(left) === resolvePath(right)
+}
+
+function validateFolderPlanBinding(
+  args: BatchArgs,
+  casePath: string,
+  plan: FolderSkillExecutionPlan,
+): void {
+  if (!args.folderPlanId || args.folderPlanId !== plan.planId) {
+    throw createAppError("PERMISSION_DENIED", "文件夹技能批处理缺少当前执行计划的 planId。")
+  }
+  if (!sameNormalizedPath(plan.casePath, casePath)) {
+    throw createAppError("PATH_OUT_OF_CASE", "文件夹技能执行计划不属于当前案件。")
+  }
+  if (args.scope && args.scope !== "directory") {
+    throw createAppError("MISSING_CONFIG", "文件夹技能只能按计划中的目录范围运行。")
+  }
+  if (args.path && !sameNormalizedPath(args.path, plan.targetDirectory)) {
+    const relativeCandidate = resolvePath(`${normalizePath(casePath)}/${normalizePath(args.path)}`)
+    if (!sameNormalizedPath(relativeCandidate, plan.targetDirectory)) {
+      throw createAppError("PATH_OUT_OF_CASE", "批处理目录与文件夹技能执行计划不一致。")
+    }
+  }
+}
+
+async function selectRetrievalPaths(
+  plan: FolderSkillExecutionPlan,
+  ctx: Parameters<AiToolDef["execute"]>[1],
+  signal?: AbortSignal,
+): Promise<Set<string>> {
+  const selected = new Set<string>()
+  const supportedFiles = plan.workload.files.filter((file) => file.supported)
+  for (const term of plan.searchTerms) {
+    const normalizedTerm = term.toLocaleLowerCase("zh-CN")
+    for (const file of supportedFiles) {
+      if (file.relativePath.toLocaleLowerCase("zh-CN").includes(normalizedTerm)) {
+        selected.add(resolvePath(file.path))
+      }
+    }
+    try {
+      const result = await searchInDirectory(
+        plan.targetDirectory,
+        term,
+        false,
+        500,
+        plan.casePath,
+        {
+          signal,
+          onProgress: (message) => ctx.onProgress?.({
+            message,
+            status: "running",
+          }),
+        },
+      )
+      for (const match of result.matches) {
+        selected.add(resolvePath(match.file))
+      }
+    } catch (error) {
+      if (signal?.aborted) {
+        throw error
+      }
+      ctx.onProgress?.({
+        message: `检索“${term}”未完成，继续使用文件名和路径命中结果。`,
+        status: "running",
+      })
+    }
+  }
+  return selected
+}
+
+async function createFolderSkillCheckpoint(
+  args: BatchArgs,
+  casePath: string,
+  plan: FolderSkillExecutionPlan,
+  ctx: Parameters<AiToolDef["execute"]>[1],
+  signal?: AbortSignal,
+): Promise<BatchCheckpoint> {
+  validateFolderPlanBinding(args, casePath, plan)
+  const currentSnapshot = await scanFolderSkillWorkload({
+    casePath: plan.casePath,
+    targetDirectory: plan.targetDirectory,
+    signal,
+  })
+  if (currentSnapshot.directoryFingerprint !== plan.directoryFingerprint) {
+    throw createAppError(
+      "FILE_CONFLICT",
+      "文件夹内容已在计划生成后发生变化，旧计划已失效。",
+      { hint: "请返回材料选择界面重新确认更新后的处理范围。" },
+    )
+  }
+
+  const selectedPaths = plan.strategy === "comprehensive"
+    ? new Set(plan.workload.files.filter((file) => file.supported).map((file) => resolvePath(file.path)))
+    : await selectRetrievalPaths(plan, ctx, signal)
+  const fingerprintQueue = new PQueue({ concurrency: 4 })
+  const files = await Promise.all(plan.workload.files.map((snapshot) => fingerprintQueue.add(
+    async (): Promise<BatchManifestFile> => {
+      throwIfAborted(signal)
+      const base = {
+        absolutePath: resolvePath(snapshot.path),
+        relativePath: normalizePath(snapshot.relativePath),
+        sizeBytes: snapshot.sizeBytes ?? 0,
+      }
+      if (!snapshot.supported) {
+        return { ...base, status: "skipped", error: "不支持的文件格式" }
+      }
+      if (!selectedPaths.has(resolvePath(snapshot.path))) {
+        return { ...base, status: "skipped", error: "检索策略未命中，未精读该文件" }
+      }
+      try {
+        const fingerprint = await getFileFingerprint(snapshot.path)
+        return {
+          ...base,
+          sizeBytes: fingerprint.sizeBytes,
+          fingerprint,
+          status: "pending",
+        }
+      } catch (error) {
+        return {
+          ...base,
+          status: "failed",
+          error: normalizeString(error instanceof Error ? error.message : String(error))
+            || "无法读取文件元数据。",
+        }
+      }
+    },
+  )))
+  const now = new Date().toISOString()
+  return {
+    schemaVersion: BATCH_SCHEMA_VERSION,
+    taskId: createTaskId(),
+    casePath: normalizePath(resolvePath(plan.casePath)),
+    scopePath: normalizePath(resolvePath(plan.targetDirectory)),
+    instruction: plan.instruction,
+    extensions: [...BATCH_SUPPORTED_EXTENSIONS].sort(),
+    allowSkipped: plan.strategy === "retrieval" || plan.userConfirmedSkipped,
+    status: "pending",
+    files,
+    createdAt: now,
+    updatedAt: now,
+    folderSkill: {
+      source: "folder-skill-plan",
+      plan,
+      selectedPaths: [...selectedPaths].sort(),
+    },
+  }
+}
+
 async function createCheckpoint(
   args: BatchArgs,
   casePath: string,
+  ctx: Parameters<AiToolDef["execute"]>[1],
   signal?: AbortSignal,
 ): Promise<BatchCheckpoint> {
+  if (ctx.folderSkillPlan) {
+    return createFolderSkillCheckpoint(args, casePath, ctx.folderSkillPlan, ctx, signal)
+  }
+  if (args.folderPlanId) {
+    throw createAppError("PERMISSION_DENIED", "当前对话没有可信的文件夹技能执行计划。")
+  }
   if (!args.scope || !args.instruction) {
     throw createAppError(
       "MISSING_CONFIG",
@@ -728,22 +979,7 @@ async function createCheckpoint(
       if (!requestedExtensions.has(extension)) {
         return { ...file, status: "skipped", error: "不在用户指定的扩展名范围" }
       }
-      if (file.sizeBytes > BATCH_FILE_SIZE_LIMIT && extension !== "pdf") {
-        return {
-          ...file,
-          status: "skipped",
-          error: `文件超过 ${BATCH_FILE_SIZE_LIMIT / 1024 / 1024} MB 批处理上限`,
-        }
-      }
       const fingerprint = await getFileFingerprint(file.absolutePath)
-      if (fingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT && extension !== "pdf") {
-        return {
-          ...file,
-          sizeBytes: fingerprint.sizeBytes,
-          status: "skipped",
-          error: `文件超过 ${BATCH_FILE_SIZE_LIMIT / 1024 / 1024} MB 批处理上限`,
-        }
-      }
       return {
         ...file,
         sizeBytes: fingerprint.sizeBytes,
@@ -772,6 +1008,8 @@ async function loadCheckpoint(
   taskId: string,
   casePath: string,
   retryFailed: boolean,
+  args: BatchArgs,
+  ctx: Parameters<AiToolDef["execute"]>[1],
   signal?: AbortSignal,
 ): Promise<BatchCheckpoint> {
   validateTaskId(taskId)
@@ -795,6 +1033,108 @@ async function loadCheckpoint(
     || !checkpoint.files.every(isBatchManifestFile)
   ) {
     throw createAppError("JSON_PARSE", "批处理 checkpoint 结构无效。")
+  }
+  if (checkpoint.folderSkill) {
+    if (
+      checkpoint.folderSkill.source !== "folder-skill-plan"
+      || !checkpoint.folderSkill.plan
+      || !Array.isArray(checkpoint.folderSkill.selectedPaths)
+    ) {
+      throw createAppError("JSON_PARSE", "文件夹技能 checkpoint 结构无效。")
+    }
+    const requestedPlan = ctx.folderSkillPlan
+    if (!requestedPlan || args.folderPlanId !== requestedPlan.planId) {
+      throw createAppError(
+        "PERMISSION_DENIED",
+        "该 taskId 只能由生成它的当前文件夹技能计划续跑。",
+      )
+    }
+    validateFolderPlanBinding(args, canonicalCasePath, requestedPlan)
+    const matchesActivePlan = requestedPlan.planId === checkpoint.folderSkill.plan.planId
+    const matchesPendingPlan = requestedPlan.planId === checkpoint.folderSkill.pendingPlan?.planId
+    if (!matchesActivePlan && !matchesPendingPlan) {
+      throw createAppError("PERMISSION_DENIED", "taskId 与当前文件夹技能计划不匹配。")
+    }
+    const trustedPlan = matchesActivePlan
+      ? checkpoint.folderSkill.plan
+      : checkpoint.folderSkill.pendingPlan!
+    if (
+      !sameNormalizedPath(requestedPlan.casePath, trustedPlan.casePath)
+      || !sameNormalizedPath(requestedPlan.targetDirectory, trustedPlan.targetDirectory)
+      || requestedPlan.directoryFingerprint !== trustedPlan.directoryFingerprint
+    ) {
+      throw createAppError("PERMISSION_DENIED", "taskId 的案件、目录或目录指纹与当前计划不匹配。")
+    }
+    const currentSnapshot = await scanFolderSkillWorkload({
+      casePath: requestedPlan.casePath,
+      targetDirectory: requestedPlan.targetDirectory,
+      signal,
+    })
+    if (currentSnapshot.directoryFingerprint !== requestedPlan.directoryFingerprint) {
+      throw createAppError("FILE_CONFLICT", "目录指纹已变化，当前文件夹技能计划不能继续使用。")
+    }
+    if (matchesPendingPlan) {
+      const selectedPaths = requestedPlan.strategy === "comprehensive"
+        ? new Set(requestedPlan.workload.files.filter((file) => file.supported).map((file) => resolvePath(file.path)))
+        : await selectRetrievalPaths(requestedPlan, ctx, signal)
+      const previousFiles = new Map(
+        checkpoint.files.map((file) => [resolvePath(file.absolutePath), file]),
+      )
+      const fingerprintQueue = new PQueue({ concurrency: 4 })
+      checkpoint.files = await Promise.all(requestedPlan.workload.files.map((snapshot) => fingerprintQueue.add(
+        async (): Promise<BatchManifestFile> => {
+          throwIfAborted(signal)
+          const absolutePath = resolvePath(snapshot.path)
+          const base = {
+            absolutePath,
+            relativePath: normalizePath(snapshot.relativePath),
+            sizeBytes: snapshot.sizeBytes ?? 0,
+          }
+          if (!snapshot.supported) {
+            return { ...base, status: "skipped", error: "不支持的文件格式" }
+          }
+          if (!selectedPaths.has(absolutePath)) {
+            return { ...base, status: "skipped", error: "检索策略未命中，未精读该文件" }
+          }
+          try {
+            const fingerprint = await getFileFingerprint(absolutePath)
+            const previous = previousFiles.get(absolutePath)
+            if (
+              previous?.status === "completed"
+              && previous.result
+              && fingerprintsEqual(previous.fingerprint, fingerprint)
+            ) {
+              return {
+                ...previous,
+                ...base,
+                fingerprint,
+                result: normalizeAnalysisResult(previous.result),
+              }
+            }
+            return { ...base, fingerprint, sizeBytes: fingerprint.sizeBytes, status: "pending" }
+          } catch (error) {
+            return {
+              ...base,
+              status: "failed",
+              error: normalizeString(error instanceof Error ? error.message : String(error))
+                || "文件重新校验失败。",
+            }
+          }
+        },
+      )))
+      checkpoint.folderSkill.plan = requestedPlan
+      checkpoint.folderSkill.selectedPaths = [...selectedPaths].sort()
+      delete checkpoint.folderSkill.pendingPlan
+      delete checkpoint.folderSkill.pauseReason
+      checkpoint.instruction = requestedPlan.instruction
+      checkpoint.scopePath = normalizePath(resolvePath(requestedPlan.targetDirectory))
+      checkpoint.allowSkipped = requestedPlan.strategy === "retrieval" || requestedPlan.userConfirmedSkipped
+    }
+  } else if (ctx.folderSkillPlan || args.folderPlanId) {
+    throw createAppError(
+      "PERMISSION_DENIED",
+      "旧版通用批处理 checkpoint 不能作为文件夹技能的可信续跑任务。",
+    )
   }
   checkpoint.casePath = normalizePath(canonicalCasePath)
   const safeScopeRelative = relativePath(canonicalCasePath, checkpoint.scopePath)
@@ -834,6 +1174,7 @@ async function loadCheckpoint(
       file.sizeBytes = currentFingerprint.sizeBytes
       if (sourceChanged) {
         delete file.pdfPageAnalysis
+        delete file.textRangeAnalysis
       }
       if (file.result) {
         file.result = normalizeAnalysisResult(file.result)
@@ -884,15 +1225,93 @@ function resultLists(checkpoint: BatchCheckpoint) {
   return { completed, failed, skipped, pending }
 }
 
+function sameSnapshotVersion(
+  left: FolderSkillExecutionPlan["workload"]["files"][number] | undefined,
+  right: FolderSkillExecutionPlan["workload"]["files"][number],
+): boolean {
+  return Boolean(
+    left
+    && left.sizeBytes === right.sizeBytes
+    && left.modifiedNs === right.modifiedNs
+    && left.pdfPages === right.pdfPages
+    && left.supported === right.supported,
+  )
+}
+
+function buildFolderCoverageReport(checkpoint: BatchCheckpoint): FolderSkillCoverageReport | undefined {
+  const folderSkill = checkpoint.folderSkill
+  if (!folderSkill) {
+    return undefined
+  }
+  const activePlan = folderSkill.plan
+  const reportPlan = folderSkill.pendingPlan ?? activePlan
+  const fileByPath = new Map(checkpoint.files.map((file) => [resolvePath(file.absolutePath), file]))
+  const activeSnapshotByPath = new Map(
+    activePlan.workload.files.map((file) => [resolvePath(file.path), file]),
+  )
+  let completed = 0
+  let failed = reportPlan.workload.scanIssueCount
+  let skipped = 0
+  let pending = 0
+  for (const snapshot of reportPlan.workload.files) {
+    const path = resolvePath(snapshot.path)
+    const manifest = fileByPath.get(path)
+    const unchanged = sameSnapshotVersion(activeSnapshotByPath.get(path), snapshot)
+    if (!snapshot.supported) {
+      skipped += 1
+    } else if (!manifest || !unchanged) {
+      pending += 1
+    } else if (manifest.status === "completed") {
+      completed += 1
+    } else if (manifest.status === "failed") {
+      failed += 1
+    } else if (manifest.status === "skipped") {
+      skipped += 1
+    } else {
+      pending += 1
+    }
+  }
+  const completeCoverage = activePlan.strategy === "comprehensive"
+    && pending === 0
+    && failed === 0
+    && (skipped === 0 || activePlan.userConfirmedSkipped)
+    && !folderSkill.pendingPlan
+  return {
+    mode: activePlan.strategy,
+    label: activePlan.strategy === "comprehensive" ? "全面材料分析" : "相关材料分析",
+    status: folderSkill.pendingPlan
+      ? "paused"
+      : checkpoint.status === "completed"
+        ? "completed"
+        : "partial",
+    total: reportPlan.workload.totalFiles,
+    completed,
+    failed,
+    skipped,
+    pending,
+    completeCoverage,
+    userConfirmedSkipped: activePlan.userConfirmedSkipped,
+    taskId: checkpoint.taskId,
+    ...(folderSkill.pauseReason ? { pauseReason: folderSkill.pauseReason } : {}),
+  }
+}
+
 async function executeBatchAnalysis(
   args: BatchArgs,
   casePath: string,
   ctx: Parameters<AiToolDef["execute"]>[1],
 ): Promise<string> {
+  const isFolderSkillExecution = Boolean(ctx.folderSkillPlan)
+  if (isFolderSkillExecution && folderSkillExecutionActive) {
+    throw createAppError("FILE_CONFLICT", "已有一个文件夹技能任务正在运行，请等待其完成或停止后再试。")
+  }
   const config = useAppStore.getState().llmConfig
   const configError = validateChatLlmConfig(config)
   if (configError) {
     throw createAppError("MISSING_CONFIG", configError)
+  }
+  if (isFolderSkillExecution) {
+    folderSkillExecutionActive = true
   }
 
   const controller = new AbortController()
@@ -906,8 +1325,8 @@ async function executeBatchAnalysis(
   let activeTaskId: string | null = null
   try {
     const checkpoint = args.resumeTaskId
-      ? await loadCheckpoint(args.resumeTaskId, casePath, args.retryFailed, signal)
-      : await createCheckpoint(args, casePath, signal)
+      ? await loadCheckpoint(args.resumeTaskId, casePath, args.retryFailed, args, ctx, signal)
+      : await createCheckpoint(args, casePath, ctx, signal)
     if (args.resumeTaskId && args.allowSkipped) {
       checkpoint.allowSkipped = true
     }
@@ -924,17 +1343,6 @@ async function executeBatchAnalysis(
       abort: () => controller.abort(),
     })
 
-    const pendingCandidates = checkpoint.files
-      .filter((file) => file.status === "pending")
-      .slice(0, args.maxFilesPerRun)
-    let reservedChars = 0
-    const reserveChars = (count: number) => {
-      if (reservedChars + count > BATCH_MAX_RUN_CHARS) {
-        return false
-      }
-      reservedChars += count
-      return true
-    }
     let writeChain = Promise.resolve()
     const queueCheckpointWrite = async () => {
       writeChain = writeChain.then(() => persistCheckpoint(checkpoint))
@@ -943,77 +1351,125 @@ async function executeBatchAnalysis(
     checkpoint.status = "running"
     await queueCheckpointWrite()
 
-    const queue = new PQueue({ concurrency: 2 })
     let completedThisRun = 0
-    const settled = await Promise.allSettled(
-      pendingCandidates.map((file) => queue.add(async () => {
-        throwIfAborted(signal)
-        file.status = "processing"
-        await queueCheckpointWrite()
-        try {
-          const result = await analyzeFile(
-            file,
-            checkpoint,
-            config,
-            reserveChars,
-            queueCheckpointWrite,
-            (startPage, endPage, pageCount) => {
-              const pageRatio = pageCount > 0 ? endPage / pageCount : 0
-              const completedFiles = resultLists(checkpoint).completed.length
-              const overallRatio = checkpoint.files.length > 0
-                ? (completedFiles + pageRatio) / checkpoint.files.length
-                : pageRatio
-              const message = `正在分析 ${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页`
-              ctx.onProgress?.({
-                message,
-                progressRatio: Math.min(0.99, overallRatio),
-                status: "running",
-                taskId: checkpoint.taskId,
-              })
-              background.updateTask(checkpoint.taskId, {
-                progress: message,
-                progressRatio: Math.min(0.99, overallRatio),
-              })
-            },
-            signal,
-          )
-          if (result === null) {
-            file.status = "pending"
-            return
+    const autoContinue = Boolean(checkpoint.folderSkill)
+    while (!signal.aborted) {
+      const pendingCandidates = checkpoint.files
+        .filter((file) => file.status === "pending")
+        .slice(0, autoContinue ? FOLDER_SKILL_BATCH_SIZE : args.maxFilesPerRun)
+      if (pendingCandidates.length === 0) {
+        break
+      }
+      let reservedChars = 0
+      const reserveChars = (count: number) => {
+        if (autoContinue) {
+          return true
+        }
+        if (reservedChars + count > BATCH_MAX_RUN_CHARS) {
+          return false
+        }
+        reservedChars += count
+        return true
+      }
+      const queue = new PQueue({ concurrency: 2 })
+      const settled = await Promise.allSettled(
+        pendingCandidates.map((file) => queue.add(async () => {
+          throwIfAborted(signal)
+          file.status = "processing"
+          await queueCheckpointWrite()
+          try {
+            const result = await analyzeFile(
+              file,
+              checkpoint,
+              config,
+              reserveChars,
+              queueCheckpointWrite,
+              (startPage, endPage, pageCount) => {
+                const pageRatio = pageCount > 0 ? endPage / pageCount : 0
+                const completedFiles = resultLists(checkpoint).completed.length
+                const overallRatio = checkpoint.files.length > 0
+                  ? (completedFiles + pageRatio) / checkpoint.files.length
+                  : pageRatio
+                const message = `正在分析 ${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页`
+                ctx.onProgress?.({
+                  message,
+                  progressRatio: Math.min(0.99, overallRatio),
+                  status: "running",
+                  taskId: checkpoint.taskId,
+                })
+                background.updateTask(checkpoint.taskId, {
+                  progress: message,
+                  progressRatio: Math.min(0.99, overallRatio),
+                })
+              },
+              signal,
+            )
+            if (result === null) {
+              file.status = "pending"
+              return
+            }
+            file.result = result
+            file.status = "completed"
+            delete file.error
+            completedThisRun += 1
+          } catch (error) {
+            if (signal.aborted) {
+              file.status = "pending"
+              throw error
+            }
+            file.status = "failed"
+            file.error = normalizeString(error instanceof Error ? error.message : String(error))
+              || "文件分析失败。"
+          } finally {
+            const counts = resultLists(checkpoint)
+            const handled = counts.completed.length + counts.failed.length + counts.skipped.length
+            const ratio = checkpoint.files.length > 0 ? handled / checkpoint.files.length : 1
+            ctx.onProgress?.({
+              message: `批量分析 ${handled}/${checkpoint.files.length}，失败 ${counts.failed.length}，待处理 ${counts.pending.length}`,
+              progressRatio: ratio,
+              status: "running",
+              taskId: checkpoint.taskId,
+            })
+            background.updateTask(checkpoint.taskId, {
+              progress: `已处理 ${handled}/${checkpoint.files.length} 个文件`,
+              progressRatio: ratio,
+            })
+            await queueCheckpointWrite()
           }
-          file.result = result
-          file.status = "completed"
-          delete file.error
-          completedThisRun += 1
-        } catch (error) {
-          if (signal.aborted) {
-            file.status = "pending"
-            throw error
-          }
-          file.status = "failed"
-          file.error = normalizeString(error instanceof Error ? error.message : String(error))
-            || "文件分析失败。"
-        } finally {
-          const counts = resultLists(checkpoint)
-          const handled = counts.completed.length + counts.failed.length + counts.skipped.length
-          const ratio = checkpoint.files.length > 0 ? handled / checkpoint.files.length : 1
+        })),
+      )
+      const rejected = settled.find((result) => result.status === "rejected")
+      if (rejected?.status === "rejected" && !signal.aborted) {
+        throw rejected.reason
+      }
+      await writeChain
+
+      if (checkpoint.folderSkill && !signal.aborted) {
+        const latest = await scanFolderSkillWorkload({
+          casePath: checkpoint.folderSkill.plan.casePath,
+          targetDirectory: checkpoint.folderSkill.plan.targetDirectory,
+          signal,
+        })
+        if (latest.directoryFingerprint !== checkpoint.folderSkill.plan.directoryFingerprint) {
+          const pendingPlan = await refreshFolderSkillExecutionPlan(checkpoint.folderSkill.plan, signal)
+          checkpoint.folderSkill.pendingPlan = pendingPlan
+          checkpoint.folderSkill.pauseReason = "目录在处理期间发生新增、删除、修改或统计范围变化。"
           ctx.onProgress?.({
-            message: `批量分析 ${handled}/${checkpoint.files.length}，失败 ${counts.failed.length}，待处理 ${counts.pending.length}`,
-            progressRatio: ratio,
-            status: "running",
+            message: "目录范围已变化，当前批次完成后已暂停等待确认。",
+            status: "done",
             taskId: checkpoint.taskId,
-          })
-          background.updateTask(checkpoint.taskId, {
-            progress: `已处理 ${handled}/${checkpoint.files.length} 个文件`,
-            progressRatio: ratio,
+            userNotice: {
+              key: `folder-skill-range-changed-${checkpoint.taskId}-${pendingPlan.planId}`,
+              message: "材料目录在处理期间发生变化。当前批次已完成，任务已暂停，请查看覆盖卡片后选择继续或基于当前结果结束。",
+            },
           })
           await queueCheckpointWrite()
+          break
         }
-      })),
-    )
-    const rejected = settled.find((result) => result.status === "rejected")
-    if (rejected?.status === "rejected" && !signal.aborted) {
-      throw rejected.reason
+      }
+      if (!autoContinue) {
+        break
+      }
     }
     await writeChain
 
@@ -1022,6 +1478,8 @@ async function executeBatchAnalysis(
       lists.pending.length === 0
       && lists.failed.length === 0
       && (lists.skipped.length === 0 || checkpoint.allowSkipped)
+      && !checkpoint.folderSkill?.pendingPlan
+      && (checkpoint.folderSkill?.plan.workload.scanIssueCount ?? 0) === 0
     )
     checkpoint.status = "partial"
     await persistCheckpoint(checkpoint)
@@ -1048,11 +1506,14 @@ async function executeBatchAnalysis(
     await persistCheckpoint(checkpoint)
 
     const finalLists = resultLists(checkpoint)
+    const folderCoverage = buildFolderCoverageReport(checkpoint)
     background.updateTask(checkpoint.taskId, {
       status: checkpoint.status === "completed" ? "done" : signal.aborted ? "error" : "done",
       progress:
         checkpoint.status === "completed"
           ? "批量材料分析已完成"
+          : checkpoint.folderSkill?.pendingPlan
+            ? "目录范围变化，已暂停等待确认"
           : "批量材料分析已保存 checkpoint，可继续处理",
       progressRatio:
         checkpoint.files.length > 0
@@ -1090,6 +1551,22 @@ async function executeBatchAnalysis(
           || finalLists.skipped.length > 50,
         completionRule:
           "只有 pending=0、failed=0，且 skipped=0 或用户明确允许跳过时，状态才会是 completed。",
+        ...(checkpoint.folderSkill && folderCoverage
+          ? {
+              folderSkill: {
+                coverage: folderCoverage,
+                plan: checkpoint.folderSkill.plan,
+                ...(checkpoint.folderSkill.pendingPlan
+                  ? {
+                      continuation: {
+                        taskId: checkpoint.taskId,
+                        plan: checkpoint.folderSkill.pendingPlan,
+                      },
+                    }
+                  : {}),
+              },
+            }
+          : {}),
       },
       null,
       2,
@@ -1104,6 +1581,9 @@ async function executeBatchAnalysis(
     throw error
   } finally {
     ctx.signal?.removeEventListener("abort", abortFromParent)
+    if (isFolderSkillExecution) {
+      folderSkillExecutionActive = false
+    }
   }
 }
 

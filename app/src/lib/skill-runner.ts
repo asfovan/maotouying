@@ -1,7 +1,9 @@
 import type { Case } from "@/types/case"
 import { getFileName, getFileStem, normalizePath, relativePath } from "@/lib/path-utils"
 import type { MessageReference, SkillExecutionMeta } from "@/stores/chat-store"
-import type { Skill } from "@/lib/skills-registry"
+import type { Skill } from "@/lib/skill-types"
+import { buildFolderSkillExecutionAddon } from "@/lib/folder-skill-plan"
+import type { FolderSkillExecutionPlan } from "@/lib/folder-skill-types"
 
 export interface SkillContext {
   currentCase: Case
@@ -61,31 +63,25 @@ export function renderTemplate(
   return template.replace(/\{([a-zA-Z_]+)\}/g, (match, key: string) => values[key] ?? match)
 }
 
-export async function runSkill(params: {
+export interface RenderedSkillExecution {
+  userMessage: string
+  displayContent: string
+  conversationTitle: string
+  mentionedFiles: MessageReference[]
+  skillMeta: SkillExecutionMeta
+  systemAddon: string
+  folderPlan?: FolderSkillExecutionPlan
+}
+
+export function buildSkillExecution(params: {
   skill: Skill
   context: SkillContext
   runtimeConversationTitle?: string
   runtimeUserMessage?: string
   runtimeDisplayContent?: string
   runtimeSkillMeta?: Partial<SkillExecutionMeta>
-  sendMessage: (
-    text: string,
-    options: {
-      displayContent: string
-      mentionedFiles: MessageReference[]
-      skillMeta: SkillExecutionMeta
-      systemAddon: string
-    },
-  ) => Promise<void>
-  chatActions: {
-    createConversation: () => string
-    renameConversation: (id: string, title: string) => void
-  }
-  appActions: {
-    openAssistant: () => boolean
-    setSelectedFile: (path: string | null) => void
-  }
-}): Promise<void> {
+  folderPlan?: FolderSkillExecutionPlan
+}): RenderedSkillExecution {
   const {
     skill,
     context,
@@ -93,9 +89,7 @@ export async function runSkill(params: {
     runtimeDisplayContent,
     runtimeSkillMeta,
     runtimeUserMessage,
-    sendMessage,
-    chatActions,
-    appActions,
+    folderPlan,
   } = params
   const selectedPath = context.selectedPath ? normalizePath(context.selectedPath) : undefined
   const skillTemplateValues = {
@@ -115,28 +109,26 @@ export async function runSkill(params: {
       : []
   const skillMeta: SkillExecutionMeta = {
     skillId: skill.id,
+    skillName: runtimeSkillMeta?.skillName ?? skill.name,
+    systemAddon: runtimeSkillMeta?.systemAddon ?? skill.systemAddon,
     defaultFilename:
       runtimeSkillMeta?.defaultFilename ??
       renderTemplate(skill.defaultFilename, context, skillTemplateValues),
     defaultTarget: runtimeSkillMeta?.defaultTarget ?? skill.defaultSaveTarget,
+    ...(folderPlan ? { folderPlan } : {}),
   }
   const resolvedConversationTitle =
     runtimeConversationTitle ?? renderTemplate(skill.conversationTitle, context, skillTemplateValues)
 
-  if (!appActions.openAssistant()) {
-    return
-  }
-
-  const conversationId = chatActions.createConversation()
-  chatActions.renameConversation(conversationId, resolvedConversationTitle)
-  appActions.setSelectedFile(selectedPath ?? null)
-
-  await sendMessage(userMessage, {
+  return {
+    userMessage,
     displayContent: runtimeDisplayContent ?? `已应用技能：${skill.name}`,
     mentionedFiles,
     skillMeta,
-    systemAddon: skill.systemAddon,
-  })
-
-  chatActions.renameConversation(conversationId, resolvedConversationTitle)
+    systemAddon: folderPlan
+      ? buildFolderSkillExecutionAddon(skillMeta.systemAddon ?? skill.systemAddon, folderPlan)
+      : skillMeta.systemAddon ?? skill.systemAddon,
+    conversationTitle: resolvedConversationTitle,
+    ...(folderPlan ? { folderPlan } : {}),
+  }
 }

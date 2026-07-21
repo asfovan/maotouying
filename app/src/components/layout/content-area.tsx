@@ -26,9 +26,6 @@ const CaseOverview = lazy(() =>
 const SkillsPanel = lazy(() =>
   import("@/components/skills/skills-panel").then((module) => ({ default: module.SkillsPanel })),
 )
-const SkillsTreeNav = lazy(() =>
-  import("@/components/skills/skills-tree-nav").then((module) => ({ default: module.SkillsTreeNav })),
-)
 const PreviewPanel = lazy(() =>
   import("@/components/layout/preview-panel").then((module) => ({ default: module.PreviewPanel })),
 )
@@ -192,11 +189,7 @@ export function ContentArea() {
     case "assistant":
       return renderLazyView(<ChatPanel />)
     case "commands":
-      return (
-        <CompatibilityColumns sidebar={<SkillsTreeNav />}>
-          {renderLazyView(<SkillsPanel />)}
-        </CompatibilityColumns>
-      )
+      return renderLazyView(<SkillsPanel />)
     case "workflows":
       return (
         <CompatibilityColumns sidebar={<WorkflowsNav />}>

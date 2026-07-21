@@ -1,16 +1,17 @@
 import { listDirectory, readFile } from "@/commands/fs"
 import { getUserHome } from "@/commands/system"
 import { parseSkill, SkillParseError } from "@/lib/skill-parser"
-import { resolveSkillIcon, type Skill, type SkillSource } from "@/lib/skills-registry"
+import { resolveSkillIcon } from "@/lib/skill-icons"
+import type { Skill } from "@/lib/skill-types"
+import { isFileNotFoundError } from "@/lib/app-error"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 
 export interface LoadExternalSkillsParams {
-  scope: "user" | "case"
-  casePath?: string
+  scope: "user"
 }
 
 export interface ExternalSkillLoadError {
-  source: "user" | "case"
+  source: "user"
   skillPath: string
   message: string
 }
@@ -20,53 +21,46 @@ export interface LoadExternalSkillsResult {
   errors: ExternalSkillLoadError[]
 }
 
-async function resolveRootPath(params: LoadExternalSkillsParams): Promise<string | null> {
-  if (params.scope === "case") {
-    return params.casePath ? normalizePath(joinPath(params.casePath, ".zhenguo", "skills")) : null
-  }
-
+async function resolveRootPath(): Promise<string> {
   const home = await getUserHome()
   return normalizePath(joinPath(home, ".zhenguo", "skills"))
 }
 
 function toError(
-  source: "user" | "case",
   skillPath: string,
   error: unknown,
 ): ExternalSkillLoadError {
   if (error instanceof SkillParseError) {
     return {
-      source,
+      source: "user",
       skillPath,
       message: error.message,
     }
   }
 
   return {
-    source,
+    source: "user",
     skillPath,
     message: `${skillPath}: ${error instanceof Error ? error.message : String(error)}`,
   }
 }
 
 export async function loadExternalSkills(
-  params: LoadExternalSkillsParams,
+  _params: LoadExternalSkillsParams,
 ): Promise<LoadExternalSkillsResult> {
-  const rootPath = await resolveRootPath(params)
-  if (!rootPath) {
-    return { skills: [], errors: [] }
-  }
+  const rootPath = await resolveRootPath()
 
   let entries
   try {
     entries = await listDirectory(rootPath)
-  } catch {
-    return { skills: [], errors: [] }
+  } catch (error) {
+    return isFileNotFoundError(error)
+      ? { skills: [], errors: [] }
+      : { skills: [], errors: [toError(rootPath, error)] }
   }
 
   const skills: Skill[] = []
   const errors: ExternalSkillLoadError[] = []
-  const source: SkillSource = params.scope
 
   for (const entry of entries) {
     if (!entry.is_dir) {
@@ -78,16 +72,17 @@ export async function loadExternalSkills(
     try {
       const raw = await readFile(skillPath)
       const parsed = parseSkill(raw, {
-        source,
+        source: "user",
         filePath: skillPath,
       })
 
       skills.push({
         ...parsed,
+        storageDirectoryName: entry.name,
         iconComponent: resolveSkillIcon(parsed.icon),
       })
     } catch (error) {
-      errors.push(toError(params.scope, skillPath, error))
+      errors.push(toError(skillPath, error))
     }
   }
 

@@ -1,3 +1,9 @@
+import type {
+  FolderSkillContinuation,
+  FolderSkillCoverageReport,
+  FolderSkillExecutionPlan,
+} from "@/lib/folder-skill-types"
+
 export type AnalysisType = "contract_review" | "timeline_extraction"
 
 export type MessagePart =
@@ -30,4 +36,10 @@ export type MessagePart =
       analysisType: AnalysisType
       summary: string
       payload?: unknown
+    }
+  | {
+      type: "folder_skill_coverage"
+      coverage: FolderSkillCoverageReport
+      plan: FolderSkillExecutionPlan
+      continuation?: FolderSkillContinuation
     }

@@ -4,6 +4,8 @@ const mocks = vi.hoisted(() => ({
   getFileFingerprint: vi.fn(),
   listDirectoryEntries: vi.fn(),
   readFile: vi.fn(),
+  readTextFileRange: vi.fn(),
+  searchInDirectory: vi.fn(),
   readCaseDocumentText: vi.fn(),
   readJsonFile: vi.fn(),
   writeJsonFile: vi.fn(),
@@ -26,6 +28,8 @@ vi.mock("@/commands/fs", () => ({
   getFileFingerprint: mocks.getFileFingerprint,
   listDirectoryEntries: mocks.listDirectoryEntries,
   readFile: mocks.readFile,
+  readTextFileRange: mocks.readTextFileRange,
+  searchInDirectory: mocks.searchInDirectory,
 }))
 
 vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
@@ -82,6 +86,11 @@ vi.mock("@/stores/background-task-store", () => ({
 }))
 
 import { runBatchAnalysisTool } from "@/lib/ai-tools/run-batch-analysis"
+import { fingerprintFolderWorkload } from "@/lib/folder-skill-plan"
+import type {
+  FolderSkillExecutionPlan,
+  FolderSkillWorkload,
+} from "@/lib/folder-skill-types"
 
 const CASE_PATH = "/cases/demo"
 const checkpoints = new Map<string, unknown>()
@@ -103,6 +112,7 @@ function setFiles(paths: string[]): void {
       path: `${CASE_PATH}/${relativePath}`,
       is_dir: false,
       size: 100,
+      modified_ns: "1000",
     })),
     truncated: false,
     total: paths.length,
@@ -120,6 +130,71 @@ function parseResult(raw: string) {
     pendingFiles: number
     processedThisRun: number
     canResume: boolean
+    folderSkill?: {
+      coverage: {
+        mode: "comprehensive" | "retrieval"
+        label: string
+        status: string
+        total: number
+        completed: number
+        failed: number
+        skipped: number
+        pending: number
+        completeCoverage: boolean
+      }
+      plan: FolderSkillExecutionPlan
+      continuation?: {
+        taskId: string
+        plan: FolderSkillExecutionPlan
+      }
+    }
+  }
+}
+
+function createFolderPlan(
+  relativePaths: string[],
+  strategy: "comprehensive" | "retrieval" = "comprehensive",
+): FolderSkillExecutionPlan {
+  const files = relativePaths.map((relativePath) => ({
+    path: `${CASE_PATH}/${relativePath}`,
+    relativePath,
+    sizeBytes: 100,
+    modifiedNs: "1000",
+    extension: "txt",
+    supported: true,
+    pdfPages: 0,
+  }))
+  const workload: FolderSkillWorkload = {
+    totalFiles: files.length,
+    supportedFiles: files.length,
+    unsupportedFiles: 0,
+    unreadableFiles: 0,
+    totalBytes: files.length * 100,
+    pdfFiles: 0,
+    pdfTotalPages: 0,
+    unknownSizeFiles: 0,
+    unknownModifiedFiles: 0,
+    unknownPdfPageFiles: 0,
+    scanIssueCount: 0,
+    files,
+    scanIssues: [],
+  }
+  return {
+    planId: `folder-plan-${strategy}-${relativePaths.length}`,
+    casePath: CASE_PATH,
+    targetDirectory: `${CASE_PATH}/materials`,
+    instruction: strategy === "comprehensive" ? "逐份摘要全部材料" : "查找付款材料",
+    strategy,
+    strategyReason: strategy === "comprehensive" ? "明确要求全部材料。" : "只关注付款。",
+    searchTerms: strategy === "retrieval" ? ["付款"] : [],
+    workload,
+    directoryFingerprint: fingerprintFolderWorkload(workload),
+    batchSize: 20,
+    estimatedBatchCount: Math.max(1, Math.ceil(files.length / 20)),
+    requiresConfirmation: files.length > 20,
+    confirmationReasons: files.length > 20 ? ["文件数超过 20 个"] : [],
+    userConfirmedSkipped: true,
+    createdAt: "2026-07-21T00:00:00.000Z",
   }
 }
 
@@ -154,6 +229,21 @@ describe("run_batch_analysis", () => {
       warnings: [],
     }))
     mocks.readFile.mockImplementation(async (path: string) => `正文：${path}`)
+    mocks.readTextFileRange.mockImplementation(async (
+      _path: string,
+      offset: number,
+    ) => ({
+      text: `范围正文 ${offset}`,
+      totalBytes: 34 * 1024 * 1024,
+      nextOffset: Math.min(34 * 1024 * 1024, offset + 17 * 1024 * 1024),
+    }))
+    mocks.searchInDirectory.mockResolvedValue({
+      matches: [],
+      truncated: false,
+      total: 0,
+      scanned_files: 0,
+      skipped_files: [],
+    })
     mocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) =>
       checkpoints.has(path) ? structuredClone(checkpoints.get(path)) : fallback,
     )
@@ -219,6 +309,88 @@ describe("run_batch_analysis", () => {
     expect(mocks.streamChat).toHaveBeenCalledTimes(3)
   })
 
+  it("automatically completes a 30-file folder skill as 20 plus 10 without truncation", async () => {
+    const paths = Array.from({ length: 30 }, (_, index) => `materials/file-${index + 1}.txt`)
+    setFiles(paths)
+    const plan = createFolderPlan(paths)
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: plan.targetDirectory,
+        instruction: "模型不得改写计划任务",
+        folder_plan_id: plan.planId,
+        max_files_per_run: 1,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: plan },
+    ))
+
+    expect(result).toMatchObject({
+      status: "completed",
+      totalFiles: 30,
+      completedFiles: 30,
+      failedFiles: 0,
+      skippedFiles: 0,
+      pendingFiles: 0,
+      processedThisRun: 30,
+      canResume: false,
+      folderSkill: {
+        coverage: {
+          mode: "comprehensive",
+          total: 30,
+          completed: 30,
+          failed: 0,
+          skipped: 0,
+          pending: 0,
+          completeCoverage: true,
+        },
+      },
+    })
+    expect(mocks.readFile).toHaveBeenCalledTimes(30)
+  })
+
+  it("reads only retrieval hits and labels the result as non-comprehensive", async () => {
+    const paths = [
+      "materials/付款申请.txt",
+      "materials/收款确认.txt",
+      "materials/合同.txt",
+      "materials/证人笔录.txt",
+      "materials/时间线.txt",
+    ]
+    setFiles(paths)
+    const plan = createFolderPlan(paths, "retrieval")
+    mocks.searchInDirectory.mockResolvedValue({
+      matches: [
+        { file: `${CASE_PATH}/materials/付款申请.txt`, line: 1, text: "付款" },
+        { file: `${CASE_PATH}/materials/收款确认.txt`, line: 1, text: "付款" },
+      ],
+      truncated: false,
+      total: 2,
+      scanned_files: 5,
+      skipped_files: [],
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: plan.targetDirectory,
+        folder_plan_id: plan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: plan },
+    ))
+
+    expect(result.folderSkill?.coverage).toMatchObject({
+      mode: "retrieval",
+      label: "相关材料分析",
+      total: 5,
+      completed: 2,
+      skipped: 3,
+      pending: 0,
+      completeCoverage: false,
+    })
+    expect(mocks.readFile).toHaveBeenCalledTimes(2)
+  })
+
   it("analyzes an oversized PDF by resumable page windows instead of skipping it", async () => {
     const largePdfPath = `${CASE_PATH}/materials/large.pdf`
     mocks.listDirectoryEntries.mockResolvedValue({
@@ -262,6 +434,39 @@ describe("run_batch_analysis", () => {
       undefined,
       expect.objectContaining({ startPage: 25, endPage: 25 }),
     )
+  })
+
+  it("analyzes an oversized plain-text file through resumable byte windows", async () => {
+    const largeTextPath = `${CASE_PATH}/materials/large.txt`
+    mocks.listDirectoryEntries.mockResolvedValue({
+      entries: [{
+        name: "large.txt",
+        path: largeTextPath,
+        is_dir: false,
+        size: 34 * 1024 * 1024,
+        modified_ns: "1000",
+      }],
+      truncated: false,
+      total: 1,
+    })
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 34 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "d".repeat(64),
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: "materials",
+        instruction: "分块归纳大文本",
+      },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result.status).toBe("completed")
+    expect(mocks.readTextFileRange).toHaveBeenCalledTimes(2)
+    expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
   it("requeues a previously completed file when its fingerprint changes", async () => {
@@ -376,6 +581,115 @@ describe("run_batch_analysis", () => {
       { resume_task_id: "batch-damaged" },
       { casePath: CASE_PATH },
     )).rejects.toMatchObject({ code: "JSON_PARSE" })
+  })
+
+  it("rejects a generic historical taskId as a folder-skill resume source", async () => {
+    setFiles(["materials/a.txt", "materials/b.txt"])
+    const generic = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: "materials",
+        instruction: "逐份摘要",
+        max_files_per_run: 1,
+      },
+      { casePath: CASE_PATH },
+    ))
+    const plan = createFolderPlan(["materials/a.txt", "materials/b.txt"])
+
+    await expect(runBatchAnalysisTool.execute(
+      {
+        resume_task_id: generic.taskId,
+        folder_plan_id: plan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: plan },
+    )).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
+  })
+
+  it("pauses after the current batch when the directory changes and resumes only with the new plan", async () => {
+    const initialPaths = Array.from({ length: 30 }, (_, index) => `materials/file-${index + 1}.txt`)
+    const changedPaths = [...initialPaths, "materials/new-file.txt"]
+    const initialPlan = createFolderPlan(initialPaths)
+    let listingCall = 0
+    mocks.listDirectoryEntries.mockImplementation(async () => {
+      listingCall += 1
+      const paths = listingCall === 1 ? initialPaths : changedPaths
+      return {
+        entries: paths.map((relativePath) => ({
+          name: relativePath.split("/").pop() ?? relativePath,
+          path: `${CASE_PATH}/${relativePath}`,
+          is_dir: false,
+          size: 100,
+          modified_ns: "1000",
+        })),
+        truncated: false,
+        total: paths.length,
+        depthLimitReached: false,
+        issues: [],
+      }
+    })
+
+    const paused = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: initialPlan.targetDirectory,
+        folder_plan_id: initialPlan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: initialPlan },
+    ))
+
+    expect(paused).toMatchObject({
+      status: "partial",
+      completedFiles: 20,
+      pendingFiles: 10,
+      folderSkill: {
+        coverage: {
+          status: "paused",
+          total: 31,
+          completed: 20,
+          pending: 11,
+        },
+        continuation: {
+          taskId: paused.taskId,
+        },
+      },
+    })
+    const continuation = paused.folderSkill?.continuation
+    expect(continuation).toBeDefined()
+
+    await expect(runBatchAnalysisTool.execute(
+      {
+        resume_task_id: paused.taskId,
+        folder_plan_id: initialPlan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: initialPlan },
+    )).rejects.toMatchObject({ code: "FILE_CONFLICT" })
+
+    const nextPlan = {
+      ...continuation!.plan,
+      userConfirmedSkipped: true,
+    }
+    const resumed = parseResult(await runBatchAnalysisTool.execute(
+      {
+        resume_task_id: paused.taskId,
+        folder_plan_id: nextPlan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: nextPlan },
+    ))
+
+    expect(resumed).toMatchObject({
+      taskId: paused.taskId,
+      status: "completed",
+      completedFiles: 31,
+      pendingFiles: 0,
+      folderSkill: {
+        coverage: {
+          total: 31,
+          completed: 31,
+          pending: 0,
+          completeCoverage: true,
+        },
+      },
+    })
   })
 
   it("rejects an out-of-case absolute path injected into a checkpoint", async () => {

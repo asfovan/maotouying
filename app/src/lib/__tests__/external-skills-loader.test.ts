@@ -57,16 +57,18 @@ describe("external-skills-loader", () => {
     expect(result.skills[0]).toMatchObject({
       id: "custom_skill",
       source: "user",
+      storageDirectoryName: "custom",
     })
   })
 
   it("collects parse failures without throwing", async () => {
+    mocks.getUserHome.mockResolvedValue("/home/demo")
     mocks.listDirectory.mockResolvedValue([
-      { name: "broken", path: "/cases/demo/.zhenguo/skills/broken", is_dir: true },
+      { name: "broken", path: "/home/demo/.zhenguo/skills/broken", is_dir: true },
     ])
     mocks.readFile.mockResolvedValue("not-a-skill")
 
-    const result = await loadExternalSkills({ scope: "case", casePath: "/cases/demo" })
+    const result = await loadExternalSkills({ scope: "user" })
 
     expect(result.skills).toEqual([])
     expect(result.errors[0]?.message).toContain("SKILL.md 缺少合法 frontmatter")

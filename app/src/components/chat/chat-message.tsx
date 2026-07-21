@@ -74,7 +74,7 @@ export function ChatMessage({
     s.conversations.find((conversation) => conversation.id === message.conversationId)?.title,
   )
   const fallbackSkillLabel = message.skillMeta
-    ? `已应用技能：${getSkill(message.skillMeta.skillId)?.name ?? "技能"}`
+    ? `已应用技能：${message.skillMeta.skillName ?? getSkill(message.skillMeta.skillId)?.name ?? "技能"}`
     : undefined
   const displayUserContent = isUser
     ? (message.displayContent ?? fallbackSkillLabel ?? message.content)
@@ -125,6 +125,8 @@ export function ChatMessage({
           <MessagePartsRenderer
             parts={message.parts ?? []}
             onRegenerate={onRegenerate}
+            messageId={message.id}
+            skillMeta={message.skillMeta}
           />
         ) : null}
 

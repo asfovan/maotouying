@@ -93,7 +93,11 @@ function normalizeSkillMeta(skillMeta?: SkillExecutionMeta): SkillExecutionMeta 
     return undefined
   }
 
-  return skillMeta
+  return {
+    ...skillMeta,
+    ...(typeof skillMeta.skillName === "string" ? { skillName: skillMeta.skillName } : {}),
+    ...(typeof skillMeta.systemAddon === "string" ? { systemAddon: skillMeta.systemAddon } : {}),
+  }
 }
 
 function normalizeMessageParts(parts?: MessagePart[]): MessagePart[] | undefined {

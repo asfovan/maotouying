@@ -1,135 +1,183 @@
-import { useEffect, useState } from "react"
-import { ArrowLeft, Loader2, Save } from "lucide-react"
-import { readFile } from "@/commands/fs"
+import { useEffect, useRef, useState } from "react"
+import {
+  ArrowLeft,
+  ChevronDown,
+  CircleHelp,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  Save,
+  Settings2,
+} from "lucide-react"
 import { getUserHome } from "@/commands/system"
-import { LazyMilkdownEditor } from "@/components/editor/lazy-milkdown-editor"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
+import {
+  Dialog,
+  DialogBody,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { LazyMilkdownEditor } from "@/components/editor/lazy-milkdown-editor"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { joinPath } from "@/lib/path-utils"
-import { parseSkill, type ParsedSkill } from "@/lib/skill-parser"
-import type { SkillContextType } from "@/lib/skills-registry"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import { Textarea } from "@/components/ui/textarea"
+import { SKILL_ICON_MAP } from "@/lib/skill-icons"
+import { SKILL_GROUP_ORDER, type SkillContextType } from "@/lib/skill-types"
 import { saveUserSkill } from "@/lib/user-skill-writer"
+import {
+  isSkillEditorDirty,
+  useSkillCatalogStore,
+} from "@/stores/skill-catalog-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 
-interface SkillEditorPanelProps {
-  mode: "create" | "edit"
-  initialSkill?: ParsedSkill
-  onCancel: () => void
-  onSaved: () => void
+type SkillHelpTopic = "context" | "conversation-title" | "system-addon"
+
+const CONTEXT_TYPE_LABELS: Record<SkillContextType, string> = {
+  none: "通用（无需材料）",
+  file: "单个文件",
+  folder: "文件夹",
 }
 
-interface SkillFormState {
-  name: string
-  description: string
-  contextType: SkillContextType
-  userPrompt: string
+const SKILL_ICON_LABELS: Record<string, string> = {
+  Calendar: "日历",
+  FileSearch: "文件检索",
+  FileText: "文档",
+  FolderSearch: "文件夹检索",
+  ListChecks: "任务清单",
+  Scale: "法律天平",
+  Sparkles: "智能助手",
 }
 
-const EMPTY_FORM: SkillFormState = {
-  name: "",
-  description: "",
-  contextType: "none",
-  userPrompt: "",
+const SKILL_ICON_OPTIONS = Object.entries(SKILL_ICON_MAP).map(([value, Icon]) => ({
+  value,
+  label: SKILL_ICON_LABELS[value] ?? value,
+  Icon,
+}))
+
+interface SkillHelpButtonProps {
+  label: string
+  onClick: () => void
 }
 
-function toFormState(skill: ParsedSkill): SkillFormState {
-  return {
-    name: skill.name,
-    description: skill.description,
-    contextType: skill.contextType,
-    userPrompt: skill.userPromptTemplate,
-  }
+function SkillHelpButton({ label, onClick }: SkillHelpButtonProps) {
+  return (
+    <Button
+      type="button"
+      unstyled
+      className="flex size-6 shrink-0 items-center justify-center rounded-full text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35"
+      aria-label={label}
+      onClick={onClick}
+    >
+      <CircleHelp className="size-3.5" aria-hidden="true" />
+    </Button>
+  )
 }
 
-async function loadUserSkillFromDisk(skillId: string): Promise<ParsedSkill> {
-  const userHome = await getUserHome()
-  const skillPath = joinPath(userHome, ".zhenguo", "skills", skillId, "SKILL.md")
-  const raw = await readFile(skillPath)
-
-  return parseSkill(raw, {
-    source: "user",
-    filePath: skillPath,
-  })
-}
-
-export function SkillEditorPanel({
-  mode,
-  initialSkill,
-  onCancel,
-  onSaved,
-}: SkillEditorPanelProps) {
-  const [form, setForm] = useState<SkillFormState>(EMPTY_FORM)
-  const [loading, setLoading] = useState(mode === "edit")
+export function SkillEditorPanel() {
+  const editorSession = useSkillCatalogStore((state) => state.editorSession)
+  const updateDraft = useSkillCatalogStore((state) => state.updateDraft)
+  const closeEditor = useSkillCatalogStore((state) => state.closeEditor)
+  const refresh = useSkillCatalogStore((state) => state.refresh)
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [helpTopic, setHelpTopic] = useState<SkillHelpTopic | null>(null)
+  const [discardOpen, setDiscardOpen] = useState(false)
+  const [workflowExpanded, setWorkflowExpanded] = useState(false)
   const [saving, setSaving] = useState(false)
+  const contentAreaRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    let cancelled = false
-
-    async function hydrate() {
-      if (mode !== "edit" || !initialSkill) {
-        setLoading(false)
-        setForm(EMPTY_FORM)
-        return
-      }
-
-      setLoading(true)
-
-      try {
-        const diskSkill = await loadUserSkillFromDisk(initialSkill.id)
-        if (!cancelled) {
-          setForm(toFormState(diskSkill))
-        }
-      } catch (error) {
-        if (!cancelled) {
-          setForm(toFormState(initialSkill))
-          showToast(
-            `读取技能失败，已回退为当前缓存内容：${error instanceof Error ? error.message : String(error)}`,
-            "error",
-          )
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false)
-        }
-      }
-    }
-
-    void hydrate()
-
-    return () => {
-      cancelled = true
-    }
-  }, [initialSkill, mode])
-
-  async function handleSave() {
-    if (mode === "edit" && !initialSkill) {
+    if (!workflowExpanded) {
       return
     }
 
-    const name = form.name.trim()
-    const description = form.description.trim()
-    const userPrompt = form.userPrompt.trim()
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") {
+        setWorkflowExpanded(false)
+      }
+    }
 
-    if (!name || !description || !userPrompt) {
+    window.addEventListener("keydown", handleKeyDown)
+    return () => window.removeEventListener("keydown", handleKeyDown)
+  }, [workflowExpanded])
+
+  if (!editorSession) {
+    return null
+  }
+
+  const { draft, mode } = editorSession
+  const availableGroups = SKILL_GROUP_ORDER.includes(draft.group as (typeof SKILL_GROUP_ORDER)[number])
+    ? SKILL_GROUP_ORDER
+    : [...SKILL_GROUP_ORDER, draft.group]
+  const SelectedSkillIcon = SKILL_ICON_MAP[draft.icon] ?? SKILL_ICON_MAP.Sparkles
+  const selectedSkillIconLabel = SKILL_ICON_LABELS[draft.icon] ?? "智能助手"
+
+  function requestCancel() {
+    if (isSkillEditorDirty(useSkillCatalogStore.getState().editorSession)) {
+      setDiscardOpen(true)
+      return
+    }
+    closeEditor()
+  }
+
+  function toggleWorkflowExpanded() {
+    if (!workflowExpanded) {
+      contentAreaRef.current?.scrollTo({ top: 0, left: 0 })
+    }
+    setWorkflowExpanded((current) => !current)
+  }
+
+  async function handleSave() {
+    const normalizedDraft = {
+      ...draft,
+      name: draft.name.trim(),
+      description: draft.description.trim(),
+      group: draft.group.trim(),
+      conversationTitle: draft.conversationTitle.trim(),
+      userPromptTemplate: draft.userPromptTemplate.trim(),
+      systemAddon: draft.systemAddon.trim(),
+    }
+    if (
+      !normalizedDraft.name
+      || !normalizedDraft.description
+      || !normalizedDraft.group
+      || !normalizedDraft.conversationTitle
+      || !normalizedDraft.userPromptTemplate
+      || !normalizedDraft.systemAddon
+    ) {
       return
     }
 
     setSaving(true)
-
     try {
       const userHome = await getUserHome()
-      await saveUserSkill({
-        id: initialSkill?.id ?? `user-${Date.now().toString(36)}`,
-        name,
-        description,
-        contextType: form.contextType,
-        userPrompt,
-        userHome,
-      })
+      await saveUserSkill({ draft: normalizedDraft, userHome })
+      await refresh()
+      closeEditor()
       showToast(mode === "edit" ? "技能已更新" : "技能已创建", "success")
-      onSaved()
     } catch (error) {
       showErrorToast(error, { operation: "保存技能" })
     } finally {
@@ -137,113 +185,312 @@ export function SkillEditorPanel({
     }
   }
 
-  const editorKey = `skill-editor-${mode}-${initialSkill?.id ?? "new"}`
   const saveDisabled =
-    loading ||
-    saving ||
-    (mode === "edit" && !initialSkill) ||
-    !form.name.trim() ||
-    !form.description.trim() ||
-    !form.userPrompt.trim()
+    saving
+    || !draft.name.trim()
+    || !draft.description.trim()
+    || !draft.group.trim()
+    || !draft.conversationTitle.trim()
+    || !draft.userPromptTemplate.trim()
+    || !draft.systemAddon.trim()
 
   return (
-    <div className="flex h-full flex-col overflow-hidden">
-      <div className="flex items-start justify-between gap-4 border-b px-8 py-6">
-        <div className="space-y-2">
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="ghost" size="icon-sm" onClick={onCancel} tooltip="返回技能列表">
-              <ArrowLeft className="h-4 w-4" />
-            </Button>
-            <h2 className="text-3xl font-semibold tracking-tight">
-              {mode === "edit" ? "编辑自定义技能" : "创建自定义技能"}
-            </h2>
-          </div>
-          <p className="pl-9 text-sm text-muted-foreground">
-            技能会保存到用户目录 `~/.zhenguo/skills/`，并自动创建空的 `scripts/` 文件夹。
-          </p>
+    <div className="skills-reference-surface flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <div className="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-3 sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <Button
+            type="button"
+            unstyled
+            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)] transition-colors hover:bg-[var(--skill-muted-hover)] hover:text-[var(--skill-foreground)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35"
+            aria-label="返回技能列表"
+            onClick={requestCancel}
+          >
+            <ArrowLeft className="size-4.5" aria-hidden="true" />
+          </Button>
+          <h2 className="truncate text-lg font-semibold tracking-tight">
+            {mode === "edit" ? "编辑我的技能" : "创建技能"}
+          </h2>
         </div>
 
         <div className="flex items-center gap-2">
-          {loading ? (
-            <div className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm text-muted-foreground">
-              <Loader2 className="h-4 w-4 animate-spin" />
-              正在读取
-            </div>
-          ) : null}
-          <Button type="button" variant="outline" onClick={onCancel} disabled={saving}>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-10 rounded-full border-transparent bg-transparent px-4 text-[var(--skill-muted-foreground)] shadow-none hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]"
+            onClick={requestCancel}
+            disabled={saving}
+          >
             取消
           </Button>
-          <Button type="button" onClick={() => void handleSave()} disabled={saveDisabled}>
-            <Save className="mr-2 h-4 w-4" />
+          <Button
+            type="button"
+            className="h-10 rounded-full bg-[var(--skill-accent)] px-5 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+            onClick={() => void handleSave()}
+            disabled={saveDisabled}
+          >
+            {saving ? <Loader2 className="size-4 animate-spin" /> : <Save className="size-4" />}
             {saving ? "保存中..." : "保存"}
           </Button>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6">
-          <div className="grid gap-4 md:grid-cols-2">
-            <div className="space-y-2">
-              <Label htmlFor="skill-name">技能名称</Label>
+      <div
+        ref={contentAreaRef}
+        className={`relative min-h-0 min-w-0 flex-1 ${workflowExpanded ? "overflow-hidden" : "overflow-y-auto px-4 py-5 sm:px-6 lg:px-8"}`}
+      >
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-8">
+          <section className="grid min-w-0 gap-4 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] min-[600px]:grid-cols-2">
+            <div className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-3">
+              <span className="whitespace-nowrap text-sm leading-none font-medium select-none">技能名称</span>
               <Input
                 id="skill-name"
-                value={form.name}
-                onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
+                aria-label="技能名称"
+                value={draft.name}
+                onChange={(event) => updateDraft({ name: event.target.value })}
                 placeholder="例如：生成庭审提纲"
+                className="bg-[var(--skill-card)]"
               />
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="skill-context-type">所需上下文</Label>
+            <div className="grid min-w-0 grid-cols-[100px_minmax(0,1fr)] items-center gap-3">
+              <div className="flex items-center gap-1">
+                <span className="whitespace-nowrap text-sm leading-none font-medium select-none">上下文类型</span>
+                <SkillHelpButton
+                  label="查看上下文类型说明"
+                  onClick={() => setHelpTopic("context")}
+                />
+              </div>
               <Select
-                value={form.contextType}
+                value={draft.contextType}
                 onValueChange={(value) => {
                   if (value) {
-                    setForm((current) => ({
-                      ...current,
-                      contextType: value as SkillContextType,
-                    }))
+                    updateDraft({ contextType: value as SkillContextType })
                   }
                 }}
               >
-                <SelectTrigger id="skill-context-type" className="w-full bg-background">
-                  <SelectValue />
+                <SelectTrigger id="skill-context-type" aria-label="上下文类型" className="w-full bg-[var(--skill-card)]">
+                  <SelectValue>{() => CONTEXT_TYPE_LABELS[draft.contextType]}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">通用（无需选择文件）</SelectItem>
-                  <SelectItem value="file">需要选择文件</SelectItem>
-                  <SelectItem value="folder">需要选择文件夹</SelectItem>
+                  <SelectItem value="none">通用（无需材料）</SelectItem>
+                  <SelectItem value="file">单个文件</SelectItem>
+                  <SelectItem value="folder">文件夹</SelectItem>
                 </SelectContent>
               </Select>
             </div>
-          </div>
 
-          <div className="space-y-2">
-            <Label htmlFor="skill-description">技能描述</Label>
-            <Input
-              id="skill-description"
-              value={form.description}
-              onChange={(event) =>
-                setForm((current) => ({ ...current, description: event.target.value }))
-              }
-              placeholder="说明该技能适合处理什么问题"
-            />
-          </div>
+            <div className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-3 min-[600px]:col-span-2">
+              <span className="whitespace-nowrap text-sm leading-none font-medium select-none">技能说明</span>
+              <Input
+                id="skill-description"
+                aria-label="技能说明"
+                value={draft.description}
+                onChange={(event) => updateDraft({ description: event.target.value })}
+                placeholder="说明该技能适合处理什么问题"
+                className="bg-[var(--skill-card)]"
+              />
+            </div>
+          </section>
 
-          <div className="space-y-2">
-            <Label>工作流程</Label>
-            <div className="min-h-[420px] rounded-2xl border bg-card p-4 shadow-sm">
+          <section
+            className={workflowExpanded
+              ? "absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden bg-[var(--skill-canvas)] p-4 sm:p-6"
+              : "min-w-0 space-y-2"}
+          >
+            <div className="flex shrink-0 items-center justify-between gap-3">
+              <Label>工作流程</Label>
+              <Button
+                type="button"
+                unstyled
+                className="flex size-6 items-center justify-center rounded-full bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)] transition-colors hover:bg-[var(--skill-muted-hover)] hover:text-[var(--skill-foreground)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35"
+                aria-label={workflowExpanded ? "退出工作流程全屏" : "全屏编辑工作流程"}
+                aria-pressed={workflowExpanded}
+                tooltip={workflowExpanded ? "退出全屏" : "全屏编辑"}
+                tooltipSide="left"
+                onClick={toggleWorkflowExpanded}
+              >
+                {workflowExpanded
+                  ? <Minimize2 className="size-3.5" aria-hidden="true" />
+                  : <Maximize2 className="size-3.5" aria-hidden="true" />}
+              </Button>
+            </div>
+            <div
+              className={`min-w-0 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-3 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] sm:p-4 ${workflowExpanded ? "min-h-0 flex-1" : ""}`}
+            >
               <LazyMilkdownEditor
-                editorKey={editorKey}
-                initialValue={form.userPrompt}
-                disabled={loading}
-                onChange={(next) => setForm((current) => ({ ...current, userPrompt: next }))}
+                editorKey={`skill-editor-${mode}-${draft.id}`}
+                initialValue={draft.userPromptTemplate}
+                disabled={saving}
+                fillAvailableSpace={workflowExpanded}
+                onChange={(next) => updateDraft({ userPromptTemplate: next })}
                 onError={(message) => showToast(message, "error")}
               />
             </div>
-          </div>
+          </section>
+
+          <Collapsible open={advancedOpen} onOpenChange={setAdvancedOpen}>
+            <CollapsibleTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="h-11 w-full justify-between rounded-full border border-[var(--skill-border)] bg-[var(--skill-card)] px-5 text-[var(--skill-foreground)] shadow-none hover:border-[var(--skill-border)] hover:bg-[var(--skill-muted)]"
+                />
+              }
+            >
+              <span className="inline-flex items-center gap-2">
+                <Settings2 className="size-4" aria-hidden="true" />
+                高级设置
+              </span>
+              <ChevronDown
+                className={`size-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
+                aria-hidden="true"
+              />
+            </CollapsibleTrigger>
+            <CollapsibleContent className="pt-3">
+              <section className="grid min-w-0 gap-5 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] md:grid-cols-2">
+                <div className="space-y-2">
+                  <Label htmlFor="skill-group">分组</Label>
+                  <Select value={draft.group} onValueChange={(value) => value && updateDraft({ group: value })}>
+                    <SelectTrigger id="skill-group" className="w-full bg-[var(--skill-card)]">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {availableGroups.map((group) => (
+                        <SelectItem key={group} value={group}>{group}</SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2">
+                  <Label htmlFor="skill-icon">技能图标</Label>
+                  <Select value={draft.icon} onValueChange={(value) => value && updateDraft({ icon: value })}>
+                    <SelectTrigger id="skill-icon" className="w-full bg-[var(--skill-card)]">
+                      <SelectValue>
+                        {() => (
+                          <span className="flex min-w-0 items-center gap-2">
+                            <SelectedSkillIcon className="size-4 text-[var(--skill-icon)]" aria-hidden="true" />
+                            <span className="truncate">{selectedSkillIconLabel}</span>
+                          </span>
+                        )}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      {SKILL_ICON_OPTIONS.map(({ value, label, Icon }) => (
+                        <SelectItem key={value} value={value}>
+                          <Icon className="size-4 text-[var(--skill-icon)]" aria-hidden="true" />
+                          <span>{label}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-2 md:col-span-2">
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor="skill-conversation-title">运行后会话标题</Label>
+                    <SkillHelpButton
+                      label="查看运行后会话标题说明"
+                      onClick={() => setHelpTopic("conversation-title")}
+                    />
+                  </div>
+                  <Input
+                    id="skill-conversation-title"
+                    value={draft.conversationTitle}
+                    onChange={(event) => updateDraft({ conversationTitle: event.target.value })}
+                    placeholder="例如：庭审提纲：{caseName}"
+                    className="bg-[var(--skill-card)]"
+                  />
+                </div>
+
+                <div className="space-y-2 md:col-span-2">
+                  <div className="flex items-center gap-1">
+                    <Label htmlFor="skill-system-addon">系统约束（高级）</Label>
+                    <SkillHelpButton
+                      label="查看系统约束说明"
+                      onClick={() => setHelpTopic("system-addon")}
+                    />
+                  </div>
+                  <Textarea
+                    id="skill-system-addon"
+                    value={draft.systemAddon}
+                    onChange={(event) => updateDraft({ systemAddon: event.target.value })}
+                    className="min-h-32 bg-[var(--skill-card)]"
+                    placeholder="填写不可被普通工作流程覆盖的硬性约束"
+                  />
+                </div>
+              </section>
+            </CollapsibleContent>
+          </Collapsible>
         </div>
       </div>
+
+      <Dialog
+        open={helpTopic !== null}
+        onOpenChange={(open) => {
+          if (!open) {
+            setHelpTopic(null)
+          }
+        }}
+      >
+        <DialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>
+              {helpTopic === "context" && "上下文类型说明"}
+              {helpTopic === "conversation-title" && "运行后会话标题"}
+              {helpTopic === "system-addon" && "系统约束（高级）"}
+            </DialogTitle>
+            <DialogDescription>
+              {helpTopic === "context" && "选择技能运行时需要引用的材料范围。"}
+              {helpTopic === "conversation-title" && "设置技能运行后创建的 AI 助手会话名称。"}
+              {helpTopic === "system-addon" && "设置必须始终遵守、且不能被普通工作流程覆盖的边界。"}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-3 leading-6 text-[var(--skill-foreground)]">
+            {helpTopic === "context" ? (
+              <div className="space-y-3">
+                <p><strong>通用（无需材料）：</strong>无需选择材料，适合通用问答、起草或分析。</p>
+                <p><strong>单个文件：</strong>运行前选择一个文件，技能只围绕该文件处理。</p>
+                <p><strong>文件夹：</strong>运行前选择一个目录，可综合分析目录中的多个文件。</p>
+              </div>
+            ) : null}
+            {helpTopic === "conversation-title" ? (
+              <p>
+                该标题会显示在 AI 助手的历史记录中。支持 {"{name}"}、{"{caseName}"}、{"{basename}"} 和 {"{date}"} 等变量，运行时会替换为实际内容。
+              </p>
+            ) : null}
+            {helpTopic === "system-addon" ? (
+              <div className="space-y-3">
+                <p>该内容会以比“工作流程”更高的 system prompt 优先级发送，因此并非与工作流程完全重复。</p>
+                <p>普通步骤、输出结构和写作要求请直接写在工作流程中；这里只保留安全边界、禁止事项或必须始终遵守的规则。</p>
+              </div>
+            ) : null}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
+
+      <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
+        <AlertDialogContent size="sm">
+          <AlertDialogHeader>
+            <AlertDialogTitle>放弃当前编辑？</AlertDialogTitle>
+            <AlertDialogDescription>
+              尚未保存的技能草稿会被丢弃，此操作无法撤销。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>继续编辑</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                setDiscardOpen(false)
+                closeEditor()
+              }}
+            >
+              放弃草稿
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

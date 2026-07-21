@@ -134,6 +134,13 @@ export interface DirectoryEntriesResult {
   entries: FileNode[]
   truncated: boolean
   total: number
+  depthLimitReached?: boolean
+  issues?: DirectoryEntryIssue[]
+}
+
+export interface DirectoryEntryIssue {
+  path: string
+  message: string
 }
 
 export interface ListDirectoryEntriesOptions {

@@ -33,7 +33,7 @@ const DIRECTORY_ENTRIES_HARD_MAX: usize = 5_000;
 const DIRECTORY_ENTRIES_DEFAULT_DEPTH: usize = 1;
 const DIRECTORY_ENTRIES_HARD_DEPTH: usize = 8;
 const TEXT_RANGE_DEFAULT_LIMIT: u64 = 8192;
-const TEXT_RANGE_HARD_LIMIT: u64 = 65536;
+const TEXT_RANGE_HARD_LIMIT: u64 = 1024 * 1024;
 const MAX_DIRECT_TEXT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const PDF_RANGE_HARD_LIMIT: u64 = 4 * 1024 * 1024;
@@ -76,6 +76,15 @@ pub struct DirectoryEntriesResult {
     pub entries: Vec<FileNode>,
     pub truncated: bool,
     pub total: usize,
+    pub depth_limit_reached: bool,
+    pub issues: Vec<DirectoryEntryIssue>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirectoryEntryIssue {
+    pub path: String,
+    pub message: String,
 }
 
 #[derive(Debug, Serialize)]
@@ -2063,6 +2072,8 @@ pub fn list_directory_entries(
         nodes: Vec::new(),
         total: 0,
         truncated: false,
+        depth_limit_reached: false,
+        issues: Vec::new(),
     };
     collector.collect(p, 0)?;
 
@@ -2070,6 +2081,8 @@ pub fn list_directory_entries(
         entries: collector.nodes,
         truncated: collector.truncated,
         total: collector.total,
+        depth_limit_reached: collector.depth_limit_reached,
+        issues: collector.issues,
     })
 }
 
@@ -2080,23 +2093,46 @@ struct DirectoryEntryCollector {
     nodes: Vec<FileNode>,
     total: usize,
     truncated: bool,
+    depth_limit_reached: bool,
+    issues: Vec<DirectoryEntryIssue>,
 }
 
 impl DirectoryEntryCollector {
     fn collect(&mut self, dir: &Path, depth: usize) -> Result<(), String> {
         if depth >= self.max_depth {
+            self.depth_limit_reached = true;
+            self.truncated = true;
             return Ok(());
         }
 
-        let mut entries: Vec<_> = fs::read_dir(dir)
-            .map_err(|e| {
-                format!(
+        let read_dir = match fs::read_dir(dir) {
+            Ok(value) => value,
+            Err(error) if depth == 0 => {
+                return Err(format!(
                     "FILE_IO: Failed to read directory '{}': {}",
                     dir.display(),
-                    e
-                )
-            })?
-            .filter_map(|entry| entry.ok())
+                    error
+                ));
+            }
+            Err(error) => {
+                self.issues.push(DirectoryEntryIssue {
+                    path: dir.to_string_lossy().to_string(),
+                    message: format!("无法读取目录：{}", error),
+                });
+                return Ok(());
+            }
+        };
+        let mut entries: Vec<_> = read_dir
+            .filter_map(|entry| match entry {
+                Ok(value) => Some(value),
+                Err(error) => {
+                    self.issues.push(DirectoryEntryIssue {
+                        path: dir.to_string_lossy().to_string(),
+                        message: format!("无法读取目录项：{}", error),
+                    });
+                    None
+                }
+            })
             .filter(|entry| {
                 entry
                     .file_name()
@@ -2120,11 +2156,23 @@ impl DirectoryEntryCollector {
             let entry_path = entry.path();
             let file_type = match entry.file_type() {
                 Ok(value) => value,
-                Err(_) => continue,
+                Err(error) => {
+                    self.issues.push(DirectoryEntryIssue {
+                        path: entry_path.to_string_lossy().to_string(),
+                        message: format!("无法读取文件类型：{}", error),
+                    });
+                    continue;
+                }
             };
             let metadata = match fs::symlink_metadata(&entry_path) {
                 Ok(value) => value,
-                Err(_) => continue,
+                Err(error) => {
+                    self.issues.push(DirectoryEntryIssue {
+                        path: entry_path.to_string_lossy().to_string(),
+                        message: format!("无法读取文件元数据：{}", error),
+                    });
+                    continue;
+                }
             };
             if file_type.is_symlink() || is_link_or_reparse(&metadata) {
                 continue;
@@ -2134,8 +2182,9 @@ impl DirectoryEntryCollector {
             let size = if is_dir {
                 None
             } else {
-                entry.metadata().ok().map(|metadata| metadata.len())
+                Some(metadata.len())
             };
+            let modified_ns = metadata_modified_ns(&metadata, &entry_path).ok();
 
             self.total += 1;
             if self.nodes.len() < self.max_entries {
@@ -2144,6 +2193,7 @@ impl DirectoryEntryCollector {
                     path: entry_path.to_string_lossy().to_string(),
                     is_dir,
                     size,
+                    modified_ns,
                     children: None,
                 });
             } else {
@@ -2151,7 +2201,12 @@ impl DirectoryEntryCollector {
             }
 
             if self.recursive && is_dir {
-                self.collect(&entry_path, depth + 1)?;
+                if depth + 1 >= self.max_depth {
+                    self.depth_limit_reached = true;
+                    self.truncated = true;
+                } else {
+                    self.collect(&entry_path, depth + 1)?;
+                }
             }
         }
 
@@ -2275,6 +2330,10 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
         } else {
             entry.metadata().ok().map(|metadata| metadata.len())
         };
+        let modified_ns = entry
+            .metadata()
+            .ok()
+            .and_then(|metadata| metadata_modified_ns(&metadata, &entry_path).ok());
 
         let children = if is_dir {
             let kids = build_tree(&entry_path, depth + 1, max_depth)?;
@@ -2292,6 +2351,7 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
             path: path_str,
             is_dir,
             size,
+            modified_ns,
             children,
         });
     }

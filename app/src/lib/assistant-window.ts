@@ -3,14 +3,17 @@ import { WebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import type { Case } from "@/types/case"
 import type { MessageReference } from "@/stores/chat-store"
+import type { RenderedSkillExecution } from "@/lib/skill-runner"
 import { useAppStore } from "@/stores/app-store"
-import { showErrorToast } from "@/stores/toast-store"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import { normalizeWorkspaceCasePath } from "@/lib/workspace-session"
 
 export const ASSISTANT_WINDOW_LABEL = "assistant"
 export const ASSISTANT_WINDOW_READY_EVENT = "assistant-window:ready"
 export const ASSISTANT_WINDOW_CONTEXT_EVENT = "assistant-window:context"
 export const ASSISTANT_WINDOW_MENTION_STATE_EVENT = "assistant-window:mention-state"
+export const ASSISTANT_WINDOW_RUN_SKILL_EVENT = "assistant-window:run-skill"
+export const ASSISTANT_WINDOW_RUN_SKILL_RESULT_EVENT = "assistant-window:run-skill-result"
 
 export interface AssistantMentionState {
   chatMentionMultiSelect: boolean
@@ -21,7 +24,21 @@ export interface AssistantWindowContext extends AssistantMentionState {
   currentCase: Case | null
 }
 
+export interface AssistantSkillRunRequest {
+  requestId: string
+  casePath: string
+  execution: RenderedSkillExecution
+}
+
+export interface AssistantSkillRunResult {
+  requestId: string
+  status: "accepted" | "rejected"
+  message?: string
+}
+
 let assistantWindowCreation: Promise<WebviewWindow> | null = null
+let assistantWindowReady = false
+let pendingSkillRunRequest: AssistantSkillRunRequest | null = null
 
 function currentAssistantContext(): AssistantWindowContext {
   const state = useAppStore.getState()
@@ -89,6 +106,7 @@ async function focusAssistantWindow(window: WebviewWindow) {
 }
 
 async function createAssistantWindow(): Promise<WebviewWindow> {
+  assistantWindowReady = false
   const window = new WebviewWindow(ASSISTANT_WINDOW_LABEL, {
     url: "index.html?window=assistant",
     title: "AI 办案助手 - ZhenGuo.ai",
@@ -145,9 +163,56 @@ export async function openAssistantWindow(): Promise<boolean> {
   }
 }
 
+export function createAssistantSkillRequestId(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `skill-${crypto.randomUUID()}`
+  }
+  return `skill-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
+
+async function emitPendingSkillRunRequest(): Promise<void> {
+  if (!assistantWindowReady || !pendingSkillRunRequest) {
+    return
+  }
+
+  const request = pendingSkillRunRequest
+  pendingSkillRunRequest = null
+  await emitTo(ASSISTANT_WINDOW_LABEL, ASSISTANT_WINDOW_RUN_SKILL_EVENT, request)
+}
+
+export async function runSkillInAssistantWindow(
+  request: AssistantSkillRunRequest,
+): Promise<boolean> {
+  if (pendingSkillRunRequest) {
+    showToast("已有技能正在等待助手就绪，请稍后再试。", "warning")
+    return false
+  }
+
+  const opened = await openAssistantWindow()
+  if (!opened) {
+    return false
+  }
+
+  pendingSkillRunRequest = {
+    ...request,
+    casePath: normalizeWorkspaceCasePath(request.casePath),
+  }
+  try {
+    await emitPendingSkillRunRequest()
+    return true
+  } catch (error) {
+    pendingSkillRunRequest = null
+    showErrorToast(error, { operation: "运行技能" })
+    return false
+  }
+}
+
 export async function setupMainAssistantWindowBridge(): Promise<() => void> {
   const unlistenReady = await listen(ASSISTANT_WINDOW_READY_EVENT, () => {
+    assistantWindowReady = true
     void syncAssistantWindowContext()
+      .then(emitPendingSkillRunRequest)
+      .catch((error) => showErrorToast(error, { operation: "同步 AI 助手" }))
   })
   const unlistenMentionState = await listen<AssistantMentionState>(
     ASSISTANT_WINDOW_MENTION_STATE_EVENT,
@@ -169,6 +234,14 @@ export async function setupMainAssistantWindowBridge(): Promise<() => void> {
       })
     },
   )
+  const unlistenSkillResult = await listen<AssistantSkillRunResult>(
+    ASSISTANT_WINDOW_RUN_SKILL_RESULT_EVENT,
+    (event) => {
+      if (event.payload.status === "rejected") {
+        showToast(event.payload.message ?? "助手未接受技能运行请求。", "warning")
+      }
+    },
+  )
   const unsubscribeStore = useAppStore.subscribe((state, previous) => {
     if (
       state.currentCase !== previous.currentCase
@@ -182,6 +255,7 @@ export async function setupMainAssistantWindowBridge(): Promise<() => void> {
   return () => {
     unlistenReady()
     unlistenMentionState()
+    unlistenSkillResult()
     unsubscribeStore()
   }
 }
@@ -194,8 +268,22 @@ export function listenForAssistantWindowContext(
   })
 }
 
+export function listenForAssistantSkillRun(
+  handler: (request: AssistantSkillRunRequest) => void | Promise<void>,
+): Promise<UnlistenFn> {
+  return listen<AssistantSkillRunRequest>(ASSISTANT_WINDOW_RUN_SKILL_EVENT, (event) => {
+    void handler(event.payload)
+  })
+}
+
 export function notifyAssistantWindowReady(): Promise<void> {
   return emitTo("main", ASSISTANT_WINDOW_READY_EVENT)
+}
+
+export function notifyAssistantSkillRunResult(
+  result: AssistantSkillRunResult,
+): Promise<void> {
+  return emitTo("main", ASSISTANT_WINDOW_RUN_SKILL_RESULT_EVENT, result)
 }
 
 export function notifyAssistantMentionStateChanged(

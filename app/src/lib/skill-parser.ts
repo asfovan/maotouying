@@ -1,4 +1,4 @@
-import type { SkillContextType, SkillFrontmatter, SkillSource } from "@/lib/skills-registry"
+import type { SkillContextType, SkillFrontmatter, SkillSource } from "@/lib/skill-types"
 
 export interface ParsedSkill extends SkillFrontmatter {
   source: SkillSource

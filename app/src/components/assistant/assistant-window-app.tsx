@@ -13,9 +13,12 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   applyAssistantWindowContextState,
   hideAssistantWindowOnClose,
+  listenForAssistantSkillRun,
   listenForAssistantWindowContext,
+  notifyAssistantSkillRunResult,
   notifyAssistantMentionStateChanged,
   notifyAssistantWindowReady,
+  type AssistantSkillRunRequest,
   type AssistantWindowContext,
 } from "@/lib/assistant-window"
 import { setupAutoSave } from "@/lib/auto-save"
@@ -31,6 +34,8 @@ import {
 } from "@/lib/assistant-window-layout"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
+import { useChatSend } from "@/lib/use-chat-send"
+import { decideAssistantSkillRun } from "@/lib/assistant-skill-run"
 
 function resetAssistantCaseData() {
   useAppStore.getState().setFileTree([])
@@ -38,11 +43,94 @@ function resetAssistantCaseData() {
 }
 
 export function AssistantWindowApp() {
+  const { sendMessage } = useChatSend()
   const currentCase = useAppStore((state) => state.currentCase)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [windowLayout, setWindowLayout] = useState<AssistantWindowLayoutState | null>(null)
   const contextGeneration = useRef(0)
+  const loadingRef = useRef(true)
+  const errorRef = useRef<string | null>(null)
+  const pendingSkillRun = useRef<AssistantSkillRunRequest | null>(null)
+
+  const updateLoading = useCallback((next: boolean) => {
+    loadingRef.current = next
+    setLoading(next)
+  }, [])
+
+  const updateError = useCallback((next: string | null) => {
+    errorRef.current = next
+    setError(next)
+  }, [])
+
+  const rejectSkillRun = useCallback((requestId: string, message: string) => {
+    void notifyAssistantSkillRunResult({
+      requestId,
+      status: "rejected",
+      message,
+    })
+  }, [])
+
+  const executeSkillRun = useCallback((request: AssistantSkillRunRequest) => {
+    const appState = useAppStore.getState()
+    const activeCase = appState.currentCase
+    const decision = decideAssistantSkillRun({
+      requestCasePath: request.casePath,
+      currentCasePath: activeCase?.path ?? null,
+      loading: false,
+      hasPendingRequest: false,
+      loadError: errorRef.current,
+      isStreaming: useChatStore.getState().isStreaming,
+    })
+    if (decision.action !== "execute") {
+      rejectSkillRun(
+        request.requestId,
+        decision.action === "reject" ? decision.message : "助手仍在加载案件，请稍后重试。",
+      )
+      return
+    }
+
+    const chatState = useChatStore.getState()
+    const conversationId = chatState.createConversation()
+    chatState.renameConversation(conversationId, request.execution.conversationTitle)
+    appState.setSelectedFile(request.execution.mentionedFiles[0]?.path ?? null)
+
+    const sending = sendMessage(request.execution.userMessage, {
+      displayContent: request.execution.displayContent,
+      mentionedFiles: request.execution.mentionedFiles,
+      skillMeta: request.execution.skillMeta,
+      systemAddon: request.execution.systemAddon,
+    })
+    void notifyAssistantSkillRunResult({
+      requestId: request.requestId,
+      status: "accepted",
+    })
+    void sending.catch((sendError) => {
+      console.error("运行技能失败:", sendError)
+    })
+  }, [rejectSkillRun, sendMessage])
+
+  const handleSkillRun = useCallback((request: AssistantSkillRunRequest) => {
+    const activeCase = useAppStore.getState().currentCase
+    const decision = decideAssistantSkillRun({
+      requestCasePath: request.casePath,
+      currentCasePath: activeCase?.path ?? null,
+      loading: loadingRef.current,
+      hasPendingRequest: pendingSkillRun.current !== null,
+      loadError: errorRef.current,
+      isStreaming: useChatStore.getState().isStreaming,
+    })
+    if (decision.action === "buffer") {
+      pendingSkillRun.current = request
+      return
+    }
+    if (decision.action === "reject") {
+      rejectSkillRun(request.requestId, decision.message)
+      return
+    }
+
+    executeSkillRun(request)
+  }, [executeSkillRun, rejectSkillRun])
 
   const applyContext = useCallback(async (context: AssistantWindowContext) => {
     const generation = contextGeneration.current + 1
@@ -50,19 +138,21 @@ export function AssistantWindowApp() {
     const { caseChanged } = applyAssistantWindowContextState(context)
 
     if (!caseChanged) {
-      setLoading(false)
+      if (!context.currentCase) {
+        updateLoading(false)
+      }
       return
     }
 
     if (!context.currentCase) {
       resetAssistantCaseData()
-      setError(null)
-      setLoading(false)
+      updateError(null)
+      updateLoading(false)
       return
     }
 
-    setLoading(true)
-    setError(null)
+    updateLoading(true)
+    updateError(null)
     useAppStore.getState().setFileTree([])
     useChatStore.getState().reset()
 
@@ -92,13 +182,22 @@ export function AssistantWindowApp() {
       if (contextGeneration.current !== generation) {
         return
       }
-      setError(loadError instanceof Error ? loadError.message : String(loadError))
+      updateError(loadError instanceof Error ? loadError.message : String(loadError))
     } finally {
       if (contextGeneration.current === generation) {
-        setLoading(false)
+        updateLoading(false)
       }
     }
-  }, [])
+  }, [updateError, updateLoading])
+
+  useEffect(() => {
+    if (loading || !pendingSkillRun.current) {
+      return
+    }
+    const request = pendingSkillRun.current
+    pendingSkillRun.current = null
+    executeSkillRun(request)
+  }, [executeSkillRun, loading])
 
   useEffect(() => {
     let disposed = false
@@ -137,14 +236,20 @@ export function AssistantWindowApp() {
     const stopAutoSave = setupAutoSave()
     let disposed = false
     let unlistenContext: (() => void) | undefined
+    let unlistenSkillRun: (() => void) | undefined
     let unlistenClose: (() => void) | undefined
 
-    void listenForAssistantWindowContext(applyContext).then((unlisten) => {
+    void Promise.all([
+      listenForAssistantWindowContext(applyContext),
+      listenForAssistantSkillRun(handleSkillRun),
+    ]).then(([nextUnlistenContext, nextUnlistenSkillRun]) => {
       if (disposed) {
-        unlisten()
+        nextUnlistenContext()
+        nextUnlistenSkillRun()
         return
       }
-      unlistenContext = unlisten
+      unlistenContext = nextUnlistenContext
+      unlistenSkillRun = nextUnlistenSkillRun
       return notifyAssistantWindowReady()
     })
     void hideAssistantWindowOnClose().then((unlisten) => {
@@ -158,10 +263,11 @@ export function AssistantWindowApp() {
     return () => {
       disposed = true
       unlistenContext?.()
+      unlistenSkillRun?.()
       unlistenClose?.()
       stopAutoSave()
     }
-  }, [applyContext])
+  }, [applyContext, handleSkillRun])
 
   useEffect(() => useAppStore.subscribe((state, previous) => {
     if (

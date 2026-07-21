@@ -111,6 +111,28 @@
 }
 
 @layer components {
+  .skills-reference-surface {
+    --skill-canvas: #FAF9F5;
+    --skill-card: #FFFFFF;
+    --skill-foreground: #252622;
+    --skill-muted-foreground: #747871;
+    --skill-placeholder: #969A94;
+    --skill-muted: #F0F0EC;
+    --skill-muted-hover: #E8E9E4;
+    --skill-border: #E5E2DA;
+    --skill-border-strong: #B8BBB4;
+    --skill-accent: #234C3A;
+    --skill-accent-hover: #1B3E30;
+    --skill-accent-foreground: #FFFFFF;
+    --skill-accent-soft: #E8EFEA;
+    --skill-icon-surface: #F3F3F0;
+    --skill-icon: #D9963B;
+  }
+
+  .skill-workflow-editor .zhenguo-milkdown-editor .milkdown .ProseMirror {
+    padding-bottom: 32px;
+  }
+
   .workspace-card-panel-group > [data-panel] {
     filter: drop-shadow(0 5px 12px rgb(37 38 34 / 8%));
     transition: flex-grow 180ms ease-out;
@@ -199,6 +221,24 @@
     background-clip: padding-box;
   }
 
+}
+
+.dark .skills-reference-surface {
+  --skill-canvas: #181B19;
+  --skill-card: #222622;
+  --skill-foreground: #F2F3EF;
+  --skill-muted-foreground: #ADB4AD;
+  --skill-placeholder: #838B84;
+  --skill-muted: #2B302C;
+  --skill-muted-hover: #353B36;
+  --skill-border: #383E39;
+  --skill-border-strong: #6C746D;
+  --skill-accent: #91B7A0;
+  --skill-accent-hover: #A6C7B1;
+  --skill-accent-foreground: #17251C;
+  --skill-accent-soft: #2B3B31;
+  --skill-icon-surface: #30332F;
+  --skill-icon: #E0A85F;
 }
 
 .dark {

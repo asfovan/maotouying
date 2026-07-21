@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "phase": "PHASE 1",
-  "phaseStatus": "批次 1-5 已真机验收，后续功能批次按所属 PHASE 延后验证",
+  "phaseStatus": "批次 1-5 已真机验收；PHASE 3 技能中心代码已完成，新增交互等待 Windows 真机验收",
   "upstream": {
     "shadcn": "4.1.2",
     "style": "base-nova",
@@ -50,7 +50,9 @@
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/layout/account-footer.tsx",
         "src/components/layout/file-tree.tsx",
-        "src/components/ocr-cache/ocr-cache-panel.tsx"
+        "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/skills/skill-card.tsx",
+        "src/components/skills/skill-editor-panel.tsx"
       ],
       "modifications": "同步 Base UI 结构，增加视口高度保护与 size 数据属性。"
     },
@@ -107,6 +109,7 @@
         "src/components/chat/chat-panel.tsx",
         "src/components/chat/diff-preview.tsx",
         "src/components/chat/file-output-card.tsx",
+        "src/components/chat/folder-skill-coverage-card.tsx",
         "src/components/chat/patch-proposal-card.tsx",
         "src/components/chat/permission-inline-prompt.tsx",
         "src/components/chat/save-assistant-message-dialog.tsx",
@@ -161,8 +164,8 @@
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-card.tsx",
         "src/components/skills/skill-editor-panel.tsx",
+        "src/components/skills/skill-material-dialog.tsx",
         "src/components/skills/skills-panel.tsx",
-        "src/components/skills/skills-tree-nav.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx",
         "src/components/timeline/timeline-panel.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx",
@@ -195,7 +198,8 @@
       "consumers": [
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/document-desensitization/document-desensitization-config.tsx",
-        "src/components/settings/provider-key-row.tsx"
+        "src/components/settings/provider-key-row.tsx",
+        "src/components/skills/skill-editor-panel.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
@@ -223,6 +227,8 @@
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/skills/skill-editor-panel.tsx",
+        "src/components/skills/skill-material-dialog.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx",
         "src/components/workflows/vip-required-dialog.tsx"
       ],
@@ -233,7 +239,8 @@
       "upstream": "shadcn@4.1.2 base-nova/dropdown-menu",
       "status": "已真机验证",
       "consumers": [
-        "src/components/layout/workspace-tabs.tsx"
+        "src/components/layout/workspace-tabs.tsx",
+        "src/components/skills/skill-card.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
@@ -245,6 +252,7 @@
         "src/components/evidence/evidence-file-list.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/layout/workspace-tabs.tsx",
+        "src/components/skills/skill-material-dialog.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx",
         "src/components/ui/__tests__/file-type-icon.test.ts"
       ],
@@ -370,8 +378,6 @@
         "src/components/evidence/evidence-book-pages.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
-        "src/components/skills/skills-panel.tsx",
-        "src/components/skills/skills-tree-nav.tsx",
         "src/components/timeline/timeline-panel.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx"
       ],
@@ -426,7 +432,8 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/layout/workspace-tabs.tsx",
-        "src/components/memory/memory-panel.tsx"
+        "src/components/memory/memory-panel.tsx",
+        "src/components/skills/skills-panel.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。"
     },
@@ -444,6 +451,7 @@
         "src/components/evidence/evidence-proof-item-dialog.tsx",
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
+        "src/components/skills/skill-editor-panel.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx",
         "src/components/ui/__tests__/textarea.test.tsx"
       ],
@@ -468,7 +476,6 @@
         "src/components/layout/workspace-files-panel.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/llm/llm-model-selector.tsx",
-        "src/components/skills/skills-panel.tsx",
         "src/components/ui/button.tsx",
         "src/components/ui/truncated-text-tooltip.tsx"
       ],
@@ -779,6 +786,19 @@
       }
     },
     {
+      "id": "src/components/layout/file-tree.tsx#AlertDialog#2",
+      "file": "src/components/layout/file-tree.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
       "id": "src/components/layout/workspace-dialogs.tsx#Dialog#1",
       "file": "src/components/layout/workspace-dialogs.tsx",
       "kind": "Dialog",
@@ -846,6 +866,58 @@
     {
       "id": "src/components/ocr-cache/ocr-cache-panel.tsx#Dialog#1",
       "file": "src/components/ocr-cache/ocr-cache-panel.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/skills/skill-card.tsx#AlertDialog#1",
+      "file": "src/components/skills/skill-card.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/skills/skill-editor-panel.tsx#AlertDialog#1",
+      "file": "src/components/skills/skill-editor-panel.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/skills/skill-editor-panel.tsx#Dialog#1",
+      "file": "src/components/skills/skill-editor-panel.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/skills/skill-material-dialog.tsx#Dialog#1",
+      "file": "src/components/skills/skill-material-dialog.tsx",
       "kind": "Dialog",
       "status": "已迁移",
       "checks": {
@@ -963,6 +1035,26 @@
       "src/components/ocr-cache/ocr-cache-panel.tsx#Dialog#1": {
         "phase": "PHASE 4",
         "reason": "OCR 目录选择随 PHASE 4 验收。"
+      },
+      "src/components/layout/file-tree.tsx#AlertDialog#2": {
+        "phase": "PHASE 3",
+        "reason": "文件树运行大文件夹技能的风险确认随 PHASE 3 Windows 真机验收。"
+      },
+      "src/components/skills/skill-card.tsx#AlertDialog#1": {
+        "phase": "PHASE 3",
+        "reason": "用户全局技能删除确认随 PHASE 3 Windows 真机验收。"
+      },
+      "src/components/skills/skill-editor-panel.tsx#AlertDialog#1": {
+        "phase": "PHASE 3",
+        "reason": "技能编辑脏草稿丢弃确认随 PHASE 3 Windows 真机验收。"
+      },
+      "src/components/skills/skill-editor-panel.tsx#Dialog#1": {
+        "phase": "PHASE 3",
+        "reason": "技能编辑页的上下文类型、会话标题和系统约束帮助弹窗随 PHASE 3 Windows 真机验收。"
+      },
+      "src/components/skills/skill-material-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 3",
+        "reason": "文件/文件夹技能的材料单选与大文件夹风险状态随 PHASE 3 Windows 真机验收。"
       },
       "src/components/timeline/timeline-event-edit-dialog.tsx#Dialog#1": {
         "phase": "PHASE 8",

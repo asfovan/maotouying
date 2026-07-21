@@ -50,9 +50,13 @@ import {
   relativePath,
   resolvePath,
 } from "@/lib/path-utils"
-import { useRunSkill } from "@/hooks/use-run-skill"
-import { getSkillsForKind } from "@/lib/skills-registry"
+import {
+  buildFolderSkillWarningMessage,
+  useRunSkill,
+  type SkillRunTarget,
+} from "@/hooks/use-run-skill"
 import { useAppStore } from "@/stores/app-store"
+import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
@@ -63,6 +67,8 @@ import {
   useEditorSessionStore,
 } from "@/stores/editor-session-store"
 import type { FileNode } from "@/types/case"
+import type { Skill } from "@/lib/skill-types"
+import type { FolderSkillExecutionPlan } from "@/lib/folder-skill-types"
 
 type ContextMenuState =
   | {
@@ -346,12 +352,19 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const pendingGenerationTarget = useTimelineGenerationStore((s) => s.pendingGenerationTarget)
   const setPendingGenerationTarget = useTimelineGenerationStore((s) => s.setPendingGenerationTarget)
   const { runSkill } = useRunSkill()
+  const catalogSkills = useSkillCatalogStore((state) => state.skills)
   const ocrAvailability = useOcrAvailability()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const [largeFolderSkill, setLargeFolderSkill] = useState<{
+    skillId: string
+    skillName: string
+    plan: FolderSkillExecutionPlan
+    target: SkillRunTarget
+  } | null>(null)
   const menuRef = useRef<HTMLDivElement | null>(null)
 
   function closeSkillMenu() {
@@ -508,6 +521,23 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
     }
   }
 
+  async function requestSkillRun(skill: Skill, node: FileNode) {
+    const result = await runSkill(skill.id, {
+      target: {
+        path: node.path,
+        kind: node.is_dir ? "directory" : "file",
+      },
+    })
+    if (result.status === "requires-confirmation") {
+      setLargeFolderSkill({
+        skillId: skill.id,
+        skillName: skill.name,
+        plan: result.plan,
+        target: result.target,
+      })
+    }
+  }
+
   if (!currentCase) {
     return (
       <div className="flex h-full items-center justify-center p-4 text-sm text-muted-foreground">
@@ -538,6 +568,50 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
             <AlertDialogCancel disabled={deleting}>取消</AlertDialogCancel>
             <AlertDialogAction disabled={deleting} onClick={() => void handleConfirmDelete()}>
               {deleting ? "删除中..." : "确认删除"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={Boolean(largeFolderSkill)} onOpenChange={(open) => {
+        if (!open) {
+          setLargeFolderSkill(null)
+        }
+      }}>
+        <AlertDialogContent size="md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>仍然运行「{largeFolderSkill?.skillName ?? "技能"}」？</AlertDialogTitle>
+            <AlertDialogDescription>
+              {largeFolderSkill
+                ? buildFolderSkillWarningMessage(largeFolderSkill.plan)
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="default"
+              onClick={() => {
+                const pending = largeFolderSkill
+                setLargeFolderSkill(null)
+                if (pending) {
+                  void runSkill(pending.skillId, {
+                    target: pending.target,
+                    confirmedPlan: pending.plan,
+                    confirmedPlanId: pending.plan.planId,
+                  }).then((result) => {
+                    if (result.status === "requires-confirmation") {
+                      setLargeFolderSkill({
+                        ...pending,
+                        plan: result.plan,
+                        target: result.target,
+                      })
+                    }
+                  })
+                }
+              }}
+            >
+              仍然运行
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -891,17 +965,20 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                       SUBMENU_OFFSET,
                   }}
                 >
-                  {getSkillsForKind(menu.target === "file" ? "file" : "directory").map((skill) => (
+                  {catalogSkills.filter((skill) => (
+                    skill.contextType === "none"
+                    || (menu.target === "file" && skill.contextType === "file")
+                    || (menu.target === "dir" && skill.contextType === "folder")
+                  )).map((skill) => (
                     <Button unstyled
                       variant="ghost"
                       key={skill.id}
                       type="button"
                       onClick={() => {
-                        const targetPath = menu.node.path
+                        const targetNode = menu.node
                         setMenu(null)
                         closeSkillMenu()
-                        setSelectedFile(targetPath)
-                        void runSkill(skill.id)
+                        void requestSkillRun(skill, targetNode)
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                     >

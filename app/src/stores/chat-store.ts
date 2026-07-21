@@ -2,6 +2,10 @@ import { create } from "zustand"
 import type { ChatMessage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
 import type { MessagePart } from "@/lib/message-parts"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
+import type {
+  FolderSkillCoverageReport,
+  FolderSkillExecutionPlan,
+} from "@/lib/folder-skill-types"
 import {
   compactToolResultForBudget,
   createOmittedToolResultForBudget,
@@ -36,8 +40,12 @@ export interface ToolCallRecord {
 
 export interface SkillExecutionMeta {
   skillId: string
+  skillName?: string
+  systemAddon?: string
   defaultFilename: string
   defaultTarget: "drafts" | "notes"
+  folderPlan?: FolderSkillExecutionPlan
+  folderCoverage?: FolderSkillCoverageReport
 }
 
 export interface DisplayMessage {
