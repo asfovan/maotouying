@@ -106,6 +106,7 @@ export function EvidenceBookPanel({
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null)
   const [deleting, setDeleting] = useState(false)
   const [resultsView, setResultsView] = useState<EvidenceBookResultsView>("table")
+  const [viewActionsPortal, setViewActionsPortal] = useState<HTMLDivElement | null>(null)
 
   useEffect(() => {
     if (!currentCase) {
@@ -485,6 +486,9 @@ export function EvidenceBookPanel({
                   onRerunMatching={() => void handleStartMatching()}
                 />
               ) : null}
+              {activeTab === "catalog" || activeTab === "pages" ? (
+                <div ref={setViewActionsPortal} className="ml-auto" />
+              ) : null}
             </div>
 
             <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--skill-canvas)]">
@@ -511,6 +515,11 @@ export function EvidenceBookPanel({
                     onAddEntry={(groupId, afterEntryId) => handleAddEntry(groupId, afterEntryId)}
                     onRemoveEntry={(groupId, entryId) => handleRemoveEntry(groupId, entryId)}
                     onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
+                    onStartFileBinding={() => {
+                      if (evidenceFilesCollapsed) {
+                        onToggleEvidenceFiles()
+                      }
+                    }}
                   />
                 ) : (
                   <EvidenceUnavailableState
@@ -521,7 +530,11 @@ export function EvidenceBookPanel({
                 )
               ) : activeTab === "catalog" ? (
                 hasResults ? (
-                  <EvidenceBookCatalog book={book} casePath={activeCasePath} />
+                  <EvidenceBookCatalog
+                    book={book}
+                    casePath={activeCasePath}
+                    actionsPortal={viewActionsPortal}
+                  />
                 ) : (
                   <EvidenceUnavailableState
                     title="还没有目录可预览"
@@ -531,7 +544,11 @@ export function EvidenceBookPanel({
                 )
               ) : activeTab === "pages" ? (
                 canUsePages ? (
-                  <EvidenceBookPages book={book} casePath={activeCasePath} />
+                  <EvidenceBookPages
+                    book={book}
+                    casePath={activeCasePath}
+                    actionsPortal={viewActionsPortal}
+                  />
                 ) : (
                   <EvidenceUnavailableState
                     title="还不能进行装册"

@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react"
+import { createPortal } from "react-dom"
 import { DndContext, closestCenter, type DragEndEvent } from "@dnd-kit/core"
 import { SortableContext, arrayMove, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable"
 import { CSS } from "@dnd-kit/utilities"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
-import { ChevronDown, Download, Eye, Files, GripVertical, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
+import { ChevronDown, Download, ExternalLink, Eye, Files, GripVertical, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
 import { buildEvidencePrintPdf, getPdfPageCount, type BuildEvidencePrintPdfSkippedFile } from "@/commands/documents"
 import { copyFile, fileExists } from "@/commands/fs"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
@@ -31,6 +32,7 @@ import { readPageOrder } from "@/lib/evidence-book-store"
 import { cn } from "@/lib/utils"
 import { listOcrCandidates } from "@/lib/ocr-cache"
 import { getFileName, joinPath, relativePath } from "@/lib/path-utils"
+import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { createAppError, toAppError } from "@/lib/app-error"
@@ -39,6 +41,7 @@ import type { EvidenceBook } from "@/types/evidence"
 interface EvidenceBookPagesProps {
   book: EvidenceBook
   casePath: string
+  actionsPortal: HTMLDivElement | null
 }
 
 function formatPageRange(item: EvidencePaginationItem) {
@@ -197,7 +200,8 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
   )
 }
 
-export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
+export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBookPagesProps) {
+  const openFileTab = useAppStore((state) => state.openFileTab)
   const computePageNumbers = useEvidenceBookStore((state) => state.computePageNumbers)
   const reorderPages = useEvidenceBookStore((state) => state.reorderPages)
   const resetPageOrder = useEvidenceBookStore((state) => state.resetPageOrder)
@@ -530,209 +534,219 @@ export function EvidenceBookPages({ book, casePath }: EvidenceBookPagesProps) {
     }
   }
 
+  function handleOpenInWorkspace() {
+    if (!mergedPdfPath || openFileTab(mergedPdfPath)) {
+      return
+    }
+
+    showToast("无法在主工作区打开装册 PDF。", "error")
+  }
+
   return (
-    <div className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
-      <ScrollArea className="h-full">
-        <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
-          <header className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-3 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex min-w-0 items-center gap-3">
-              <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
-                <Files className="size-5" aria-hidden="true" />
+    <>
+      {actionsPortal ? createPortal(
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              type="button"
+              disabled={!mergedPdfPath || loading || building || savingTarget !== null}
+              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs font-medium outline-none transition-colors hover:bg-[var(--skill-muted)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {savingTarget ? "保存中…" : "保存与导出"}
+              <ChevronDown className="size-3.5" aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-44">
+              <DropdownMenuItem className="text-xs" onClick={() => void handleExportToExports()}>
+                <Download className="size-4" aria-hidden="true" />
+                导出到 exports
+              </DropdownMenuItem>
+              <DropdownMenuItem className="text-xs" onClick={() => void handleSaveAs()}>
+                <SaveIcon className="size-4" aria-hidden="true" />
+                另存为
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+          <Button
+            type="button"
+            size="sm"
+            className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+            onClick={() => void handleBuildPdf()}
+            disabled={loading || building || items.length === 0}
+          >
+            <RefreshCw className={cn("size-3.5", building && "animate-spin")} aria-hidden="true" />
+            {building ? "生成中…" : mergedPdfPath ? "重新生成" : "生成装册 PDF"}
+          </Button>
+        </div>,
+        actionsPortal,
+      ) : null}
+
+      <div className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+        <ScrollArea className="h-full">
+          <div className="mx-auto flex w-full max-w-[1500px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
+            <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="证据装册概览">
+              <PagesStat label="已绑定文件" value={boundFileCount} />
+              <PagesStat label="顺序页数" value={orderedTotalPages} />
+              <PagesStat label="可装册文件" value={printableCount} />
+              <PagesStat label="装册 PDF" value={`${mergedPdfPages} 页`} />
+            </section>
+
+            {!loading && error ? (
+              <div className="rounded-[16px] border border-destructive/25 bg-destructive/5 px-3.5 py-3 text-xs leading-5 text-destructive">
+                {error}
               </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-lg font-semibold tracking-tight">证据装册</h1>
-                  <Badge variant={previewNeedsRefresh ? "warning" : mergedPdfPath ? "success" : "muted"} size="xs">
-                    {previewNeedsRefresh ? "待更新" : mergedPdfPath ? "已生成" : "未生成"}
-                  </Badge>
-                </div>
-                <p className="mt-0.5 text-xs text-[var(--skill-muted-foreground)]">拖动调整正文顺序，重新计算页码并生成可导出的装册 PDF。</p>
-              </div>
-            </div>
+            ) : null}
 
-            <div className="flex flex-wrap items-center gap-2 self-end lg:self-auto">
-              <DropdownMenu>
-                <DropdownMenuTrigger
-                  type="button"
-                  disabled={!mergedPdfPath || loading || building || savingTarget !== null}
-                  className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs font-medium outline-none transition-colors hover:bg-[var(--skill-muted)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {savingTarget ? "保存中…" : "保存与导出"}
-                  <ChevronDown className="size-3.5" aria-hidden="true" />
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-44">
-                  <DropdownMenuItem className="text-xs" onClick={() => void handleExportToExports()}>
-                    <Download className="size-4" aria-hidden="true" />
-                    导出到 exports
-                  </DropdownMenuItem>
-                  <DropdownMenuItem className="text-xs" onClick={() => void handleSaveAs()}>
-                    <SaveIcon className="size-4" aria-hidden="true" />
-                    另存为
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-              <Button
-                type="button"
-                size="sm"
-                className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
-                onClick={() => void handleBuildPdf()}
-                disabled={loading || building || items.length === 0}
-              >
-                <RefreshCw className={cn("size-3.5", building && "animate-spin")} aria-hidden="true" />
-                {building ? "生成中…" : mergedPdfPath ? "重新生成" : "生成装册 PDF"}
-              </Button>
-            </div>
-          </header>
-
-          <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="证据装册概览">
-            <PagesStat label="已绑定文件" value={boundFileCount} />
-            <PagesStat label="顺序页数" value={orderedTotalPages} />
-            <PagesStat label="可装册文件" value={printableCount} />
-            <PagesStat label="装册 PDF" value={`${mergedPdfPages} 页`} />
-          </section>
-
-          {!loading && error ? (
-            <div className="rounded-[16px] border border-destructive/25 bg-destructive/5 px-3.5 py-3 text-xs leading-5 text-destructive">
-              {error}
-            </div>
-          ) : null}
-
-          {!hasTableEntries ? (
-            <PagesEmptyState title="还不能进行装册" description="请先生成证据表；装册顺序和自动页码计算依赖证据表中的文件绑定。" />
-          ) : loading ? (
-            <PagesEmptyState title="正在读取装册顺序" description="正在检查已绑定材料及其页数，请稍候。" loading />
-          ) : items.length === 0 ? (
-            <div className="rounded-[22px] border border-dashed border-[var(--skill-border-strong)] bg-[#F2EEE6] px-6 py-10 text-center dark:bg-[var(--skill-muted)]">
-              <Files className="mx-auto size-6 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
-              <h2 className="mt-3 text-sm font-semibold">没有可装册材料</h2>
-              <p className="mt-1 text-xs text-[var(--skill-muted-foreground)]">证据表里还没有可参与装册的 PDF 或图片。</p>
-              {sourceIssues.length > 0 ? (
-                <div className="mx-auto mt-4 max-w-2xl space-y-1 rounded-[14px] bg-amber-50 px-3 py-2 text-left text-[10px] text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
-                  {sourceIssues.slice(0, 8).map((issue) => (
-                    <div key={`${issue.filePath}:${issue.reason}`} className="break-all font-mono">
-                      {issue.filePath}：{issue.reason}
-                    </div>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-          ) : (
-            <div className="grid min-h-[620px] gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
-              <section className="min-h-0 overflow-hidden rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
-                <div className="flex items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h2 className="text-sm font-semibold">装册顺序</h2>
-                      <Badge variant="muted" size="xs">{items.length} 个文件</Badge>
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-[var(--skill-muted-foreground)]">拖动手柄调整顺序，点击文件打开原件。</p>
-                  </div>
-                  {hasManualOrderOverride ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      className="h-7 shrink-0 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-[11px] shadow-none"
-                      onClick={() => void handleResetPageOrder()}
-                    >
-                      恢复默认顺序
-                    </Button>
-                  ) : null}
-                </div>
-                <div className="max-h-[min(70vh,780px)] overflow-y-auto p-2.5">
-                  <DndContext collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
-                    <SortableContext
-                      items={items.map((item) => item.filePath)}
-                      strategy={verticalListSortingStrategy}
-                    >
-                      <div className="space-y-2">
-                        {items.map((item) => (
-                          <SortablePageItem
-                            key={item.filePath}
-                            item={item}
-                            status={
-                              !isEvidencePrintablePath(item.filePath)
-                                ? "unsupported"
-                                : !mergedPdfPath || previewNeedsRefresh
-                                  ? "ready"
-                                  : buildSkippedPathSet.has(item.filePath)
-                                    ? "skipped"
-                                    : "included"
-                            }
-                            onPreview={previewSourceFile}
-                          />
-                        ))}
+            {!hasTableEntries ? (
+              <PagesEmptyState title="还不能进行装册" description="请先生成证据表；装册顺序和自动页码计算依赖证据表中的文件绑定。" />
+            ) : loading ? (
+              <PagesEmptyState title="正在读取装册顺序" description="正在检查已绑定材料及其页数，请稍候。" loading />
+            ) : items.length === 0 ? (
+              <div className="rounded-[22px] border border-dashed border-[var(--skill-border-strong)] bg-[#F2EEE6] px-6 py-10 text-center dark:bg-[var(--skill-muted)]">
+                <Files className="mx-auto size-6 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
+                <h2 className="mt-3 text-sm font-semibold">没有可装册材料</h2>
+                <p className="mt-1 text-xs text-[var(--skill-muted-foreground)]">证据表里还没有可参与装册的 PDF 或图片。</p>
+                {sourceIssues.length > 0 ? (
+                  <div className="mx-auto mt-4 max-w-2xl space-y-1 rounded-[14px] bg-amber-50 px-3 py-2 text-left text-[10px] text-amber-800 dark:bg-amber-950/20 dark:text-amber-300">
+                    {sourceIssues.slice(0, 8).map((issue) => (
+                      <div key={`${issue.filePath}:${issue.reason}`} className="break-all font-mono">
+                        {issue.filePath}：{issue.reason}
                       </div>
-                    </SortableContext>
-                  </DndContext>
-                </div>
-              </section>
-
-              <section className="min-h-0 overflow-hidden rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
-                <div className="border-b border-[var(--skill-border)] px-4 py-3">
-                  <div className="flex min-w-0 items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <h2 className="text-sm font-semibold">装册 PDF 预览</h2>
-                      <p className="mt-0.5 truncate text-[11px] text-[var(--skill-muted-foreground)]">
-                        {mergedPdfPath ? getFileName(mergedPdfPath) : "调整顺序后生成最新装册文件"}
-                      </p>
-                    </div>
-                    {mergedPdfPath ? <Badge variant="muted" size="xs">{mergedPdfPages} 页</Badge> : null}
+                    ))}
                   </div>
-
-                  <div className="mt-3 space-y-2">
-                    {previewNeedsRefresh ? (
-                      <PagesNotice>顺序或材料已更新，请重新生成装册 PDF 以同步页码和预览。</PagesNotice>
+                ) : null}
+              </div>
+            ) : (
+              <div className="grid min-h-[620px] gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
+                <section className="min-h-0 overflow-hidden rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
+                  <div className="flex items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-3">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-sm font-semibold">装册顺序</h2>
+                        <Badge variant="muted" size="xs">{items.length} 个文件</Badge>
+                      </div>
+                      <p className="mt-0.5 truncate text-[11px] text-[var(--skill-muted-foreground)]">拖动手柄调整顺序，点击文件打开原件。</p>
+                    </div>
+                    {hasManualOrderOverride ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 shrink-0 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-[11px] shadow-none"
+                        onClick={() => void handleResetPageOrder()}
+                      >
+                        恢复默认顺序
+                      </Button>
                     ) : null}
-
-                    {sourceIssues.length > 0 ? (
-                      <PagesNotice>
-                        <div>有 {sourceIssues.length} 个已绑定文件未通过装册预检，修复前不会生成不完整 PDF。</div>
-                        <div className="mt-1 space-y-0.5">
-                          {sourceIssues.slice(0, 8).map((issue) => (
-                            <div key={`${issue.filePath}:${issue.reason}`} className="break-all font-mono text-[10px]">
-                              {issue.filePath}：{issue.reason}
-                            </div>
+                  </div>
+                  <div className="max-h-[min(70vh,780px)] overflow-y-auto p-2.5">
+                    <DndContext collisionDetection={closestCenter} onDragEnd={handleDragEnd}>
+                      <SortableContext
+                        items={items.map((item) => item.filePath)}
+                        strategy={verticalListSortingStrategy}
+                      >
+                        <div className="space-y-2">
+                          {items.map((item) => (
+                            <SortablePageItem
+                              key={item.filePath}
+                              item={item}
+                              status={
+                                !isEvidencePrintablePath(item.filePath)
+                                  ? "unsupported"
+                                  : !mergedPdfPath || previewNeedsRefresh
+                                    ? "ready"
+                                    : buildSkippedPathSet.has(item.filePath)
+                                      ? "skipped"
+                                      : "included"
+                              }
+                              onPreview={previewSourceFile}
+                            />
                           ))}
                         </div>
-                      </PagesNotice>
-                    ) : null}
-
-                    {buildSkippedFiles.length > 0 && mergedPdfPath && !previewNeedsRefresh ? (
-                      <PagesNotice>上次生成时有 {buildSkippedFiles.length} 个文件未纳入装册 PDF，已在左侧列表标记；通常是文件损坏或格式异常。</PagesNotice>
-                    ) : null}
+                      </SortableContext>
+                    </DndContext>
                   </div>
-                </div>
+                </section>
 
-                <div className="h-[min(66vh,740px)] min-h-[480px]">
-                  {mergedPdfPath ? (
-                    <SafePdfPreview
-                      filePath={mergedPdfPath}
-                      fileName={getFileName(mergedPdfPath)}
-                      title="装册 PDF 预览"
-                      version={previewVersion}
-                      className="rounded-b-[22px]"
-                    />
-                  ) : (
-                    <div className="flex h-full flex-col items-center justify-center p-6 text-center">
-                      <div className="flex size-11 items-center justify-center rounded-2xl bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)]">
-                        <Files className="size-5" aria-hidden="true" />
+                <section className="min-h-0 overflow-hidden rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
+                  <div className="border-b border-[var(--skill-border)] px-4 py-3">
+                    <div className="flex min-w-0 items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <h2 className="text-sm font-semibold">装册 PDF 预览</h2>
+                        <p className="mt-0.5 truncate text-[11px] text-[var(--skill-muted-foreground)]">
+                          {mergedPdfPath ? getFileName(mergedPdfPath) : "调整顺序后生成最新装册文件"}
+                        </p>
                       </div>
-                      <h3 className="mt-3 text-sm font-semibold">还没有装册 PDF</h3>
-                      <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">确认左侧顺序后，点击“生成装册 PDF”。</p>
+                      {mergedPdfPath ? (
+                        <div className="flex shrink-0 items-center gap-2">
+                          <Badge variant="muted" size="xs">{mergedPdfPages} 页</Badge>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-[11px] shadow-none"
+                            onClick={handleOpenInWorkspace}
+                          >
+                            <ExternalLink className="size-3.5" aria-hidden="true" />
+                            新窗口打开
+                          </Button>
+                        </div>
+                      ) : null}
                     </div>
-                  )}
-                </div>
-              </section>
-            </div>
-          )}
 
-          <footer className="px-1 pb-2 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
-            拖拽顺序会写入现有案件页序配置；证据册数据和历史文件格式保持不变。
-          </footer>
-        </div>
-      </ScrollArea>
-    </div>
+                    <div className="mt-3 space-y-2">
+                      {previewNeedsRefresh ? (
+                        <PagesNotice>顺序或材料已更新，请重新生成装册 PDF 以同步页码和预览。</PagesNotice>
+                      ) : null}
+
+                      {sourceIssues.length > 0 ? (
+                        <PagesNotice>
+                          <div>有 {sourceIssues.length} 个已绑定文件未通过装册预检，修复前不会生成不完整 PDF。</div>
+                          <div className="mt-1 space-y-0.5">
+                            {sourceIssues.slice(0, 8).map((issue) => (
+                              <div key={`${issue.filePath}:${issue.reason}`} className="break-all font-mono text-[10px]">
+                                {issue.filePath}：{issue.reason}
+                              </div>
+                            ))}
+                          </div>
+                        </PagesNotice>
+                      ) : null}
+
+                      {buildSkippedFiles.length > 0 && mergedPdfPath && !previewNeedsRefresh ? (
+                        <PagesNotice>上次生成时有 {buildSkippedFiles.length} 个文件未纳入装册 PDF，已在左侧列表标记；通常是文件损坏或格式异常。</PagesNotice>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="h-[min(66vh,740px)] min-h-[480px]">
+                    {mergedPdfPath ? (
+                      <SafePdfPreview
+                        filePath={mergedPdfPath}
+                        fileName={getFileName(mergedPdfPath)}
+                        title="装册 PDF 预览"
+                        version={previewVersion}
+                        className="rounded-b-[22px]"
+                      />
+                    ) : (
+                      <div className="flex h-full flex-col items-center justify-center p-6 text-center">
+                        <div className="flex size-11 items-center justify-center rounded-2xl bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)]">
+                          <Files className="size-5" aria-hidden="true" />
+                        </div>
+                        <h3 className="mt-3 text-sm font-semibold">还没有装册 PDF</h3>
+                        <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">确认左侧顺序后，点击“生成装册 PDF”。</p>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              </div>
+            )}
+
+            <footer className="px-1 pb-2 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
+              拖拽顺序会写入现有案件页序配置；证据册数据和历史文件格式保持不变。
+            </footer>
+          </div>
+        </ScrollArea>
+      </div>
+    </>
   )
 }
 

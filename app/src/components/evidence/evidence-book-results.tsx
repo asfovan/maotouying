@@ -79,6 +79,7 @@ interface EvidenceBookResultsProps {
   onAddEntry: (groupId: string, afterEntryId: string) => Promise<void>
   onRemoveEntry: (groupId: string, entryId: string) => Promise<void>
   onRerunGroupMatching: (group: EvidenceGroup) => void
+  onStartFileBinding: () => void
 }
 
 export type EvidenceBookResultsView = "table" | "report"
@@ -217,6 +218,7 @@ export function EvidenceBookResults({
   onAddEntry,
   onRemoveEntry,
   onRerunGroupMatching,
+  onStartFileBinding,
 }: EvidenceBookResultsProps) {
   const casePath = useEvidenceBookStore((state) => state.casePath)
   const cleanupStaleReferences = useEvidenceBookStore((state) => state.cleanupStaleReferences)
@@ -428,11 +430,15 @@ export function EvidenceBookResults({
                           <Button
                             unstyled
                             type="button"
-                            onClick={() =>
-                              setBindingTargetEntry(
-                                isBindingTarget ? null : { groupId: group.id, entryId: entry.id },
-                              )
-                            }
+                            onClick={() => {
+                              if (isBindingTarget) {
+                                setBindingTargetEntry(null)
+                                return
+                              }
+
+                              setBindingTargetEntry({ groupId: group.id, entryId: entry.id })
+                              onStartFileBinding()
+                            }}
                             className={cn(
                               "shrink-0 rounded-full p-1 transition-colors",
                               isBindingTarget
