@@ -1,119 +1,127 @@
 import { useState } from "react"
-import { AlertTriangle, RefreshCw } from "lucide-react"
-import { Button } from "@/components/ui/button"
-import { LoadingState } from "@/components/ui/loading-state"
-import { usePublicSettings } from "@/hooks/use-public-settings"
+import { CircleAlert } from "lucide-react"
+import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useWorkflowConfigs } from "@/hooks/use-workflow-configs"
+import { decideWorkflowAccess } from "@/lib/workflow-entitlement"
 import { enterWorkflow } from "@/lib/workflow-entry"
 import { WORKFLOW_META } from "@/lib/workflow-meta"
-import { useIsVip } from "@/stores/auth-store"
+import { showToast } from "@/stores/toast-store"
+import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 import { VipRequiredDialog } from "./vip-required-dialog"
-import { WorkflowCard } from "./workflow-card"
+import { WorkflowCard, type WorkflowCardState } from "./workflow-card"
 import type { WorkflowConfig } from "@/lib/api/workflows"
 import type { WorkflowMeta } from "@/lib/workflow-meta"
 
-export function WorkflowsView() {
-  const { data: configs, isLoading, error, refresh } = useWorkflowConfigs()
-  const { data: settings } = usePublicSettings()
-  const isVip = useIsVip()
+type WorkflowScope = "all" | "vip" | "free"
 
+function cardState(workflowKey: string, now: number): WorkflowCardState {
+  const lease = useWorkflowEntitlementStore.getState().lease
+  if (!lease) return "pending"
+  if (!lease.enabledWorkflows.includes(workflowKey)) return "disabled"
+  const expired = lease.status === "expired" || lease.expiresAtMs <= now
+  if (expired && !lease.freeWorkflows.includes(workflowKey)) return "expired"
+  if (lease.freeWorkflows.includes(workflowKey)) return "free"
+  if (lease.allowedWorkflows.includes(workflowKey)) {
+    return lease.isVip ? "vip" : "available"
+  }
+  return "vip"
+}
+
+export function WorkflowsView() {
+  const { data: configs, error, source } = useWorkflowConfigs()
+  const lease = useWorkflowEntitlementStore((state) => state.lease)
+  const refreshError = useWorkflowEntitlementStore((state) => state.refreshError)
+  const [scope, setScope] = useState<WorkflowScope>("all")
   const [dialogOpen, setDialogOpen] = useState(false)
   const [pendingTitle, setPendingTitle] = useState<string | undefined>(undefined)
 
-  const vipFeatureEnabled = settings?.vip_enabled !== false
-  const membershipEnabled = settings?.membership_enabled !== false
-  const workflowItems = (configs ?? []).flatMap((config) => {
+  const workflowItems = configs.flatMap((config) => {
     const meta = WORKFLOW_META[config.key]
-    if (!meta) {
-      if (import.meta.env.DEV) {
-        console.warn(`Missing WORKFLOW_META for key: ${config.key}`)
-      }
-      return []
-    }
-
-    return [{ config, meta }]
+    return meta ? [{ config, meta }] : []
+  })
+  const visibleWorkflowItems = workflowItems.filter(({ config }) => {
+    if (scope === "all") return true
+    const isFree = config.is_free || !config.vip_only
+    return scope === "free" ? isFree : !isFree
   })
 
   function handleCardEnter(meta: WorkflowMeta, config: WorkflowConfig) {
-    if (vipFeatureEnabled && config.vip_only && !isVip) {
+    const decision = decideWorkflowAccess(lease, config.key)
+    if (decision.allowed) {
+      enterWorkflow(meta.view)
+      return
+    }
+    if (decision.reason === "vip-required") {
       setPendingTitle(meta.title)
       setDialogOpen(true)
       return
     }
-    enterWorkflow(meta.view)
+    showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <header className="shrink-0 border-b bg-muted/20 px-6 py-4">
-        <h2 className="text-lg font-semibold">工作流</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          官方出品的法律 AI 能力,选择卡片进入对应工作面板。
-        </p>
-      </header>
+    <div className="skills-reference-surface h-full min-h-0 min-w-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <div className="mx-auto flex w-full max-w-[2040px] flex-col px-4 pb-6 pt-2.5 sm:px-6 lg:px-8">
+        <div className="flex min-w-0 items-center border-b border-[var(--skill-border)] pb-1.5">
+          <Tabs
+            value={scope}
+            className="gap-0"
+            onValueChange={(value) => {
+              if (value === "all" || value === "vip" || value === "free") {
+                setScope(value)
+              }
+            }}
+          >
+            <TabsList
+              className="relative h-8 rounded-full bg-[var(--skill-muted)] p-0.5"
+              aria-label="按工作流类型筛选"
+            >
+              <TabsIndicator className="rounded-full bg-[var(--skill-card)] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+              <TabsTrigger value="all" className="z-10 h-7 flex-none rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none">
+                全部
+              </TabsTrigger>
+              <TabsTrigger value="vip" className="z-10 h-7 flex-none rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none">
+                VIP
+              </TabsTrigger>
+              <TabsTrigger value="free" className="z-10 h-7 flex-none rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none">
+                免费
+              </TabsTrigger>
+            </TabsList>
+          </Tabs>
+        </div>
 
-      <main className="min-h-0 flex-1 overflow-auto px-6 py-6">
-        {isLoading && !configs ? (
-          <LoadingState text="加载工作流..." />
-        ) : error && !configs ? (
-          <ErrorState message={error} onRetry={() => void refresh()} />
-        ) : workflowItems.length === 0 ? (
-          <EmptyState onRetry={() => void refresh()} />
-        ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {workflowItems.map(({ config, meta }) => {
-              const locked = vipFeatureEnabled && config.vip_only && !isVip
-              return (
-                <WorkflowCard
-                  key={config.key}
-                  meta={meta}
-                  config={config}
-                  locked={locked}
-                  onEnter={() => handleCardEnter(meta, config)}
-                />
-              )
-            })}
+        {error || refreshError ? (
+          <div className="my-4 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <p className="leading-5">
+              {error ? `目录更新失败，继续显示${source === "builtin" ? "内置目录" : "本地缓存"}：${error}` : refreshError}
+            </p>
           </div>
+        ) : (
+          <div className="h-4" />
         )}
-      </main>
+
+        <div className="grid min-w-0 grid-cols-1 items-stretch gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {visibleWorkflowItems.map(({ config, meta }) => {
+            return (
+              <WorkflowCard
+                key={config.key}
+                meta={meta}
+                config={config}
+                state={cardState(config.key, Date.now())}
+                onEnter={() => handleCardEnter(meta, config)}
+              />
+            )
+          })}
+        </div>
+      </div>
 
       <VipRequiredDialog
         open={dialogOpen}
         onOpenChange={setDialogOpen}
         workflowTitle={pendingTitle}
-        membershipEnabled={membershipEnabled}
+        membershipEnabled
       />
-    </div>
-  )
-}
-
-function EmptyState({ onRetry }: { onRetry: () => void }) {
-  return (
-    <div className="mx-auto flex max-w-md flex-col items-center text-center">
-      <h3 className="text-base font-semibold">暂无可用工作流</h3>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        当前没有启用的工作流配置,请稍后重试或联系管理员。
-      </p>
-      <Button type="button" variant="outline" className="mt-6" onClick={onRetry}>
-        <RefreshCw className="h-4 w-4" />
-        重试
-      </Button>
-    </div>
-  )
-}
-
-function ErrorState({ message, onRetry }: { message: string; onRetry: () => void }) {
-  return (
-    <div className="mx-auto flex max-w-md flex-col items-center text-center">
-      <div className="flex size-12 items-center justify-center rounded-full bg-destructive/10 text-destructive">
-        <AlertTriangle className="h-6 w-6" />
-      </div>
-      <h3 className="mt-4 text-base font-semibold">工作流配置加载失败</h3>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">{message}</p>
-      <Button type="button" variant="outline" className="mt-6" onClick={onRetry}>
-        <RefreshCw className="h-4 w-4" />
-        重试
-      </Button>
     </div>
   )
 }

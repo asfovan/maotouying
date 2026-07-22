@@ -2,6 +2,8 @@ import { ReactNode, useEffect } from "react"
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
 import { showToast } from "@/stores/toast-store"
+import { setupWorkflowEntitlementLifecycle } from "@/lib/workflow-entitlement-lifecycle"
+import { warmWorkflowConfigs } from "@/hooks/use-workflow-configs"
 
 type AuthGateProps = {
   children: ReactNode
@@ -29,6 +31,7 @@ async function hydrateAuthSession(): Promise<void> {
 
 export function AuthGate({ children }: AuthGateProps) {
   useEffect(() => {
+    void warmWorkflowConfigs()
     if (!hydratePromise) {
       const pending = hydrateAuthSession()
         .catch((error) => {
@@ -46,6 +49,22 @@ export function AuthGate({ children }: AuthGateProps) {
           }
         })
       hydratePromise = pending
+    }
+  }, [])
+
+  useEffect(() => {
+    let disposed = false
+    let cleanup: (() => void) | undefined
+    void setupWorkflowEntitlementLifecycle().then((nextCleanup) => {
+      if (disposed) {
+        nextCleanup()
+        return
+      }
+      cleanup = nextCleanup
+    })
+    return () => {
+      disposed = true
+      cleanup?.()
     }
   }, [])
 

@@ -168,6 +168,42 @@ describe("api-client refresh handling", () => {
     expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
   })
 
+  it("commits the latest user and workflow entitlement from refresh", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input))
+      if (url.pathname.endsWith("/auth/refresh")) {
+        return jsonResponse({
+          code: 0,
+          data: {
+            access_token: "fresh-access",
+            refresh_token: "fresh-refresh",
+            expires_in: 3600,
+            user: {
+              id: 1,
+              email: "latest@example.com",
+              username: "latest",
+            },
+            workflow_entitlement: "signed-lease",
+          },
+        })
+      }
+      if (getAuthorization(init) === "Bearer expired-access") {
+        return jsonResponse({ code: "TOKEN_EXPIRED", message: "expired" }, 401, "Unauthorized")
+      }
+      return jsonResponse({ code: 0, data: { ok: true } })
+    })
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { apiGet } = await import("@/lib/api-client")
+    await expect(apiGet("/user/profile")).resolves.toEqual({ ok: true })
+    expect(mocks.authState.setSession).toHaveBeenCalledWith(
+      expect.objectContaining({ accessToken: "fresh-access", refreshToken: "fresh-refresh" }),
+      expect.objectContaining({ email: "latest@example.com", username: "latest" }),
+      { generation: 1, refreshToken: "refresh-token" },
+      "signed-lease",
+    )
+  })
+
   it("does not restore a session when logout happens during refresh", async () => {
     let releaseRefresh: (() => void) | undefined
     const refreshBlocked = new Promise<void>((resolve) => {

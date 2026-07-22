@@ -62,9 +62,6 @@ const SearchPanel = lazy(() =>
 const WorkflowsView = lazy(() =>
   import("@/components/workflows/workflows-view").then((module) => ({ default: module.WorkflowsView })),
 )
-const WorkflowsNav = lazy(() =>
-  import("@/components/workflows/workflows-nav").then((module) => ({ default: module.WorkflowsNav })),
-)
 const AnnouncementsView = lazy(() =>
   import("@/components/announcements/announcements-view").then((module) => ({ default: module.AnnouncementsView })),
 )
@@ -169,11 +166,7 @@ export function ContentArea() {
     case "commands":
       return renderLazyView(<SkillsPanel />)
     case "workflows":
-      return (
-        <CompatibilityColumns sidebar={<WorkflowsNav />}>
-          {renderLazyView(<WorkflowsView />)}
-        </CompatibilityColumns>
-      )
+      return renderLazyView(<WorkflowsView />)
     case "ocr-cache":
       return renderLazyView(<OcrCachePanel />)
     case "notifications":
@@ -220,11 +213,9 @@ export function ContentArea() {
     case "contract-review":
       return (
         <CompatibilityColumns sidebar={<ContractReviewHistorySidebar />}>
-          <WorkflowFrame>
-            <WorkflowVipGuard workflowKey="contract_review">
-              {renderLazyView(<ContractReviewPanel />)}
-            </WorkflowVipGuard>
-          </WorkflowFrame>
+          <WorkflowVipGuard workflowKey="contract_review">
+            {renderLazyView(<ContractReviewPanel />)}
+          </WorkflowVipGuard>
         </CompatibilityColumns>
       )
     case "document-desensitization":

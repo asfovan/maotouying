@@ -9,23 +9,33 @@ vi.mock("@/lib/timeline-task", () => ({
 }))
 
 import { runTimelineExtractionTool } from "@/lib/ai-tools/run-timeline-extraction"
-import * as authApi from "@/lib/api/auth"
-import * as workflowsApi from "@/lib/api/workflows"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { useAuthStore } from "@/stores/auth-store"
+import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 import type { TimelineExtractionTaskResult } from "@/lib/timeline-task"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import type { TimelineEvent } from "@/types/timeline"
 
-const publicSettings = {
-  registration_enabled: true,
-  email_verify_enabled: false,
-  registration_email_suffix_whitelist: [],
-  invitation_code_enabled: false,
-  promo_code_enabled: false,
-  turnstile_enabled: false,
-  vip_enabled: true,
-  membership_enabled: true,
+function setTimelineLease(isVip: boolean) {
+  useWorkflowEntitlementStore.setState({
+    status: "valid",
+    lease: {
+      status: "valid",
+      kid: "test",
+      userId: isVip ? 1 : 2,
+      product: "lawyer",
+      isVip,
+      vipExpiresAt: null,
+      enabledWorkflows: ["timeline"],
+      allowedWorkflows: isVip ? ["timeline"] : [],
+      freeWorkflows: [],
+      issuedAtMs: Date.now(),
+      notBeforeMs: Date.now(),
+      expiresAtMs: Date.now() + 60_000,
+    },
+    error: null,
+    refreshError: null,
+  })
 }
 
 function createEvent(index: number): TimelineEvent {
@@ -64,15 +74,16 @@ describe("run_timeline_extraction tool", () => {
         id: 1,
         email: "vip@example.com",
         username: "vip",
-        subscription: { is_vip: true, vip_expires_at: null },
       },
     })
+    setTimelineLease(true)
     mocks.runTimelineExtractionTask.mockResolvedValue(createResult())
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     useAuthStore.setState({ status: "unauthenticated", user: null })
+    useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
   it("returns a compact summary and stores the full result", async () => {
@@ -169,20 +180,9 @@ describe("run_timeline_extraction tool", () => {
         id: 2,
         email: "nonvip@example.com",
         username: "nonvip",
-        subscription: { is_vip: false, vip_expires_at: null },
       },
     })
-    vi.spyOn(authApi, "getPublicSettings").mockResolvedValue(publicSettings)
-    vi.spyOn(workflowsApi, "getWorkflowConfigs").mockResolvedValue([
-      {
-        key: "timeline",
-        vip_only: true,
-        is_free: false,
-        triggerable_in_chat: true,
-        official: true,
-        sort_order: 30,
-      },
-    ])
+    setTimelineLease(false)
 
     const result = await runTimelineExtractionTool.execute(
       { scope: "file", path: "materials/笔录.md" },

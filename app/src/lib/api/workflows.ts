@@ -7,6 +7,7 @@ export type WorkflowConfig = {
   triggerable_in_chat: boolean
   official: boolean
   sort_order: number
+  enabled?: boolean
 }
 
 export type WorkflowConfigsEnvelope = {

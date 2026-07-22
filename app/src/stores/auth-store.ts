@@ -7,6 +7,16 @@ import { ApiError, getErrorMessage } from "@/lib/api-client"
 import { saveLlmConfig } from "@/lib/project-store"
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
+import {
+  isAssistantWindow,
+  notifySharedAuthChanged,
+  requestMainAuthRefresh,
+} from "@/lib/shared-auth"
+import {
+  useVerifiedIsVip,
+  useVerifiedVipExpiresAt,
+  useWorkflowEntitlementStore,
+} from "@/stores/workflow-entitlement-store"
 import type { AuthTokens, AuthUser } from "@/lib/account-store"
 import type {
   ForgotPasswordRequest,
@@ -35,7 +45,7 @@ interface AuthState {
   setLoginDialogOpen: (open: boolean) => void
   ensureAuthenticated: (reason?: string) => Promise<boolean>
   hydrate: () => Promise<void>
-  refreshUser: () => Promise<AuthUser | null>
+  refreshUser: (options?: { silent?: boolean }) => Promise<AuthUser | null>
   refreshProfile: () => Promise<UserProfile | null>
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>
   register: (req: RegisterRequest) => Promise<void>
@@ -47,8 +57,10 @@ interface AuthState {
     tokens: AuthTokens,
     user: AuthUser | null,
     guard?: { generation: number; refreshToken: string },
+    workflowEntitlement?: string,
   ) => Promise<boolean>
   clearSession: () => Promise<void>
+  reloadSharedSession: () => Promise<void>
 }
 
 const INITIAL_AUTH_STATE = {
@@ -71,6 +83,8 @@ export class TwoFactorRequiredError extends Error {
     this.challenge = challenge
   }
 }
+
+let refreshUserInflight: { generation: number; promise: Promise<AuthUser | null> } | null = null
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   ...INITIAL_AUTH_STATE,
@@ -141,11 +155,31 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     if (!tokens) {
       set({ ...INITIAL_AUTH_STATE, generation, status: "unauthenticated" })
+      useWorkflowEntitlementStore.setState({
+        status: "missing",
+        lease: null,
+        error: null,
+        refreshError: null,
+      })
+      return
+    }
+
+    if (cachedUser) {
+      await useWorkflowEntitlementStore.getState().hydrate(cachedUser.id)
+    } else {
+      useWorkflowEntitlementStore.setState({
+        status: "missing",
+        lease: null,
+        error: null,
+      })
+    }
+
+    if (get().generation !== generation) {
       return
     }
 
     set({
-      status: "authenticating",
+      status: "authenticated",
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
       expiresAt: tokens.expiresAt,
@@ -154,69 +188,88 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       error: null,
     })
 
-    try {
-      const user = await authApi.me()
-      if (get().generation !== generation) {
-        return
-      }
-      const current = get()
-      const activeTokens =
-        current.accessToken && current.refreshToken && current.expiresAt
-          ? {
-              accessToken: current.accessToken,
-              refreshToken: current.refreshToken,
-              expiresAt: current.expiresAt,
-          }
-          : tokens
-      if (!(await persistSessionIfCurrent(activeTokens, user, generation))) {
-        return
-      }
-      set({
-        status: "authenticating",
-        accessToken: activeTokens.accessToken,
-        refreshToken: activeTokens.refreshToken,
-        expiresAt: activeTokens.expiresAt,
-        user,
-        profile: null,
-        error: null,
-      })
-      await get().syncActiveKey()
-      if (get().generation !== generation) {
-        return
-      }
-      set({ status: "authenticated", error: null })
-    } catch (error) {
-      if (get().generation !== generation) {
-        return
-      }
-      if (error instanceof ApiError && error.status === 401) {
-        await get().clearSession()
-        return
-      }
-
-      set({
-        status: "authenticated",
-        user: cachedUser,
-        profile: null,
-        error: getErrorMessage(error),
-      })
+    if (get().generation !== generation || isAssistantWindow()) {
+      return
     }
+
+    // Local credentials and the verified lease are enough to render immediately.
+    // The main window performs one non-blocking remote calibration afterwards.
+    void get().refreshUser({ silent: true }).then((user) => {
+      if (user && get().generation === generation) {
+        void get().syncActiveKey()
+      }
+    })
   },
 
-  refreshUser: async () => {
+  refreshUser: async (options) => {
     if (get().status !== "authenticated") {
       return null
     }
 
-    try {
-      const user = await authApi.me()
-      await persistUser(user)
-      set({ user, error: null })
-      return user
-    } catch (error) {
-      showToast(getErrorMessage(error), "warning")
-      return null
+    if (isAssistantWindow()) {
+      try {
+        await requestMainAuthRefresh()
+        await get().reloadSharedSession()
+        return get().user
+      } catch (error) {
+        if (!options?.silent) {
+          showToast(getErrorMessage(error), "warning")
+        }
+        return null
+      }
     }
+
+    const generation = get().generation
+    if (refreshUserInflight?.generation === generation) {
+      return refreshUserInflight.promise
+    }
+    const expectedUserId = get().user?.id ?? null
+    const isCurrent = () => (
+      get().generation === generation
+      && get().status === "authenticated"
+      && (expectedUserId === null || get().user?.id === expectedUserId)
+    )
+
+    const pending = (async () => {
+      try {
+        const snapshot = await authApi.me()
+        if (!isCurrent() || (expectedUserId !== null && snapshot.user.id !== expectedUserId)) {
+          return null
+        }
+        const committed = await enqueueAuthPersistence(async () => {
+          if (!isCurrent()) return false
+          await persistUser(snapshot.user)
+          await applyRemoteWorkflowEntitlement(snapshot.workflowEntitlement, snapshot.user.id)
+          return isCurrent()
+        })
+        if (!committed || !isCurrent()) {
+          return null
+        }
+        set({ user: snapshot.user, error: null })
+        await notifySharedAuthChanged()
+        return snapshot.user
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 401) {
+          if (isCurrent()) {
+            await get().clearSession()
+          }
+          return null
+        }
+        if (isCurrent()) {
+          useWorkflowEntitlementStore.getState().markRefreshError(getErrorMessage(error))
+        }
+        if (isCurrent() && !options?.silent) {
+          showToast(getErrorMessage(error), "warning")
+        }
+        return null
+      }
+    })().finally(() => {
+      if (refreshUserInflight?.promise === pending) {
+        refreshUserInflight = null
+      }
+    })
+    refreshUserInflight = { generation, promise: pending }
+    return pending
   },
 
   refreshProfile: async () => {
@@ -250,7 +303,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       const tokens = authApi.tokensFromLoginResponse(response)
-      if (!(await persistSessionIfCurrent(tokens, response.user, generation))) {
+      if (!(await persistLoginSessionIfCurrent(
+        tokens,
+        response.user,
+        response.workflow_entitlement,
+        generation,
+      ))) {
         return
       }
       set({
@@ -267,6 +325,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return
       }
       set({ status: "authenticated", error: null })
+      await notifySharedAuthChanged()
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Login failed:", error)
@@ -288,7 +347,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const response = await authApi.register(req)
       const tokens = authApi.tokensFromLoginResponse(response)
-      if (!(await persistSessionIfCurrent(tokens, response.user, generation))) {
+      if (!(await persistLoginSessionIfCurrent(
+        tokens,
+        response.user,
+        response.workflow_entitlement,
+        generation,
+      ))) {
         return
       }
       set({
@@ -305,6 +369,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return
       }
       set({ status: "authenticated", error: null })
+      await notifySharedAuthChanged()
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Register failed:", error)
@@ -344,7 +409,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  setSession: async (tokens, user, guard) => {
+  setSession: async (tokens, user, guard, workflowEntitlement) => {
     const isCurrent = () => (
       !guard || (
         get().generation === guard.generation &&
@@ -361,6 +426,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return false
       }
       await persistSession(tokens, user)
+      if (user) {
+        await applyRemoteWorkflowEntitlement(workflowEntitlement, user.id)
+      }
       if (!isCurrent()) {
         return false
       }
@@ -378,6 +446,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       user,
       error: null,
     })
+    await notifySharedAuthChanged()
     return true
   },
 
@@ -390,17 +459,60 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       loginDialogOpen: false,
     })
     await enqueueAuthPersistence(() => accountStore.clearAccount())
+    useWorkflowEntitlementStore.setState({
+      status: "missing",
+      lease: null,
+      error: null,
+      refreshError: null,
+    })
     if (get().generation === generation) {
       await clearManagedGatewayKeys()
     }
+    await notifySharedAuthChanged()
+  },
+
+  reloadSharedSession: async () => {
+    const generation = get().generation + 1
+    const [tokens, user] = await Promise.all([
+      accountStore.getAuthTokens(),
+      accountStore.getAuthUser(),
+    ])
+    if (!tokens) {
+      set({ ...INITIAL_AUTH_STATE, generation, status: "unauthenticated" })
+      useWorkflowEntitlementStore.setState({
+        status: "missing",
+        lease: null,
+        error: null,
+        refreshError: null,
+      })
+      return
+    }
+    if (user) {
+      await useWorkflowEntitlementStore.getState().hydrate(user.id)
+    } else {
+      useWorkflowEntitlementStore.setState({
+        status: "missing",
+        lease: null,
+        error: null,
+        refreshError: null,
+      })
+    }
+    set({
+      generation,
+      status: "authenticated",
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+      expiresAt: tokens.expiresAt,
+      user,
+      profile: null,
+      error: null,
+    })
   },
 }))
 
 export const useIsLawyer = () => useAuthStore((state) => state.user?.is_lawyer === true)
-export const useIsVip = () =>
-  useAuthStore((state) => state.user?.subscription?.is_vip === true)
-export const useVipExpiresAt = () =>
-  useAuthStore((state) => state.user?.subscription?.vip_expires_at ?? null)
+export const useIsVip = useVerifiedIsVip
+export const useVipExpiresAt = useVerifiedVipExpiresAt
 export const useProfile = () => useAuthStore((state) => state.profile)
 export const useBalance = () => useAuthStore((state) => state.profile?.balance ?? null)
 
@@ -411,9 +523,10 @@ async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promis
   }
 }
 
-async function persistSessionIfCurrent(
+async function persistLoginSessionIfCurrent(
   tokens: AuthTokens,
-  user: AuthUser | null,
+  user: AuthUser,
+  workflowEntitlement: string | undefined,
   generation: number,
 ): Promise<boolean> {
   return enqueueAuthPersistence(async () => {
@@ -421,12 +534,46 @@ async function persistSessionIfCurrent(
       return false
     }
     await persistSession(tokens, user)
+    await applyRemoteWorkflowEntitlement(workflowEntitlement, user.id, {
+      clearWhenMissing: true,
+      clearWhenInvalid: true,
+    })
     return useAuthStore.getState().generation === generation
   })
 }
 
 async function persistUser(user: AuthUser): Promise<void> {
   await accountStore.setAuthUser(user)
+}
+
+async function applyRemoteWorkflowEntitlement(
+  token: string | undefined,
+  userId: number,
+  policy: { clearWhenMissing?: boolean; clearWhenInvalid?: boolean } = {},
+): Promise<boolean> {
+  const store = useWorkflowEntitlementStore.getState()
+  if (!token) {
+    if (policy.clearWhenMissing) {
+      await store.clear()
+    } else {
+      store.markRefreshError("服务器未返回工作流授权租约")
+    }
+    return false
+  }
+
+  try {
+    await store.accept(token, userId)
+    return true
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    if (policy.clearWhenInvalid) {
+      await store.clear()
+      useWorkflowEntitlementStore.setState({ status: "invalid", error: message })
+    } else {
+      store.markRefreshError(message)
+    }
+    return false
+  }
 }
 
 let authPersistenceQueue = Promise.resolve()

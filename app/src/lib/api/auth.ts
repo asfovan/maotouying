@@ -23,9 +23,24 @@ export type LoginResponse = {
   expires_in: number
   token_type: string
   user: AuthUser
+  workflow_entitlement?: string
 }
 
+export type AuthSnapshot = {
+  user: AuthUser
+  workflowEntitlement?: string
+}
+
+export type RefreshResponse = Pick<
+  LoginResponse,
+  "access_token" | "refresh_token" | "expires_in"
+> & Partial<Pick<LoginResponse, "user" | "workflow_entitlement">>
+
 type TokenResponse = Pick<LoginResponse, "access_token" | "refresh_token" | "expires_in">
+
+type CurrentUserResponse = AuthUser & {
+  workflow_entitlement?: string
+}
 
 export type TwoFactorChallenge = {
   requires_2fa: true
@@ -90,14 +105,13 @@ export function forgotPassword(req: ForgotPasswordRequest): Promise<ForgotPasswo
   return apiPost<ForgotPasswordResponse>("/auth/forgot-password", req, { skipAuth: true })
 }
 
-export async function refresh(refreshToken: string): Promise<AuthTokens> {
-  return tokensFromLoginResponse(
-    await apiPost<TokenResponse>(
-      "/auth/refresh",
-      { refresh_token: refreshToken },
-      { skipAuth: true, retryOn401: false },
-    ),
+export async function refresh(refreshToken: string): Promise<RefreshResponse & { tokens: AuthTokens }> {
+  const response = await apiPost<RefreshResponse>(
+    "/auth/refresh",
+    { refresh_token: refreshToken },
+    { skipAuth: true, retryOn401: false },
   )
+  return { ...response, tokens: tokensFromLoginResponse(response) }
 }
 
 export function logout(refreshToken?: string): Promise<void> {
@@ -108,8 +122,13 @@ export function logout(refreshToken?: string): Promise<void> {
   )
 }
 
-export function me(): Promise<AuthUser> {
-  return apiGet<AuthUser>("/auth/me")
+export async function me(): Promise<AuthSnapshot> {
+  const response = await apiGet<CurrentUserResponse>("/auth/me")
+  const { workflow_entitlement: workflowEntitlement, ...user } = response
+  return {
+    user: user as AuthUser,
+    workflowEntitlement,
+  }
 }
 
 export function tokensFromLoginResponse(response: TokenResponse): AuthTokens {

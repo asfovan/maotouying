@@ -1,7 +1,9 @@
 import { invoke } from "@tauri-apps/api/core"
 import { API_BASE_URL } from "@/lib/zhenguo-models"
 import { useAuthStore } from "@/stores/auth-store"
+import { isAssistantWindow, requestMainAuthRefresh } from "@/lib/shared-auth"
 import type { AuthTokens } from "@/lib/account-store"
+import type { AuthUser } from "@/lib/account-store"
 
 type QueryValue = string | number | boolean
 
@@ -46,6 +48,17 @@ type TokenPayload = {
   access_token: string
   refresh_token: string
   expires_in: number
+  user?: AuthUser
+  workflow_entitlement?: string
+}
+
+function isAuthUserPayload(value: unknown): value is AuthUser {
+  return isRecord(value)
+    && typeof value.id === "number"
+    && Number.isFinite(value.id)
+    && typeof value.email === "string"
+    && value.email.length > 0
+    && typeof value.username === "string"
 }
 
 export class ApiError extends Error {
@@ -175,6 +188,21 @@ async function request<T>(
       options.skipAuth !== true &&
       options.retryOn401 !== false
     ) {
+      if (isAssistantWindow()) {
+        const previousToken = useAuthStore.getState().accessToken
+        await requestMainAuthRefresh()
+        await useAuthStore.getState().reloadSharedSession()
+        const nextToken = useAuthStore.getState().accessToken
+        if (nextToken && nextToken !== previousToken) {
+          return request<T>(method, path, { ...options, retryOn401: false }, body, query)
+        }
+        throw new ApiError({
+          status: 401,
+          code: "SESSION_EXPIRED",
+          message: "登录已过期,请在主窗口重新登录",
+        })
+      }
+
       const authState = useAuthStore.getState()
       if (authState.refreshToken) {
         try {
@@ -403,10 +431,19 @@ async function doRefresh(): Promise<AuthTokens> {
 
   const payload = await readResponse<unknown>(response)
   const tokens = tokensFromPayload(payload)
-  const committed = await useAuthStore.getState().setSession(tokens, user, {
+  const refreshPayload = payload as TokenPayload
+  if (refreshPayload.user !== undefined && !isAuthUserPayload(refreshPayload.user)) {
+    throw new ApiError({
+      status: 500,
+      code: "INVALID_REFRESH_RESPONSE",
+      message: "登录续期返回的用户信息异常",
+    })
+  }
+  const refreshedUser = refreshPayload.user ?? user
+  const committed = await useAuthStore.getState().setSession(tokens, refreshedUser, {
     generation,
     refreshToken,
-  })
+  }, refreshPayload.workflow_entitlement)
   if (!committed) {
     throw new ApiError({
       status: 401,

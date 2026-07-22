@@ -12,6 +12,7 @@ import {
   formatRedeemType,
 } from "@/components/account/format"
 import * as redeemApi from "@/lib/api/redeem"
+import { refreshMembershipEntitlement } from "@/lib/membership-entitlement"
 import { useAuthStore } from "@/stores/auth-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { RedeemCode } from "@/lib/api/redeem"
@@ -63,6 +64,7 @@ export function RedeemTab() {
         showToast(`已到账 ${formatCurrency(result.value)}`, "success")
         await useAuthStore.getState().refreshProfile()
       } else if (result.type === "subscription") {
+        await refreshMembershipEntitlement()
         showToast(formatSubscriptionToast(result), "success")
       } else {
         showToast("兑换成功", "success")

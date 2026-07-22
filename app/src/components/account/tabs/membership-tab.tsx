@@ -29,6 +29,7 @@ import { LoadingState } from "@/components/ui/loading-state"
 import { usePublicSettings } from "@/hooks/use-public-settings"
 import * as paymentApi from "@/lib/api/payment"
 import { getErrorMessage } from "@/lib/api-client"
+import { refreshMembershipEntitlement } from "@/lib/membership-entitlement"
 import { useAuthStore, useIsVip, useVipExpiresAt } from "@/stores/auth-store"
 import type { PaymentOrder, PaymentPlan } from "@/lib/api/payment"
 
@@ -97,12 +98,10 @@ export function MembershipTab() {
   }
 
   async function handlePurchaseSuccess() {
-    const user = await useAuthStore.getState().refreshUser()
+    const nextVipExpiresAt = await refreshMembershipEntitlement()
     void useAuthStore.getState().refreshProfile()
     await loadOrders()
-    return user?.subscription?.vip_expires_at
-      ?? useAuthStore.getState().user?.subscription?.vip_expires_at
-      ?? null
+    return nextVipExpiresAt
   }
 
   async function handleRetry() {

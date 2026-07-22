@@ -9,6 +9,7 @@ import {
 const STORE_NAME = "account.json"
 const AUTH_TOKENS_KEY = "authTokens"
 const AUTH_TOKENS_CREDENTIAL_KEY = "auth.tokens"
+const WORKFLOW_ENTITLEMENT_CREDENTIAL_KEY = "auth.workflow_entitlement"
 const AUTH_USER_KEY = "authUser"
 const API_KEYS_ACTIVE_KEY = "apiKeys.activeKeyId"
 const API_KEYS_CACHE_KEY = "apiKeys.cache"
@@ -26,9 +27,15 @@ export type AuthUser = {
   username: string
   displayName?: string
   is_lawyer?: boolean
-  subscription?: {
-    is_vip: boolean
-    vip_expires_at: string | null
+}
+
+function toStoredAuthUser(user: AuthUser): AuthUser {
+  return {
+    id: user.id,
+    email: user.email,
+    username: user.username,
+    ...(user.displayName ? { displayName: user.displayName } : {}),
+    ...(user.is_lawyer === true ? { is_lawyer: true } : {}),
   }
 }
 
@@ -174,7 +181,9 @@ export async function getAuthUser(): Promise<AuthUser | null> {
     return null
   }
   if (isAuthUser(value)) {
-    return value
+    const sanitized = toStoredAuthUser(value)
+    await store.set(AUTH_USER_KEY, sanitized)
+    return sanitized
   }
   await deleteInvalidKey(AUTH_USER_KEY)
   return null
@@ -186,7 +195,7 @@ export async function setAuthUser(user: AuthUser): Promise<void> {
   }
 
   const store = await getStore()
-  await store.set(AUTH_USER_KEY, user)
+  await store.set(AUTH_USER_KEY, toStoredAuthUser(user))
 }
 
 export async function getActiveKeyId(): Promise<number | null> {
@@ -238,6 +247,7 @@ export async function setKeyCache(entries: KeyCacheEntry[]): Promise<void> {
 
 export async function clearAccount(): Promise<void> {
   await deleteCredential(AUTH_TOKENS_CREDENTIAL_KEY)
+  await deleteCredential(WORKFLOW_ENTITLEMENT_CREDENTIAL_KEY)
   const store = await getStore()
   await store.clear()
 }

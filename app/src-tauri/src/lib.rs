@@ -63,6 +63,7 @@ pub fn run() {
             commands::system::get_secure_credential,
             commands::system::delete_secure_credential,
             commands::system::import_development_keychain_credentials,
+            commands::workflow_entitlement::verify_workflow_entitlement,
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,
             commands::web_search::glm_web_search,

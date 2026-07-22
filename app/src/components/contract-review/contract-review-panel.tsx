@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { FileSearch, RefreshCw } from "lucide-react"
+import { FileSearch, RefreshCw, TriangleAlert } from "lucide-react"
 import { fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
@@ -299,15 +299,20 @@ export function ContractReviewPanel() {
 
   if (!contractReviewFile) {
     return (
-      <div className="flex h-full items-center justify-center p-8">
-        <div className="max-w-md space-y-3 text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-muted text-emphasis">
-            <FileSearch className="h-7 w-7" />
+      <div className="skills-reference-surface flex h-full items-center justify-center bg-[var(--skill-canvas)] p-6 text-[var(--skill-foreground)]">
+        <div className="flex max-w-md flex-col items-center rounded-[22px] border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-card)] px-8 py-10 text-center">
+          <div className="flex size-12 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
+            <FileSearch className="size-5" aria-hidden="true" />
           </div>
-          <h2 className="text-2xl font-semibold">合同审查</h2>
-          <p className="text-sm text-muted-foreground">
-            请在文件树中右键 PDF / DOCX 合同文件，然后选择"合同审查"。
+          <h2 className="mt-4 text-lg font-semibold">选择一份合同开始审查</h2>
+          <p className="mt-2 text-xs leading-5 text-[var(--skill-muted-foreground)]">
+            在案件材料树中右键 PDF 或 DOCX 合同文件，然后选择“合同审查”。
           </p>
+          <div className="mt-5 flex items-center gap-2 text-[10px] text-[var(--skill-muted-foreground)]">
+            <span className="rounded-full bg-[var(--skill-muted)] px-2 py-1">提取要素</span>
+            <span className="rounded-full bg-[var(--skill-muted)] px-2 py-1">扫描风险</span>
+            <span className="rounded-full bg-[var(--skill-muted)] px-2 py-1">生成报告</span>
+          </div>
         </div>
       </div>
     )
@@ -330,6 +335,7 @@ export function ContractReviewPanel() {
         phase={phase}
         fileLabel={relativePath(currentCase?.path ?? "", contractReviewFile) ?? getFileName(contractReviewFile)}
         message={progressMessage || "正在执行合同审查..."}
+        onCancel={() => reviewStore.cancel()}
       />
     )
   }
@@ -353,37 +359,69 @@ export function ContractReviewPanel() {
   }
 
   return (
-    <div className="flex h-full items-center justify-center p-8">
-      <div className="max-w-xl space-y-4 rounded-2xl border bg-card p-6 text-center shadow-sm">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
-          <RefreshCw className="h-7 w-7" />
-        </div>
-        <h2 className="text-2xl font-semibold">合同审查失败</h2>
-        <p className="text-sm leading-6 text-muted-foreground">
-          {error ?? "未知错误"}
-        </p>
-        {sourceText ? (
-          <div className="rounded-xl bg-muted/40 p-3 text-left text-xs text-muted-foreground">
-            已读取合同正文 {sourceText.length} 字符，可调整配置后重试。
+    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <header className="flex min-w-0 items-center gap-3 border-b border-[var(--skill-border)] pb-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
+            <FileSearch className="size-5" aria-hidden="true" />
           </div>
-        ) : null}
-        <div className="flex justify-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => {
-              setContractReviewFile(null)
-            }}
-          >
-            关闭
-          </Button>
-          <Button
-            type="button"
-            onClick={() => reviewStore.retryFromConfig()}
-          >
-            重新审查
-          </Button>
-        </div>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold tracking-tight">合同审查</h1>
+            <p className="mt-0.5 truncate text-xs text-[var(--skill-muted-foreground)]">
+              {getFileName(contractReviewFile)}
+            </p>
+          </div>
+        </header>
+
+        <section className="rounded-[22px] border border-destructive/25 bg-[var(--skill-card)] p-4 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] sm:p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+              <TriangleAlert className="size-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-semibold">合同审查失败</h2>
+              <p className="mt-1 break-words text-xs leading-5 text-[var(--skill-muted-foreground)]">
+                {error ?? "未知错误"}
+              </p>
+            </div>
+          </div>
+
+          {sourceText ? (
+            <div className="mt-4 rounded-xl bg-[var(--skill-muted)] px-3 py-2.5 text-xs text-[var(--skill-muted-foreground)]">
+              已读取合同正文 {sourceText.length} 字符，可保留当前配置后直接重试。
+            </div>
+          ) : null}
+
+          <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[var(--skill-border)] pt-4">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="rounded-full"
+              onClick={() => setContractReviewFile(null)}
+            >
+              关闭
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
+              onClick={() => reviewStore.retryFromConfig()}
+            >
+              调整配置
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+              onClick={() => void handleStartReview()}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              直接重试
+            </Button>
+          </div>
+        </section>
       </div>
     </div>
   )

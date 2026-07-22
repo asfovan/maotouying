@@ -16,20 +16,30 @@ vi.mock("@/lib/contract-review-task", () => ({
 }))
 
 import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
-import * as authApi from "@/lib/api/auth"
-import * as workflowsApi from "@/lib/api/workflows"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { useAuthStore } from "@/stores/auth-store"
+import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 
-const publicSettings = {
-  registration_enabled: true,
-  email_verify_enabled: false,
-  registration_email_suffix_whitelist: [],
-  invitation_code_enabled: false,
-  promo_code_enabled: false,
-  turnstile_enabled: false,
-  vip_enabled: true,
-  membership_enabled: true,
+function setContractReviewLease(isVip: boolean) {
+  useWorkflowEntitlementStore.setState({
+    status: "valid",
+    lease: {
+      status: "valid",
+      kid: "test",
+      userId: isVip ? 1 : 2,
+      product: "lawyer",
+      isVip,
+      vipExpiresAt: null,
+      enabledWorkflows: ["contract_review"],
+      allowedWorkflows: isVip ? ["contract_review"] : [],
+      freeWorkflows: [],
+      issuedAtMs: Date.now(),
+      notBeforeMs: Date.now(),
+      expiresAtMs: Date.now() + 60_000,
+    },
+    error: null,
+    refreshError: null,
+  })
 }
 
 describe("run_contract_review tool", () => {
@@ -42,9 +52,9 @@ describe("run_contract_review tool", () => {
         id: 1,
         email: "vip@example.com",
         username: "vip",
-        subscription: { is_vip: true, vip_expires_at: null },
       },
     })
+    setContractReviewLease(true)
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
     mocks.runContractReviewTask.mockResolvedValue({
       taskId: "contract-review-1",
@@ -69,6 +79,7 @@ describe("run_contract_review tool", () => {
   afterEach(() => {
     vi.restoreAllMocks()
     useAuthStore.setState({ status: "unauthenticated", user: null })
+    useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
   it("returns a compact summary and stores the full result", async () => {
@@ -128,20 +139,9 @@ describe("run_contract_review tool", () => {
         id: 2,
         email: "nonvip@example.com",
         username: "nonvip",
-        subscription: { is_vip: false, vip_expires_at: null },
       },
     })
-    vi.spyOn(authApi, "getPublicSettings").mockResolvedValue(publicSettings)
-    vi.spyOn(workflowsApi, "getWorkflowConfigs").mockResolvedValue([
-      {
-        key: "contract_review",
-        vip_only: true,
-        is_free: false,
-        triggerable_in_chat: true,
-        official: true,
-        sort_order: 10,
-      },
-    ])
+    setContractReviewLease(false)
 
     const result = await runContractReviewTool.execute(
       { path: "materials/合同.md" },

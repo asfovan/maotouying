@@ -10,3 +10,4 @@ pub mod pdf_processing;
 pub mod search;
 pub mod system;
 pub mod web_search;
+pub mod workflow_entitlement;

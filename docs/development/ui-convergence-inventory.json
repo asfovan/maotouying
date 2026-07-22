@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "phase": "PHASE 1",
-  "phaseStatus": "批次 1-5 已真机验收；PHASE 5 全文搜索单画布与文件 Drawer 代码已完成，等待 Windows 真机验收",
+  "phaseStatus": "批次 1-5 已真机验收；PHASE 5 全文搜索与 PHASE 6 工作流中心、合同审查代码已完成，等待 Windows 真机验收",
   "upstream": {
     "shadcn": "4.1.2",
     "style": "base-nova",
@@ -48,6 +48,7 @@
         "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/dialogs/regenerate-key-dialog.tsx",
         "src/components/account/tabs/wallet-tab.tsx",
+        "src/components/contract-review/contract-review-history-sidebar.tsx",
         "src/components/layout/account-footer.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
@@ -67,6 +68,10 @@
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/chat/file-output-card.tsx",
         "src/components/chat/patch-proposal-card.tsx",
+        "src/components/contract-review/contract-review-config.tsx",
+        "src/components/contract-review/contract-review-history-sidebar.tsx",
+        "src/components/contract-review/contract-review-progress.tsx",
+        "src/components/contract-review/contract-review-results.tsx",
         "src/components/evidence/evidence-book-catalog.tsx",
         "src/components/evidence/evidence-book-pages.tsx",
         "src/components/evidence/evidence-book-results.tsx",
@@ -117,6 +122,7 @@
         "src/components/contract-review/contract-review-config.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
         "src/components/contract-review/contract-review-panel.tsx",
+        "src/components/contract-review/contract-review-progress.tsx",
         "src/components/contract-review/contract-review-results.tsx",
         "src/components/document-desensitization/document-desensitization-config.tsx",
         "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
@@ -175,8 +181,6 @@
         "src/components/workflows/workflow-card.tsx",
         "src/components/workflows/workflow-frame.tsx",
         "src/components/workflows/workflow-vip-guard.tsx",
-        "src/components/workflows/workflows-nav.tsx",
-        "src/components/workflows/workflows-view.tsx",
         "src/main.tsx"
       ],
       "modifications": "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。"
@@ -186,6 +190,7 @@
       "upstream": "shadcn@4.1.2 base-nova/checkbox",
       "status": "已同步",
       "consumers": [
+        "src/components/contract-review/contract-review-config.tsx",
         "src/components/document-desensitization/document-desensitization-config.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
@@ -249,6 +254,7 @@
       "upstream": "shadcn@4.1.2 base-nova/dropdown-menu",
       "status": "已真机验证",
       "consumers": [
+        "src/components/contract-review/contract-review-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/skills/skill-card.tsx"
       ],
@@ -337,10 +343,7 @@
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/account/tabs/redeem-tab.tsx",
         "src/components/account/tabs/usage-tab.tsx",
-        "src/components/account/tabs/wallet-tab.tsx",
-        "src/components/workflows/workflow-vip-guard.tsx",
-        "src/components/workflows/workflows-nav.tsx",
-        "src/components/workflows/workflows-view.tsx"
+        "src/components/account/tabs/wallet-tab.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
@@ -349,6 +352,7 @@
       "upstream": "shadcn@4.1.2 base-nova/progress",
       "status": "已真机验证",
       "consumers": [
+        "src/components/contract-review/contract-review-progress.tsx",
         "src/components/editor/file-preview.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
@@ -402,6 +406,7 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/account/tabs/usage-tab.tsx",
+        "src/components/contract-review/contract-review-config.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/llm/llm-model-selector.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
@@ -444,9 +449,11 @@
       "upstream": "shadcn@4.1.2 base-nova/tabs",
       "status": "已真机验证",
       "consumers": [
+        "src/components/contract-review/contract-review-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/memory/memory-panel.tsx",
-        "src/components/skills/skills-panel.tsx"
+        "src/components/skills/skills-panel.tsx",
+        "src/components/workflows/workflows-view.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。"
     },
@@ -500,7 +507,10 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/case/import-materials-dialog.tsx",
+        "src/components/contract-review/contract-review-config.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
+        "src/components/contract-review/contract-review-progress.tsx",
+        "src/components/contract-review/contract-review-results.tsx",
         "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/layout/file-tree.tsx",
@@ -680,6 +690,19 @@
         "loading": "已真机验证",
         "error": "已真机验证",
         "longContent": "已真机验证"
+      }
+    },
+    {
+      "id": "src/components/contract-review/contract-review-history-sidebar.tsx#AlertDialog#1",
+      "file": "src/components/contract-review/contract-review-history-sidebar.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
       }
     },
     {
@@ -1010,8 +1033,8 @@
   "deferredVerification": {
     "components": {
       "checkbox": {
-        "phase": "PHASE 9",
-        "reason": "当前仅由文档脱敏配置使用，随 PHASE 9 真机验收。"
+        "phase": "PHASE 6",
+        "reason": "合同审查重点关注项新增 Checkbox 消费者，随 PHASE 6 真机验收；文档脱敏消费者仍在 PHASE 9 复验。"
       },
       "separator": {
         "phase": "PHASE 11",
@@ -1030,6 +1053,10 @@
       "src/components/announcements/announcement-popup.tsx#Dialog#1": {
         "phase": "PHASE 10",
         "reason": "公告入口随账户、设置与公告阶段验收。"
+      },
+      "src/components/contract-review/contract-review-history-sidebar.tsx#AlertDialog#1": {
+        "phase": "PHASE 6",
+        "reason": "合同审查历史删除确认随 PHASE 6 Windows 真机验收。"
       },
       "src/components/evidence/evidence-book-setup.tsx#Dialog#1": {
         "phase": "PHASE 7",
