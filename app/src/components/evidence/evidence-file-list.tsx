@@ -165,130 +165,144 @@ export function EvidenceFileList({
 
   return (
     <div
-      className={cn("relative flex h-full min-h-0 flex-col bg-file-tree", className)}
+      className={cn(
+        "skills-reference-surface relative flex h-full min-h-0 flex-col bg-[var(--skill-canvas)] text-[var(--skill-foreground)]",
+        className,
+      )}
       onContextMenu={openMenu}
     >
-      <div className="flex items-center justify-between border-b px-3 py-2">
+      <div className="flex h-11 shrink-0 items-center justify-between border-b border-[var(--skill-border)] px-3">
         <div className="min-w-0">
-          <div className="text-xs font-medium text-muted-foreground">证据文件</div>
+          <div className="text-xs font-semibold">证据文件</div>
           {bindingTargetLive ? (
-            <div className="mt-0.5 truncate text-[11px] text-muted-foreground">
+            <div className="mt-0.5 truncate text-[10px] text-[var(--skill-muted-foreground)]">
               {bindingTargetLive.number || "未编号"} {bindingTargetLive.name || "未命名条目"}
             </div>
           ) : null}
         </div>
         <div className="flex items-center gap-1">
-          <Button unstyled
+          <Button
             variant="ghost"
+            size="icon-xs"
             type="button"
             onClick={() => void loadFiles()}
             disabled={loading}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground disabled:opacity-50"
+            className="rounded-full text-[var(--skill-muted-foreground)]"
             tooltip="刷新文件列表"
             aria-label="刷新文件列表"
           >
-            <RefreshCw className={cn("h-3.5 w-3.5", loading && "animate-spin")} />
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} aria-hidden="true" />
           </Button>
-          <Button unstyled
+          <Button
             variant="ghost"
+            size="icon-xs"
             type="button"
             onClick={() => setImportDialogOpen(true)}
-            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground"
+            className="rounded-full text-[var(--skill-muted-foreground)]"
             tooltip="导入文件到 evidence/"
             aria-label="导入文件到 evidence/"
           >
-            <Upload className="h-3.5 w-3.5" />
+            <Upload className="size-3.5" aria-hidden="true" />
           </Button>
         </div>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto py-1">
+      <div className="min-h-0 flex-1 overflow-y-auto p-2.5">
         {loading && files.length === 0 ? (
           <div className="flex items-center justify-center py-8">
-            <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+            <Loader2 className="size-4 animate-spin text-[var(--skill-muted-foreground)]" aria-hidden="true" />
           </div>
         ) : loadError ? (
-          <p className="px-3 py-4 text-center text-xs text-muted-foreground">{loadError}</p>
+          <p className="rounded-[16px] border border-dashed border-[var(--skill-border-strong)] bg-[#F2EEE6] px-3 py-5 text-center text-xs text-[var(--skill-muted-foreground)] dark:bg-[var(--skill-card)]">{loadError}</p>
         ) : files.length === 0 ? (
-          <p className="px-3 py-4 text-center text-xs text-muted-foreground">暂无文件</p>
+          <div className="rounded-[16px] border border-dashed border-[var(--skill-border-strong)] bg-[#F2EEE6] px-3 py-5 text-center dark:bg-[var(--skill-card)]">
+            <p className="text-xs font-medium">暂无证据文件</p>
+            <p className="mt-1 text-[10px] leading-4 text-[var(--skill-muted-foreground)]">点击右上角导入材料到 evidence/</p>
+          </div>
         ) : (
-          files.map((file) => {
+          <div className="space-y-1.5">
+            {files.map((file) => {
             const isBoundToTarget = bindingTargetLive ? boundFileSet.has(file.reference) : false
 
             return (
               <div
                 key={file.path}
                 className={cn(
-                  "flex items-center gap-2 rounded-md px-3 py-1.5 text-xs transition-[background-color,color,transform,box-shadow]",
+                  "flex min-w-0 items-center gap-2 rounded-[14px] border border-transparent px-2.5 py-2 text-xs transition-[border-color,background-color,box-shadow]",
                   selectedFile === file.path
-                    ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
-                    : "text-foreground hover:bg-surface-hover",
-                  isBoundToTarget && "text-emerald-700",
+                    ? "border-[var(--skill-accent)]/25 bg-[var(--skill-accent-soft)] font-medium shadow-[0_1px_2px_rgb(31_38_33_/_4%)]"
+                    : "bg-[#F2EEE6] hover:bg-[#E7E4DB] dark:bg-[var(--skill-card)] dark:hover:bg-[var(--skill-muted)]",
+                  isBoundToTarget && "text-emerald-700 dark:text-emerald-300",
                 )}
               >
                 {bindingTargetLive ? (
                   isBoundToTarget ? (
-                    <Button unstyled
+                    <Button
                       variant="ghost"
+                      size="icon-xs"
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation()
                         void handleUnbind(file.path)
                       }}
-                      className="rounded p-0.5 text-destructive transition-colors hover:bg-destructive/10"
+                      className="rounded-full text-destructive hover:bg-destructive/10"
                       tooltip="从当前条目移除此文件"
+                      aria-label="从当前条目移除此文件"
                     >
-                      <Unlink2 className="h-3.5 w-3.5" />
+                      <Unlink2 className="size-3.5" aria-hidden="true" />
                     </Button>
                   ) : (
-                    <Button unstyled
+                    <Button
                       variant="ghost"
+                      size="icon-xs"
                       type="button"
                       onClick={(event) => {
                         event.stopPropagation()
                         void handleBind(file.path)
                       }}
-                      className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+                      className="rounded-full text-[var(--skill-muted-foreground)]"
                       tooltip="绑定到当前条目"
+                      aria-label="绑定到当前条目"
                     >
-                      <Link2 className="h-3.5 w-3.5" />
+                      <Link2 className="size-3.5" aria-hidden="true" />
                     </Button>
                   )
                 ) : (
                   <span className="h-4 w-4 shrink-0" />
                 )}
 
-                <Button unstyled
-                  variant="ghost"
+                <Button
+                  unstyled
                   type="button"
                   onClick={() => onFileSelect(file.path)}
                   tooltip={file.displayName}
-                  className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-2 rounded-lg text-left"
                 >
                   <FileTypeIcon filePath={file.path} />
                   <span className="truncate">{file.displayName}</span>
                 </Button>
               </div>
             )
-          })
+            })}
+          </div>
         )}
       </div>
 
       {menu && (
         <div
-          className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
+          className="fixed z-[90] min-w-32 rounded-xl border border-[var(--skill-border)] bg-[var(--skill-card)] p-1 shadow-lg"
           style={{ top: menu.y, left: menu.x }}
         >
-          <Button unstyled
-            variant="ghost"
+          <Button
+            unstyled
             type="button"
             onClick={() => {
               setMenu(null)
               void loadFiles()
             }}
-            className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+            className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-xs hover:bg-[var(--skill-muted)]"
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className="size-4" aria-hidden="true" />
             刷新
           </Button>
         </div>

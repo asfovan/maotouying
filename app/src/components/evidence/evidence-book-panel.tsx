@@ -1,27 +1,33 @@
 import { useEffect, useState } from "react"
-import { X } from "lucide-react"
-import { readFile } from "@/commands/fs"
+import { TriangleAlert } from "lucide-react"
 import { EvidenceOcrModeDialog } from "@/components/evidence/evidence-ocr-mode-dialog"
 import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progress"
 import { EvidenceBookPages } from "@/components/evidence/evidence-book-pages"
-import { EvidenceBookResults } from "@/components/evidence/evidence-book-results"
-import { EvidenceBookSetup } from "@/components/evidence/evidence-book-setup"
+import {
+  EvidenceBookResults,
+  EvidenceBookResultsActions,
+  type EvidenceBookResultsView,
+} from "@/components/evidence/evidence-book-results"
+import { EvidenceBookSetup, EvidenceBookSetupActions } from "@/components/evidence/evidence-book-setup"
 import { EvidenceBookCatalog } from "@/components/evidence/evidence-book-catalog"
 import { EvidenceWorkflowBar } from "@/components/evidence/evidence-workflow-bar"
 import { EvidenceGroupDialog } from "@/components/evidence/evidence-group-dialog"
 import { EvidenceMetaDialog } from "@/components/evidence/evidence-meta-dialog"
 import { EvidenceProofItemDialog } from "@/components/evidence/evidence-proof-item-dialog"
-import { FilePreview } from "@/components/editor/file-preview"
-import { Button } from "@/components/ui/button"
+import { EvidenceFileDrawer } from "@/components/evidence/evidence-file-drawer"
 import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable"
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Button } from "@/components/ui/button"
+import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { isLikelySettingsErrorMessage } from "@/lib/evidence-processing-errors"
-import { cn } from "@/lib/utils"
-import { isTextReadable, getFileCategory } from "@/lib/file-types"
-import { getFileName } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { type OcrProcessingMode, useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -43,7 +49,20 @@ interface OcrModeStats {
   incrementalFiles: number
 }
 
-export function EvidenceBookPanel() {
+type DeleteTarget =
+  | { kind: "group"; group: EvidenceGroup }
+  | { kind: "proof"; group: EvidenceGroup; item: ProofItem }
+  | null
+
+interface EvidenceBookPanelProps {
+  evidenceFilesCollapsed: boolean
+  onToggleEvidenceFiles: () => void
+}
+
+export function EvidenceBookPanel({
+  evidenceFilesCollapsed,
+  onToggleEvidenceFiles,
+}: EvidenceBookPanelProps) {
   const currentCase = useAppStore((state) => state.currentCase)
   const setActiveView = useAppStore((state) => state.setActiveView)
   const setSettingsSection = useAppStore((state) => state.setSettingsSection)
@@ -51,7 +70,6 @@ export function EvidenceBookPanel() {
   const casePath = useEvidenceBookStore((state) => state.casePath)
   const phase = useEvidenceBookStore((state) => state.phase)
   const activeTab = useEvidenceBookStore((state) => state.activeTab)
-  const previewFile = useEvidenceBookStore((state) => state.previewFile)
   const book = useEvidenceBookStore((state) => state.book)
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
   const ocrStatus = useEvidenceBookStore((state) => state.ocrStatus)
@@ -79,14 +97,15 @@ export function EvidenceBookPanel() {
   const exportEvidenceTable = useEvidenceBookStore((state) => state.exportEvidenceTable)
   const resetForNewCase = useEvidenceBookStore((state) => state.resetForNewCase)
   const setActiveTab = useEvidenceBookStore((state) => state.setActiveTab)
-  const setPreviewFile = useEvidenceBookStore((state) => state.setPreviewFile)
 
   const [metaDialogOpen, setMetaDialogOpen] = useState(false)
   const [groupDialogState, setGroupDialogState] = useState<GroupDialogState>({ open: false })
   const [proofItemDialogState, setProofItemDialogState] = useState<ProofItemDialogState>({ open: false })
   const [ocrModeDialogOpen, setOcrModeDialogOpen] = useState(false)
   const [ocrModeStats, setOcrModeStats] = useState<OcrModeStats>({ totalFiles: 0, incrementalFiles: 0 })
-  const [previewContent, setPreviewContent] = useState<string>("")
+  const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null)
+  const [deleting, setDeleting] = useState(false)
+  const [resultsView, setResultsView] = useState<EvidenceBookResultsView>("table")
 
   useEffect(() => {
     if (!currentCase) {
@@ -128,37 +147,6 @@ export function EvidenceBookPanel() {
       document.removeEventListener("visibilitychange", handleVisibilityChange)
     }
   }, [checkFileSync, currentCase, refreshOcrStatus])
-
-  useEffect(() => {
-    if (!previewFile) {
-      setPreviewContent("")
-      return
-    }
-
-    let cancelled = false
-
-    const category = getFileCategory(previewFile)
-    if (!isTextReadable(category)) {
-      setPreviewContent("")
-      return
-    }
-
-    readFile(previewFile)
-      .then((content) => {
-        if (!cancelled) {
-          setPreviewContent(content)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPreviewContent("")
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [previewFile])
 
   if (!currentCase || !book) {
     return null
@@ -211,29 +199,33 @@ export function EvidenceBookPanel() {
     }
   }
 
-  async function handleDeleteGroup(group: EvidenceGroup) {
-    if (!window.confirm(`确认删除第 ${group.groupNumber} 组及其全部证明条目吗？`)) {
-      return
-    }
-
-    try {
-      await removeGroup(activeCasePath, group.id)
-      showToast("证据组已删除", "success")
-    } catch (error) {
-      showErrorToast(error)
-    }
+  function handleDeleteGroup(group: EvidenceGroup) {
+    setDeleteTarget({ kind: "group", group })
   }
 
-  async function handleDeleteProofItem(group: EvidenceGroup, item: ProofItem) {
-    if (!window.confirm(`确认删除 ${group.groupNumber}.${item.sequence} 证明条目吗？`)) {
+  function handleDeleteProofItem(group: EvidenceGroup, item: ProofItem) {
+    setDeleteTarget({ kind: "proof", group, item })
+  }
+
+  async function handleConfirmDelete() {
+    if (!deleteTarget) {
       return
     }
 
+    setDeleting(true)
     try {
-      await removeProofItem(activeCasePath, group.id, item.id)
-      showToast("证明条目已删除", "success")
+      if (deleteTarget.kind === "group") {
+        await removeGroup(activeCasePath, deleteTarget.group.id)
+        showToast("证据组已删除", "success")
+      } else {
+        await removeProofItem(activeCasePath, deleteTarget.group.id, deleteTarget.item.id)
+        showToast("证明条目已删除", "success")
+      }
+      setDeleteTarget(null)
     } catch (error) {
       showErrorToast(error)
+    } finally {
+      setDeleting(false)
     }
   }
 
@@ -320,10 +312,12 @@ export function EvidenceBookPanel() {
   }
 
   async function handleStartGroupMatching(group: EvidenceGroup) {
+    const hasMatchingResults = group.tableEntries.length > 0
+
     try {
       await startMatching(activeCasePath, { groupId: group.id, force: true })
       if (useEvidenceBookStore.getState().phase === "reviewing") {
-        showToast(`第 ${group.groupNumber} 组已重新匹配`, "success")
+        showToast(`第 ${group.groupNumber} 组${hasMatchingResults ? "已重新匹配" : "已匹配"}`, "success")
       }
     } catch (error) {
       showErrorToast(error)
@@ -370,7 +364,7 @@ export function EvidenceBookPanel() {
 
   return (
     <>
-      <div className="flex h-full min-h-0 flex-col">
+      <div className="skills-reference-surface flex h-full min-h-0 flex-col overflow-hidden bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
         <EvidenceWorkflowBar
           totalEvidenceFiles={totalEvidenceFiles}
           cachedOcrFiles={ocrStatus.cachedFiles}
@@ -383,8 +377,8 @@ export function EvidenceBookPanel() {
           ocrProgress={{ done: ocrProgress.done, total: ocrProgress.total }}
           matchProgress={{ done: matchProgress.done, total: matchProgress.total }}
           uncachedOcrFiles={ocrStatus.uncachedFiles}
-          onStartOcr={() => void handleOpenOcrModeDialog()}
-          onStartMatching={() => void handleStartMatching()}
+          evidenceFilesCollapsed={evidenceFilesCollapsed}
+          onToggleEvidenceFiles={onToggleEvidenceFiles}
         />
 
         {phase === "ocr_processing" ? (
@@ -410,17 +404,23 @@ export function EvidenceBookPanel() {
             />
           </div>
         ) : phase === "error" ? (
-          <div className="flex min-h-0 flex-1 items-center justify-center p-8">
-            <div className="w-full max-w-xl rounded-2xl border bg-card p-8 shadow-sm">
-              <h2 className="text-2xl font-semibold tracking-tight">证据册处理失败</h2>
-              <p className="mt-3 text-sm leading-6 text-muted-foreground">{error || "发生未知错误。"}</p>
-              <div className="mt-6 flex flex-wrap gap-2">
-                <Button type="button" onClick={() => void retryLastAction()}>
-                  重试
-                </Button>
+          <div className="flex min-h-0 flex-1 items-center justify-center p-6">
+            <section className="w-full max-w-xl rounded-[22px] border border-destructive/25 bg-[var(--skill-card)] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
+              <div className="flex items-start gap-3">
+                <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+                  <TriangleAlert className="size-4" aria-hidden="true" />
+                </div>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-semibold">证据册处理失败</h2>
+                  <p className="mt-1 break-words text-xs leading-5 text-[var(--skill-muted-foreground)]">{error || "发生未知错误。"}</p>
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[var(--skill-border)] pt-4">
                 <Button
                   type="button"
                   variant="outline"
+                  size="sm"
+                  className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
                   onClick={() => {
                     if (shouldOpenSettingsFromError) {
                       setSettingsSection("llm")
@@ -431,199 +431,155 @@ export function EvidenceBookPanel() {
                     void loadBook(currentCase.path)
                   }}
                 >
-                  {shouldOpenSettingsFromError ? "打开 LLM 设置" : "返回证据册"}
+                  {shouldOpenSettingsFromError ? "打开 LLM 设置" : "返回证据组"}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+                  onClick={() => void retryLastAction()}
+                >
+                  重试
                 </Button>
               </div>
-            </div>
+            </section>
           </div>
         ) : (
           <>
-            <div className="border-b bg-background/95 px-6 py-3 backdrop-blur">
-              <div className="flex gap-2">
-                <Button unstyled
-                  variant="ghost"
-                  type="button"
-                  onClick={() => setActiveTab("book")}
-                  className={cn(
-                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                    activeTab === "book"
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-                  )}
-                >
-                  证据册
-                </Button>
-                <Button unstyled
-                  variant="ghost"
-                  type="button"
-                  onClick={() => setActiveTab("table")}
-                  className={cn(
-                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                    activeTab === "table"
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-                  )}
-                >
-                  证据表
-                </Button>
-                <Button unstyled
-                  variant="ghost"
-                  type="button"
-                  onClick={handleOpenCatalogTab}
-                  className={cn(
-                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                    activeTab === "catalog"
-                      ? "bg-primary text-primary-foreground"
-                      : hasResults
-                        ? "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                        : "bg-muted/70 text-muted-foreground/60",
-                  )}
-                >
-                  目录
-                </Button>
-                <Button unstyled
-                  variant="ghost"
-                  type="button"
-                  onClick={handleOpenPagesTab}
-                  className={cn(
-                    "rounded-lg px-3 py-2 text-sm font-medium transition-colors",
-                    activeTab === "pages"
-                      ? "bg-primary text-primary-foreground"
-                      : canUsePages
-                        ? "bg-muted text-muted-foreground hover:bg-surface-hover hover:text-foreground"
-                        : "bg-muted/70 text-muted-foreground/60",
-                  )}
-                >
-                  装册
-                </Button>
-              </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--skill-border)] px-4 py-2 sm:px-6">
+              <Tabs
+                value={activeTab}
+                className="min-w-0 gap-0"
+                onValueChange={(value) => {
+                  if (value === "book" || value === "table") {
+                    setActiveTab(value)
+                  } else if (value === "catalog") {
+                    handleOpenCatalogTab()
+                  } else if (value === "pages") {
+                    handleOpenPagesTab()
+                  }
+                }}
+              >
+                <TabsList className="relative h-8 rounded-full bg-[var(--skill-muted)] p-0.5" aria-label="证据册工作区">
+                  <TabsIndicator className="rounded-full bg-[var(--skill-card)] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+                  <EvidenceTab value="book">证据组</EvidenceTab>
+                  <EvidenceTab value="table">证据表</EvidenceTab>
+                  <EvidenceTab value="catalog" disabled={!hasResults}>目录</EvidenceTab>
+                  <EvidenceTab value="pages" disabled={!canUsePages}>装册</EvidenceTab>
+                </TabsList>
+              </Tabs>
+              {activeTab === "book" ? (
+                <EvidenceBookSetupActions
+                  canStartMatching={canStartMatching}
+                  totalProofItems={totalProofItems}
+                  onStartOcr={() => void handleOpenOcrModeDialog()}
+                  onCreateGroup={() => setGroupDialogState({ open: true })}
+                  onStartMatching={() => void handleStartMatching()}
+                />
+              ) : null}
+              {activeTab === "table" && hasResults ? (
+                <EvidenceBookResultsActions
+                  activeView={resultsView}
+                  onActiveViewChange={setResultsView}
+                  onExport={handleExport}
+                  onRerunMatching={() => void handleStartMatching()}
+                />
+              ) : null}
             </div>
 
-            <ResizablePanelGroup
-              id="evidence-preview-layout"
-              orientation="horizontal"
-              resizeTargetMinimumSize={{ fine: 6, coarse: 24 }}
-              className="min-h-0 flex-1 overflow-hidden"
-            >
-              <ResizablePanel id="evidence-workspace" minSize={240} className="min-w-0 overflow-hidden">
-                {activeTab === "book" ? (
-                  <EvidenceBookSetup
+            <div className="min-h-0 min-w-0 flex-1 overflow-hidden bg-[var(--skill-canvas)]">
+              {activeTab === "book" ? (
+                <EvidenceBookSetup
+                  book={book}
+                  canStartMatching={canStartMatching}
+                  onEditMeta={() => setMetaDialogOpen(true)}
+                  onStartGroupMatching={(group) => void handleStartGroupMatching(group)}
+                  onCreateGroup={() => setGroupDialogState({ open: true })}
+                  onEditGroup={(group) => setGroupDialogState({ open: true, initialValue: group })}
+                  onDeleteGroup={handleDeleteGroup}
+                  onCreateProofItem={(group) => setProofItemDialogState({ open: true, group })}
+                  onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
+                  onDeleteProofItem={handleDeleteProofItem}
+                />
+              ) : activeTab === "table" ? (
+                hasResults ? (
+                  <EvidenceBookResults
                     book={book}
-                    canStartMatching={canStartMatching}
-                    onEditMeta={() => setMetaDialogOpen(true)}
-                    onStartOcr={() => void handleOpenOcrModeDialog()}
-                    onStartMatching={() => void handleStartMatching()}
-                    onStartGroupMatching={(group) => void handleStartGroupMatching(group)}
-                    onCreateGroup={() => setGroupDialogState({ open: true })}
-                    onEditGroup={(group) => setGroupDialogState({ open: true, initialValue: group })}
-                    onDeleteGroup={(group) => void handleDeleteGroup(group)}
-                    onCreateProofItem={(group) => setProofItemDialogState({ open: true, group })}
-                    onEditProofItem={(group, item) => setProofItemDialogState({ open: true, group, initialValue: item })}
-                    onDeleteProofItem={(group, item) => void handleDeleteProofItem(group, item)}
+                    matchReport={matchReport}
+                    activeView={resultsView}
+                    onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
+                    onAddEntry={(groupId, afterEntryId) => handleAddEntry(groupId, afterEntryId)}
+                    onRemoveEntry={(groupId, entryId) => handleRemoveEntry(groupId, entryId)}
+                    onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
                   />
-                ) : activeTab === "table" ? (
-                  hasResults ? (
-                    <EvidenceBookResults
-                      book={book}
-                      matchReport={matchReport}
-                      onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
-                      onAddEntry={(groupId, afterEntryId) => handleAddEntry(groupId, afterEntryId)}
-                      onRemoveEntry={(groupId, entryId) => handleRemoveEntry(groupId, entryId)}
-                      onExport={handleExport}
-                      onRerunMatching={() => void handleStartMatching()}
-                      onRerunGroupMatching={(group) => void handleStartGroupMatching(group)}
-                    />
-                  ) : (
-                    <div className="flex h-full items-center justify-center p-8">
-                      <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
-                        <h2 className="text-2xl font-semibold tracking-tight">还没有证据表结果</h2>
-                        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                          先在“证据册”页完成 OCR 和证明条目录入，再点击“生成证据表”。
-                        </p>
-                        <div className="mt-6 flex justify-center">
-                          <Button type="button" onClick={() => setActiveTab("book")}>
-                            打开证据册
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                ) : activeTab === "catalog" ? (
-                  hasResults ? (
-                    <EvidenceBookCatalog book={book} casePath={activeCasePath} />
-                  ) : (
-                    <div className="flex h-full items-center justify-center p-8">
-                      <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
-                        <h2 className="text-2xl font-semibold tracking-tight">还没有目录可预览</h2>
-                        <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                          请先生成证据表，目录页会基于证据表条目和正文页码生成。
-                        </p>
-                        <div className="mt-6 flex justify-center">
-                          <Button type="button" onClick={() => setActiveTab("book")}>
-                            打开证据册
-                          </Button>
-                        </div>
-                      </div>
-                    </div>
-                  )
-                ) : activeTab === "pages" ? (
-                  canUsePages ? (
-                    <EvidenceBookPages book={book} casePath={activeCasePath} />
-                  ) : (
-                  <div className="flex h-full items-center justify-center p-8">
-                    <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
-                      <h2 className="text-2xl font-semibold tracking-tight">还不能进行装册</h2>
-                      <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                        请先生成证据表。装册顺序和页码回填都依赖证据表中的文件绑定，否则没有可写回的位置。
-                      </p>
-                      <div className="mt-6 flex justify-center">
-                        <Button type="button" onClick={() => setActiveTab("book")}>
-                          打开证据册
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                  )
                 ) : (
-                  <div className="flex h-full items-center justify-center p-8">
-                    <div className="w-full max-w-xl rounded-2xl border bg-card p-8 text-center shadow-sm">
-                      <h2 className="text-2xl font-semibold tracking-tight">还没有证据表结果</h2>
-                      <p className="mt-3 text-sm leading-6 text-muted-foreground">
-                        先在“证据册”页完成 OCR 和证明条目录入，再点击“生成证据表”。
-                      </p>
-                      <div className="mt-6 flex justify-center">
-                        <Button type="button" onClick={() => setActiveTab("book")}>
-                          打开证据册
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                )}
-              </ResizablePanel>
-
-              {previewFile && (
-                <>
-                  <ResizableHandle aria-label="调整证据文件预览宽度" />
-                  <ResizablePanel
-                    id="evidence-preview"
-                    defaultSize={460}
-                    minSize={260}
-                    maxSize="70%"
-                    groupResizeBehavior="preserve-pixel-size"
-                    className="min-w-0 overflow-hidden"
-                  >
-                    <EvidencePreviewPanel
-                      filePath={previewFile}
-                      textContent={previewContent}
-                      onClose={() => setPreviewFile(null)}
-                    />
-                  </ResizablePanel>
-                </>
+                  <EvidenceUnavailableState
+                    title="还没有证据表结果"
+                    description="先完成 OCR 和证明条目录入，再生成证据表。"
+                    onOpenBook={() => setActiveTab("book")}
+                  />
+                )
+              ) : activeTab === "catalog" ? (
+                hasResults ? (
+                  <EvidenceBookCatalog book={book} casePath={activeCasePath} />
+                ) : (
+                  <EvidenceUnavailableState
+                    title="还没有目录可预览"
+                    description="请先生成证据表，目录会基于证据条目和正文页码生成。"
+                    onOpenBook={() => setActiveTab("book")}
+                  />
+                )
+              ) : activeTab === "pages" ? (
+                canUsePages ? (
+                  <EvidenceBookPages book={book} casePath={activeCasePath} />
+                ) : (
+                  <EvidenceUnavailableState
+                    title="还不能进行装册"
+                    description="请先生成证据表；装册顺序和自动页码计算依赖证据文件绑定。"
+                    onOpenBook={() => setActiveTab("book")}
+                  />
+                )
+              ) : (
+                <EvidenceUnavailableState
+                  title="还没有证据表结果"
+                  description="先完成 OCR 和证明条目录入，再生成证据表。"
+                  onOpenBook={() => setActiveTab("book")}
+                />
               )}
-            </ResizablePanelGroup>
+            </div>
           </>
         )}
       </div>
+
+      <EvidenceFileDrawer />
+
+      <AlertDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !deleting) setDeleteTarget(null)
+        }}
+      >
+        <AlertDialogContent size="sm" className="skills-reference-surface bg-[var(--skill-card)] text-[var(--skill-foreground)]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {deleteTarget?.kind === "group" ? `删除第 ${deleteTarget.group.groupNumber} 组？` : "删除证明条目？"}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs leading-5 text-[var(--skill-muted-foreground)]">
+              {deleteTarget?.kind === "group"
+                ? "该组的全部证明条目和已生成表格条目会一并删除，此操作无法撤销。"
+                : deleteTarget?.kind === "proof"
+                  ? `将删除 ${deleteTarget.group.groupNumber}.${deleteTarget.item.sequence} 证明条目，此操作无法撤销。`
+                  : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="border-[var(--skill-border)] bg-[var(--skill-muted)]">
+            <AlertDialogCancel className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-4 shadow-none" disabled={deleting}>取消</AlertDialogCancel>
+            <AlertDialogAction className="rounded-full px-4 shadow-none" disabled={deleting} onClick={() => void handleConfirmDelete()}>
+              {deleting ? "删除中..." : "确认删除"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <EvidenceMetaDialog
         open={metaDialogOpen}
@@ -667,32 +623,48 @@ export function EvidenceBookPanel() {
   )
 }
 
-function EvidencePreviewPanel({
-  filePath,
-  textContent,
-  onClose,
+function EvidenceTab({
+  value,
+  disabled = false,
+  children,
 }: {
-  filePath: string
-  textContent: string
-  onClose: () => void
+  value: string
+  disabled?: boolean
+  children: React.ReactNode
 }) {
   return (
-    <div className="flex h-full min-w-0 flex-col bg-background">
-      <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="flex-1 truncate text-xs text-muted-foreground" title={filePath}>
-          {getFileName(filePath)}
-        </span>
-        <Button unstyled
-          variant="ghost"
+    <TabsTrigger
+      value={value}
+      disabled={disabled}
+      className="z-10 h-7 flex-none rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none"
+    >
+      {children}
+    </TabsTrigger>
+  )
+}
+
+function EvidenceUnavailableState({
+  title,
+  description,
+  onOpenBook,
+}: {
+  title: string
+  description: string
+  onOpenBook: () => void
+}) {
+  return (
+    <div className="flex h-full items-center justify-center p-6">
+      <div className="w-full max-w-md rounded-[22px] border border-dashed border-[var(--skill-border-strong)] bg-[#F2EEE6] px-8 py-10 text-center dark:bg-[var(--skill-muted)]">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        <p className="mt-2 text-xs leading-5 text-[var(--skill-muted-foreground)]">{description}</p>
+        <Button
           type="button"
-          onClick={onClose}
-          className="ml-2 shrink-0 rounded p-1 text-muted-foreground hover:bg-accent"
+          size="sm"
+          className="mt-5 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+          onClick={onOpenBook}
         >
-          <X className="h-3.5 w-3.5" />
+          打开证据组
         </Button>
-      </div>
-      <div className="flex-1 overflow-auto">
-        <FilePreview key={filePath} filePath={filePath} textContent={textContent} hideContentHeader />
       </div>
     </div>
   )

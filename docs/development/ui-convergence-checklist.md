@@ -3,9 +3,9 @@
 > 本文由 `app/scripts/audit-ui.mjs --update-inventory` 生成；完整机器可读清单见 `ui-convergence-inventory.json`。
 > Windows 真机入口与操作步骤见 `ui-convergence-windows-guide.md`。
 
-- 当前状态：批次 1-5 已真机验收；PHASE 5 全文搜索与 PHASE 6 工作流中心、合同审查代码已完成，等待 Windows 真机验收
+- 当前状态：批次 1-5 已真机验收；PHASE 5、PHASE 6 与 PHASE 7 代码已迁移，等待 Windows 真机验收
 - UI 组件：21/24 已真机验证
-- Dialog/AlertDialog：17/37 已真机验证
+- Dialog/AlertDialog：17/39 已真机验证
 - 已验收批次：1、2、3、4、5
 - 当前门禁范围用户明确验收：是
 
@@ -21,30 +21,30 @@
 
 | 模块 | 上游 | 状态 | 延后验证 | 消费者数 | 本地改造 |
 | --- | --- | --- | --- | ---: | --- |
-| alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 11 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性。 |
-| badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 17 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
+| alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 12 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性。 |
+| badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 18 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
 | button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 95 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
 | checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | PHASE 6：合同审查重点关注项新增 Checkbox 消费者，随 PHASE 6 真机验收；文档脱敏消费者仍在 PHASE 9 复验。 | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 5 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| dialog | shadcn@4.1.2 base-nova/dialog | 已真机验证 | — | 24 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。 |
-| drawer | shadcn@4.1.2 base-nova/drawer | 已同步 | PHASE 5：全文搜索文件 Drawer 的右侧弹出、Esc/遮罩/侧滑关闭、宽度回退和多格式预览等待 PHASE 5 Windows 真机验收。 | 1 | 同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索预览使用右向侧滑、模态遮罩、65%/960px 宽度和窄窗口全宽回退。 |
-| dropdown-menu | shadcn@4.1.2 base-nova/dropdown-menu | 已真机验证 | — | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 6 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| dialog | shadcn@4.1.2 base-nova/dialog | 已真机验证 | — | 25 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。 |
+| drawer | shadcn@4.1.2 base-nova/drawer | 已同步 | PHASE 7：全文搜索与证据文件 Drawer 的右侧弹出、Esc/遮罩/侧滑关闭、宽度回退、多格式预览及在标签页打开等待 PHASE 7 Windows 真机验收。 | 2 | 同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索与证据文件预览统一使用右向侧滑、模态遮罩、65%/960px 宽度和窄窗口全宽回退。 |
+| dropdown-menu | shadcn@4.1.2 base-nova/dropdown-menu | 已真机验证 | — | 6 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | file-type-icon | 本地扩展 | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | input | shadcn@4.1.2 base-nova/input | 已真机验证 | — | 21 | 保留既有业务 API；默认激活态使用与输入框边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
 | label | shadcn@4.1.2 base-nova/label | 已真机验证 | — | 20 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | loading-state | 本地扩展 | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 6 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
+| progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 7 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
 | radio-group | shadcn@4.1.2 base-nova/radio-group | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 5 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 4 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | scroll-area | shadcn@4.1.2 base-nova/scroll-area | 已真机验证 | — | 8 | 保留 hideScrollbar 兼容属性。 |
-| select | shadcn@4.1.2 base-nova/select | 已真机验证 | — | 9 | 同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API。 |
+| select | shadcn@4.1.2 base-nova/select | 已真机验证 | — | 9 | 同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API；Select List 增加 p-1 四边留白，与 Dropdown Menu 的选项面板边距保持一致。 |
 | separator | shadcn@4.1.2 base-nova/separator | 已同步 | PHASE 11：当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | sonner | shadcn@4.1.2 base-nova/sonner | 已真机验证 | — | 2 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
 | switch | shadcn@4.1.2 base-nova/switch | 已真机验证 | — | 2 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
-| tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 5 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
+| tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
 | textarea | shadcn@4.1.2 base-nova/textarea | 已真机验证 | — | 12 | 保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
 | tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 16 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。 |
-| truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 12 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 13 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 
 ## Dialog / AlertDialog
 
@@ -65,8 +65,10 @@
 | src/components/chat/tool-budget-dialog.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
 | src/components/contract-review/contract-review-history-sidebar.tsx | AlertDialog | 已迁移 | PHASE 6：合同审查历史删除确认随 PHASE 6 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/editor/markdown-document-actions.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/evidence/evidence-book-panel.tsx | AlertDialog | 已迁移 | PHASE 7：证据组与证明条目删除确认随 PHASE 7 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/evidence/evidence-book-results.tsx | Dialog | 已迁移 | PHASE 7：未引用证据文件列表 Dialog 随 PHASE 7 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-book-setup.tsx | Dialog | 已迁移 | PHASE 7：证据册说明随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/evidence/evidence-entry-edit-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据内容和页码编辑随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/evidence/evidence-entry-edit-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据条目内容与装册页码修正随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-group-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据分组编辑随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-meta-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据册元信息随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-ocr-mode-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据 OCR 方式随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |

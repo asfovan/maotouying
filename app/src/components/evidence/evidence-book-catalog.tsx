@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useState } from "react"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
-import { Download, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
+import { ChevronDown, Download, FileText, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
 import { buildEvidenceCatalogPdf, getPdfPageCount } from "@/commands/documents"
 import { copyFile, fileExists, readFile, writeFile } from "@/commands/fs"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import {
   buildEvidenceCatalogSignature,
   countEvidenceCatalogEntries,
@@ -21,6 +27,7 @@ import {
 } from "@/lib/evidence-pagination"
 import { listOcrCandidates } from "@/lib/ocr-cache"
 import { getFileName, joinPath } from "@/lib/path-utils"
+import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { createAppError, toAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
@@ -70,6 +77,7 @@ async function readCatalogSignature(path: string) {
 }
 
 export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps) {
+  const computePageNumbers = useEvidenceBookStore((state) => state.computePageNumbers)
   const [catalogPdfPath, setCatalogPdfPath] = useState<string | null>(null)
   const [catalogPdfPages, setCatalogPdfPages] = useState(0)
   const [loading, setLoading] = useState(true)
@@ -86,12 +94,12 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
   const previewNeedsRefresh = Boolean(catalogPdfPath && builtSignature && builtSignature !== currentSignature)
   const exportBaseName = `evidence-book-catalog-${formatDateStamp()}`
 
-  async function loadSourceIssues() {
+  async function loadSourceIssues(sourceBook: EvidenceBook = book) {
     const evidenceDir = joinPath(casePath, "evidence")
     const availablePaths = (
       await listOcrCandidates(evidenceDir, casePath).catch(() => [])
     ).map((entry) => entry.relativePath)
-    return getEvidenceSourceIssues(analyzeEvidenceSources(book, availablePaths))
+    return getEvidenceSourceIssues(analyzeEvidenceSources(sourceBook, availablePaths))
   }
 
   useEffect(() => {
@@ -102,6 +110,10 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
       setSourceIssues([])
       setError(null)
       setLoading(false)
+      return
+    }
+
+    if (building) {
       return
     }
 
@@ -152,7 +164,7 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
     return () => {
       cancelled = true
     }
-  }, [casePath, currentSignature, totalEntries])
+  }, [building, casePath, currentSignature, totalEntries])
 
   async function handleBuildCatalog() {
     if (building || totalEntries === 0) {
@@ -172,14 +184,25 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
           hint: issueDetails.join("；"),
         })
       }
+      const paginatedBook = await computePageNumbers(casePath, { silent: true })
+      const remainingMissingPages = countEvidenceCatalogMissingPages(paginatedBook)
+      if (remainingMissingPages > 0) {
+        throw createAppError(
+          "MISSING_CONFIG",
+          `仍有 ${remainingMissingPages} 条证据没有可用的装册页码，未生成目录 PDF。`,
+          { hint: "请返回证据表，为这些条目绑定可装册的 PDF 或图片后重试。" },
+        )
+      }
+
       const outputPath = getEvidenceCatalogPdfPath(casePath)
       const signaturePath = getEvidenceCatalogSignaturePath(casePath)
-      const result = await buildEvidenceCatalogPdf(book, outputPath)
+      const nextSignature = buildEvidenceCatalogSignature(paginatedBook)
+      const result = await buildEvidenceCatalogPdf(paginatedBook, outputPath)
       await writeFile(
         signaturePath,
         JSON.stringify(
           {
-            signature: currentSignature,
+            signature: nextSignature,
             generatedAt: new Date().toISOString(),
           } satisfies CatalogSignatureRecord,
           null,
@@ -189,7 +212,7 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
 
       setCatalogPdfPath(result.outputPath)
       setCatalogPdfPages(result.totalPages)
-      setBuiltSignature(currentSignature)
+      setBuiltSignature(nextSignature)
       setPreviewVersion(Date.now())
       showToast(`目录 PDF 已生成，共 ${result.totalPages} 页。`, "success")
     } catch (buildError) {
@@ -247,116 +270,142 @@ export function EvidenceBookCatalog({ book, casePath }: EvidenceBookCatalogProps
   }
 
   return (
-    <div className="h-full overflow-y-auto p-8">
-      <div className="rounded-2xl border bg-card shadow-sm">
-        <div className="border-b px-5 py-4">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="space-y-2">
-              <div>
-                <h2 className="text-lg font-semibold">证据目录</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  目录 PDF 独立预览、独立分页，不与正文合并。
-                </p>
-              </div>
-              <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
-                <Badge variant="muted" size="md">证据组 {book.groups.length}</Badge>
-                <Badge variant="muted" size="md">目录条目 {totalEntries}</Badge>
-                <Badge variant="muted" size="md">待回填页码 {missingPageEntries}</Badge>
-                <Badge variant="muted" size="md">目录 PDF {catalogPdfPages}</Badge>
-              </div>
+    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <header className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
+              <FileText className="size-5" aria-hidden="true" />
             </div>
-
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void handleBuildCatalog()}
-                disabled={loading || building || totalEntries === 0}
-              >
-                <RefreshCw className={cn("h-4 w-4", building && "animate-spin")} />
-                {building ? "生成中..." : "生成目录 PDF"}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void handleExportToExports()}
-                disabled={!catalogPdfPath || loading || building || savingTarget !== null}
-              >
-                <Download className="h-4 w-4" />
-                {savingTarget === "exports" ? "导出中..." : "导出到 exports"}
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => void handleSaveAs()}
-                disabled={!catalogPdfPath || loading || building || savingTarget !== null}
-              >
-                <SaveIcon className="h-4 w-4" />
-                {savingTarget === "save-as" ? "保存中..." : "另存为"}
-              </Button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-lg font-semibold tracking-tight">证据目录</h1>
+                <Badge variant={previewNeedsRefresh ? "warning" : catalogPdfPath ? "success" : "muted"} size="xs">
+                  {previewNeedsRefresh ? "待更新" : catalogPdfPath ? "已生成" : "未生成"}
+                </Badge>
+              </div>
+              <p className="mt-0.5 text-xs text-[var(--skill-muted-foreground)]">生成时按当前装册顺序自动计算正文页码；目录 PDF 独立分页。</p>
             </div>
           </div>
 
-          <div className="mt-4 space-y-3">
-            {previewNeedsRefresh ? (
-              <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <div>证据表内容或页码已变化，请重新生成目录 PDF。</div>
-              </div>
-            ) : null}
+          <div className="flex flex-wrap items-center gap-2 self-end lg:self-auto">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                type="button"
+                disabled={!catalogPdfPath || loading || building || savingTarget !== null}
+                className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs font-medium outline-none transition-colors hover:bg-[var(--skill-muted)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {savingTarget ? "保存中…" : "保存与导出"}
+                <ChevronDown className="size-3.5" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-44">
+                <DropdownMenuItem className="text-xs" onClick={() => void handleExportToExports()}>
+                  <Download className="size-4" aria-hidden="true" />
+                  导出到 exports
+                </DropdownMenuItem>
+                <DropdownMenuItem className="text-xs" onClick={() => void handleSaveAs()}>
+                  <SaveIcon className="size-4" aria-hidden="true" />
+                  另存为
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+              onClick={() => void handleBuildCatalog()}
+              disabled={loading || building || totalEntries === 0}
+            >
+              <RefreshCw className={cn("size-3.5", building && "animate-spin")} aria-hidden="true" />
+              {building ? "计算并生成…" : catalogPdfPath ? "重新生成" : "生成目录 PDF"}
+            </Button>
+          </div>
+        </header>
 
+        <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="证据目录概览">
+          <CatalogStat label="证据组" value={book.groups.length} />
+          <CatalogStat label="目录条目" value={totalEntries} />
+          <CatalogStat label="待生成页码" value={missingPageEntries} warning={missingPageEntries > 0} />
+          <CatalogStat label="目录 PDF" value={`${catalogPdfPages} 页`} />
+        </section>
+
+        {previewNeedsRefresh || missingPageEntries > 0 || sourceIssues.length > 0 || error ? (
+          <div className="space-y-2">
+            {previewNeedsRefresh ? <CatalogNotice>证据表内容或页码已变化，请重新生成目录 PDF。</CatalogNotice> : null}
             {missingPageEntries > 0 ? (
-              <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="space-y-1">
-                  <div>当前有 {missingPageEntries} 条目录项尚未回填正文页码，生成后会在页码列留空。</div>
-                  <div className="text-xs text-amber-700">
-                    目录页脚页码与正文页脚页码彼此独立；目录表内的页码列仍然引用正文页码。
-                  </div>
-                </div>
-              </div>
+              <CatalogNotice>
+                当前有 {missingPageEntries} 条目录项尚未生成装册页码。点击“生成目录 PDF”时会自动计算；未绑定可装册文件的条目需要先完成绑定。
+              </CatalogNotice>
             ) : null}
-
             {sourceIssues.length > 0 ? (
-              <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
-                <TriangleAlert className="mt-0.5 h-4 w-4 shrink-0" />
-                <div className="space-y-1">
-                  <div>有 {sourceIssues.length} 个已绑定文件未通过目录预检。</div>
+              <CatalogNotice>
+                <p>有 {sourceIssues.length} 个已绑定文件未通过目录预检。</p>
+                <div className="mt-1 space-y-0.5">
                   {sourceIssues.slice(0, 8).map((issue) => (
-                    <div key={`${issue.filePath}:${issue.reason}`} className="break-all text-xs text-amber-700">
-                      {issue.filePath}：{issue.reason}
-                    </div>
+                    <p key={`${issue.filePath}:${issue.reason}`} className="break-all font-mono text-[10px]">{issue.filePath}：{issue.reason}</p>
                   ))}
                 </div>
-              </div>
+              </CatalogNotice>
             ) : null}
-
             {error ? (
-              <div className="rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-                {error}
-              </div>
+              <div className="rounded-[16px] border border-destructive/20 bg-destructive/5 px-3.5 py-3 text-xs leading-5 text-destructive">{error}</div>
             ) : null}
           </div>
-        </div>
+        ) : null}
 
-        <div className="h-[72vh]">
-          {catalogPdfPath ? (
-            <SafePdfPreview
-              filePath={catalogPdfPath}
-              fileName={getFileName(catalogPdfPath)}
-              title="证据目录 PDF 预览"
-              version={previewVersion}
-              className="rounded-b-2xl"
-            />
-          ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-3 p-6 text-center text-sm text-muted-foreground">
-              <TriangleAlert className="h-10 w-10 text-muted-foreground/40" />
-              <p>当前还没有证据目录 PDF。</p>
-              <p>点击上方“生成目录 PDF”后，会在这里预览最新结果。</p>
+        <section className="overflow-hidden rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
+          <div className="flex min-w-0 items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-3">
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold">PDF 预览</h2>
+              <p className="mt-0.5 truncate text-[11px] text-[var(--skill-muted-foreground)]">
+                {catalogPdfPath ? getFileName(catalogPdfPath) : "生成后在此检查目录内容与页码"}
+              </p>
             </div>
-          )}
-        </div>
+            {catalogPdfPath ? <Badge variant="muted" size="xs">{catalogPdfPages} 页</Badge> : null}
+          </div>
+          <div className="h-[min(68vh,760px)] min-h-[460px]">
+            {catalogPdfPath ? (
+              <SafePdfPreview
+                filePath={catalogPdfPath}
+                fileName={getFileName(catalogPdfPath)}
+                title="证据目录 PDF 预览"
+                version={previewVersion}
+                className="rounded-b-[22px]"
+              />
+            ) : (
+              <div className="flex h-full flex-col items-center justify-center px-6 text-center">
+                <div className="flex size-11 items-center justify-center rounded-2xl bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)]">
+                  <FileText className="size-5" aria-hidden="true" />
+                </div>
+                <h3 className="mt-3 text-sm font-semibold">还没有目录 PDF</h3>
+                <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">完成证据表复核后，点击“生成目录 PDF”。</p>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <footer className="px-1 pb-2 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
+          目录生成会更新自动装册页码，但不修改证据册历史文件格式或手工覆盖值。
+        </footer>
       </div>
+    </div>
+  )
+}
+
+function CatalogStat({ label, value, warning = false }: { label: string; value: React.ReactNode; warning?: boolean }) {
+  return (
+    <div className="rounded-[16px] border border-[var(--skill-border)] bg-[#EEEEEA] px-3.5 py-2.5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] dark:bg-[var(--skill-muted)]">
+      <p className="text-[10px] text-[var(--skill-muted-foreground)]">{label}</p>
+      <p className={cn("mt-1 text-lg font-semibold tabular-nums", warning && "text-amber-700 dark:text-amber-300")}>{value}</p>
+    </div>
+  )
+}
+
+function CatalogNotice({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="flex items-start gap-2.5 rounded-[16px] border border-amber-200 bg-amber-50 px-3.5 py-3 text-xs leading-5 text-amber-800 dark:border-amber-900/60 dark:bg-amber-950/20 dark:text-amber-300">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+      <div className="min-w-0">{children}</div>
     </div>
   )
 }

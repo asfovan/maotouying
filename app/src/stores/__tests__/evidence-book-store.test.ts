@@ -496,6 +496,20 @@ describe("evidence-book-store", () => {
       },
       totalPages: 3,
     }
+    const paginatedBook: EvidenceBook = {
+      ...bookWithBoundFiles,
+      groups: [
+        {
+          ...bookWithBoundFiles.groups[0]!,
+          tableEntries: [
+            {
+              ...bookWithBoundFiles.groups[0]!.tableEntries[0]!,
+              pageNumbers: "1-3",
+            },
+          ],
+        },
+      ],
+    }
 
     useEvidenceBookStore.setState({
       book: bookWithBoundFiles,
@@ -527,9 +541,9 @@ describe("evidence-book-store", () => {
     paginationMocks.mergeManualPageOrder.mockReturnValue(["evidence/付款记录.pdf"])
     paginationMocks.buildEvidencePagination.mockReturnValue(paginationResult)
     documentMocks.getPdfPageCount.mockResolvedValue(3)
-    bookStoreMocks.readEvidenceBook.mockResolvedValue(bookWithBoundFiles)
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(paginatedBook)
 
-    await useEvidenceBookStore.getState().computePageNumbers("/cases/demo", { silent: true })
+    const result = await useEvidenceBookStore.getState().computePageNumbers("/cases/demo", { silent: true })
 
     expect(paginationMocks.analyzeEvidenceSources).toHaveBeenCalledWith(
       bookWithBoundFiles,
@@ -542,6 +556,8 @@ describe("evidence-book-store", () => {
     )
     expect(bookStoreMocks.writePageMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageMap)
     expect(bookStoreMocks.writePageCountMap).toHaveBeenCalledWith("/cases/demo", paginationResult.pageCountMap)
+    expect(result).toEqual(paginatedBook)
+    expect(useEvidenceBookStore.getState().book).toEqual(paginatedBook)
   })
 
   it("preserves evidence subdirectories when binding a file", async () => {

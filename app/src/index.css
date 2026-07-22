@@ -129,12 +129,14 @@
     --skill-icon: #D9963B;
   }
 
-  .search-file-drawer {
+  .search-file-drawer,
+  .evidence-file-drawer {
     --drawer-content-width: min(65vw, 960px) !important;
   }
 
   @media (max-width: 760px) {
-    .search-file-drawer {
+    .search-file-drawer,
+    .evidence-file-drawer {
       --drawer-content-width: 100vw !important;
     }
   }

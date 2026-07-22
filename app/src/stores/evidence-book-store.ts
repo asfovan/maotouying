@@ -162,7 +162,7 @@ interface EvidenceBookActions {
   refreshOcrStatus: (casePath: string) => Promise<EvidenceOcrStatus>
   checkFileSync: (casePath: string) => Promise<void>
   cleanupStaleReferences: (casePath: string) => Promise<void>
-  computePageNumbers: (casePath: string, options?: ComputePageNumbersOptions) => Promise<void>
+  computePageNumbers: (casePath: string, options?: ComputePageNumbersOptions) => Promise<EvidenceBook>
   reorderPages: (casePath: string, newOrder: string[]) => Promise<void>
   resetPageOrder: (casePath: string) => Promise<void>
   setBindingTargetEntry: (target: EvidenceFileBindingTarget | null) => void
@@ -328,8 +328,8 @@ function buildMatchReport(book: EvidenceBook) {
     }),
     "## 操作建议",
     "",
-    "- 先处理标记为“待补充”的占位条目，补齐证据名称、文件路径和页码。",
-    "- 在 evidence/ 中确认文件顺序后，再统一录入页码并回填。",
+    "- 先处理标记为“待补充”的占位条目，补齐证据名称和文件路径。",
+    "- 正文页码会在生成目录或装册时，按当前装册顺序自动计算。",
     "- 如 OCR 文本明显缺失，请先重新执行 OCR 预处理。",
     "",
   ].join("\n")
@@ -1231,6 +1231,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     if (!options?.silent) {
       showToast(`页码计算完成，共 ${pagination.totalPages} 页。`, "success")
     }
+    return nextBook
   },
 
   reorderPages: async (casePath, newOrder) => {

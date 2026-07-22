@@ -92,14 +92,14 @@
 
 窗口：默认 1200×800，Windows 缩放 100%。
 
-1. 从案件总览进入“证据册”，检查内部可调整分栏、文件/页列表滚动和状态 Badge。
-2. 依次打开使用说明、编辑元信息、新增/编辑分组、新增/编辑证明条目、选择 OCR 方式、编辑内容和页码；检查空值禁用、长文本、保存中和取消。
+1. 从案件总览进入“证据册”，点击左侧证据文件，检查右侧 Drawer 的多格式预览、Esc/遮罩/侧滑关闭、窄窗口宽度回退和“在标签页打开”；同时检查文件/页列表滚动和状态 Badge。
+2. 依次打开使用说明、编辑元信息、新增/编辑分组、新增/编辑证明条目、选择 OCR 方式、编辑内容及证明对象、调整装册页码；检查空值禁用、长文本、保存中和取消。
 3. 从案件总览进入“时间线”，调整内部面板并检查状态侧栏、滚动和文件图标。
 4. 新增/编辑事件，检查日期、可信度 Select、来源文件、相关当事人、备注、空内容禁用和长内容滚动。
 
-覆盖组件：`badge`、`button`、`dialog`、`file-type-icon`、`input`、`label`、`progress`、`resizable`、`scroll-area`、`select`、`textarea`、`tooltip`。
+覆盖组件：`badge`、`button`、`dialog`、`drawer`、`file-type-icon`、`input`、`label`、`progress`、`resizable`、`scroll-area`、`select`、`textarea`、`tooltip`。
 
-覆盖弹窗：证据册使用说明、编辑内容和页码、分组、元信息、OCR 方式、证明条目、时间线事件，共 7 个。
+覆盖弹窗：证据册使用说明、条目内容/装册页码编辑、分组、元信息、OCR 方式、证明条目、时间线事件，共 7 个。
 
 ## 批次 7：搜索、技能、工作流、OCR 与法律工具
 
@@ -158,6 +158,7 @@
 | checkbox | 7 |
 | collapsible | 4、7 |
 | dialog | 1—8 |
+| drawer | 6、7 |
 | dropdown-menu | 1 |
 | file-type-icon | 1、6 |
 | input | 1、2、4—7 |

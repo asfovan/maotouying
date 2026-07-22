@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "phase": "PHASE 1",
-  "phaseStatus": "批次 1-5 已真机验收；PHASE 5 全文搜索与 PHASE 6 工作流中心、合同审查代码已完成，等待 Windows 真机验收",
+  "phaseStatus": "批次 1-5 已真机验收；PHASE 5、PHASE 6 与 PHASE 7 代码已迁移，等待 Windows 真机验收",
   "upstream": {
     "shadcn": "4.1.2",
     "style": "base-nova",
@@ -49,6 +49,7 @@
         "src/components/account/dialogs/regenerate-key-dialog.tsx",
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
+        "src/components/evidence/evidence-book-panel.tsx",
         "src/components/layout/account-footer.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
@@ -74,6 +75,7 @@
         "src/components/contract-review/contract-review-results.tsx",
         "src/components/evidence/evidence-book-catalog.tsx",
         "src/components/evidence/evidence-book-pages.tsx",
+        "src/components/evidence/evidence-book-progress.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/memory/memory-panel.tsx",
@@ -202,6 +204,7 @@
       "consumers": [
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/evidence/evidence-book-setup.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/skills/skill-editor-panel.tsx"
@@ -222,6 +225,7 @@
         "src/components/chat/save-assistant-message-dialog.tsx",
         "src/components/chat/tool-budget-dialog.tsx",
         "src/components/editor/markdown-document-actions.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/evidence/evidence-entry-edit-dialog.tsx",
         "src/components/evidence/evidence-group-dialog.tsx",
@@ -245,9 +249,10 @@
       "upstream": "shadcn@4.1.2 base-nova/drawer",
       "status": "已同步",
       "consumers": [
+        "src/components/evidence/evidence-file-drawer.tsx",
         "src/components/search/search-file-drawer.tsx"
       ],
-      "modifications": "同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索预览使用右向侧滑、模态遮罩、65%/960px 宽度和窄窗口全宽回退。"
+      "modifications": "同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索与证据文件预览统一使用右向侧滑、模态遮罩、65%/960px 宽度和窄窗口全宽回退。"
     },
     {
       "module": "dropdown-menu",
@@ -255,6 +260,9 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/contract-review/contract-review-results.tsx",
+        "src/components/evidence/evidence-book-catalog.tsx",
+        "src/components/evidence/evidence-book-pages.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/skills/skill-card.tsx"
       ],
@@ -355,6 +363,7 @@
         "src/components/contract-review/contract-review-progress.tsx",
         "src/components/editor/file-preview.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
+        "src/components/evidence/evidence-workflow-bar.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/settings/settings-about.tsx",
         "src/components/update/mandatory-update-dialog.tsx"
@@ -377,7 +386,6 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/chat/chat-panel.tsx",
-        "src/components/evidence/evidence-book-panel.tsx",
         "src/components/layout/app-layout.tsx",
         "src/components/search/search-panel.tsx",
         "src/components/timeline/timeline-panel.tsx"
@@ -415,7 +423,7 @@
         "src/components/skills/skill-editor-panel.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx"
       ],
-      "modifications": "同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API。"
+      "modifications": "同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API；Select List 增加 p-1 四边留白，与 Dropdown Menu 的选项面板边距保持一致。"
     },
     {
       "module": "separator",
@@ -450,6 +458,8 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/contract-review/contract-review-results.tsx",
+        "src/components/evidence/evidence-book-panel.tsx",
+        "src/components/evidence/evidence-book-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/skills/skills-panel.tsx",
@@ -512,6 +522,7 @@
         "src/components/contract-review/contract-review-progress.tsx",
         "src/components/contract-review/contract-review-results.tsx",
         "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+        "src/components/evidence/evidence-book-progress.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/layout/workspace-tabs.tsx",
@@ -716,6 +727,32 @@
         "loading": "已真机验证",
         "error": "已真机验证",
         "longContent": "已真机验证"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-book-panel.tsx#AlertDialog#1",
+      "file": "src/components/evidence/evidence-book-panel.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/evidence/evidence-book-results.tsx#Dialog#1",
+      "file": "src/components/evidence/evidence-book-results.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
       }
     },
     {
@@ -1041,8 +1078,8 @@
         "reason": "当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。"
       },
       "drawer": {
-        "phase": "PHASE 5",
-        "reason": "全文搜索文件 Drawer 的右侧弹出、Esc/遮罩/侧滑关闭、宽度回退和多格式预览等待 PHASE 5 Windows 真机验收。"
+        "phase": "PHASE 7",
+        "reason": "全文搜索与证据文件 Drawer 的右侧弹出、Esc/遮罩/侧滑关闭、宽度回退、多格式预览及在标签页打开等待 PHASE 7 Windows 真机验收。"
       }
     },
     "dialogs": {
@@ -1058,13 +1095,21 @@
         "phase": "PHASE 6",
         "reason": "合同审查历史删除确认随 PHASE 6 Windows 真机验收。"
       },
+      "src/components/evidence/evidence-book-panel.tsx#AlertDialog#1": {
+        "phase": "PHASE 7",
+        "reason": "证据组与证明条目删除确认随 PHASE 7 Windows 真机验收。"
+      },
+      "src/components/evidence/evidence-book-results.tsx#Dialog#1": {
+        "phase": "PHASE 7",
+        "reason": "未引用证据文件列表 Dialog 随 PHASE 7 Windows 真机验收。"
+      },
       "src/components/evidence/evidence-book-setup.tsx#Dialog#1": {
         "phase": "PHASE 7",
         "reason": "证据册说明随 PHASE 7 验收。"
       },
       "src/components/evidence/evidence-entry-edit-dialog.tsx#Dialog#1": {
         "phase": "PHASE 7",
-        "reason": "证据内容和页码编辑随 PHASE 7 验收。"
+        "reason": "证据条目内容与装册页码修正随 PHASE 7 验收。"
       },
       "src/components/evidence/evidence-group-dialog.tsx#Dialog#1": {
         "phase": "PHASE 7",

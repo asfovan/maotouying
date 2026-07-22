@@ -1,8 +1,9 @@
-import { lazy, Suspense, type ReactNode } from "react"
+import { lazy, Suspense, useState, type ReactNode } from "react"
 import { WorkflowFrame } from "@/components/workflows/workflow-frame"
 import { WorkflowVipGuard } from "@/components/workflows/workflow-vip-guard"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
+import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
@@ -85,14 +86,27 @@ function CompatibilityColumns({
   sidebar,
   children,
   sidebarClassName = "w-[260px]",
+  sidebarCollapsed = false,
+  sidebarId,
 }: {
   sidebar: ReactNode
   children: ReactNode
   sidebarClassName?: string
+  sidebarCollapsed?: boolean
+  sidebarId?: string
 }) {
   return (
     <div className="flex h-full min-h-0 min-w-0 overflow-hidden">
-      <aside className={`${sidebarClassName} min-w-[220px] shrink-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar max-[900px]:hidden`}>
+      <aside
+        id={sidebarId}
+        aria-hidden={sidebarCollapsed}
+        inert={sidebarCollapsed ? true : undefined}
+        className={cn(
+          sidebarClassName,
+          "min-w-[220px] shrink-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar opacity-100 transition-[width,min-width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none max-[900px]:hidden",
+          sidebarCollapsed && "pointer-events-none w-0 min-w-0 border-transparent opacity-0",
+        )}
+      >
         {renderLazyView(sidebar)}
       </aside>
       <div className="min-w-0 flex-1 overflow-hidden">{children}</div>
@@ -109,6 +123,7 @@ export function ContentArea() {
   const setEvidencePreviewFile = useEvidenceBookStore((state) => state.setPreviewFile)
   const timelinePreviewFile = useTimelineEventsStore((state) => state.previewFile)
   const setTimelinePreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
+  const [evidenceFilesCollapsed, setEvidenceFilesCollapsed] = useState(false)
 
   function renderFileWorkspace(filePath: string) {
     const relativeSelectedPath = currentCase ? relativePath(currentCase.path, filePath) : null
@@ -178,6 +193,8 @@ export function ContentArea() {
     case "evidence":
       return (
         <CompatibilityColumns
+          sidebarId="evidence-file-sidebar"
+          sidebarCollapsed={evidenceFilesCollapsed}
           sidebar={currentCase ? (
             <EvidenceFileList
               casePath={currentCase.path}
@@ -186,11 +203,14 @@ export function ContentArea() {
             />
           ) : null}
         >
-          <WorkflowFrame>
-            <WorkflowVipGuard workflowKey="evidence_book">
-              {renderLazyView(<EvidenceBookPanel />)}
-            </WorkflowVipGuard>
-          </WorkflowFrame>
+          <WorkflowVipGuard workflowKey="evidence_book">
+            {renderLazyView(
+              <EvidenceBookPanel
+                evidenceFilesCollapsed={evidenceFilesCollapsed}
+                onToggleEvidenceFiles={() => setEvidenceFilesCollapsed((collapsed) => !collapsed)}
+              />,
+            )}
+          </WorkflowVipGuard>
         </CompatibilityColumns>
       )
     case "timeline":

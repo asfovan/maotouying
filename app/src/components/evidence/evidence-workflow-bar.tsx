@@ -1,5 +1,6 @@
-import { Check, HelpCircle, Loader2 } from "lucide-react"
+import { Check, Loader2, PanelLeftClose, PanelLeftOpen } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
 import type { EvidenceBookPhase } from "@/stores/evidence-book-store"
@@ -16,42 +17,23 @@ interface EvidenceWorkflowBarProps {
   ocrProgress: { done: number; total: number }
   matchProgress: { done: number; total: number }
   uncachedOcrFiles: number
-  onStartOcr: () => void
-  onStartMatching: () => void
+  evidenceFilesCollapsed: boolean
+  onToggleEvidenceFiles: () => void
 }
 
 type StepStatus = "done" | "active" | "pending" | "blocked"
-type ActionKey = "ocr" | "matching"
 
 interface WorkflowStep {
   key: "files" | "ocr" | "proof" | "results"
   label: string
-  shortLabel: string
   hint?: string
-  inlineMeta: string
+  meta: string
   completed: boolean
   available: boolean
 }
 
 function getPercent(done: number, total: number) {
-  if (total <= 0) {
-    return 0
-  }
-
-  return Math.round((done / total) * 100)
-}
-
-function getStatusLabel(status: StepStatus) {
-  switch (status) {
-    case "done":
-      return "已完成"
-    case "active":
-      return "进行中"
-    case "blocked":
-      return "前置未满足"
-    default:
-      return "待开始"
-  }
+  return total > 0 ? Math.round((done / total) * 100) : 0
 }
 
 function getStepStatus({
@@ -65,50 +47,22 @@ function getStepStatus({
   completed: boolean
   available: boolean
 }): StepStatus {
-  if (activeIndex === index) {
-    return "active"
-  }
-
-  if (completed) {
-    return "done"
-  }
-
+  if (activeIndex === index) return "active"
+  if (completed) return "done"
   return available ? "pending" : "blocked"
 }
 
-function StepDot({
-  status,
-  busy,
-}: {
-  status: StepStatus
-  busy: boolean
-}) {
-  return (
-    <span
-      className={cn(
-        "relative flex h-5 w-5 items-center justify-center rounded-full border transition-all",
-        status === "done" && "border-emerald-600 bg-emerald-600 text-white",
-        status === "active" && "border-primary bg-primary text-primary-foreground shadow-[0_0_0_4px] shadow-foreground/10",
-        status === "pending" && "border-border bg-background text-muted-foreground",
-        status === "blocked" && "border-dashed border-border bg-muted/40 text-muted-foreground",
-      )}
-    >
-      {busy ? (
-        <Loader2 className="h-3 w-3 animate-spin" />
-      ) : status === "done" ? (
-        <Check className="h-3 w-3" />
-      ) : (
-        <span
-          className={cn(
-            "h-1.5 w-1.5 rounded-full",
-            status === "active" && "bg-primary-foreground",
-            status === "pending" && "bg-muted-foreground",
-            status === "blocked" && "bg-muted-foreground/70",
-          )}
-        />
-      )}
-    </span>
-  )
+function getStatusLabel(status: StepStatus) {
+  switch (status) {
+    case "done":
+      return "已完成"
+    case "active":
+      return "当前阶段"
+    case "pending":
+      return "待处理"
+    case "blocked":
+      return "等待前置步骤"
+  }
 }
 
 export function EvidenceWorkflowBar({
@@ -123,62 +77,52 @@ export function EvidenceWorkflowBar({
   ocrProgress,
   matchProgress,
   uncachedOcrFiles,
-  onStartOcr,
-  onStartMatching,
+  evidenceFilesCollapsed,
+  onToggleEvidenceFiles,
 }: EvidenceWorkflowBarProps) {
   const steps: WorkflowStep[] = [
     {
       key: "files",
-      label: "导入证据文件",
-      shortLabel: "导入文件",
-      hint:
-        "在 evidence/ 目录放入证据材料。相关联的材料请保持一致命名，例如「备案证明1」「备案证明2」「转账凭证-2024-01」「转账凭证-2024-02」，便于自动匹配和人工复核。",
-      inlineMeta: totalEvidenceFiles > 0 ? `${totalEvidenceFiles} 个文件` : "待放入",
+      label: "导入文件",
+      hint: "在 evidence/ 目录放入证据材料；同主题文件建议保持连续且一致的命名。",
+      meta: totalEvidenceFiles > 0 ? `${totalEvidenceFiles} 个文件` : "等待导入",
       completed: totalEvidenceFiles > 0,
       available: true,
     },
     {
       key: "ocr",
       label: "OCR 预处理",
-      shortLabel: "OCR",
-      inlineMeta:
+      meta:
         phase === "ocr_processing"
-          ? `进度 ${ocrProgress.done}/${ocrProgress.total}`
+          ? `${ocrProgress.done}/${ocrProgress.total}`
           : isOcrComplete
             ? `已覆盖 ${cachedOcrFiles}/${totalEvidenceFiles}`
             : totalEvidenceFiles === 0
-              ? "待导入"
+              ? "等待文件"
               : hasAnyOcrData
                 ? `待处理 ${uncachedOcrFiles}`
-                : "待开始",
+                : "尚未开始",
       completed: isOcrComplete,
       available: totalEvidenceFiles > 0,
     },
     {
       key: "proof",
-      label: "新增证据组和证明条目",
-      shortLabel: "证明条目",
-      inlineMeta:
-        totalProofItems > 0
-          ? `${totalGroups} 组 / ${totalProofItems} 条`
-          : isOcrComplete
-            ? "待录入"
-            : "待 OCR",
+      label: "证明条目",
+      meta: totalProofItems > 0 ? `${totalGroups} 组 · ${totalProofItems} 条` : isOcrComplete ? "等待录入" : "等待 OCR",
       completed: totalProofItems > 0,
       available: isOcrComplete,
     },
     {
       key: "results",
       label: "生成证据表",
-      shortLabel: "证据表",
-      inlineMeta:
+      meta:
         phase === "matching"
-          ? `进度 ${matchProgress.done}/${matchProgress.total}`
+          ? `${matchProgress.done}/${matchProgress.total}`
           : hasResults
             ? "已生成"
             : isOcrComplete && totalProofItems > 0
-              ? "待开始"
-              : "待条目",
+              ? "可以生成"
+              : "等待条目",
       completed: hasResults,
       available: isOcrComplete && totalProofItems > 0,
     },
@@ -190,166 +134,116 @@ export function EvidenceWorkflowBar({
       : phase === "matching"
         ? 3
         : steps.findIndex((step) => !step.completed)
-  const activeStep = activeIndex >= 0 ? steps[activeIndex] : null
   const completedStepsCount = steps.filter((step) => step.completed).length
   const progressValue =
     phase === "ocr_processing"
-      ? getPercent(ocrProgress.done, ocrProgress.total)
+      ? Math.min(49, 25 + Math.round(getPercent(ocrProgress.done, ocrProgress.total) / 4))
       : phase === "matching"
-        ? getPercent(matchProgress.done, matchProgress.total)
+        ? Math.min(99, 75 + Math.round(getPercent(matchProgress.done, matchProgress.total) / 4))
         : Math.round((completedStepsCount / steps.length) * 100)
 
-  const primaryAction =
-    phase === "ocr_processing"
-      ? {
-          key: "ocr" as ActionKey,
-          label: `OCR ${ocrProgress.done}/${ocrProgress.total}`,
-          disabled: true,
-        }
-      : phase === "matching"
-        ? {
-            key: "matching" as ActionKey,
-            label: `生成 ${matchProgress.done}/${matchProgress.total}`,
-            disabled: true,
-          }
-        : totalEvidenceFiles > 0 && !isOcrComplete
-          ? {
-              key: "ocr" as ActionKey,
-              label: "开始 OCR",
-              disabled: false,
-            }
-          : isOcrComplete && totalProofItems > 0 && !hasResults
-            ? {
-                key: "matching" as ActionKey,
-                label: "生成证据表",
-                disabled: false,
-              }
-            : null
-
-  const guidanceLeader =
-    phase === "ocr_processing" || phase === "matching"
-      ? "进行中"
-      : activeStep
-        ? activeStep.available
-          ? "下一步"
-          : "等待"
-        : null
+  const evidenceFilesToggleLabel = evidenceFilesCollapsed
+    ? "展开证据文件"
+    : "折叠证据文件"
 
   return (
     <TooltipProvider delay={180}>
-      <div className="border-b bg-background/95 backdrop-blur">
-        <div className="px-6 py-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <span className="text-xs font-medium tracking-[0.16em] text-muted-foreground">处理流程</span>
-              {activeStep && guidanceLeader ? (
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                  <span className="text-xs text-muted-foreground">{guidanceLeader}：</span>
-                  <span className="text-sm font-medium text-foreground">{activeStep.label}</span>
-                </div>
-              ) : (
-                <span className="text-sm font-medium text-emerald-600 dark:text-emerald-400">流程已完成</span>
-              )}
-            </div>
+      <div className="shrink-0 border-b border-[var(--skill-border)] bg-[var(--skill-canvas)]">
+        <header className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3 px-4 py-2 sm:px-6">
+          <Button
+            variant="ghost"
+            size="icon-sm"
+            type="button"
+            onClick={onToggleEvidenceFiles}
+            aria-controls="evidence-file-sidebar"
+            aria-expanded={!evidenceFilesCollapsed}
+            aria-label={evidenceFilesToggleLabel}
+            tooltip={evidenceFilesToggleLabel}
+            tooltipSide="bottom"
+            className="rounded-full text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]"
+          >
+            {evidenceFilesCollapsed ? (
+              <PanelLeftOpen className="size-4" aria-hidden="true" />
+            ) : (
+              <PanelLeftClose className="size-4" aria-hidden="true" />
+            )}
+          </Button>
 
-            <div className="flex shrink-0 items-center gap-3">
-              <span className="text-xs font-medium tabular-nums text-muted-foreground">{progressValue}%</span>
-              {primaryAction ? (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant={primaryAction.disabled ? "outline" : "default"}
-                  disabled={primaryAction.disabled}
-                  onClick={primaryAction.key === "ocr" ? onStartOcr : onStartMatching}
-                >
-                  {primaryAction.disabled ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-                  {primaryAction.label}
-                </Button>
-              ) : null}
-            </div>
-          </div>
+          <div className="min-w-0">
+            <div className="relative mx-2 h-8">
+              <Progress
+                value={progressValue}
+                aria-label="证据处理总进度"
+                className={cn(
+                  "absolute inset-x-0 bottom-[7px] h-1.5 bg-[var(--skill-muted)] [&_[data-slot=progress-indicator]]:bg-[var(--skill-accent)]",
+                  hasResults && "[&_[data-slot=progress-indicator]]:bg-emerald-600",
+                )}
+              />
+              <ol className="absolute inset-0 grid grid-cols-4" aria-label="证据处理阶段">
+                {steps.map((step, index) => {
+                  const status = getStepStatus({
+                    index,
+                    activeIndex,
+                    completed: step.completed,
+                    available: step.available,
+                  })
+                  const busy =
+                    (step.key === "ocr" && phase === "ocr_processing") ||
+                    (step.key === "results" && phase === "matching")
 
-          <div className="relative mt-3">
-            <div className="absolute left-3 right-3 top-2.5 h-px bg-border" />
-            <div
-              className={cn(
-                "absolute left-3 top-2.5 h-px transition-all duration-300 ease-out",
-                progressValue >= 100 ? "bg-emerald-500" : "bg-primary",
-              )}
-              style={{
-                width: `calc((100% - 1.5rem) * ${progressValue / 100})`,
-              }}
-            />
+                  return (
+                    <li key={step.key} className="relative min-w-0">
+                      <span
+                        className={cn(
+                          "absolute inset-x-2 top-0 truncate text-center text-[10px] leading-4",
+                          status === "done" && "font-medium text-emerald-700 dark:text-emerald-300",
+                          status === "active" && "font-medium text-[var(--skill-foreground)]",
+                          status === "pending" && "text-[var(--skill-muted-foreground)]",
+                          status === "blocked" && "text-[var(--skill-muted-foreground)]/65",
+                        )}
+                      >
+                        {step.label}
+                      </span>
 
-            <div className="grid grid-cols-4 gap-2">
-              {steps.map((step, index) => {
-                const status = getStepStatus({
-                  index,
-                  activeIndex,
-                  completed: step.completed,
-                  available: step.available,
-                })
-                const busy =
-                  (step.key === "ocr" && phase === "ocr_processing") ||
-                  (step.key === "results" && phase === "matching")
-                const isActive = status === "active"
-
-                return (
-                  <div
-                    key={step.key}
-                    role="group"
-                    aria-current={isActive ? "step" : undefined}
-                    aria-label={`${step.label}，${getStatusLabel(status)}`}
-                    className="flex min-w-0 flex-col items-center gap-1.5 text-center"
-                  >
-                    <StepDot status={status} busy={busy} />
-                    <span
-                      className={cn(
-                        "flex items-center justify-center gap-1 text-[11px] leading-none transition-colors",
-                        status === "done" && "text-emerald-700 dark:text-emerald-300",
-                        status === "active" && "font-medium text-emphasis",
-                        status === "pending" && "text-muted-foreground",
-                        status === "blocked" && "text-muted-foreground/80",
-                      )}
-                    >
-                      {step.shortLabel}
-                      {step.hint ? (
-                        <Tooltip>
-                          <TooltipTrigger
-                            render={
-                              <Button unstyled
-                                variant="ghost"
-                                type="button"
-                                className="inline-flex h-3.5 w-3.5 items-center justify-center rounded-full text-muted-foreground/70 transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                                aria-label={`${step.shortLabel}使用说明`}
-                              />
-                            }
-                          >
-                            <HelpCircle className="h-3.5 w-3.5" />
-                          </TooltipTrigger>
-                          <TooltipContent side="bottom" className="max-w-72 text-[11px] leading-5">
-                            {step.hint}
-                          </TooltipContent>
-                        </Tooltip>
-                      ) : null}
-                    </span>
-                    <span
-                      className={cn(
-                        "text-[10px] leading-none tabular-nums transition-colors",
-                        status === "done" && "text-emerald-600/80 dark:text-emerald-400/80",
-                        status === "active" && "text-emphasis/90",
-                        status === "pending" && "text-muted-foreground/80",
-                        status === "blocked" && "text-muted-foreground/60",
-                      )}
-                    >
-                      {step.inlineMeta}
-                    </span>
-                  </div>
-                )
-              })}
+                      <Tooltip>
+                        <TooltipTrigger
+                          render={
+                            <Button
+                              unstyled
+                              type="button"
+                              aria-current={status === "active" ? "step" : undefined}
+                              aria-label={`${step.label}，${getStatusLabel(status)}，${step.meta}`}
+                              className={cn(
+                                "absolute right-0 bottom-0 z-10 flex size-[18px] translate-x-1/2 items-center justify-center rounded-full border text-[9px] font-semibold transition-colors focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35",
+                                status === "done" && "border-emerald-600 bg-emerald-600 text-white",
+                                status === "active" && "border-[var(--skill-accent)] bg-[var(--skill-accent)] text-[var(--skill-accent-foreground)] shadow-[0_0_0_3px_var(--skill-canvas)]",
+                                status === "pending" && "border-[var(--skill-border-strong)] bg-[var(--skill-card)] text-[var(--skill-muted-foreground)]",
+                                status === "blocked" && "border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)]",
+                              )}
+                            />
+                          }
+                        >
+                          {busy ? (
+                            <Loader2 className="size-2.5 animate-spin" aria-hidden="true" />
+                          ) : status === "done" ? (
+                            <Check className="size-2.5" aria-hidden="true" />
+                          ) : (
+                            index + 1
+                          )}
+                        </TooltipTrigger>
+                        <TooltipContent side="bottom" className="max-w-72 flex-col items-start gap-0.5 text-[11px] leading-5">
+                          <span className="font-medium">{step.label} · {getStatusLabel(status)}</span>
+                          <span className="text-background/80">{step.meta}</span>
+                          {step.hint ? <span className="text-background/70">{step.hint}</span> : null}
+                        </TooltipContent>
+                      </Tooltip>
+                    </li>
+                  )
+                })}
+              </ol>
             </div>
           </div>
-        </div>
+        </header>
       </div>
     </TooltipProvider>
   )

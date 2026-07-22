@@ -27,14 +27,18 @@ export function EvidenceActionIconButton({
       type="button"
       variant={variant}
       size="icon-sm"
-      className={cn("h-7 w-7", className)}
+      className={cn(
+        "size-7 rounded-full border-transparent bg-transparent text-[var(--skill-muted-foreground)] shadow-none hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]",
+        variant === "destructive" && "text-destructive hover:bg-destructive/10 hover:text-destructive",
+        className,
+      )}
       aria-label={label}
       tooltip={label}
       tooltipSide={side}
       onClick={onClick}
       disabled={disabled}
     >
-      <Icon className="h-3.5 w-3.5" />
+      <Icon className="size-3.5" aria-hidden="true" />
     </Button>
   )
 }
