@@ -398,6 +398,61 @@ describe("evidence-book-store", () => {
     )
   })
 
+  it("recomputes placeholder state from the latest name, content, and file bindings", async () => {
+    let currentBook: EvidenceBook = {
+      ...sampleBook,
+      groups: [
+        {
+          ...sampleBook.groups[0]!,
+          proofItems: [
+            {
+              ...sampleBook.groups[0]!.proofItems[0]!,
+              status: "unmatched",
+            },
+          ],
+          tableEntries: [
+            {
+              ...sampleBook.groups[0]!.tableEntries[0]!,
+              name: "待补充",
+              content: "",
+              filePaths: [],
+              isPlaceholder: true,
+            },
+          ],
+        },
+      ],
+    }
+
+    jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) =>
+      path.endsWith("/.zhenguo/evidence-book.json") ? currentBook : fallback,
+    )
+    jsonMocks.writeJsonFile.mockImplementation(async (path: string, value: unknown) => {
+      if (path.endsWith("/.zhenguo/evidence-book.json")) {
+        currentBook = value as EvidenceBook
+      }
+    })
+
+    await updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      filePaths: ["evidence/付款凭证.pdf"],
+    })
+    expect(currentBook.groups[0]!.tableEntries[0]!.isPlaceholder).toBe(true)
+
+    await updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      content: "证明付款事实",
+    })
+    expect(currentBook.groups[0]!.tableEntries[0]!.isPlaceholder).toBe(true)
+
+    await updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      name: "付款凭证",
+    })
+    expect(currentBook.groups[0]!.tableEntries[0]!.isPlaceholder).toBe(false)
+
+    await updateTableEntry("/cases/demo", "group-1", "entry-1", {
+      name: "",
+    })
+    expect(currentBook.groups[0]!.tableEntries[0]!.isPlaceholder).toBe(true)
+  })
+
   it("commits match status, table entries, and checkpoint in one JSON write", async () => {
     jsonMocks.readJsonFile.mockImplementation(async (path: string, fallback: unknown) =>
       path.endsWith("/.zhenguo/evidence-book.json") ? sampleBook : fallback,

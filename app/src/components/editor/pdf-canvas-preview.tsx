@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react"
-import { ChevronLeft, ChevronRight, ZoomIn, ZoomOut } from "lucide-react"
+import { ZoomIn, ZoomOut } from "lucide-react"
 import { Document, Page, pdfjs } from "react-pdf"
 import "react-pdf/dist/Page/AnnotationLayer.css"
 import "react-pdf/dist/Page/TextLayer.css"
@@ -7,8 +7,19 @@ import { getPdfFileInfo, readPdfFileBytes, readPdfFileRange } from "@/commands/f
 import { PdfLoadingState, PdfSystemFallback } from "@/components/editor/pdf-preview-states"
 import { WorkspaceFilePreviewHeader } from "@/components/editor/workspace-file-preview-header"
 import { Button } from "@/components/ui/button"
+import {
+  Carousel,
+  CarouselContent,
+  CarouselItem,
+  CarouselNext,
+  CarouselPrevious,
+  type CarouselApi,
+} from "@/components/ui/carousel"
 import { Input } from "@/components/ui/input"
-import { resolvePdfPageInput } from "@/lib/pdf-page-navigation"
+import {
+  buildPdfCarouselWindow,
+  resolvePdfPageInput,
+} from "@/lib/pdf-page-navigation"
 import { cn } from "@/lib/utils"
 import type { SafePdfPreviewProps } from "./safe-pdf-preview"
 
@@ -84,6 +95,7 @@ export function PdfCanvasPreview({
   const [zoom, setZoom] = useState(1)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [retryKey, setRetryKey] = useState(0)
+  const [carouselApi, setCarouselApi] = useState<CarouselApi>()
   const [pdfPayload, setPdfPayload] = useState<{
     sourceKey: string
     source: PdfSource
@@ -93,6 +105,19 @@ export function PdfCanvasPreview({
     () => (pdfPayload?.sourceKey === sourceKey ? pdfPayload.source : null),
     [pdfPayload, sourceKey],
   )
+  const carouselWindow = useMemo(
+    () => buildPdfCarouselWindow(pageNumber, numPages),
+    [numPages, pageNumber],
+  )
+  const carouselPagesKey = carouselWindow.pages.join(":")
+  const carouselOptions = useMemo(
+    () => ({
+      align: "start" as const,
+      startIndex: carouselWindow.selectedIndex,
+      watchDrag: zoom <= 1,
+    }),
+    [carouselWindow.selectedIndex, zoom],
+  )
 
   useEffect(() => {
     let cancelled = false
@@ -101,6 +126,7 @@ export function PdfCanvasPreview({
     setZoom(1)
     setLoadError(null)
     setPdfPayload(null)
+    setCarouselApi(undefined)
     let rangeTransport: TauriPdfRangeTransport | null = null
     void getPdfFileInfo(filePath)
       .then(async ({ sizeBytes }) => {
@@ -136,6 +162,33 @@ export function PdfCanvasPreview({
   }, [pageNumber])
 
   useEffect(() => {
+    if (!carouselApi || carouselWindow.pages.length === 0) {
+      return
+    }
+
+    carouselApi.reInit(carouselOptions)
+    carouselApi.scrollTo(carouselWindow.selectedIndex, true)
+  }, [carouselApi, carouselOptions, carouselPagesKey, carouselWindow.pages.length, carouselWindow.selectedIndex])
+
+  useEffect(() => {
+    if (!carouselApi) {
+      return
+    }
+
+    const handleCarouselSettle = () => {
+      const selectedPage = carouselWindow.pages[carouselApi.selectedScrollSnap()]
+      if (selectedPage && selectedPage !== pageNumber) {
+        setPageNumber(selectedPage)
+      }
+    }
+
+    carouselApi.on("settle", handleCarouselSettle)
+    return () => {
+      carouselApi.off("settle", handleCarouselSettle)
+    }
+  }, [carouselApi, carouselPagesKey, carouselWindow.pages, pageNumber])
+
+  useEffect(() => {
     const viewport = viewportRef.current
     if (!viewport) {
       return
@@ -163,7 +216,7 @@ export function PdfCanvasPreview({
     )
   }
 
-  const fittedWidth = Math.max(280, containerWidth - 48)
+  const fittedWidth = Math.max(280, containerWidth - 112)
   const pageWidth = Math.round(fittedWidth * zoom)
   const compactToolbar = Boolean(workspaceHeader)
 
@@ -176,19 +229,9 @@ export function PdfCanvasPreview({
   const toolbar = (
     <div
       role="toolbar"
-      aria-label="PDF 分页与缩放"
+      aria-label="PDF 页码与缩放"
       className={cn("flex items-center gap-1", compactToolbar && "text-muted-foreground")}
     >
-      <Button
-        type="button"
-        variant="outline"
-        size={compactToolbar ? "icon-xs" : "icon-sm"}
-        aria-label="上一页"
-        disabled={pageNumber <= 1}
-        onClick={() => setPageNumber((current) => Math.max(1, current - 1))}
-      >
-        <ChevronLeft />
-      </Button>
       <Input
         type="number"
         inputMode="numeric"
@@ -219,16 +262,6 @@ export function PdfCanvasPreview({
       <span className="min-w-9 text-xs tabular-nums text-muted-foreground">
         / {numPages > 0 ? numPages : "…"}
       </span>
-      <Button
-        type="button"
-        variant="outline"
-        size={compactToolbar ? "icon-xs" : "icon-sm"}
-        aria-label="下一页"
-        disabled={numPages === 0 || pageNumber >= numPages}
-        onClick={() => setPageNumber((current) => Math.min(numPages, current + 1))}
-      >
-        <ChevronRight />
-      </Button>
       <Button
         type="button"
         variant="outline"
@@ -283,12 +316,13 @@ export function PdfCanvasPreview({
           }}
         />
       ) : (
-      <div ref={viewportRef} className="min-h-0 flex-1 overflow-auto p-6">
+      <div ref={viewportRef} className="relative min-h-0 flex-1 overflow-hidden">
         {documentSource ? (
           <Document
             key={sourceKey}
             file={documentSource}
             options={pdfDocumentOptions}
+            className="h-full"
             loading={<PdfLoadingState />}
             error={null}
             noData={null}
@@ -299,15 +333,52 @@ export function PdfCanvasPreview({
             onLoadError={(error) => setLoadError(`解析 PDF 失败：${formatPdfError(error)}`)}
             onSourceError={(error) => setLoadError(`载入 PDF 数据失败：${formatPdfError(error)}`)}
           >
-            <Page
-              pageNumber={pageNumber}
-              width={pageWidth}
-              className="mx-auto overflow-hidden rounded-sm shadow-lg"
-              loading={<PdfLoadingState />}
-              onRenderError={(error) => setLoadError(`渲染 PDF 页面失败：${formatPdfError(error)}`)}
-              renderAnnotationLayer
-              renderTextLayer
-            />
+            {numPages > 0 ? (
+              <Carousel
+                opts={carouselOptions}
+                setApi={setCarouselApi}
+                aria-label={`${fileName} PDF 页面`}
+                className="h-full [&_[data-slot=carousel-content]]:h-full [&_[data-slot=carousel-content]>div]:h-full"
+              >
+                <CarouselContent className="ml-0 h-full">
+                  {carouselWindow.pages.map((pdfPage) => (
+                    <CarouselItem
+                      key={pdfPage}
+                      aria-label={`第 ${pdfPage} 页，共 ${numPages} 页`}
+                      className="h-full pl-0"
+                    >
+                      <div className="h-full overflow-auto px-14 py-6">
+                        <Page
+                          pageNumber={pdfPage}
+                          width={pageWidth}
+                          className="mx-auto overflow-hidden rounded-sm shadow-lg"
+                          loading={<PdfLoadingState />}
+                          onRenderError={(error) => setLoadError(`渲染 PDF 页面失败：${formatPdfError(error)}`)}
+                          renderAnnotationLayer
+                          renderTextLayer
+                        />
+                      </div>
+                    </CarouselItem>
+                  ))}
+                </CarouselContent>
+                {numPages > 1 ? (
+                  <>
+                    <CarouselPrevious
+                      aria-label="上一页"
+                      tooltip="上一页"
+                      className="left-3 z-10 border border-border bg-background/90 shadow-sm backdrop-blur-sm hover:bg-background disabled:opacity-30"
+                    />
+                    <CarouselNext
+                      aria-label="下一页"
+                      tooltip="下一页"
+                      className="right-3 z-10 border border-border bg-background/90 shadow-sm backdrop-blur-sm hover:bg-background disabled:opacity-30"
+                    />
+                  </>
+                ) : null}
+              </Carousel>
+            ) : (
+              <PdfLoadingState />
+            )}
           </Document>
         ) : (
           <PdfLoadingState />

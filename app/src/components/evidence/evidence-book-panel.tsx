@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { TriangleAlert } from "lucide-react"
 import { EvidenceOcrModeDialog } from "@/components/evidence/evidence-ocr-mode-dialog"
 import { EvidenceBookProgress } from "@/components/evidence/evidence-book-progress"
@@ -27,6 +27,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Button } from "@/components/ui/button"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import type { EvidenceCatalogTarget } from "@/lib/evidence-catalog"
 import { isLikelySettingsErrorMessage } from "@/lib/evidence-processing-errors"
 import { useAppStore } from "@/stores/app-store"
 import { type OcrProcessingMode, useEvidenceBookStore } from "@/stores/evidence-book-store"
@@ -48,6 +49,8 @@ interface OcrModeStats {
   totalFiles: number
   incrementalFiles: number
 }
+
+type EvidenceTableFocusTarget = EvidenceCatalogTarget & { requestId: number }
 
 type DeleteTarget =
   | { kind: "group"; group: EvidenceGroup }
@@ -105,8 +108,14 @@ export function EvidenceBookPanel({
   const [ocrModeStats, setOcrModeStats] = useState<OcrModeStats>({ totalFiles: 0, incrementalFiles: 0 })
   const [deleteTarget, setDeleteTarget] = useState<DeleteTarget>(null)
   const [deleting, setDeleting] = useState(false)
+  const pendingTableMutationsRef = useRef(new Set<Promise<unknown>>())
   const [resultsView, setResultsView] = useState<EvidenceBookResultsView>("table")
   const [viewActionsPortal, setViewActionsPortal] = useState<HTMLDivElement | null>(null)
+  const [tableFocusTarget, setTableFocusTarget] = useState<EvidenceTableFocusTarget | null>(null)
+
+  useEffect(() => {
+    setTableFocusTarget(null)
+  }, [currentCase?.path])
 
   useEffect(() => {
     if (!currentCase) {
@@ -162,6 +171,15 @@ export function EvidenceBookPanel({
   const totalEvidenceFiles = Math.max(fileSyncStatus?.totalFiles ?? 0, ocrStatus.totalFiles)
   const totalProofItems = book.groups.reduce((sum, group) => sum + group.proofItems.length, 0)
   const shouldOpenSettingsFromError = isLikelySettingsErrorMessage(error)
+
+  function trackTableMutation<T>(operation: Promise<T>) {
+    pendingTableMutationsRef.current.add(operation)
+    void operation.then(
+      () => pendingTableMutationsRef.current.delete(operation),
+      () => pendingTableMutationsRef.current.delete(operation),
+    )
+    return operation
+  }
 
   async function syncOcrStats() {
     const nextStatus = await refreshOcrStatus(activeCasePath)
@@ -267,7 +285,7 @@ export function EvidenceBookPanel({
     }
   }
 
-  async function handleStartMatching() {
+  async function handleStartMatching(force = false) {
     if (!canStartMatching) {
       if (ocrStatus.totalFiles > 0 && ocrStatus.uncachedFiles > 0) {
         showToast(
@@ -285,9 +303,9 @@ export function EvidenceBookPanel({
     }
 
     try {
-      await startMatching(activeCasePath)
+      await startMatching(activeCasePath, { force })
       if (useEvidenceBookStore.getState().phase === "reviewing") {
-        showToast("证据表已生成", "success")
+        showToast(force ? "证据表已重新匹配" : "证据表已生成", "success")
       }
     } catch (error) {
       showErrorToast(error)
@@ -312,6 +330,15 @@ export function EvidenceBookPanel({
     setActiveTab("catalog")
   }
 
+  function handleResolveCatalogBlocker(target: EvidenceCatalogTarget) {
+    setResultsView("table")
+    setTableFocusTarget((current) => ({
+      ...target,
+      requestId: (current?.requestId ?? 0) + 1,
+    }))
+    setActiveTab("table")
+  }
+
   async function handleStartGroupMatching(group: EvidenceGroup) {
     const hasMatchingResults = group.tableEntries.length > 0
 
@@ -331,7 +358,7 @@ export function EvidenceBookPanel({
     patch: Partial<Omit<EvidenceTableEntry, "id" | "proofItemId">>,
   ) {
     try {
-      await updateTableEntry(activeCasePath, groupId, entryId, patch)
+      await trackTableMutation(updateTableEntry(activeCasePath, groupId, entryId, patch))
       showToast("证据表条目已更新", "success")
     } catch (error) {
       showErrorToast(error)
@@ -341,7 +368,7 @@ export function EvidenceBookPanel({
 
   async function handleAddEntry(groupId: string, afterEntryId: string) {
     try {
-      await addTableEntry(activeCasePath, groupId, afterEntryId)
+      await trackTableMutation(addTableEntry(activeCasePath, groupId, afterEntryId))
     } catch (error) {
       showErrorToast(error)
     }
@@ -349,7 +376,7 @@ export function EvidenceBookPanel({
 
   async function handleRemoveEntry(groupId: string, entryId: string) {
     try {
-      await removeTableEntry(activeCasePath, groupId, entryId)
+      await trackTableMutation(removeTableEntry(activeCasePath, groupId, entryId))
       showToast("条目已删除", "success")
     } catch (error) {
       showErrorToast(error)
@@ -357,6 +384,7 @@ export function EvidenceBookPanel({
   }
 
   async function handleExport(target: "drafts" | "notes") {
+    await Promise.allSettled([...pendingTableMutationsRef.current])
     const savedPath = await exportEvidenceTable(activeCasePath, target)
     if (savedPath) {
       showToast(`证据表已导出到 ${savedPath}`, "success")
@@ -483,7 +511,7 @@ export function EvidenceBookPanel({
                   activeView={resultsView}
                   onActiveViewChange={setResultsView}
                   onExport={handleExport}
-                  onRerunMatching={() => void handleStartMatching()}
+                  onRerunMatching={() => void handleStartMatching(true)}
                 />
               ) : null}
               {activeTab === "catalog" || activeTab === "pages" ? (
@@ -511,6 +539,7 @@ export function EvidenceBookPanel({
                     book={book}
                     matchReport={matchReport}
                     activeView={resultsView}
+                    focusTarget={tableFocusTarget}
                     onUpdateEntry={(groupId, entryId, patch) => handleUpdateEntry(groupId, entryId, patch)}
                     onAddEntry={(groupId, afterEntryId) => handleAddEntry(groupId, afterEntryId)}
                     onRemoveEntry={(groupId, entryId) => handleRemoveEntry(groupId, entryId)}
@@ -534,6 +563,7 @@ export function EvidenceBookPanel({
                     book={book}
                     casePath={activeCasePath}
                     actionsPortal={viewActionsPortal}
+                    onResolveBlocker={handleResolveCatalogBlocker}
                   />
                 ) : (
                   <EvidenceUnavailableState

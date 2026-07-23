@@ -1,5 +1,5 @@
 import { Input } from "@/components/ui/input"
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   ChevronDown,
@@ -39,6 +39,7 @@ import {
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
+import type { EvidenceCatalogTarget } from "@/lib/evidence-catalog"
 import { formatEvidenceReferences } from "@/lib/evidence-display"
 import { getEntryEffectivePageNumbers } from "@/lib/evidence-page-numbers"
 import { cn } from "@/lib/utils"
@@ -71,6 +72,7 @@ interface EvidenceBookResultsProps {
   book: EvidenceBook
   matchReport: string | null
   activeView: EvidenceBookResultsView
+  focusTarget: (EvidenceCatalogTarget & { requestId: number }) | null
   onUpdateEntry: (
     groupId: string,
     entryId: string,
@@ -204,7 +206,7 @@ export function EvidenceBookResultsActions({
         onClick={onRerunMatching}
       >
         <RefreshCw className="size-3.5" aria-hidden="true" />
-        继续匹配
+        重新匹配
       </Button>
     </div>
   )
@@ -214,6 +216,7 @@ export function EvidenceBookResults({
   book,
   matchReport,
   activeView,
+  focusTarget,
   onUpdateEntry,
   onAddEntry,
   onRemoveEntry,
@@ -225,8 +228,10 @@ export function EvidenceBookResults({
   const fileSyncStatus = useEvidenceBookStore((state) => state.fileSyncStatus)
   const bindingTargetEntry = useEvidenceBookStore((state) => state.bindingTargetEntry)
   const setBindingTargetEntry = useEvidenceBookStore((state) => state.setBindingTargetEntry)
+  const entryRowRefs = useRef(new Map<string, HTMLTableRowElement>())
   const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({})
   const [entryDrafts, setEntryDrafts] = useState<Record<string, EntryDraft>>({})
+  const [highlightedEntryId, setHighlightedEntryId] = useState<string | null>(null)
   const [editingEntry, setEditingEntry] = useState<{
     groupId: string
     entry: EvidenceTableEntry
@@ -245,6 +250,52 @@ export function EvidenceBookResults({
       ),
     )
   }, [book])
+
+  useEffect(() => {
+    if (!focusTarget || activeView !== "table") {
+      return
+    }
+
+    const targetExists = book.groups.some(
+      (group) => group.id === focusTarget.groupId && group.tableEntries.some((entry) => entry.id === focusTarget.entryId),
+    )
+    if (!targetExists) {
+      return
+    }
+
+    setCollapsedGroups((current) =>
+      current[focusTarget.groupId]
+        ? { ...current, [focusTarget.groupId]: false }
+        : current,
+    )
+
+    let innerFrame = 0
+    let highlightTimer = 0
+    const outerFrame = window.requestAnimationFrame(() => {
+      innerFrame = window.requestAnimationFrame(() => {
+        const targetRow = entryRowRefs.current.get(focusTarget.entryId)
+        if (!targetRow) {
+          return
+        }
+
+        targetRow.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" })
+        setHighlightedEntryId(focusTarget.entryId)
+        highlightTimer = window.setTimeout(() => {
+          setHighlightedEntryId((current) => current === focusTarget.entryId ? null : current)
+        }, 2400)
+      })
+    })
+
+    return () => {
+      window.cancelAnimationFrame(outerFrame)
+      if (innerFrame) {
+        window.cancelAnimationFrame(innerFrame)
+      }
+      if (highlightTimer) {
+        window.clearTimeout(highlightTimer)
+      }
+    }
+  }, [activeView, focusTarget])
 
   const stats = useMemo(() => {
     const proofItems = book.groups.flatMap((group) => group.proofItems)
@@ -410,10 +461,18 @@ export function EvidenceBookResults({
                     // ─── Data row ───────────────────────────────────────────
                     <tr
                       key={entry.id}
+                      ref={(node) => {
+                        if (node) {
+                          entryRowRefs.current.set(entry.id, node)
+                        } else {
+                          entryRowRefs.current.delete(entry.id)
+                        }
+                      }}
                       className={cn(
-                        "border-t border-[var(--skill-border)] align-top transition-colors hover:bg-[var(--skill-muted)]/45",
+                        "border-t border-[var(--skill-border)] align-top transition-colors duration-500 hover:bg-[var(--skill-muted)]/45",
                         entry.isPlaceholder && "bg-amber-50/70 dark:bg-amber-950/10",
                         isBindingTarget && "bg-[var(--skill-accent-soft)] hover:bg-[var(--skill-accent-soft)]",
+                        highlightedEntryId === entry.id && "bg-[#E8EFEA] hover:bg-[#E8EFEA] dark:bg-[var(--skill-accent-soft)] dark:hover:bg-[var(--skill-accent-soft)]",
                       )}
                     >
                       <td className="px-3 py-2.5">

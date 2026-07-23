@@ -1,9 +1,17 @@
 import { useEffect, useMemo, useState } from "react"
 import { createPortal } from "react-dom"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
-import { ChevronDown, Download, ExternalLink, FileText, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
+import {
+  ChevronDown,
+  Download,
+  ExternalLink,
+  FileText,
+  RefreshCw,
+  Save as SaveIcon,
+  TriangleAlert,
+} from "lucide-react"
 import { buildEvidenceCatalogPdf, getPdfPageCount } from "@/commands/documents"
-import { copyFile, fileExists, readFile, writeFile } from "@/commands/fs"
+import { fileExists, readFile, writeFile } from "@/commands/fs"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -14,18 +22,23 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import {
+  analyzeEvidenceCatalogReadiness,
   buildEvidenceCatalogSignature,
   countEvidenceCatalogEntries,
   countEvidenceCatalogMissingPages,
   getEvidenceCatalogPdfPath,
   getEvidenceCatalogSignaturePath,
+  type EvidenceCatalogReadiness,
+  type EvidenceCatalogTarget,
 } from "@/lib/evidence-catalog"
-import { cn } from "@/lib/utils"
+import { getEntryEffectivePageNumbers } from "@/lib/evidence-page-numbers"
 import {
-  analyzeEvidenceSources,
-  getEvidenceSourceIssues,
-  type EvidenceSourceIssue,
-} from "@/lib/evidence-pagination"
+  buildEvidencePdfExportBaseName,
+  copyEvidencePdfVerified,
+  exportEvidencePdfToCaseExports,
+  isEvidencePdfReusable,
+} from "@/lib/evidence-pdf-export"
+import { cn } from "@/lib/utils"
 import { listOcrCandidates } from "@/lib/ocr-cache"
 import { getFileName, joinPath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
@@ -38,31 +51,12 @@ interface EvidenceBookCatalogProps {
   book: EvidenceBook
   casePath: string
   actionsPortal: HTMLDivElement | null
+  onResolveBlocker: (target: EvidenceCatalogTarget) => void
 }
 
 interface CatalogSignatureRecord {
   signature: string
   generatedAt: string
-}
-
-function formatDateStamp() {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, "0")
-  const day = String(now.getDate()).padStart(2, "0")
-  return `${year}-${month}-${day}`
-}
-
-async function resolveUniqueExportPath(casePath: string, baseName: string) {
-  for (let index = 0; index < 100; index += 1) {
-    const suffix = index === 0 ? "" : `-${index + 1}`
-    const candidate = joinPath(casePath, "exports", `${baseName}${suffix}.pdf`)
-    if (!(await fileExists(candidate))) {
-      return candidate
-    }
-  }
-
-  return joinPath(casePath, "exports", `${baseName}-${Date.now()}.pdf`)
 }
 
 async function readCatalogSignature(path: string) {
@@ -79,7 +73,12 @@ async function readCatalogSignature(path: string) {
   }
 }
 
-export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceBookCatalogProps) {
+export function EvidenceBookCatalog({
+  book,
+  casePath,
+  actionsPortal,
+  onResolveBlocker,
+}: EvidenceBookCatalogProps) {
   const openFileTab = useAppStore((state) => state.openFileTab)
   const computePageNumbers = useEvidenceBookStore((state) => state.computePageNumbers)
   const [catalogPdfPath, setCatalogPdfPath] = useState<string | null>(null)
@@ -90,20 +89,23 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
   const [error, setError] = useState<string | null>(null)
   const [previewVersion, setPreviewVersion] = useState(0)
   const [builtSignature, setBuiltSignature] = useState<string | null>(null)
-  const [sourceIssues, setSourceIssues] = useState<EvidenceSourceIssue[]>([])
+  const [readiness, setReadiness] = useState<EvidenceCatalogReadiness | null>(null)
 
   const totalEntries = useMemo(() => countEvidenceCatalogEntries(book), [book])
-  const missingPageEntries = useMemo(() => countEvidenceCatalogMissingPages(book), [book])
   const currentSignature = useMemo(() => buildEvidenceCatalogSignature(book), [book])
-  const previewNeedsRefresh = Boolean(catalogPdfPath && builtSignature && builtSignature !== currentSignature)
-  const exportBaseName = `evidence-book-catalog-${formatDateStamp()}`
+  const previewNeedsRefresh = Boolean(catalogPdfPath && builtSignature !== currentSignature)
+  const blockingEntryCount = readiness?.blockingEntryCount ?? 0
+  const pendingEntryCount = readiness?.pendingEntryCount ?? 0
+  const sourceIssueEntryCount = readiness?.sourceIssueEntryCount ?? 0
+  const sourceIssues = readiness?.sourceIssues ?? []
+  const hasBlockers = blockingEntryCount > 0
 
-  async function loadSourceIssues(sourceBook: EvidenceBook = book) {
+  async function loadCatalogReadiness(sourceBook: EvidenceBook = book) {
     const evidenceDir = joinPath(casePath, "evidence")
     const availablePaths = (
       await listOcrCandidates(evidenceDir, casePath).catch(() => [])
     ).map((entry) => entry.relativePath)
-    return getEvidenceSourceIssues(analyzeEvidenceSources(sourceBook, availablePaths))
+    return analyzeEvidenceCatalogReadiness(sourceBook, availablePaths)
   }
 
   useEffect(() => {
@@ -111,7 +113,7 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
       setCatalogPdfPath(null)
       setCatalogPdfPages(0)
       setBuiltSignature(null)
-      setSourceIssues([])
+      setReadiness(null)
       setError(null)
       setLoading(false)
       return
@@ -125,16 +127,17 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
 
     async function loadSnapshot() {
       setLoading(true)
+      setReadiness(null)
       setError(null)
 
       try {
         const pdfPath = getEvidenceCatalogPdfPath(casePath)
         const signaturePath = getEvidenceCatalogSignaturePath(casePath)
         const exists = await fileExists(pdfPath)
-        const [pages, savedSignature, nextSourceIssues] = await Promise.all([
+        const [pages, savedSignature, nextReadiness] = await Promise.all([
           exists ? getPdfPageCount(pdfPath).catch(() => 0) : Promise.resolve(0),
           readCatalogSignature(signaturePath),
-          loadSourceIssues(),
+          loadCatalogReadiness(),
         ])
 
         if (cancelled) {
@@ -144,7 +147,7 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
         setCatalogPdfPath(exists ? pdfPath : null)
         setCatalogPdfPages(pages)
         setBuiltSignature(savedSignature)
-        setSourceIssues(nextSourceIssues)
+        setReadiness(nextReadiness)
         setPreviewVersion(Date.now())
       } catch (loadError) {
         if (cancelled) {
@@ -154,7 +157,7 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
         setCatalogPdfPath(null)
         setCatalogPdfPages(0)
         setBuiltSignature(null)
-        setSourceIssues([])
+        setReadiness(null)
         setError(loadError instanceof Error ? loadError.message : String(loadError))
       } finally {
         if (!cancelled) {
@@ -170,67 +173,121 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
     }
   }, [building, casePath, currentSignature, totalEntries])
 
+  async function generateLatestCatalogPdf() {
+    setError(null)
+    const nextReadiness = await loadCatalogReadiness()
+    setReadiness(nextReadiness)
+    if (nextReadiness.firstTarget) {
+      onResolveBlocker(nextReadiness.firstTarget)
+      showToast("检测到待处理条目，已返回证据表定位。", "warning")
+      return null
+    }
+    const paginatedBook = await computePageNumbers(casePath, { silent: true })
+    const remainingMissingPages = countEvidenceCatalogMissingPages(paginatedBook)
+    if (remainingMissingPages > 0) {
+      const firstMissingTarget = paginatedBook.groups.flatMap((group) =>
+        group.tableEntries
+          .filter((entry) => !getEntryEffectivePageNumbers(entry))
+          .map((entry) => ({ groupId: group.id, entryId: entry.id })),
+      )[0]
+      if (firstMissingTarget) {
+        onResolveBlocker(firstMissingTarget)
+      }
+      throw createAppError(
+        "MISSING_CONFIG",
+        `自动计算后仍有 ${remainingMissingPages} 条证据未获得装册页码，目录 PDF 未生成。`,
+        {
+          title: "自动页码计算未完成",
+          hint: "这不是要求手工填写页码。请检查相应条目的证据文件绑定后重试。",
+        },
+      )
+    }
+
+    const outputPath = getEvidenceCatalogPdfPath(casePath)
+    const signaturePath = getEvidenceCatalogSignaturePath(casePath)
+    const nextSignature = buildEvidenceCatalogSignature(paginatedBook)
+    const result = await buildEvidenceCatalogPdf(paginatedBook, outputPath)
+    await writeFile(
+      signaturePath,
+      JSON.stringify(
+        {
+          signature: nextSignature,
+          generatedAt: new Date().toISOString(),
+        } satisfies CatalogSignatureRecord,
+        null,
+        2,
+      ),
+    )
+
+    setCatalogPdfPath(result.outputPath)
+    setCatalogPdfPages(result.totalPages)
+    setBuiltSignature(nextSignature)
+    setPreviewVersion(Date.now())
+
+    return result
+  }
+
+  async function resolveCatalogPdfForExport() {
+    if (catalogPdfPath && await fileExists(catalogPdfPath)) {
+      const actualPages = await getPdfPageCount(catalogPdfPath).catch(() => 0)
+      if (isEvidencePdfReusable({
+        previewNeedsRefresh,
+        cachedPages: catalogPdfPages,
+        actualPages,
+      })) {
+        return {
+          outputPath: catalogPdfPath,
+          totalPages: actualPages,
+          reused: true,
+        }
+      }
+    }
+
+    setBuilding(true)
+    const result = await generateLatestCatalogPdf()
+    if (!result) {
+      throw createAppError("ABORTED", "目录仍有待处理条目，未执行导出。")
+    }
+
+    return {
+      outputPath: result.outputPath,
+      totalPages: result.totalPages,
+      reused: false,
+    }
+  }
+
+  function handleCatalogActionError(actionError: unknown, operation: "生成目录" | "导出" | "另存为") {
+    const appError = toAppError(actionError)
+    if (appError.code !== "ABORTED") {
+      setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
+      showErrorToast(actionError, { operation })
+    }
+  }
+
   async function handleBuildCatalog() {
-    if (building || totalEntries === 0) {
+    if (building || savingTarget !== null || totalEntries === 0) {
       return
     }
 
     setBuilding(true)
-    setError(null)
     try {
-      const nextSourceIssues = await loadSourceIssues()
-      setSourceIssues(nextSourceIssues)
-      if (nextSourceIssues.length > 0) {
-        const issueDetails = nextSourceIssues
-          .slice(0, 8)
-          .map((issue) => `${issue.filePath}（${issue.reason}）`)
-        throw createAppError("FILE_IO", "证据目录预检未通过，未生成目录 PDF。", {
-          hint: issueDetails.join("；"),
-        })
+      const result = await generateLatestCatalogPdf()
+      if (!result) {
+        return
       }
-      const paginatedBook = await computePageNumbers(casePath, { silent: true })
-      const remainingMissingPages = countEvidenceCatalogMissingPages(paginatedBook)
-      if (remainingMissingPages > 0) {
-        throw createAppError(
-          "MISSING_CONFIG",
-          `仍有 ${remainingMissingPages} 条证据没有可用的装册页码，未生成目录 PDF。`,
-          { hint: "请返回证据表，为这些条目绑定可装册的 PDF 或图片后重试。" },
-        )
-      }
-
-      const outputPath = getEvidenceCatalogPdfPath(casePath)
-      const signaturePath = getEvidenceCatalogSignaturePath(casePath)
-      const nextSignature = buildEvidenceCatalogSignature(paginatedBook)
-      const result = await buildEvidenceCatalogPdf(paginatedBook, outputPath)
-      await writeFile(
-        signaturePath,
-        JSON.stringify(
-          {
-            signature: nextSignature,
-            generatedAt: new Date().toISOString(),
-          } satisfies CatalogSignatureRecord,
-          null,
-          2,
-        ),
-      )
-
-      setCatalogPdfPath(result.outputPath)
-      setCatalogPdfPages(result.totalPages)
-      setBuiltSignature(nextSignature)
-      setPreviewVersion(Date.now())
       showToast(`目录 PDF 已生成，共 ${result.totalPages} 页。`, "success")
     } catch (buildError) {
-      const appError = toAppError(buildError)
-      if (appError.code !== "ABORTED") {
-        setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
-        showErrorToast(buildError, { operation: "生成目录" })
-      }
+      handleCatalogActionError(buildError, "生成目录")
     } finally {
       setBuilding(false)
     }
   }
 
   async function handleExportToExports() {
+    if (building || savingTarget !== null) {
+      return
+    }
+
     if (!catalogPdfPath) {
       showToast("请先生成目录 PDF。", "info")
       return
@@ -238,17 +295,31 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
 
     setSavingTarget("exports")
     try {
-      const destination = await resolveUniqueExportPath(casePath, exportBaseName)
-      await copyFile(catalogPdfPath, destination)
-      showToast(`已导出到 ${destination}`, "success")
+      const exportSource = await resolveCatalogPdfForExport()
+      const exportResult = await exportEvidencePdfToCaseExports({
+        casePath,
+        sourcePath: exportSource.outputPath,
+        expectedPages: exportSource.totalPages,
+        baseName: buildEvidencePdfExportBaseName("evidence-book-catalog"),
+        documentLabel: "目录 PDF",
+      })
+      showToast(
+        `${exportSource.reused ? "当前最新目录 PDF 已导出" : "目录 PDF 已更新并导出"}，共 ${exportResult.totalPages} 页：${exportResult.destinationPath}`,
+        "success",
+      )
     } catch (saveError) {
-      showErrorToast(saveError, { operation: "导出" })
+      handleCatalogActionError(saveError, "导出")
     } finally {
+      setBuilding(false)
       setSavingTarget(null)
     }
   }
 
   async function handleSaveAs() {
+    if (building || savingTarget !== null) {
+      return
+    }
+
     if (!catalogPdfPath) {
       showToast("请先生成目录 PDF。", "info")
       return
@@ -257,18 +328,32 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
     setSavingTarget("save-as")
     try {
       const destination = await saveDialog({
-        defaultPath: joinPath(casePath, "exports", `${exportBaseName}.pdf`),
+        defaultPath: joinPath(
+          casePath,
+          "exports",
+          `${buildEvidencePdfExportBaseName("evidence-book-catalog")}.pdf`,
+        ),
         title: "另存为",
       })
       if (!destination) {
         return
       }
 
-      await copyFile(catalogPdfPath, destination)
-      showToast(`已另存为 ${destination}`, "success")
+      const exportSource = await resolveCatalogPdfForExport()
+      const totalPages = await copyEvidencePdfVerified({
+        sourcePath: exportSource.outputPath,
+        destinationPath: destination,
+        expectedPages: exportSource.totalPages,
+        documentLabel: "目录 PDF",
+      })
+      showToast(
+        `${exportSource.reused ? "当前最新目录 PDF 已另存为" : "目录 PDF 已更新并另存为"}，共 ${totalPages} 页：${destination}`,
+        "success",
+      )
     } catch (saveError) {
-      showErrorToast(saveError, { operation: "另存为" })
+      handleCatalogActionError(saveError, "另存为")
     } finally {
+      setBuilding(false)
       setSavingTarget(null)
     }
   }
@@ -309,11 +394,30 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
             type="button"
             size="sm"
             className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
-            onClick={() => void handleBuildCatalog()}
-            disabled={loading || building || totalEntries === 0}
+            onClick={() => {
+              if (readiness?.firstTarget) {
+                onResolveBlocker(readiness.firstTarget)
+                return
+              }
+
+              void handleBuildCatalog()
+            }}
+            disabled={loading || building || savingTarget !== null || totalEntries === 0}
           >
-            <RefreshCw className={cn("size-3.5", building && "animate-spin")} aria-hidden="true" />
-            {building ? "计算并生成…" : catalogPdfPath ? "重新生成" : "生成目录 PDF"}
+            {hasBlockers ? (
+              <TriangleAlert className="size-3.5" aria-hidden="true" />
+            ) : (
+              <RefreshCw className={cn("size-3.5", building && "animate-spin")} aria-hidden="true" />
+            )}
+            {building
+              ? "计算并生成…"
+              : pendingEntryCount > 0
+                ? "处理待补充项"
+                : sourceIssueEntryCount > 0
+                  ? "处理装册文件"
+                  : catalogPdfPath
+                    ? "重新生成"
+                    : "生成目录 PDF"}
           </Button>
         </div>,
         actionsPortal,
@@ -324,21 +428,29 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
           <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="证据目录概览">
             <CatalogStat label="证据组" value={book.groups.length} />
             <CatalogStat label="目录条目" value={totalEntries} />
-            <CatalogStat label="待生成页码" value={missingPageEntries} warning={missingPageEntries > 0} />
+            <CatalogStat
+              label="待处理条目"
+              value={loading && !readiness ? "…" : blockingEntryCount}
+              warning={blockingEntryCount > 0}
+            />
             <CatalogStat label="目录 PDF" value={`${catalogPdfPages} 页`} />
           </section>
 
-          {previewNeedsRefresh || missingPageEntries > 0 || sourceIssues.length > 0 || error ? (
+          {previewNeedsRefresh || hasBlockers || error ? (
             <div className="space-y-2">
               {previewNeedsRefresh ? <CatalogNotice>证据表内容或页码已变化，请重新生成目录 PDF。</CatalogNotice> : null}
-              {missingPageEntries > 0 ? (
+              {pendingEntryCount > 0 ? (
                 <CatalogNotice>
-                  当前有 {missingPageEntries} 条目录项尚未生成装册页码。点击“生成目录 PDF”时会自动计算；未绑定可装册文件的条目需要先完成绑定。
+                  <p>还有 {pendingEntryCount} 条“待补充”证据，暂不能生成目录。</p>
+                  <p className="mt-1">
+                    请在证据表中重新匹配对应证据组，或手工补齐证据名称、内容并绑定 PDF/JPG/JPEG/PNG。处理完成后，页码会在生成目录时自动计算，无需手工填写。
+                  </p>
                 </CatalogNotice>
               ) : null}
-              {sourceIssues.length > 0 ? (
+              {sourceIssueEntryCount > 0 ? (
                 <CatalogNotice>
-                  <p>有 {sourceIssues.length} 个已绑定文件未通过目录预检。</p>
+                  <p>还有 {sourceIssueEntryCount} 条证据绑定的文件无法参与装册。</p>
+                  <p className="mt-1">请重新绑定 PDF/JPG/JPEG/PNG；DOCX 需要先转换为 PDF。</p>
                   <div className="mt-1 space-y-0.5">
                     {sourceIssues.slice(0, 8).map((issue) => (
                       <p key={`${issue.filePath}:${issue.reason}`} className="break-all font-mono text-[10px]">{issue.filePath}：{issue.reason}</p>
@@ -398,7 +510,7 @@ export function EvidenceBookCatalog({ book, casePath, actionsPortal }: EvidenceB
           </section>
 
           <footer className="px-1 pb-2 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
-            目录生成会更新自动装册页码，但不修改证据册历史文件格式或手工覆盖值。
+            装册页码会根据已绑定的可装册文件自动计算，无需预先填写；已有手工覆盖值仍会保留。
           </footer>
         </div>
       </div>

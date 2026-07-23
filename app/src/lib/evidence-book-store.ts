@@ -234,8 +234,19 @@ function deriveProofItemStatusFromEntries(entries: EvidenceTableEntry[]): ProofI
   return entries.some((entry) => !entry.isPlaceholder) ? "matched" : "unmatched"
 }
 
-function deriveEntryPlaceholderState(entry: EvidenceTableEntry, nextFilePaths: string[]) {
-  return !(entry.name && entry.name !== "待补充" && entry.content.trim() && nextFilePaths.length > 0)
+function deriveEntryPlaceholderState(
+  entry: EvidenceTableEntry,
+  patch?: {
+    name?: string
+    content?: string
+    filePaths?: string[]
+  },
+) {
+  const nextName = trimText(patch?.name ?? entry.name)
+  const nextContent = trimText(patch?.content ?? entry.content)
+  const nextFilePaths = patch?.filePaths ?? entry.filePaths
+
+  return !(nextName && nextName !== "待补充" && nextContent && nextFilePaths.length > 0)
 }
 
 async function writeHydratedEvidenceBook(casePath: string, book: EvidenceBook) {
@@ -589,28 +600,42 @@ export async function updateTableEntry(
 
       return {
         ...group,
-        tableEntries: group.tableEntries.map((entry) =>
-          entry.id === entryId
-            ? {
-                ...entry,
-                number: patch.number !== undefined ? (trimText(patch.number) || entry.number) : entry.number,
-                name: patch.name !== undefined ? trimText(patch.name) : entry.name,
-                dates: patch.dates ? normalizeDates(patch.dates) : entry.dates,
-                content: patch.content !== undefined ? trimText(patch.content) : entry.content,
-                filePaths: patch.filePaths
-                  ? patch.filePaths.map(normalizeEvidenceFilePath).filter(Boolean)
-                  : entry.filePaths,
-                pageNumbers:
-                  'pageNumbers' in patch ? normalizePageNumberText(patch.pageNumbers) : entry.pageNumbers,
-                manualPageNumbers:
-                  'manualPageNumbers' in patch
-                    ? normalizePageNumberText(patch.manualPageNumbers)
-                    : entry.manualPageNumbers,
-                source: 'source' in patch ? patch.source : entry.source,
-                isPlaceholder: patch.isPlaceholder ?? entry.isPlaceholder,
-              }
-            : entry,
-        ),
+        tableEntries: group.tableEntries.map((entry) => {
+          if (entry.id !== entryId) {
+            return entry
+          }
+
+          const nextName = patch.name !== undefined ? trimText(patch.name) : entry.name
+          const nextContent = patch.content !== undefined ? trimText(patch.content) : entry.content
+          const nextFilePaths = patch.filePaths !== undefined
+            ? patch.filePaths.map(normalizeEvidenceFilePath).filter(Boolean)
+            : entry.filePaths
+          const shouldRecomputePlaceholder =
+            patch.name !== undefined || patch.content !== undefined || patch.filePaths !== undefined
+
+          return {
+            ...entry,
+            number: patch.number !== undefined ? (trimText(patch.number) || entry.number) : entry.number,
+            name: nextName,
+            dates: patch.dates ? normalizeDates(patch.dates) : entry.dates,
+            content: nextContent,
+            filePaths: nextFilePaths,
+            pageNumbers:
+              'pageNumbers' in patch ? normalizePageNumberText(patch.pageNumbers) : entry.pageNumbers,
+            manualPageNumbers:
+              'manualPageNumbers' in patch
+                ? normalizePageNumberText(patch.manualPageNumbers)
+                : entry.manualPageNumbers,
+            source: 'source' in patch ? patch.source : entry.source,
+            isPlaceholder: shouldRecomputePlaceholder
+              ? deriveEntryPlaceholderState(entry, {
+                  name: nextName,
+                  content: nextContent,
+                  filePaths: nextFilePaths,
+                })
+              : (patch.isPlaceholder ?? entry.isPlaceholder),
+          }
+        }),
       }
     }),
   }))
@@ -840,7 +865,7 @@ export async function cleanupStaleEvidenceReferences(casePath: string): Promise<
         return {
           ...entry,
           filePaths: nextFilePaths,
-          isPlaceholder: deriveEntryPlaceholderState(entry, nextFilePaths),
+          isPlaceholder: deriveEntryPlaceholderState(entry, { filePaths: nextFilePaths }),
           pageNumbers: undefined,
         }
       })

@@ -57,8 +57,8 @@
 
 ### 目录与装册
 
-- 目录移除重复的标题、状态和说明页头，四项统计直接进入内容区；生成主操作和保存/导出菜单移动到主 Tabs 栏右侧。生成目录前按当前装册顺序自动计算正文页码，仍无法得到页码的条目改为提示补齐可装册文件绑定，不生成空页码目录。目录 PDF 可通过“新窗口打开”进入主工作区文件 Tab。
-- 装册同样移除重复页头，并把生成、保存与导出操作移动到主 Tabs 栏右侧；内容区保留紧凑排序栏和大预览区，排序项展示文件类型、页码区间、页数和纳入状态，装册 PDF 也可直接在主工作区文件 Tab 打开。
+- 目录移除重复的标题、状态和说明页头，四项统计直接进入内容区；生成主操作和保存/导出菜单移动到主 Tabs 栏右侧。“待生成页码”改为按根因统计的“待处理条目”：有效绑定 PDF/JPG/JPEG/PNG、但尚未首次计算页码的条目视为可生成；匹配失败、字段待补充、未绑定文件或文件缺失/格式不支持时才阻断。阻断状态下主按钮切换为处理入口，返回证据表后自动展开、滚动并高亮首个问题条目；问题清零后恢复生成操作并自动计算页码，不引导用户手工填写首次页码。目录 PDF 可通过“新窗口打开”进入主工作区文件 Tab。
+- 装册同样移除重复页头，并把生成、保存与导出操作移动到主 Tabs 栏右侧；内容区将装册顺序与装册 PDF 预览强制保持双列并排，排序项展示文件类型、页码区间、页数和纳入状态。“新窗口打开”始终显示，未生成 PDF 时禁用，生成后可直接进入主工作区文件 Tab。
 - 预检失败、页码待自动生成、顺序变化和跳过文件均保留阻断或提示语义。
 - 目录签名、页序文件、缓存 PDF、exports 导出和另存为路径规则保持不变。
 
@@ -84,7 +84,7 @@
 ```bash
 cd app
 npm run typecheck
-npm test -- src/lib/__tests__/evidence-book-store.test.ts src/lib/__tests__/evidence-export.test.ts src/lib/__tests__/evidence-pagination.test.ts src/lib/__tests__/evidence-processing-errors.test.ts src/stores/__tests__/evidence-book-store.test.ts
+npm test -- src/lib/__tests__/evidence-book-store.test.ts src/lib/__tests__/evidence-catalog.test.ts src/lib/__tests__/evidence-export.test.ts src/lib/__tests__/evidence-pagination.test.ts src/lib/__tests__/evidence-processing-errors.test.ts src/stores/__tests__/evidence-book-store.test.ts
 npm run audit:ui:update
 npm run audit:ui
 npm run build
@@ -99,6 +99,6 @@ Windows 真机至少检查：
 4. 元信息、证据组、证明条目、内容编辑和装册页码修正 Dialog 的正常、禁用、加载、错误与长内容状态。
 5. 证据组/证明条目删除 AlertDialog 不误删，取消与连续操作正常。
 6. 表格内联编辑、手工插行、逐组重跑、草稿/笔记导出正常。
-7. 目录的生成、保存与导出操作位于主 Tabs 栏右侧；签名失效提示、正文页码自动计算、exports 导出、另存为及 PDF“新窗口打开”正常。
+7. 目录的生成、保存与导出操作位于主 Tabs 栏右侧；有效绑定但尚无页码时可直接生成，存在待补充或装册文件异常时主按钮切换为处理入口，并能返回证据表自动展开、定位和高亮首个问题条目；修复后正文页码自动计算，exports 导出、另存为及 PDF“新窗口打开”正常。
 8. 装册的生成、保存与导出操作位于主 Tabs 栏右侧；拖拽、默认顺序恢复、页码重算、预检阻断、跳过文件提示、PDF 导出及“新窗口打开”正常。
 9. 断网、慢磁盘、大量文件、长文件名和暗色主题下状态仍可辨识。

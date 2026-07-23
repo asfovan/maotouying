@@ -19,3 +19,26 @@ export function resolvePdfPageInput(
 
   return Math.min(Math.max(1, requestedPage), numPages)
 }
+
+export interface PdfCarouselWindow {
+  pages: number[]
+  selectedIndex: number
+}
+
+export function buildPdfCarouselWindow(
+  currentPage: number,
+  numPages: number,
+): PdfCarouselWindow {
+  if (numPages < 1) {
+    return { pages: [], selectedIndex: 0 }
+  }
+
+  const normalizedPage = Math.min(Math.max(1, currentPage), numPages)
+  const pages = [normalizedPage - 1, normalizedPage, normalizedPage + 1]
+    .filter((page) => page >= 1 && page <= numPages)
+
+  return {
+    pages,
+    selectedIndex: pages.indexOf(normalizedPage),
+  }
+}

@@ -177,6 +177,7 @@
         "src/components/timeline/timeline-panel.tsx",
         "src/components/timeline/timeline-status-sidebar.tsx",
         "src/components/ui/alert-dialog.tsx",
+        "src/components/ui/carousel.tsx",
         "src/components/ui/dialog.tsx",
         "src/components/update/mandatory-update-dialog.tsx",
         "src/components/workflows/vip-required-dialog.tsx",
@@ -186,6 +187,15 @@
         "src/main.tsx"
       ],
       "modifications": "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。"
+    },
+    {
+      "module": "carousel",
+      "upstream": "shadcn@4.14.0 base-nova/carousel + embla-carousel-react@8.6.0",
+      "status": "已同步",
+      "consumers": [
+        "src/components/editor/pdf-canvas-preview.tsx"
+      ],
+      "modifications": "通过 shadcn CLI 同步上游结构，使用项目 Button、路径别名与 Lucide 图标，并将无障碍标签本地化为中文；PDF 消费者采用上一页/当前页/下一页三页窗口，避免整本 PDF 同时渲染。"
     },
     {
       "module": "checkbox",
@@ -1069,6 +1079,10 @@
   ],
   "deferredVerification": {
     "components": {
+      "carousel": {
+        "phase": "PHASE 7",
+        "reason": "共享 PDF 预览的按钮、拖拽/触控翻页、页码跳转、边界禁用及放大后滚动等待 PHASE 7 Windows 真机验收。"
+      },
       "checkbox": {
         "phase": "PHASE 6",
         "reason": "合同审查重点关注项新增 Checkbox 消费者，随 PHASE 6 真机验收；文档脱敏消费者仍在 PHASE 9 复验。"

@@ -6,7 +6,7 @@ import { CSS } from "@dnd-kit/utilities"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import { ChevronDown, Download, ExternalLink, Eye, Files, GripVertical, RefreshCw, Save as SaveIcon, TriangleAlert } from "lucide-react"
 import { buildEvidencePrintPdf, getPdfPageCount, type BuildEvidencePrintPdfSkippedFile } from "@/commands/documents"
-import { copyFile, fileExists } from "@/commands/fs"
+import { fileExists } from "@/commands/fs"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { Badge } from "@/components/ui/badge"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -36,6 +36,12 @@ import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { createAppError, toAppError } from "@/lib/app-error"
+import {
+  buildEvidencePdfExportBaseName,
+  copyEvidencePdfVerified,
+  exportEvidencePdfToCaseExports,
+  isEvidencePdfReusable,
+} from "@/lib/evidence-pdf-export"
 import type { EvidenceBook } from "@/types/evidence"
 
 interface EvidenceBookPagesProps {
@@ -64,28 +70,8 @@ function formatFileKind(filePath: string) {
   }
 }
 
-function formatDateStamp() {
-  const now = new Date()
-  const year = now.getFullYear()
-  const month = String(now.getMonth() + 1).padStart(2, "0")
-  const day = String(now.getDate()).padStart(2, "0")
-  return `${year}-${month}-${day}`
-}
-
 function getCachedPrintPdfPath(casePath: string) {
   return joinPath(casePath, ".zhenguo", "evidence-book-print.pdf")
-}
-
-async function resolveUniqueExportPath(casePath: string, baseName: string) {
-  for (let index = 0; index < 100; index += 1) {
-    const suffix = index === 0 ? "" : `-${index + 1}`
-    const candidate = joinPath(casePath, "exports", `${baseName}${suffix}.pdf`)
-    if (!(await fileExists(candidate))) {
-      return candidate
-    }
-  }
-
-  return joinPath(casePath, "exports", `${baseName}-${Date.now()}.pdf`)
 }
 
 function recalculatePaginationItems(items: EvidencePaginationItem[]) {
@@ -393,10 +379,75 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
     (sourceIssues.length > 0 ||
       (builtOrderSignature && currentOrderSignature !== builtOrderSignature)),
   )
-  const exportBaseName = `evidence-book-print-${formatDateStamp()}`
+  async function generateLatestPdf() {
+    setError(null)
+    setBuildSkippedFiles([])
+    const preflightSnapshot = await loadPaginationSnapshot()
+    setSourceIssues(preflightSnapshot.sourceIssues)
+    setBoundFileCount(preflightSnapshot.boundFileCount)
+    if (preflightSnapshot.sourceIssues.length > 0) {
+      throw createAppError("FILE_IO", "证据材料预检未通过，未生成装册 PDF。", {
+        hint: preflightSnapshot.sourceIssues
+          .slice(0, 8)
+          .map((issue) => `${issue.filePath}（${issue.reason}）`)
+          .join("；"),
+      })
+    }
+    await computePageNumbers(casePath, { silent: true })
+    const snapshot = await loadPaginationSnapshot()
+    setItems(snapshot.pagination.items)
+    const buildResult = await buildEvidencePrintPdf(
+      snapshot.pagination.items.map((item) => joinPath(casePath, item.filePath)),
+      getCachedPrintPdfPath(casePath),
+    )
+    setMergedPdfPath(buildResult.outputPath)
+    setMergedPdfPages(buildResult.totalPages)
+    setBuildSkippedFiles(buildResult.skippedFiles)
+    setSourceIssues(snapshot.sourceIssues)
+    setBoundFileCount(snapshot.boundFileCount)
+    setPreviewVersion(Date.now())
+    setBuiltOrderSignature(
+      buildOrderSignature(snapshot.pagination.items.map((item) => item.filePath)),
+    )
+
+    return buildResult
+  }
+
+  async function resolvePdfForExport() {
+    if (mergedPdfPath && await fileExists(mergedPdfPath)) {
+      const actualPages = await getPdfPageCount(mergedPdfPath).catch(() => 0)
+      if (isEvidencePdfReusable({
+        previewNeedsRefresh,
+        cachedPages: mergedPdfPages,
+        actualPages,
+      })) {
+        return {
+          outputPath: mergedPdfPath,
+          totalPages: actualPages,
+          reused: true,
+        }
+      }
+    }
+
+    setBuilding(true)
+    const buildResult = await generateLatestPdf()
+    return {
+      outputPath: buildResult.outputPath,
+      totalPages: buildResult.totalPages,
+      reused: false,
+    }
+  }
+
+  function handlePdfActionError(actionError: unknown, operation: "装册" | "导出" | "另存为") {
+    const appError = toAppError(actionError)
+    if (appError.code !== "ABORTED") {
+      setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
+      showErrorToast(actionError, { operation })
+    }
+  }
 
   async function handleBuildPdf() {
-    if (building) {
+    if (building || savingTarget !== null) {
       return
     }
 
@@ -406,68 +457,54 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
     }
 
     setBuilding(true)
-    setError(null)
-    setBuildSkippedFiles([])
     try {
-      const preflightSnapshot = await loadPaginationSnapshot()
-      setSourceIssues(preflightSnapshot.sourceIssues)
-      setBoundFileCount(preflightSnapshot.boundFileCount)
-      if (preflightSnapshot.sourceIssues.length > 0) {
-        throw createAppError("FILE_IO", "证据材料预检未通过，未生成装册 PDF。", {
-          hint: preflightSnapshot.sourceIssues
-            .slice(0, 8)
-            .map((issue) => `${issue.filePath}（${issue.reason}）`)
-            .join("；"),
-        })
-      }
-      await computePageNumbers(casePath, { silent: true })
-      const snapshot = await loadPaginationSnapshot()
-      setItems(snapshot.pagination.items)
-      const buildResult = await buildEvidencePrintPdf(
-        snapshot.pagination.items.map((item) => joinPath(casePath, item.filePath)),
-        getCachedPrintPdfPath(casePath),
-      )
-      setMergedPdfPath(buildResult.outputPath)
-      setMergedPdfPages(buildResult.totalPages)
-      setBuildSkippedFiles(buildResult.skippedFiles)
-      setSourceIssues(snapshot.sourceIssues)
-      setBoundFileCount(snapshot.boundFileCount)
-      setPreviewVersion(Date.now())
-      setBuiltOrderSignature(
-        buildOrderSignature(snapshot.pagination.items.map((item) => item.filePath)),
-      )
+      const buildResult = await generateLatestPdf()
       showToast(`装册 PDF 已生成，共 ${buildResult.totalPages} 页。`, "success")
     } catch (buildError) {
-      const appError = toAppError(buildError)
-      if (appError.code !== "ABORTED") {
-        setError(appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail)
-        showErrorToast(buildError, { operation: "装册" })
-      }
+      handlePdfActionError(buildError, "装册")
     } finally {
       setBuilding(false)
     }
   }
 
   async function handleExportToExports() {
-    if (!mergedPdfPath) {
+    if (building || savingTarget !== null) {
+      return
+    }
+
+    if (!items.some((item) => isEvidencePrintablePath(item.filePath))) {
       showToast("请先生成装册 PDF。", "info")
       return
     }
 
     setSavingTarget("exports")
     try {
-      const destination = await resolveUniqueExportPath(casePath, exportBaseName)
-      await copyFile(mergedPdfPath, destination)
-      showToast(`已导出到 ${destination}`, "success")
+      const exportSource = await resolvePdfForExport()
+      const exportResult = await exportEvidencePdfToCaseExports({
+        casePath,
+        sourcePath: exportSource.outputPath,
+        expectedPages: exportSource.totalPages,
+        baseName: buildEvidencePdfExportBaseName("evidence-book-print"),
+        documentLabel: "装册 PDF",
+      })
+      showToast(
+        `${exportSource.reused ? "当前最新装册 PDF 已导出" : "装册 PDF 已更新并导出"}，共 ${exportResult.totalPages} 页：${exportResult.destinationPath}`,
+        "success",
+      )
     } catch (saveError) {
-      showErrorToast(saveError, { operation: "导出" })
+      handlePdfActionError(saveError, "导出")
     } finally {
+      setBuilding(false)
       setSavingTarget(null)
     }
   }
 
   async function handleSaveAs() {
-    if (!mergedPdfPath) {
+    if (building || savingTarget !== null) {
+      return
+    }
+
+    if (!items.some((item) => isEvidencePrintablePath(item.filePath))) {
       showToast("请先生成装册 PDF。", "info")
       return
     }
@@ -475,18 +512,32 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
     setSavingTarget("save-as")
     try {
       const destination = await saveDialog({
-        defaultPath: joinPath(casePath, "exports", `${exportBaseName}.pdf`),
+        defaultPath: joinPath(
+          casePath,
+          "exports",
+          `${buildEvidencePdfExportBaseName("evidence-book-print")}.pdf`,
+        ),
         title: "另存为",
       })
       if (!destination) {
         return
       }
 
-      await copyFile(mergedPdfPath, destination)
-      showToast(`已另存为 ${destination}`, "success")
+      const exportSource = await resolvePdfForExport()
+      const totalPages = await copyEvidencePdfVerified({
+        sourcePath: exportSource.outputPath,
+        destinationPath: destination,
+        expectedPages: exportSource.totalPages,
+        documentLabel: "装册 PDF",
+      })
+      showToast(
+        `${exportSource.reused ? "当前最新装册 PDF 已另存为" : "装册 PDF 已更新并另存为"}，共 ${totalPages} 页：${destination}`,
+        "success",
+      )
     } catch (saveError) {
-      showErrorToast(saveError, { operation: "另存为" })
+      handlePdfActionError(saveError, "另存为")
     } finally {
+      setBuilding(false)
       setSavingTarget(null)
     }
   }
@@ -571,7 +622,7 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
             size="sm"
             className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
             onClick={() => void handleBuildPdf()}
-            disabled={loading || building || items.length === 0}
+            disabled={loading || building || savingTarget !== null || items.length === 0}
           >
             <RefreshCw className={cn("size-3.5", building && "animate-spin")} aria-hidden="true" />
             {building ? "生成中…" : mergedPdfPath ? "重新生成" : "生成装册 PDF"}
@@ -616,7 +667,7 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
                 ) : null}
               </div>
             ) : (
-              <div className="grid min-h-[620px] gap-4 xl:grid-cols-[360px_minmax(0,1fr)]">
+              <div className="grid min-h-[620px] grid-cols-[360px_minmax(0,1fr)] gap-4">
                 <section className="min-h-0 overflow-hidden rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
                   <div className="flex items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-3">
                     <div className="min-w-0">
@@ -676,21 +727,20 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
                           {mergedPdfPath ? getFileName(mergedPdfPath) : "调整顺序后生成最新装册文件"}
                         </p>
                       </div>
-                      {mergedPdfPath ? (
-                        <div className="flex shrink-0 items-center gap-2">
-                          <Badge variant="muted" size="xs">{mergedPdfPages} 页</Badge>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            className="h-7 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-[11px] shadow-none"
-                            onClick={handleOpenInWorkspace}
-                          >
-                            <ExternalLink className="size-3.5" aria-hidden="true" />
-                            新窗口打开
-                          </Button>
-                        </div>
-                      ) : null}
+                      <div className="flex shrink-0 items-center gap-2">
+                        {mergedPdfPath ? <Badge variant="muted" size="xs">{mergedPdfPages} 页</Badge> : null}
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-[11px] shadow-none"
+                          onClick={handleOpenInWorkspace}
+                          disabled={!mergedPdfPath}
+                        >
+                          <ExternalLink className="size-3.5" aria-hidden="true" />
+                          新窗口打开
+                        </Button>
+                      </div>
                     </div>
 
                     <div className="mt-3 space-y-2">
