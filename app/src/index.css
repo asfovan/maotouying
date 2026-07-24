@@ -76,6 +76,7 @@
     --action-hover: #DCDBD1;
     --action-foreground: #252622;
     --emphasis: #454641;
+    --modal-overlay: rgb(75 76 71 / 16%);
     --background: #F2EEE6;
     --foreground: #252622;
     --card: #FAF9F5;
@@ -111,6 +112,12 @@
 }
 
 @layer components {
+  .ui-modal-overlay {
+    background-color: var(--modal-overlay);
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+  }
+
   .skills-reference-surface {
     --skill-canvas: #FAF9F5;
     --skill-card: #FFFFFF;
@@ -274,6 +281,7 @@
     --action-hover: var(--accent);
     --action-foreground: var(--primary-foreground);
     --emphasis: var(--foreground);
+    --modal-overlay: rgb(0 0 0 / 42%);
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);

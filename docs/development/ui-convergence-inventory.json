@@ -59,7 +59,7 @@
         "src/components/timeline/timeline-file-list.tsx",
         "src/components/timeline/timeline-panel.tsx"
       ],
-      "modifications": "同步 Base UI 结构，增加视口高度保护与 size 数据属性。"
+      "modifications": "同步 Base UI 结构，增加视口高度保护与 size 数据属性；遮罩复用全局 ui-modal-overlay 视觉；嵌套确认框强制渲染 Backdrop 并提升至 z-90，确保覆盖父级 Dialog。"
     },
     {
       "module": "avatar",
@@ -270,7 +270,7 @@
         "src/components/timeline/timeline-event-edit-dialog.tsx",
         "src/components/workflows/vip-required-dialog.tsx"
       ],
-      "modifications": "新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer。"
+      "modifications": "新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer；遮罩复用全局 ui-modal-overlay 视觉。"
     },
     {
       "module": "drawer",
@@ -281,7 +281,7 @@
         "src/components/search/search-file-drawer.tsx",
         "src/components/timeline/timeline-file-drawer.tsx"
       ],
-      "modifications": "同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索、证据与时间线来源文件预览统一使用右向侧滑、模态遮罩、65%/960px 宽度和窄窗口全宽回退。"
+      "modifications": "同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索、证据与时间线来源文件预览统一使用右向侧滑、全局 ui-modal-overlay 遮罩、65%/960px 宽度和窄窗口全宽回退。"
     },
     {
       "module": "dropdown-menu",
@@ -471,7 +471,7 @@
       "consumers": [
         "src/components/document-desensitization/document-desensitization-config.tsx"
       ],
-      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API；遮罩复用全局 ui-modal-overlay 视觉。"
     },
     {
       "module": "sonner",
