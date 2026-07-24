@@ -44,10 +44,10 @@ function LargeWorkspaceDialog({
       <DialogContent size="workspace" className="h-[min(780px,calc(100dvh-3rem))] w-[min(1080px,calc(100vw-3rem))] gap-0 p-0">
         <DialogTitle className="sr-only">{title}</DialogTitle>
         <DialogBody className="grid h-full grid-cols-[232px_minmax(0,1fr)] overflow-hidden">
-          <aside className="min-h-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar">
+          <aside className="min-h-0 overflow-hidden bg-left-sidebar">
             <Suspense fallback={<LoadingPane />}>{nav}</Suspense>
           </aside>
-          <main className="min-h-0 overflow-hidden bg-workspace">
+          <main className="min-h-0 overflow-hidden bg-[#FAF9F5]">
             <Suspense fallback={<LoadingPane />}>{children}</Suspense>
           </main>
         </DialogBody>

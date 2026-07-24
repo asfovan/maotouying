@@ -50,7 +50,7 @@ export function SettingsNav() {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="border-b px-3 py-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+      <div className="px-3 pb-2 pt-[13px] text-sm font-semibold uppercase tracking-wide text-muted-foreground">
         设置
       </div>
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-3">

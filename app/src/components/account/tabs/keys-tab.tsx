@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from "react"
-import { AlertTriangle, KeyRound, Loader2, RefreshCw, RotateCcw } from "lucide-react"
+import { useCallback, useEffect, useState, type ReactNode } from "react"
+import { AlertTriangle, KeyRound, Loader2, RefreshCw } from "lucide-react"
 import { RegenerateKeyDialog } from "@/components/account/dialogs/regenerate-key-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -42,95 +42,118 @@ export function KeysTab() {
   }, [reload])
 
   return (
-    <div className="mx-auto max-w-5xl px-8 py-8">
-      <section className="rounded-lg border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
-          <div>
-            <h3 className="text-base font-semibold">API Key</h3>
-            <p className="mt-1 text-xs text-muted-foreground">猫头鹰网关 Key 由账户自动管理</p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={reload} disabled={loading}>
-              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-              刷新
-            </Button>
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={() => setDialogOpen(true)}
-            >
-              <RotateCcw className="h-4 w-4" />
-              重新生成
+    <div className="px-8 pb-10">
+      {error ? (
+        <section className="border-b border-[#E7E5DE] pb-[14px] pt-6">
+          <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
+            <div className="flex items-start gap-2 text-xs text-destructive">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{error}</span>
+            </div>
+            <Button type="button" variant="outline" size="sm" className="mt-4 text-xs" onClick={reload}>
+              <RefreshCw className="h-4 w-4" />
+              重试
             </Button>
           </div>
-        </div>
-
-        {error ? (
-          <div className="p-5">
-            <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
-              <div className="flex items-start gap-2 text-sm text-destructive">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{error}</span>
+        </section>
+      ) : loading ? (
+        <LoadingState text="加载 API Key..." />
+      ) : keys.length === 0 ? (
+        <section className="border-b border-[#E7E5DE] pb-[30px] pt-10 text-center">
+          <KeyRound className="mx-auto h-8 w-8 text-muted-foreground" />
+          <p className="mt-3 text-xs text-muted-foreground">当前账户无 API Key，请联系管理员</p>
+        </section>
+      ) : (
+        <div>
+          {keys.map((item, index) => (
+            <div key={item.id}>
+              <div className="border-b border-[#E7E5DE] pb-[14px] pt-6">
+                <KeyField
+                  label="API KEY"
+                  action={index === 0 ? (
+                    <div className="flex shrink-0 items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon-sm"
+                        tooltip="刷新 API Key"
+                        className="text-muted-foreground hover:bg-surface-hover hover:text-muted-foreground"
+                        onClick={reload}
+                        disabled={loading}
+                      >
+                        {loading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <RefreshCw className="h-4 w-4" />
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="bg-[#FBF4F3] text-xs font-normal hover:bg-[#F6E8E6]"
+                        onClick={() => setDialogOpen(true)}
+                      >
+                        <KeyRound className="h-4 w-4" />
+                        重新生成
+                      </Button>
+                    </div>
+                  ) : undefined}
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="block truncate font-mono text-xs text-muted-foreground">
+                      {item.keyMasked}
+                    </span>
+                    <Badge
+                      variant={item.status === "active" ? undefined : "muted"}
+                      size="xs"
+                      className={item.status === "active"
+                        ? "shrink-0 border-[#79AA88] bg-[#EEF5F0] font-normal text-[#287D46]"
+                        : "shrink-0 font-normal"}
+                    >
+                      {formatStatus(item.status)}
+                    </Badge>
+                  </div>
+                </KeyField>
               </div>
-              <Button type="button" variant="outline" size="sm" className="mt-4" onClick={reload}>
-                <RefreshCw className="h-4 w-4" />
-                重试
-              </Button>
+              <div className="border-b border-[#E7E5DE] pb-[14px] pt-6">
+                <KeyField label="创建时间">
+                  <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                    <span className="text-sm text-muted-foreground">
+                      {formatDateTime(item.created_at)}
+                    </span>
+                    <span className="text-xs text-muted-foreground/60">
+                      上次使用：{formatRelativeTime(item.last_used_at)}
+                    </span>
+                  </div>
+                </KeyField>
+              </div>
             </div>
-          </div>
-        ) : loading ? (
-          <LoadingState text="加载 API Key..." />
-        ) : keys.length === 0 ? (
-          <div className="p-5">
-            <div className="rounded-lg border bg-muted/20 p-6 text-center">
-              <KeyRound className="mx-auto h-8 w-8 text-muted-foreground" />
-              <p className="mt-3 text-sm font-medium">当前账户无 API Key,请联系管理员</p>
-              <Button type="button" variant="outline" size="sm" className="mt-4" onClick={reload}>
-                <RefreshCw className="h-4 w-4" />
-                刷新
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="border-b bg-muted/30 text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-3 font-medium">名称</th>
-                  <th className="px-4 py-3 font-medium">API Key</th>
-                  <th className="px-4 py-3 font-medium">状态</th>
-                  <th className="px-4 py-3 font-medium">用量</th>
-                  <th className="px-4 py-3 font-medium">上次使用</th>
-                  <th className="px-4 py-3 font-medium">创建时间</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {keys.map((item) => (
-                  <tr key={item.id} className="hover:bg-surface-hover">
-                    <td className="px-4 py-3 font-medium">{item.name || "default"}</td>
-                    <td className="px-4 py-3 font-mono text-xs">{item.keyMasked}</td>
-                    <td className="px-4 py-3">
-                      <Badge variant={item.status === "active" ? "success" : "muted"}>
-                        {item.status}
-                      </Badge>
-                    </td>
-                    <td className="px-4 py-3">{formatQuota(item)}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{formatRelativeTime(item.last_used_at)}</td>
-                    <td className="px-4 py-3 text-muted-foreground">{formatDateTime(item.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+          ))}
+        </div>
+      )}
 
-      <RegenerateKeyDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        onSuccess={reload}
-      />
+      <RegenerateKeyDialog open={dialogOpen} onOpenChange={setDialogOpen} onSuccess={reload} />
+    </div>
+  )
+}
+
+function KeyField({
+  label,
+  action,
+  children,
+}: {
+  label: string
+  action?: ReactNode
+  children: ReactNode
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div className="text-sm font-medium">{label}</div>
+        {action}
+      </div>
+      {children}
     </div>
   )
 }
@@ -150,20 +173,14 @@ function maskKey(plain: string): string {
   return `${plain.slice(0, 3)}***${plain.slice(-4)}`
 }
 
-function formatQuota(item: KeyListItem): string {
-  if (!item.quota) {
-    return `${formatCurrency(item.quota_used)} / 不限`
+function formatStatus(status: string): string {
+  if (status === "active") {
+    return "正常"
   }
-  return `${formatCurrency(item.quota_used)} / ${formatCurrency(item.quota)}`
-}
-
-function formatCurrency(value: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number.isFinite(value) ? value : 0)
+  if (status === "disabled") {
+    return "已停用"
+  }
+  return status
 }
 
 function formatDateTime(value: string): string {

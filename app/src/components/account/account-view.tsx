@@ -11,8 +11,8 @@ import { useAuthStore } from "@/stores/auth-store"
 
 const UsageTab = lazy(() => import("@/components/account/tabs/usage-tab"))
 
-const TAB_HEADERS: Record<AccountTab, { title: string; subtitle: string }> = {
-  profile: { title: "个人资料", subtitle: "邮箱、昵称与登录密码" },
+const TAB_HEADERS: Record<AccountTab, { title: string; subtitle?: string }> = {
+  profile: { title: "个人资料" },
   keys: { title: "API Key", subtitle: "猫头鹰网关 Key 管理" },
   wallet: { title: "钱包", subtitle: "余额、充值与订单" },
   membership: { title: "会员", subtitle: "VIP 套餐与订阅状态" },
@@ -27,10 +27,12 @@ export function AccountView() {
   const authenticated = status === "authenticated"
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <header className="shrink-0 border-b bg-muted/20 px-6 py-4">
+    <div className="flex h-full min-h-0 flex-col bg-[#FAF9F5]">
+      <header className="shrink-0 bg-[#FAF9F5] px-8 pb-2 pt-8">
         <h2 className="text-lg font-semibold">{header.title}</h2>
-        <p className="mt-1 text-xs text-muted-foreground">{header.subtitle}</p>
+        {header.subtitle ? (
+          <p className="mt-1 text-xs text-muted-foreground">{header.subtitle}</p>
+        ) : null}
       </header>
 
       <main className="min-h-0 flex-1 overflow-auto">

@@ -66,6 +66,7 @@
       "upstream": "shadcn@4.1.2 base-nova/avatar",
       "status": "已同步",
       "consumers": [
+        "src/components/account/tabs/profile-tab.tsx",
         "src/components/layout/account-footer.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"

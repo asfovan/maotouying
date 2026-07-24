@@ -2,12 +2,10 @@ import { FormEvent, useEffect, useState } from "react"
 import {
   AlertTriangle,
   ChevronDown,
-  KeyRound,
   Loader2,
+  LogOut,
   Pencil,
   RefreshCw,
-  Save,
-  X,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -15,15 +13,20 @@ import {
   CollapsibleContent,
   CollapsibleTrigger,
 } from "@/components/ui/collapsible"
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { LoadingState } from "@/components/ui/loading-state"
 import * as userApi from "@/lib/api/user"
 import { getErrorMessage } from "@/lib/api-client"
 import { cn } from "@/lib/utils"
+import { useAppStore } from "@/stores/app-store"
 import { useAuthStore } from "@/stores/auth-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { UserProfile } from "@/lib/api/user"
+
+const PRIMARY_ACTION_CLASS =
+  "bg-[#566B5F] text-white hover:bg-[#495C52] active:bg-[#415248]"
 
 export function ProfileTab() {
   const [profile, setProfile] = useState<UserProfile | null>(null)
@@ -37,6 +40,8 @@ export function ProfileTab() {
   const [newPassword, setNewPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
   const [changingPassword, setChangingPassword] = useState(false)
+  const [loggingOut, setLoggingOut] = useState(false)
+  const setSettingsDialogOpen = useAppStore((state) => state.setSettingsDialogOpen)
 
   async function loadProfile() {
     setLoading(true)
@@ -100,6 +105,7 @@ export function ProfileTab() {
     try {
       const updated = await userApi.updateProfile({ username: trimmed })
       setProfile(updated)
+      useAuthStore.setState({ profile: updated })
       setNameDraft(updated.username)
       setEditingName(false)
       showToast("昵称已更新", "success")
@@ -139,6 +145,17 @@ export function ProfileTab() {
     }
   }
 
+  async function handleLogout() {
+    setLoggingOut(true)
+    try {
+      await useAuthStore.getState().logout()
+      setSettingsDialogOpen(false)
+    } catch (err) {
+      showErrorToast(err)
+      setLoggingOut(false)
+    }
+  }
+
   if (loading) {
     return <LoadingState text="加载个人资料..." />
   }
@@ -167,135 +184,153 @@ export function ProfileTab() {
   const displayName = profile.username || profile.email
 
   return (
-    <div className="mx-auto max-w-3xl px-8 py-8">
-      <section className="rounded-lg border bg-card">
-        <div className="flex flex-wrap items-start gap-4 border-b p-5">
-          <div className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-muted text-lg font-semibold text-emphasis">
-            {getInitial(displayName)}
-          </div>
-          <div className="min-w-0 flex-1">
-            {editingName ? (
-              <form className="flex max-w-md flex-wrap items-center gap-2" onSubmit={handleSaveName}>
-                <Label htmlFor="profile-username" className="sr-only">
-                  昵称
-                </Label>
-                <Input
-                  id="profile-username"
-                  autoComplete="username"
-                  value={nameDraft}
-                  maxLength={50}
-                  disabled={savingName}
-                  onChange={(event) => setNameDraft(event.target.value)}
-                />
-                <Button type="submit" size="sm" disabled={savingName}>
-                  {savingName ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                  保存
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={savingName}
-                  onClick={() => {
-                    setNameDraft(profile.username)
-                    setEditingName(false)
-                  }}
-                >
-                  <X className="h-4 w-4" />
-                  取消
-                </Button>
-              </form>
-            ) : (
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="min-w-0 truncate text-xl font-semibold">{displayName}</h3>
-                <Button type="button" variant="ghost" size="sm" onClick={() => setEditingName(true)}>
-                  <Pencil className="h-4 w-4" />
-                  编辑昵称
-                </Button>
-              </div>
-            )}
-            <p className="mt-1 truncate text-sm text-muted-foreground">{profile.email}</p>
-            {profile.is_lawyer === true ? (
-              <div className="mt-2 inline-flex items-center rounded-full bg-muted px-2.5 py-0.5 text-xs text-emphasis">
-                猫头鹰法律助手
-              </div>
+    <div className="px-8 pb-10">
+      <section className="hidden border-b border-[#E7E5DE] pb-[14px] pt-6">
+        <h3 className="text-sm font-medium">头像</h3>
+        <div className="mt-4 flex items-center gap-4">
+          <Avatar className="size-16">
+            {profile.avatar_url ? (
+              <AvatarImage src={profile.avatar_url} alt={displayName} />
             ) : null}
-          </div>
+            <AvatarFallback className="bg-[#EFEEE9] text-lg text-foreground">
+              {getInitial(displayName)}
+            </AvatarFallback>
+          </Avatar>
+          <span className="text-xs text-muted-foreground">账户头像</span>
         </div>
-
-        <div className="grid gap-px bg-border md:grid-cols-2">
-          <ProfileField label="账户 ID" value={String(profile.id)} />
-          <ProfileField label="角色" value={profile.role} />
-          <ProfileField label="状态" value={profile.status} />
-          <ProfileField label="注册时间" value={formatDateTime(profile.created_at)} />
-          <ProfileField label="当前余额" value={formatCurrency(profile.balance)} />
-          <ProfileField label="累计充值" value={formatCurrency(profile.total_recharged)} />
-        </div>
-
-        <Collapsible open={passwordOpen} onOpenChange={setPasswordOpen}>
-          <CollapsibleTrigger
-            className={cn(
-              "flex w-full items-center justify-between gap-3 p-5 text-left transition-colors hover:bg-surface-hover",
-              passwordOpen && "border-b bg-muted/20",
-            )}
-          >
-            <span className="inline-flex items-center gap-2 text-sm font-medium">
-              <KeyRound className="h-4 w-4 text-muted-foreground" />
-              修改密码
-            </span>
-            <ChevronDown className={cn("h-4 w-4 transition-transform", passwordOpen && "rotate-180")} />
-          </CollapsibleTrigger>
-          <CollapsibleContent>
-            <form className="space-y-4 p-5" onSubmit={handleChangePassword}>
-              <div className="grid gap-4 md:grid-cols-3">
-                <PasswordField
-                  id="old-password"
-                  label="旧密码"
-                  value={oldPassword}
-                  autoComplete="current-password"
-                  disabled={changingPassword}
-                  onChange={setOldPassword}
-                />
-                <PasswordField
-                  id="new-password"
-                  label="新密码"
-                  value={newPassword}
-                  autoComplete="new-password"
-                  disabled={changingPassword}
-                  onChange={setNewPassword}
-                />
-                <PasswordField
-                  id="confirm-new-password"
-                  label="确认新密码"
-                  value={confirmPassword}
-                  autoComplete="new-password"
-                  disabled={changingPassword}
-                  onChange={setConfirmPassword}
-                />
-              </div>
-              <div className="flex justify-end">
-                <Button type="submit" disabled={changingPassword}>
-                  {changingPassword ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <KeyRound className="h-4 w-4" />
-                  )}
-                  确认修改
-                </Button>
-              </div>
-            </form>
-          </CollapsibleContent>
-        </Collapsible>
       </section>
-    </div>
-  )
-}
 
-function ProfileField({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="bg-card p-4">
-      <div className="text-xs text-muted-foreground">{label}</div>
-      <div className="mt-1 truncate text-sm font-medium">{value || "-"}</div>
+      <section className="border-b border-[#E7E5DE] pb-[14px] pt-6">
+        <h3 className="text-sm font-medium">昵称</h3>
+        {editingName ? (
+          <form className="mt-3 flex w-full min-w-0 max-w-xl items-center gap-2" onSubmit={handleSaveName}>
+            <Label htmlFor="profile-username" className="sr-only">
+              昵称
+            </Label>
+            <Input
+              id="profile-username"
+              autoComplete="username"
+              value={nameDraft}
+              maxLength={50}
+              disabled={savingName}
+              className="w-[190px] max-w-[calc(100%-9rem)] shrink-0 text-xs"
+              onChange={(event) => setNameDraft(event.target.value)}
+            />
+            <Button
+              type="submit"
+              size="sm"
+              disabled={savingName}
+              className={cn(PRIMARY_ACTION_CLASS, "text-xs")}
+            >
+              {savingName ? "保存中..." : "确认"}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={savingName}
+              className="border-[#566B5F] text-xs text-[#566B5F] hover:bg-[#566B5F]/10 hover:text-[#566B5F]"
+              onClick={() => {
+                setNameDraft(profile.username)
+                setEditingName(false)
+              }}
+            >
+              取消
+            </Button>
+          </form>
+        ) : (
+          <div className="mt-3 flex min-w-0 items-center gap-1">
+            <span className="min-w-0 truncate text-sm font-normal text-muted-foreground">
+              {displayName}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip="编辑昵称"
+              className="text-[#566B5F] hover:bg-[#566B5F]/10 hover:text-[#566B5F]"
+              onClick={() => setEditingName(true)}
+            >
+              <Pencil className="h-4 w-4" />
+            </Button>
+          </div>
+        )}
+      </section>
+
+      <section className="border-b border-[#E7E5DE] pb-[14px] pt-6">
+        <h3 className="text-sm font-medium">邮箱</h3>
+        <p className="mt-3 truncate text-sm text-muted-foreground">{profile.email}</p>
+      </section>
+
+      <Collapsible
+        open={passwordOpen}
+        onOpenChange={setPasswordOpen}
+        className="border-b border-[#E7E5DE]"
+      >
+        <CollapsibleTrigger className="flex w-full items-center justify-between gap-3 pb-[14px] pt-6 text-left">
+          <div>
+            <h3 className="text-sm font-medium">登录密码</h3>
+            <p className="mt-2 text-xs text-muted-foreground">修改账户登录密码</p>
+          </div>
+          <ChevronDown className={cn("h-4 w-4 text-muted-foreground transition-transform", passwordOpen && "rotate-180")} />
+        </CollapsibleTrigger>
+        <CollapsibleContent>
+          <form className="space-y-4 pb-[14px]" onSubmit={handleChangePassword}>
+            <div className="grid gap-4 md:grid-cols-3">
+              <PasswordField
+                id="old-password"
+                label="旧密码"
+                value={oldPassword}
+                autoComplete="current-password"
+                disabled={changingPassword}
+                onChange={setOldPassword}
+              />
+              <PasswordField
+                id="new-password"
+                label="新密码"
+                value={newPassword}
+                autoComplete="new-password"
+                disabled={changingPassword}
+                onChange={setNewPassword}
+              />
+              <PasswordField
+                id="confirm-new-password"
+                label="确认新密码"
+                value={confirmPassword}
+                autoComplete="new-password"
+                disabled={changingPassword}
+                onChange={setConfirmPassword}
+              />
+            </div>
+            <div className="flex justify-end">
+              <Button
+                type="submit"
+                disabled={changingPassword}
+                className={cn(PRIMARY_ACTION_CLASS, "text-xs")}
+              >
+                {changingPassword ? "修改中..." : "确认修改"}
+              </Button>
+            </div>
+          </form>
+        </CollapsibleContent>
+      </Collapsible>
+
+      <div className="pt-6">
+        <Button
+          type="button"
+          variant="secondary"
+          disabled={loggingOut}
+          className="rounded-full bg-[#ECEDE9] px-5 text-xs text-[#566B5F] shadow-none hover:bg-[#E2E5E0] hover:text-[#566B5F]"
+          onClick={() => void handleLogout()}
+        >
+          {loggingOut ? (
+            <Loader2 className="h-4 w-4 animate-spin" />
+          ) : (
+            <LogOut className="h-4 w-4" />
+          )}
+          {loggingOut ? "退出中..." : "退出登录"}
+        </Button>
+      </div>
     </div>
   )
 }
@@ -319,7 +354,7 @@ function PasswordField({
 }: PasswordFieldProps) {
   return (
     <div className="space-y-2">
-      <Label htmlFor={id}>{label}</Label>
+      <Label htmlFor={id} className="text-xs">{label}</Label>
       <Input
         id={id}
         type="password"
@@ -327,6 +362,7 @@ function PasswordField({
         value={value}
         minLength={6}
         disabled={disabled}
+        className="text-xs"
         onChange={(event) => onChange(event.target.value)}
       />
     </div>
@@ -339,28 +375,4 @@ function getInitial(value: string): string {
     return "猫"
   }
   return trimmed.slice(0, 1).toUpperCase()
-}
-
-function formatCurrency(value: number): string {
-  return new Intl.NumberFormat("en-US", {
-    style: "currency",
-    currency: "USD",
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  }).format(Number.isFinite(value) ? value : 0)
-}
-
-function formatDateTime(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return "-"
-  }
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date)
 }
