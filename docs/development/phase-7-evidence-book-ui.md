@@ -68,7 +68,7 @@
 - 不改变 `evidence/`、`.zhenguo/`、`exports/` 的现有用途。
 - 不改变 OCR 全量/增量策略、匹配重试、页码计算、目录签名或 PDF 构建 command。
 - 删除证据组和证明条目由项目 AlertDialog 承接，替代原生 `window.confirm`；确认后仍调用原 store 方法。
-- 证据册主页面不再套用重复的 `WorkflowFrame`，其他工作流继续保持原有框架。
+- 证据册与文档脱敏主页面均不再套用重复的 `WorkflowFrame`，工作流内部返回操作由各自页面按需承接。
 
 ## 5. 迁移状态
 

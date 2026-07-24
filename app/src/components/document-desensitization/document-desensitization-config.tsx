@@ -1,11 +1,16 @@
-import { ChevronDown, ChevronRight, Plus, Trash2 } from "lucide-react"
+import { useState } from "react"
+import { Check, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { Checkbox } from "@/components/ui/checkbox"
 import {
-  Collapsible,
-  CollapsibleContent,
-  CollapsibleTrigger,
-} from "@/components/ui/collapsible"
+  Sheet,
+  SheetClose,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Textarea } from "@/components/ui/textarea"
@@ -13,11 +18,11 @@ import {
   DESENSITIZATION_FIELD_DEFINITIONS,
   getActiveCustomDesensitizationFields,
   getEditableDesensitizationField,
-  getConfiguredFieldTitles,
   type CustomDesensitizationField,
   type DesensitizationFieldId,
   type DocumentDesensitizationConfig,
 } from "@/lib/document-desensitization-prompts"
+import { cn } from "@/lib/utils"
 
 interface DocumentDesensitizationConfigProps {
   value: DocumentDesensitizationConfig
@@ -44,6 +49,7 @@ interface CustomFieldCardProps {
     fieldId: string,
     patch: Partial<Pick<CustomDesensitizationField, "title" | "description">>,
   ) => void
+  onToggle: (fieldId: string) => void
   onRemove: (fieldId: string) => void
 }
 
@@ -52,7 +58,138 @@ function createCustomField(): CustomDesensitizationField {
     id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     title: "",
     description: "",
+    enabled: true,
   }
+}
+
+interface FieldEditorSheetProps {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  fieldKey: string
+  title: string
+  description: string
+  disabled: boolean
+  titleEditable?: boolean
+  onUpdate: (patch: Partial<Pick<CustomDesensitizationField, "title" | "description">>) => void
+  onRemove?: () => void
+}
+
+function FieldEditorSheet({
+  open,
+  onOpenChange,
+  fieldKey,
+  title,
+  description,
+  disabled,
+  titleEditable = true,
+  onUpdate,
+  onRemove,
+}: FieldEditorSheetProps) {
+  return (
+    <Sheet open={open} onOpenChange={onOpenChange}>
+      <SheetContent
+        side="bottom"
+        className="skills-reference-surface max-h-[min(78dvh,680px)] gap-0 rounded-t-[24px] border-[var(--skill-border)] bg-[var(--skill-canvas)] text-[var(--skill-foreground)] shadow-[0_-12px_40px_rgb(31_38_33_/_12%)]"
+      >
+        <SheetHeader className="border-b border-[var(--skill-border)] px-5 py-4 pr-14">
+          <SheetTitle className="text-sm font-semibold">编辑字段</SheetTitle>
+          <SheetDescription className="text-xs leading-5 text-[var(--skill-muted-foreground)]">
+            {titleEditable
+              ? "调整字段名称以及识别、替换规则；修改会自动保存到当前配置。"
+              : "系统字段名称固定；可调整识别与替换规则，修改会自动保存到当前配置。"}
+          </SheetDescription>
+        </SheetHeader>
+
+        <div className="min-h-0 overflow-y-auto">
+          <div className="mx-auto grid w-full max-w-[760px] gap-4 px-5 py-5">
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-3">
+                <Label htmlFor={`${fieldKey}-sheet-title`} className="text-xs">字段名称</Label>
+                {!titleEditable ? (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-[var(--skill-muted-foreground)]">
+                    <LockKeyhole className="size-3" aria-hidden="true" />
+                    系统字段
+                  </span>
+                ) : null}
+              </div>
+              <Input
+                id={`${fieldKey}-sheet-title`}
+                value={title}
+                onChange={(event) => onUpdate({ title: event.target.value })}
+                placeholder="输入字段名称"
+                disabled={disabled || !titleEditable}
+                aria-describedby={!titleEditable ? `${fieldKey}-sheet-title-hint` : undefined}
+                className={cn(
+                  "h-9 rounded-xl border-[var(--skill-border)] bg-[var(--skill-card)] text-sm shadow-none",
+                  !titleEditable && "bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)] opacity-100",
+                )}
+              />
+              {!titleEditable ? (
+                <p
+                  id={`${fieldKey}-sheet-title-hint`}
+                  className="text-[11px] leading-5 text-[var(--skill-muted-foreground)]"
+                >
+                  系统字段名称用于稳定识别字段身份和统计结果，不支持修改。
+                </p>
+              ) : null}
+            </div>
+            <div className="space-y-1.5">
+              <Label htmlFor={`${fieldKey}-sheet-description`} className="text-xs">识别与替换规则</Label>
+              <Textarea
+                id={`${fieldKey}-sheet-description`}
+                value={description}
+                onChange={(event) => onUpdate({ description: event.target.value })}
+                placeholder={"说明触发特征、识别范围和替换方式。\n示例：识别开户行及账号，保留银行名称，账号统一替换为 xxxxxxxx。"}
+                disabled={disabled}
+                className="min-h-36 resize-y rounded-xl border-[var(--skill-border)] bg-[var(--skill-card)] text-sm leading-6 shadow-none"
+              />
+            </div>
+          </div>
+        </div>
+
+        <SheetFooter className="border-t border-[var(--skill-border)] bg-[var(--skill-card)] px-5 py-3">
+          <div className="mx-auto grid w-full max-w-[760px] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+            {onRemove ? (
+              <Button
+                type="button"
+                variant="destructive"
+                size="sm"
+                className="justify-self-start rounded-full"
+                onClick={() => {
+                  onOpenChange(false)
+                  onRemove()
+                }}
+                disabled={disabled}
+              >
+                <Trash2 className="size-3.5" aria-hidden="true" />
+                删除字段
+              </Button>
+            ) : <span aria-hidden="true" />}
+            <SheetClose render={<Button type="button" variant="outline" size="sm" className="rounded-full px-4" />}>
+              完成
+            </SheetClose>
+            <span aria-hidden="true" />
+          </div>
+        </SheetFooter>
+      </SheetContent>
+    </Sheet>
+  )
+}
+
+function FieldSelectionIndicator({ selected, fallback }: { selected: boolean; fallback?: number }) {
+  return (
+    <span
+      className={cn(
+        "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border text-[8px] font-semibold transition-colors",
+        selected
+          ? "border-[var(--skill-accent)] bg-[var(--skill-accent)] text-[var(--skill-accent-foreground)]"
+          : "border-[var(--skill-border-strong)] text-[var(--skill-muted-foreground)]",
+      )}
+      aria-hidden="true"
+    >
+      {selected ? <Check className="size-2.5" /> : fallback}
+    </span>
+  )
 }
 
 function PresetFieldCard({
@@ -62,58 +199,59 @@ function PresetFieldCard({
   onToggle,
   onUpdate,
 }: PresetFieldCardProps) {
+  const [editorOpen, setEditorOpen] = useState(false)
   const field = getEditableDesensitizationField(fieldId, config)
   const checked = config.selectedFieldIds.includes(fieldId)
 
   return (
-    <Collapsible
-      className={`rounded-2xl border bg-card shadow-sm transition-colors ${
-        checked ? "border-primary/60" : "border-border"
-      } ${disabled ? "opacity-60" : ""}`}
-    >
-      <div className="flex items-start gap-3 border-b px-4 py-3">
-        <Checkbox
-          className="mt-1"
-          checked={checked}
+    <>
+      <div
+        className={cn(
+          "group grid h-[76px] grid-cols-[minmax(0,1fr)_2.5rem] items-stretch overflow-hidden rounded-[16px] border border-dashed transition-colors hover:bg-[#EBEAE4] dark:hover:bg-[var(--skill-muted)]",
+          checked ? "border-[var(--skill-accent)]/55 bg-[var(--skill-accent-soft)]" : "border-[var(--skill-border-strong)] bg-transparent",
+          disabled && "opacity-60",
+        )}
+      >
+        <Button
+          unstyled
+          type="button"
+          aria-pressed={checked}
           disabled={disabled}
-          onCheckedChange={() => onToggle(fieldId)}
-          aria-label={`启用${field.title}`}
-        />
-        <CollapsibleTrigger className="group flex min-w-0 flex-1 items-start gap-2 text-left">
-          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground group-data-[panel-open]:hidden" />
-          <ChevronDown className="mt-0.5 hidden h-4 w-4 shrink-0 text-muted-foreground group-data-[panel-open]:block" />
-          <div className="min-w-0 space-y-1">
-            <div className="truncate text-sm font-semibold text-foreground">{field.title}</div>
-            <div className="line-clamp-2 min-h-10 whitespace-pre-line text-xs leading-5 text-muted-foreground">
+          onClick={() => onToggle(fieldId)}
+          className="flex h-full min-w-0 items-start gap-2.5 rounded-l-[inherit] px-3 py-2.5 text-left"
+        >
+          <FieldSelectionIndicator selected={checked} />
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-xs font-semibold leading-4">{field.title}</span>
+            <span className="mt-1 block h-8 line-clamp-2 text-[11px] leading-4 text-[var(--skill-muted-foreground)]">
               {field.description}
-            </div>
-          </div>
-        </CollapsibleTrigger>
+            </span>
+          </span>
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={() => setEditorOpen(true)}
+          disabled={disabled}
+          className="self-center justify-self-center rounded-full text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-card)] hover:text-[var(--skill-foreground)]"
+          tooltip={`编辑${field.title}`}
+          tooltipSide="bottom"
+        >
+          <Pencil className="size-3.5" aria-hidden="true" />
+        </Button>
       </div>
-      <CollapsibleContent>
-        <div className="space-y-3 p-4">
-          <div className="space-y-2">
-            <Label htmlFor={`${fieldId}-title`}>title 标题</Label>
-            <Input
-              id={`${fieldId}-title`}
-              value={field.title}
-              onChange={(event) => onUpdate(fieldId, { title: event.target.value })}
-              disabled={disabled}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${fieldId}-description`}>详细说明</Label>
-            <Textarea
-              id={`${fieldId}-description`}
-              value={field.description}
-              onChange={(event) => onUpdate(fieldId, { description: event.target.value })}
-              disabled={disabled}
-              className="min-h-36"
-            />
-          </div>
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+      <FieldEditorSheet
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        fieldKey={fieldId}
+        title={field.title}
+        description={field.description}
+        disabled={disabled}
+        titleEditable={false}
+        onUpdate={(patch) => onUpdate(fieldId, patch)}
+      />
+    </>
   )
 }
 
@@ -122,60 +260,73 @@ function CustomFieldCard({
   index,
   disabled,
   onUpdate,
+  onToggle,
   onRemove,
 }: CustomFieldCardProps) {
+  const [editorOpen, setEditorOpen] = useState(false)
   const title = field.title.trim() || `自定义字段 ${index + 1}`
+  const complete = Boolean(field.title.trim() && field.description.trim())
+  const selected = field.enabled !== false
+  const status = !complete ? "待完善" : selected ? "已启用" : "未启用"
 
   return (
-    <Collapsible defaultOpen className={`rounded-2xl border bg-card shadow-sm ${disabled ? "opacity-60" : ""}`}>
-      <div className="flex items-start gap-3 border-b px-4 py-3">
-        <CollapsibleTrigger className="group flex min-w-0 flex-1 items-start gap-2 text-left">
-          <ChevronRight className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground group-data-[panel-open]:hidden" />
-          <ChevronDown className="mt-0.5 hidden h-4 w-4 shrink-0 text-muted-foreground group-data-[panel-open]:block" />
-          <div className="min-w-0 space-y-1">
-            <div className="truncate text-sm font-semibold text-foreground">{title}</div>
-            <div className="line-clamp-2 min-h-10 whitespace-pre-line text-xs leading-5 text-muted-foreground">
-              {field.description || "填写标题和规则后，将作为本次脱敏字段参与处理。"}
-            </div>
-          </div>
-        </CollapsibleTrigger>
+    <>
+      <div
+        className={cn(
+          "group grid h-[76px] grid-cols-[minmax(0,1fr)_2.5rem] items-stretch overflow-hidden rounded-[16px] border border-dashed transition-colors hover:bg-[#EBEAE4] dark:hover:bg-[var(--skill-muted)]",
+          selected ? "border-[var(--skill-accent)]/55 bg-[var(--skill-accent-soft)]" : "border-[var(--skill-border-strong)] bg-transparent",
+          disabled && "opacity-60",
+        )}
+      >
+        <Button
+          unstyled
+          type="button"
+          aria-pressed={selected}
+          onClick={() => onToggle(field.id)}
+          disabled={disabled}
+          className="flex h-full min-w-0 items-start gap-2.5 rounded-l-[inherit] px-3 py-2.5 text-left"
+        >
+          <FieldSelectionIndicator selected={selected} fallback={index + 1} />
+          <span className="min-w-0 flex-1">
+            <span className="flex min-w-0 items-center gap-1.5 leading-4">
+              <span className="min-w-0 truncate text-xs font-semibold">{title}</span>
+              <Badge
+                variant={!complete ? "warning" : selected ? "success" : "muted"}
+                size="xs"
+                className="shrink-0"
+              >
+                {status}
+              </Badge>
+            </span>
+            <span className="mt-1 block h-8 line-clamp-2 text-[11px] leading-4 text-[var(--skill-muted-foreground)]">
+              {field.description || "填写名称和规则后，字段会参与后续脱敏。"}
+            </span>
+          </span>
+        </Button>
         <Button
           type="button"
           variant="ghost"
-          size="icon-sm"
-          onClick={() => onRemove(field.id)}
+          size="icon-xs"
+          onClick={() => setEditorOpen(true)}
           disabled={disabled}
-          tooltip="删除自定义字段"
+          className="self-center justify-self-center rounded-full text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-card)] hover:text-[var(--skill-foreground)]"
+          tooltip={`编辑${title}`}
+          tooltipSide="bottom"
         >
-          <Trash2 className="h-4 w-4" />
+          <Pencil className="size-3.5" aria-hidden="true" />
         </Button>
       </div>
-      <CollapsibleContent>
-        <div className="space-y-3 p-4">
-          <div className="space-y-2">
-            <Label htmlFor={`${field.id}-title`}>title 标题</Label>
-            <Input
-              id={`${field.id}-title`}
-              value={field.title}
-              onChange={(event) => onUpdate(field.id, { title: event.target.value })}
-              placeholder="如：地址与住址信息"
-              disabled={disabled}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label htmlFor={`${field.id}-description`}>详细说明</Label>
-            <Textarea
-              id={`${field.id}-description`}
-              value={field.description}
-              onChange={(event) => onUpdate(field.id, { description: event.target.value })}
-              placeholder={"* 触发关键词：住、住址、地址、联系地址、住所地。\n* 处理方式：保留关键词与分隔符，其后内容整体替换为“xxxxxxxx”。"}
-              disabled={disabled}
-              className="min-h-36"
-            />
-          </div>
-        </div>
-      </CollapsibleContent>
-    </Collapsible>
+      <FieldEditorSheet
+        open={editorOpen}
+        onOpenChange={setEditorOpen}
+        fieldKey={field.id}
+        title={field.title}
+        description={field.description}
+        disabled={disabled}
+        onUpdate={(patch) => onUpdate(field.id, patch)}
+        onRemove={() => onRemove(field.id)}
+      />
+    </>
   )
 }
 
@@ -185,7 +336,7 @@ export function DocumentDesensitizationConfigView({
   disabled = false,
 }: DocumentDesensitizationConfigProps) {
   const activeCustomFields = getActiveCustomDesensitizationFields(value)
-  const enabledTitles = getConfiguredFieldTitles(value)
+  const incompleteCustomFieldCount = value.customFields.length - activeCustomFields.length
 
   function toggleField(fieldId: DesensitizationFieldId) {
     const nextFieldIds = value.selectedFieldIds.includes(fieldId)
@@ -227,6 +378,17 @@ export function DocumentDesensitizationConfigView({
     })
   }
 
+  function toggleCustomField(fieldId: string) {
+    onChange({
+      ...value,
+      customFields: value.customFields.map((field) => (
+        field.id === fieldId
+          ? { ...field, enabled: field.enabled === false }
+          : field
+      )),
+    })
+  }
+
   function removeCustomField(fieldId: string) {
     onChange({
       ...value,
@@ -241,81 +403,138 @@ export function DocumentDesensitizationConfigView({
     })
   }
 
+  function selectAllPresetFields() {
+    onChange({
+      ...value,
+      selectedFieldIds: DESENSITIZATION_FIELD_DEFINITIONS.map((field) => field.id),
+    })
+  }
+
+  function clearPresetFields() {
+    onChange({
+      ...value,
+      selectedFieldIds: [],
+    })
+  }
+
   return (
-    <div className="h-full overflow-y-auto p-8">
-      <div className="grid w-full gap-6 xl:grid-cols-[18rem_minmax(0,1fr)]">
-        <div className="space-y-6 self-start xl:sticky xl:top-8">
-          <section className="rounded-2xl border bg-card p-4 shadow-sm">
-            <div className="grid gap-3">
-              <Button type="button" size="sm" variant="outline" className="justify-start" onClick={addCustomField} disabled={disabled}>
-                <Plus className="h-4 w-4" />
-                新增字段
-              </Button>
+    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <div className="mx-auto w-full max-w-[1180px] px-4 py-4 sm:px-6 lg:px-8">
+          <section className="min-w-0">
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+              <SectionHeading
+                step="STEP 1"
+                title="选择常用字段"
+                description="勾选需要处理的敏感信息；展开字段可微调识别与替换规则。"
+              />
+              <div className="flex shrink-0 items-center gap-1">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="rounded-full px-2 text-[11px]"
+                  onClick={selectAllPresetFields}
+                  disabled={disabled || value.selectedFieldIds.length === DESENSITIZATION_FIELD_DEFINITIONS.length}
+                >
+                  全选
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="xs"
+                  className="rounded-full px-2 text-[11px]"
+                  onClick={clearPresetFields}
+                  disabled={disabled || value.selectedFieldIds.length === 0}
+                >
+                  清空
+                </Button>
+                <Badge variant="muted" size="sm" className="ml-1">
+                  {value.selectedFieldIds.length}/{DESENSITIZATION_FIELD_DEFINITIONS.length}
+                </Badge>
+              </div>
             </div>
-          </section>
 
-          <section className="rounded-2xl border bg-card p-6 shadow-sm">
-            <div className="space-y-4">
-              <div className="space-y-2">
-                <h1 className="text-3xl font-semibold tracking-tight">文档脱敏</h1>
-                <p className="text-sm leading-6 text-muted-foreground">
-                  选择并编辑默认字段。配置保存后，在材料列表右键文件选择“文档脱敏”即可直接运行。
+            <div className="mt-4 grid items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
+              {DESENSITIZATION_FIELD_DEFINITIONS.map((field) => (
+                <PresetFieldCard
+                  key={field.id}
+                  fieldId={field.id}
+                  config={value}
+                  disabled={disabled}
+                  onToggle={toggleField}
+                  onUpdate={updatePresetField}
+                />
+              ))}
+            </div>
+
+            <div className="my-5 border-t border-[var(--skill-border)]" />
+
+            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+              <SectionHeading
+                step="STEP 2"
+                title="补充自定义字段"
+                description="适合项目名称、账号、内部编号等案件特有信息；名称与规则填写完整后自动启用。"
+              />
+              <Badge variant={incompleteCustomFieldCount > 0 ? "warning" : "muted"} size="sm" className="shrink-0">
+                {activeCustomFields.length} 个已启用
+              </Badge>
+            </div>
+
+            {value.customFields.length > 0 ? (
+              <div className="mt-4 grid items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                {value.customFields.map((field, index) => (
+                  <CustomFieldCard
+                    key={field.id}
+                    field={field}
+                    index={index}
+                    disabled={disabled}
+                    onUpdate={updateCustomField}
+                    onToggle={toggleCustomField}
+                    onRemove={removeCustomField}
+                  />
+                ))}
+              </div>
+            ) : (
+              <div className="mt-4 flex min-h-24 flex-col items-center justify-center rounded-[18px] border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-card)] px-5 py-5 text-center">
+                <p className="text-xs font-medium">暂无自定义字段</p>
+                <p className="mt-1 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
+                  常用字段已覆盖多数文书场景，需要时再补充案件专属规则。
                 </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
+                  onClick={addCustomField}
+                  disabled={disabled}
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  新增字段
+                </Button>
               </div>
-              <div className="divide-y rounded-xl bg-muted/30 px-4">
-                <div className="flex items-center justify-between gap-4 py-3 text-sm">
-                  <span className="text-muted-foreground">启用字段</span>
-                  <span className="font-medium text-foreground">{enabledTitles.length}</span>
-                </div>
-                <div className="flex items-center justify-between gap-4 py-3 text-sm">
-                  <span className="text-muted-foreground">常见字段</span>
-                  <span className="font-medium text-foreground">
-                    {value.selectedFieldIds.length}/{DESENSITIZATION_FIELD_DEFINITIONS.length}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between gap-4 py-3 text-sm">
-                  <span className="text-muted-foreground">自定义字段</span>
-                  <span className="font-medium text-foreground">{activeCustomFields.length}</span>
-                </div>
-              </div>
-            </div>
+            )}
           </section>
-        </div>
-
-        <div className="min-w-0 space-y-6">
-          <section className="rounded-2xl border bg-card p-6 shadow-sm">
-            <div className="space-y-1">
-              <h2 className="text-xl font-semibold">字段配置</h2>
-              <p className="text-sm text-muted-foreground">
-                字段采用折叠块展示；展开后可编辑标题与详细规则。
-              </p>
-            </div>
-          </section>
-
-          <div className="grid items-start gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-            {DESENSITIZATION_FIELD_DEFINITIONS.map((field) => (
-              <PresetFieldCard
-                key={field.id}
-                fieldId={field.id}
-                config={value}
-                disabled={disabled}
-                onToggle={toggleField}
-                onUpdate={updatePresetField}
-              />
-            ))}
-            {value.customFields.map((field, index) => (
-              <CustomFieldCard
-                key={field.id}
-                field={field}
-                index={index}
-                disabled={disabled}
-                onUpdate={updateCustomField}
-                onRemove={removeCustomField}
-              />
-            ))}
-          </div>
-        </div>
       </div>
+    </div>
+  )
+}
+
+function SectionHeading({
+  step,
+  title,
+  description,
+}: {
+  step: string
+  title: string
+  description: string
+}) {
+  return (
+    <div className="min-w-0">
+      <div className="flex items-center gap-2">
+        <span className="text-[10px] font-semibold tracking-[0.16em] text-[var(--skill-accent)]">{step}</span>
+        <h2 className="text-sm font-semibold">{title}</h2>
+      </div>
+      <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">{description}</p>
     </div>
   )
 }

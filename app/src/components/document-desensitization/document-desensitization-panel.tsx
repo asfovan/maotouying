@@ -1,11 +1,16 @@
-import type { ReactNode } from "react"
-import { RefreshCw } from "lucide-react"
+import { useState, type ReactNode } from "react"
+import { Plus, RefreshCw, ShieldOff, Sparkles, TriangleAlert } from "lucide-react"
+import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkflowAccessNotice } from "@/components/workflows/workflow-access-notice"
-import type { DocumentDesensitizationConfig } from "@/lib/document-desensitization-prompts"
+import {
+  validateDocumentDesensitizationConfig,
+  type DocumentDesensitizationConfig,
+} from "@/lib/document-desensitization-prompts"
 import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { Button } from "@/components/ui/button"
 import { DocumentDesensitizationConfigView } from "./document-desensitization-config"
+import { DocumentDesensitizationHistorySidebar } from "./document-desensitization-history-sidebar"
 import { DocumentDesensitizationProgress } from "./document-desensitization-progress"
 import { DocumentDesensitizationResults } from "./document-desensitization-results"
 import { useAppStore } from "@/stores/app-store"
@@ -19,6 +24,7 @@ function formatDesensitizationDate(date: Date) {
 }
 
 export function DocumentDesensitizationPanel() {
+  const [homeTab, setHomeTab] = useState<"config" | "history">("config")
   const executeDecision = useWorkflowActionDecision("document_desensitization", "execute")
   const canExecute = executeDecision.allowed
   const executeDisabledReason = canExecute
@@ -50,6 +56,9 @@ export function DocumentDesensitizationPanel() {
   } =
     desensitizationStore
   const activeFilePath = documentDesensitizationFile ?? documentFilePath
+  const configError = validateDocumentDesensitizationConfig(config)
+  const startDisabled = !canExecute || Boolean(configError)
+  const startDisabledReason = !canExecute ? executeDisabledReason : configError ?? undefined
 
   function withAccessNotice(content: ReactNode) {
     return (
@@ -68,6 +77,14 @@ export function DocumentDesensitizationPanel() {
     openFileTab(result.outputPath)
   }
 
+  function handleOpenSource() {
+    if (!activeFilePath) {
+      return
+    }
+
+    openFileTab(activeFilePath)
+  }
+
   function handleOpenOrganizedSource() {
     if (!result?.organizedSourcePath) {
       return
@@ -77,11 +94,16 @@ export function DocumentDesensitizationPanel() {
   }
 
   function handleBackToConfig() {
+    setHomeTab("config")
+    desensitizationStore.resetToConfig()
+  }
+
+  function handleBackToHome() {
     setDocumentDesensitizationFile(null)
     desensitizationStore.resetToConfig()
   }
 
-  function handleRunAgain() {
+  function handleStart() {
     if (!activeFilePath) {
       return
     }
@@ -90,15 +112,97 @@ export function DocumentDesensitizationPanel() {
     setActiveView("document-desensitization")
   }
 
-  if (!activeFilePath || phase === "configuring") {
+  function handleRunAgain() {
+    handleStart()
+  }
+
+  function handleAddCustomField() {
+    desensitizationStore.setConfig({
+      ...config,
+      customFields: [
+        ...config.customFields,
+        {
+          id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+          title: "",
+          description: "",
+          enabled: true,
+        },
+      ],
+    })
+  }
+
+  if (!activeFilePath || phase === "idle" || phase === "configuring") {
     return withAccessNotice(
-      <DocumentDesensitizationConfigView
-        value={config}
-        onChange={(nextConfig: DocumentDesensitizationConfig) =>
-          desensitizationStore.setConfig(nextConfig)
-        }
-        disabled={!canExecute}
-      />,
+      <Tabs
+        value={homeTab}
+        onValueChange={(value) => {
+          if (value === "config" || value === "history") setHomeTab(value)
+        }}
+        className="skills-reference-surface h-full min-h-0 gap-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)]"
+      >
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--skill-border)] px-4 py-2 sm:px-6">
+          <TabsList className="relative h-8 rounded-full bg-[var(--skill-muted)] p-0.5" aria-label="文档脱敏主页">
+            <TabsIndicator className="rounded-full bg-[var(--skill-card)] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+            <TabsTrigger
+              value="config"
+              className="z-10 h-7 rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none"
+            >
+              字段配置
+            </TabsTrigger>
+            <TabsTrigger
+              value="history"
+              className="z-10 h-7 rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none"
+            >
+              脱敏历史
+            </TabsTrigger>
+          </TabsList>
+
+          {homeTab === "config" ? (
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleAddCustomField}
+                disabled={!canExecute}
+                tooltip={!canExecute ? executeDisabledReason : undefined}
+                tooltipSide="bottom"
+                className="h-8 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                自定义字段
+              </Button>
+              {activeFilePath ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={handleStart}
+                  disabled={startDisabled}
+                  tooltip={startDisabled ? startDisabledReason : undefined}
+                  tooltipSide="bottom"
+                  className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+                >
+                  <Sparkles className="size-3.5" aria-hidden="true" />
+                  开始脱敏
+                </Button>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+
+        <TabsContent value="config" className="min-h-0 min-w-0 overflow-hidden">
+          <DocumentDesensitizationConfigView
+            value={config}
+            onChange={(nextConfig: DocumentDesensitizationConfig) =>
+              desensitizationStore.setConfig(nextConfig)
+            }
+            disabled={!canExecute}
+          />
+        </TabsContent>
+        <TabsContent value="history" className="min-h-0 min-w-0 overflow-hidden">
+          <DocumentDesensitizationHistorySidebar />
+        </TabsContent>
+      </Tabs>,
     )
   }
 
@@ -141,6 +245,8 @@ export function DocumentDesensitizationPanel() {
         result={result}
         desensitizedAtLabel={formatDesensitizationDate(desensitizedAt)}
         durationMs={durationMs ?? result.durationMs ?? null}
+        onBackToHome={handleBackToHome}
+        onOpenSource={handleOpenSource}
         onOpenOrganizedSource={handleOpenOrganizedSource}
         onOpenOutput={handleOpenOutput}
         onBackToConfig={handleBackToConfig}
@@ -152,37 +258,73 @@ export function DocumentDesensitizationPanel() {
   }
 
   return withAccessNotice(
-    <div className="flex h-full items-center justify-center p-8">
-      <div className="max-w-xl space-y-4 rounded-2xl border bg-card p-6 text-center shadow-sm">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
-          <RefreshCw className="h-7 w-7" />
-        </div>
-        <h2 className="text-2xl font-semibold">文档脱敏失败</h2>
-        <p className="text-sm leading-6 text-muted-foreground">
-          {error ?? "未知错误"}
-        </p>
-        {sourceText ? (
-          <div className="rounded-xl bg-muted/40 p-3 text-left text-xs text-muted-foreground">
-            已读取文档正文 {sourceText.length} 字符，可调整配置后重试。
+    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
+        <header className="flex min-w-0 items-center gap-3 border-b border-[var(--skill-border)] pb-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
+            <ShieldOff className="size-5" aria-hidden="true" />
           </div>
-        ) : null}
-        <div className="flex justify-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={handleBackToConfig}
-          >
-            关闭
-          </Button>
-          <Button
-            type="button"
-            onClick={() => desensitizationStore.retryFromConfig()}
-            disabled={!canExecute}
-            tooltip={executeDisabledReason}
-          >
-            重新脱敏
-          </Button>
-        </div>
+          <div className="min-w-0">
+            <h1 className="text-lg font-semibold tracking-tight">文档脱敏</h1>
+            <p className="mt-0.5 truncate text-xs text-[var(--skill-muted-foreground)]">
+              {activeFilePath ? getFileName(activeFilePath) : "未选择文件"}
+            </p>
+          </div>
+        </header>
+
+        <section className="rounded-[22px] border border-destructive/25 bg-[var(--skill-card)] p-4 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] sm:p-5">
+          <div className="flex items-start gap-3">
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-destructive/10 text-destructive">
+              <TriangleAlert className="size-4" aria-hidden="true" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h2 className="text-sm font-semibold">文档脱敏失败</h2>
+              <p className="mt-1 break-words text-xs leading-5 text-[var(--skill-muted-foreground)]">
+                {error ?? "未知错误"}
+              </p>
+            </div>
+          </div>
+
+          {sourceText ? (
+            <div className="mt-4 rounded-xl bg-[var(--skill-muted)] px-3 py-2.5 text-xs text-[var(--skill-muted-foreground)]">
+              已读取文档正文 {sourceText.length.toLocaleString("zh-CN")} 字符，可保留当前字段配置后直接重试。
+            </div>
+          ) : null}
+
+          <div className="mt-4 flex flex-wrap justify-end gap-2 border-t border-[var(--skill-border)] pt-4">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="rounded-full"
+              onClick={handleBackToHome}
+            >
+              关闭
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
+              onClick={handleBackToConfig}
+              disabled={!canExecute}
+              tooltip={executeDisabledReason}
+            >
+              调整字段
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+              onClick={handleRunAgain}
+              disabled={!canExecute}
+              tooltip={executeDisabledReason}
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              直接重试
+            </Button>
+          </div>
+        </section>
       </div>
     </div>,
   )

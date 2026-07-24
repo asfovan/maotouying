@@ -1,7 +1,7 @@
 {
   "schemaVersion": 2,
   "phase": "PHASE 1",
-  "phaseStatus": "批次 1-5 已真机验收；PHASE 5、PHASE 6、PHASE 7 与 PHASE 8 代码已迁移，等待 Windows 真机验收",
+  "phaseStatus": "批次 1-5 已真机验收；PHASE 5、PHASE 6、PHASE 7、PHASE 8 与 PHASE 9 代码已迁移，等待 Windows 真机验收",
   "upstream": {
     "shadcn": "4.1.2",
     "style": "base-nova",
@@ -49,6 +49,7 @@
         "src/components/account/dialogs/regenerate-key-dialog.tsx",
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
+        "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/layout/account-footer.tsx",
         "src/components/layout/file-tree.tsx",
@@ -75,6 +76,10 @@
         "src/components/contract-review/contract-review-history-sidebar.tsx",
         "src/components/contract-review/contract-review-progress.tsx",
         "src/components/contract-review/contract-review-results.tsx",
+        "src/components/document-desensitization/document-desensitization-config.tsx",
+        "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+        "src/components/document-desensitization/document-desensitization-progress.tsx",
+        "src/components/document-desensitization/document-desensitization-results.tsx",
         "src/components/evidence/evidence-book-catalog.tsx",
         "src/components/evidence/evidence-book-pages.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
@@ -182,11 +187,11 @@
         "src/components/ui/alert-dialog.tsx",
         "src/components/ui/carousel.tsx",
         "src/components/ui/dialog.tsx",
+        "src/components/ui/sheet.tsx",
         "src/components/update/mandatory-update-dialog.tsx",
         "src/components/workflows/vip-required-dialog.tsx",
         "src/components/workflows/workflow-access-notice.tsx",
         "src/components/workflows/workflow-card.tsx",
-        "src/components/workflows/workflow-frame.tsx",
         "src/main.tsx"
       ],
       "modifications": "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。"
@@ -205,8 +210,7 @@
       "upstream": "shadcn@4.1.2 base-nova/checkbox",
       "status": "已同步",
       "consumers": [
-        "src/components/contract-review/contract-review-config.tsx",
-        "src/components/document-desensitization/document-desensitization-config.tsx"
+        "src/components/contract-review/contract-review-config.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
@@ -216,7 +220,6 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/account/tabs/profile-tab.tsx",
-        "src/components/document-desensitization/document-desensitization-config.tsx",
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/settings/provider-key-row.tsx",
@@ -274,6 +277,7 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/contract-review/contract-review-results.tsx",
+        "src/components/document-desensitization/document-desensitization-results.tsx",
         "src/components/evidence/evidence-book-catalog.tsx",
         "src/components/evidence/evidence-book-pages.tsx",
         "src/components/evidence/evidence-book-results.tsx",
@@ -375,6 +379,7 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/contract-review/contract-review-progress.tsx",
+        "src/components/document-desensitization/document-desensitization-progress.tsx",
         "src/components/editor/file-preview.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
         "src/components/evidence/evidence-workflow-bar.tsx",
@@ -412,7 +417,6 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/contract-review/contract-review-history-sidebar.tsx",
-        "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
         "src/components/evidence/evidence-book-pages.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
@@ -447,6 +451,15 @@
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
     {
+      "module": "sheet",
+      "upstream": "shadcn@4.1.2 base-nova/sheet",
+      "status": "已同步",
+      "consumers": [
+        "src/components/document-desensitization/document-desensitization-config.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
       "module": "sonner",
       "upstream": "shadcn@4.1.2 base-nova/sonner",
       "status": "已真机验证",
@@ -472,6 +485,8 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/contract-review/contract-review-results.tsx",
+        "src/components/document-desensitization/document-desensitization-panel.tsx",
+        "src/components/document-desensitization/document-desensitization-results.tsx",
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
@@ -526,7 +541,7 @@
         "src/components/ui/button.tsx",
         "src/components/ui/truncated-text-tooltip.tsx"
       ],
-      "modifications": "保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示。"
+      "modifications": "保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示；提示浮层禁用 pointer events，避免碰撞位移后遮挡触发按钮。"
     },
     {
       "module": "truncated-text-tooltip",
@@ -539,6 +554,8 @@
         "src/components/contract-review/contract-review-progress.tsx",
         "src/components/contract-review/contract-review-results.tsx",
         "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+        "src/components/document-desensitization/document-desensitization-progress.tsx",
+        "src/components/document-desensitization/document-desensitization-results.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/layout/file-tree.tsx",
@@ -723,6 +740,19 @@
     {
       "id": "src/components/contract-review/contract-review-history-sidebar.tsx#AlertDialog#1",
       "file": "src/components/contract-review/contract-review-history-sidebar.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/document-desensitization/document-desensitization-history-sidebar.tsx#AlertDialog#1",
+      "file": "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
       "kind": "AlertDialog",
       "status": "已迁移",
       "checks": {
@@ -1131,7 +1161,11 @@
       },
       "checkbox": {
         "phase": "PHASE 6",
-        "reason": "合同审查重点关注项新增 Checkbox 消费者，随 PHASE 6 真机验收；文档脱敏消费者仍在 PHASE 9 复验。"
+        "reason": "合同审查重点关注项 Checkbox 随 PHASE 6 Windows 真机验收。"
+      },
+      "sheet": {
+        "phase": "PHASE 9",
+        "reason": "文档脱敏字段编辑使用底部 Sheet；打开、关闭、遮罩、Esc、长规则滚动与最小窗口布局随 PHASE 9 Windows 真机验收。"
       },
       "separator": {
         "phase": "PHASE 11",
@@ -1154,6 +1188,10 @@
       "src/components/contract-review/contract-review-history-sidebar.tsx#AlertDialog#1": {
         "phase": "PHASE 6",
         "reason": "合同审查历史删除确认随 PHASE 6 Windows 真机验收。"
+      },
+      "src/components/document-desensitization/document-desensitization-history-sidebar.tsx#AlertDialog#1": {
+        "phase": "PHASE 9",
+        "reason": "文档脱敏历史删除确认的正常、任务中禁用、删除中和长文件名状态随 PHASE 9 Windows 真机验收。"
       },
       "src/components/evidence/evidence-book-panel.tsx#AlertDialog#1": {
         "phase": "PHASE 7",

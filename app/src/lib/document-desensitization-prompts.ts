@@ -22,6 +22,7 @@ export interface CustomDesensitizationField {
   id: string
   title: string
   description: string
+  enabled?: boolean
 }
 
 export interface EditableDesensitizationField {
@@ -189,7 +190,7 @@ export function getActiveCustomDesensitizationFields(
       title: field.title.trim(),
       description: field.description.trim(),
     }))
-    .filter((field) => field.title && field.description)
+    .filter((field) => field.enabled !== false && field.title && field.description)
 }
 
 export function validateDocumentDesensitizationConfig(

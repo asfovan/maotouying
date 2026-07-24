@@ -1,5 +1,4 @@
 import { lazy, Suspense, useState, type ReactNode } from "react"
-import { WorkflowFrame } from "@/components/workflows/workflow-frame"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
@@ -52,9 +51,6 @@ const ContractReviewHistorySidebar = lazy(() =>
 )
 const DocumentDesensitizationPanel = lazy(() =>
   import("@/components/document-desensitization/document-desensitization-panel").then((module) => ({ default: module.DocumentDesensitizationPanel })),
-)
-const DocumentDesensitizationHistorySidebar = lazy(() =>
-  import("@/components/document-desensitization/document-desensitization-history-sidebar").then((module) => ({ default: module.DocumentDesensitizationHistorySidebar })),
 )
 const SearchPanel = lazy(() =>
   import("@/components/search/search-panel").then((module) => ({ default: module.SearchPanel })),
@@ -239,13 +235,7 @@ export function ContentArea() {
         </CompatibilityColumns>
       )
     case "document-desensitization":
-      return (
-        <CompatibilityColumns sidebar={<DocumentDesensitizationHistorySidebar />}>
-          <WorkflowFrame>
-            {renderLazyView(<DocumentDesensitizationPanel />)}
-          </WorkflowFrame>
-        </CompatibilityColumns>
-      )
+      return renderLazyView(<DocumentDesensitizationPanel />)
     default:
       return null
   }

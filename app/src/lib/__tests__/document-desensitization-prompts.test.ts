@@ -92,6 +92,16 @@ describe("document-desensitization-prompts", () => {
       selectedFieldIds: [],
       customFields: [{ id: "custom-1", title: "地址", description: "替换地址正文。" }],
     })).toBeNull()
+
+    expect(validateDocumentDesensitizationConfig({
+      selectedFieldIds: [],
+      customFields: [{
+        id: "custom-1",
+        title: "地址",
+        description: "替换地址正文。",
+        enabled: false,
+      }],
+    })).toBeTruthy()
   })
 
   it("filters legacy removed field ids when reading older configs", () => {
