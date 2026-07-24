@@ -16,6 +16,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 import {
   createCase,
+  ensureCaseSubdirs,
   getPdfFileInfo,
   openCase,
   readPdfFileBytes,
@@ -167,6 +168,24 @@ describe("commands/fs createCase", () => {
     })
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, "authorize_case_assets", {
       casePath: "E:/cases/合同纠纷",
+    })
+  })
+})
+
+describe("commands/fs ensureCaseSubdirs", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.invoke.mockResolvedValue(undefined)
+  })
+
+  it("creates timeline for new and existing cases without changing legacy markers", async () => {
+    await ensureCaseSubdirs("E:/cases/demo")
+
+    expect(mocks.invoke).toHaveBeenCalledWith("create_directory", {
+      path: "E:/cases/demo/timeline",
+    })
+    expect(mocks.invoke).toHaveBeenCalledWith("create_directory", {
+      path: "E:/cases/demo/.zhenguo",
     })
   })
 })

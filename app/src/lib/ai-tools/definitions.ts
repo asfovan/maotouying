@@ -319,12 +319,12 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
         properties: {
           scope: {
             type: "string",
-            enum: ["file", "directory", "case"],
-            description: "提取范围：file 处理单个文件，directory 扫描目录，case 扫描整个当前案件",
+            enum: ["file", "case"],
+            description: "提取范围：file 处理单个文件，case 基于时间线文件清单执行增量更新",
           },
           path: {
             type: "string",
-            description: "scope=file/directory 时必填；scope=case 时忽略。支持绝对路径或相对当前案件目录的路径。",
+            description: "scope=file 时必填；scope=case 时忽略。支持绝对路径或相对当前案件目录的路径。",
           },
         },
         required: ["scope"],

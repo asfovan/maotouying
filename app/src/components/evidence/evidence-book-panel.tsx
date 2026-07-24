@@ -417,6 +417,7 @@ export function EvidenceBookPanel({
               done={ocrProgress.done}
               total={ocrProgress.total}
               current={ocrProgress.currentFile}
+              detail={ocrProgress.detail}
               onCancel={cancelProcessing}
             />
           </div>

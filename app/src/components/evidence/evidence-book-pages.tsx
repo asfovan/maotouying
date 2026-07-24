@@ -593,6 +593,19 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
     showToast("无法在主工作区打开装册 PDF。", "error")
   }
 
+  const buildPdfLabel = building
+    ? "正在生成装册 PDF"
+    : mergedPdfPath
+      ? "重新生成装册 PDF"
+      : "生成装册 PDF"
+  const buildPdfTooltip = loading
+    ? "正在加载装册信息"
+    : savingTarget !== null
+      ? "正在保存或导出装册 PDF"
+      : items.length === 0
+        ? "暂无可装册文件"
+        : buildPdfLabel
+
   return (
     <>
       {actionsPortal ? createPortal(
@@ -623,6 +636,8 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
             className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
             onClick={() => void handleBuildPdf()}
             disabled={loading || building || savingTarget !== null || items.length === 0}
+            tooltip={buildPdfTooltip}
+            tooltipSide="bottom"
           >
             <RefreshCw className={cn("size-3.5", building && "animate-spin")} aria-hidden="true" />
             {building ? "生成中…" : mergedPdfPath ? "重新生成" : "生成装册 PDF"}

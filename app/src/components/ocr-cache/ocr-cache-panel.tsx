@@ -192,7 +192,14 @@ function DirectoryPickerTreeItem({
     <div>
       <div className="flex items-center gap-1" style={{ paddingLeft: 4 + depth * 16 }}>
         {hasChildren ? (
-          <Button type="button" variant="ghost" size="icon-sm" onClick={() => onToggle(node.key)}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={() => onToggle(node.key)}
+            tooltip={isExpanded ? `收起 ${node.name}` : `展开 ${node.name}`}
+            tooltipSide="right"
+          >
             {isExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </Button>
         ) : (
@@ -647,7 +654,9 @@ export function OcrCachePanel() {
               <div className="flex min-w-0 items-start justify-between gap-3">
                 <div className="min-w-0">
                   <h2 className="text-sm font-semibold">
-                    {isCancelling ? "正在停止 OCR 任务" : "正在整理当前目录"}
+                    {isCancelling
+                      ? "正在停止 OCR 任务"
+                      : effectiveProgress.detail || "正在整理当前目录"}
                   </h2>
                   <TruncatedTextTooltip
                     text={effectiveProgress.currentFile || "正在准备文件列表…"}

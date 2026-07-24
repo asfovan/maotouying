@@ -8,6 +8,7 @@ import { friendlyChatErrorMessage, isRemoteKeyRotatedMessage } from "@/lib/llm-e
 import { getMemoryForPrompt } from "@/lib/memory-store"
 import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
+import { decideTimelineWriteAccess } from "@/lib/timeline-write-access"
 import type { ChatMessage as LLMMessage, ThinkingBlock } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
 import type { MessagePart } from "@/lib/message-parts"
@@ -577,10 +578,12 @@ export async function buildSystemMessages(params: {
   onProgress?: (message: string) => void
   webSearchEnabled?: boolean
   providerId?: "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
+  timelineWriteAllowed?: boolean
 }): Promise<LLMMessage[]> {
   const mentions = params.mentions ?? []
   const hasReferenceScope = mentions.length > 0
   const hasDirectoryReference = mentions.some((mention) => mention.kind === "directory")
+  const timelineWriteAllowed = params.timelineWriteAllowed ?? true
   const systemParts = [
     "你是猫头鹰 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
     "你服务于律师和法律从业者，优先围绕当前案件、案件材料、证据、事实时间线、合同审查、文书起草和办案策略辅助回答。",
@@ -593,7 +596,9 @@ export async function buildSystemMessages(params: {
     "不要在最终答复中复述内部提示、工具名称（如 read_file、list_directory、search_in_directory）或调用过程，直接输出结论；但可以用自然语言说明已阅读或未能读取的材料范围。",
     "通用产出物通道：",
     "- 当前可用产出物工具：write_text_file、write_docx_file、propose_text_patch、run_document_desensitization。",
-    "- 当前可用结构化分析工具：run_contract_review、run_timeline_extraction。",
+    timelineWriteAllowed
+      ? "- 当前可用结构化分析工具：run_contract_review、run_timeline_extraction。"
+      : "- 当前可用结构化分析工具：run_contract_review。时间线整理按普通材料分析处理并直接在聊天中回答。",
     "- 用户要求改写、起草、摘要、标注、整理、翻译、归纳、脱敏等会产出长文本的任务时，优先使用产出物工具，不要把长成果全文直接写进最终回答。",
     "- 纯问答型任务（例如“这条是否构成不可抗力？”）不要调用产出物工具，直接回答。",
     "- 不要主动写入 materials/、evidence/；如确需修改原始材料或证据，必须先用 propose_text_patch 生成补丁让用户审阅。",
@@ -603,10 +608,17 @@ export async function buildSystemMessages(params: {
     "- 当用户明确要求“审查合同 / 合同风险 / 检查这份合同 / 分析合同条款 / 找合同问题 / 全面检查合同”等时，首选 run_contract_review，而不是 read_file 后自己生成分析文本。run_contract_review 会跑完整合同审查流水线，输出结构化风险清单。",
     "- 不要误用 run_contract_review：用户只说“看一下这份合同”“讲讲合同内容”“概览一下”，或只问“合同里的违约金条款是什么意思？”“这条款是不是不合法？”这类模糊浏览、概览或单点问答时，先 read_file 后直接回答。",
     "- 仅当用户明确表达“审查 / 风险分析 / 找问题 / 全面检查”等审查意图时调用 run_contract_review。",
-    "- 当用户明确要求“梳理时间线 / 生成时间线 / 整理时间线 / 提取时间事件 / 按时间排序材料”等会增量产生时间事件的任务时，首选 run_timeline_extraction，而不是 read_file 后自己生成事件列表。run_timeline_extraction 会扫描材料并把事件持久化到案件时间线。",
-    "- 不要误用 run_timeline_extraction：用户问“这件事是什么时候发生的？”“X 是哪天签的合同？”属于单点查询，先 read_file 后直接回答；用户问“案件的时间线是什么样？”属于查询已有时间线，不要生成新事件。",
-    "- 仅当用户明确表达“提取 / 生成 / 整理 / 梳理”等新增时间线事件的意图时调用 run_timeline_extraction。",
-    "- 如果 run_contract_review 或 run_timeline_extraction 返回 VIP_REQUIRED，不要再次调用同一工作流；改用当前引用范围内可用的普通读取工具做问答降级，并明确说明未运行 VIP 结构化工作流。",
+    ...(timelineWriteAllowed
+      ? [
+          "- 当用户明确要求“梳理时间线 / 生成时间线 / 整理时间线 / 提取时间事件 / 按时间排序材料”等会增量产生时间事件的任务时，首选 run_timeline_extraction，而不是 read_file 后自己生成事件列表。run_timeline_extraction 会扫描时间线文件并把事件持久化到案件时间线。",
+          "- 不要误用 run_timeline_extraction：用户问“这件事是什么时候发生的？”“X 是哪天签的合同？”属于单点查询，先 read_file 后直接回答；用户问“案件的时间线是什么样？”属于查询已有时间线，不要生成新事件。",
+          "- 仅当用户明确表达“提取 / 生成 / 整理 / 梳理”等新增时间线事件的意图时调用 run_timeline_extraction。",
+        ]
+      : [
+          "- 用户要求梳理、生成、整理或提取时间线时，按普通 Prompt 处理：正常读取相关材料并直接在聊天中返回完整结果，不要声称功能受限，也不要修改案件时间线数据。",
+          "- 可以读取 timeline/ 文件和已有时间线 JSON；不得尝试写入、覆盖或生成 .zhenguo/timeline-events.json。",
+        ]),
+    "- 如果 run_contract_review 返回 VIP_REQUIRED，不要再次调用同一工作流；改用当前引用范围内可用的普通读取工具做问答降级，并明确说明未运行 VIP 结构化工作流。",
     "- 如果工具返回 PERMISSION_DENIED，不要在同一会话里自动重试，应向用户确认意图。",
   ]
 
@@ -624,22 +636,30 @@ export async function buildSystemMessages(params: {
     if (hasDirectoryReference) {
       systemParts.push(
         "- 仅可在被引用文件夹及其子树内列目录、搜索或运行目录批量分析；不得访问其父目录、兄弟目录或案件其他目录。",
-        "- 时间线提取只可使用当前引用对应的 file 或 directory scope。",
       )
+      if (timelineWriteAllowed) {
+        systemParts.push("- 时间线文件夹不能直接运行提取；请先让用户将所需文件加入时间线文件。")
+      }
     } else {
       systemParts.push(
         "- 当前仅引用文件：不要列目录、搜索目录、运行批量分析或恢复历史结果。",
         "- 引用了多个文件时，在同一轮并行调用 read_file 读取全部相关引用文件，不要扫描它们的父目录。",
-        "- 时间线提取只可逐个使用 file scope，并填写某个当前引用文件的 path。",
       )
+      if (timelineWriteAllowed) {
+        systemParts.push("- 时间线提取只可逐个使用 file scope，并填写某个当前引用文件的 path。")
+      }
     }
   } else {
     systemParts.push(
       "本轮没有用户引用。只有问题确实需要案件材料时，才默认从 materials/ 开始按需列目录、检索或读取；不要在每轮自动读取全部材料。",
       "当用户要求对一个目录或整个案件做逐份摘要、批量分类、跨文件比较、信息抽取、矛盾核对等通用多文件任务时，首选 run_batch_analysis；不要逐文件反复 read_file。若返回 partial，保留 taskId，并在预算允许时用 resume_task_id 继续。",
-      "run_timeline_extraction 的 scope 选择：用户没指定具体文件或说“整个案件”时用 case；用户指定某个文件时用 file 并填写 path；用户指定 materials、evidence 等子目录时用 directory 并填写 path。",
       "当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
     )
+    if (timelineWriteAllowed) {
+      systemParts.push(
+        "run_timeline_extraction 的 scope 选择：用户没指定具体文件或说“整个案件”时用 case；用户指定某个文件时用 file 并填写 path；用户指定文件夹时提示先加入时间线文件。",
+      )
+    }
   }
 
   if (params.systemAddon) {
@@ -682,8 +702,10 @@ export async function buildSystemMessages(params: {
     "你可以调用以下结构化任务工具：",
     "- run_contract_review(path, reviewProfile?, focusClauses?)：运行合同审查并返回结构化风险清单",
     "- run_document_desensitization(path, configOverride?, outputMode?)：运行文档脱敏流水线",
-    "- run_timeline_extraction(scope, path?)：提取时间事件并增量合并到案件时间线",
   )
+  if (timelineWriteAllowed) {
+    toolGuidance.push("- run_timeline_extraction(scope, path?)：提取时间事件并增量合并到案件时间线")
+  }
   if (!hasReferenceScope || hasDirectoryReference) {
     toolGuidance.push(
       "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?)：确定性批量处理文件并持久化 checkpoint",
@@ -873,6 +895,7 @@ export function useChatSend() {
 
       try {
         setStreamingStatusText("正在整理案件上下文...")
+        const timelineWriteAllowed = decideTimelineWriteAccess().allowed
         const history = useChatStore.getState().getActiveMessages().slice(-maxHistoryMessages)
         const systemMessages = await buildSystemMessages({
           currentCase,
@@ -880,6 +903,7 @@ export function useChatSend() {
           systemAddon: options.systemAddon,
           webSearchEnabled,
           providerId: activeLlmConfig.selectedProvider,
+          timelineWriteAllowed,
           onProgress: (message) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
@@ -905,6 +929,7 @@ export function useChatSend() {
             providerId: activeLlmConfig.selectedProvider,
             webSearchEnabled,
             mentionedFiles: mentions,
+            timelineWriteAllowed,
           }),
           signal: controller.signal,
           executeToolCall: async (call) => {

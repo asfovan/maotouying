@@ -891,9 +891,9 @@ function buildResponsesBody(
     input,
   }
 
-  if (thinkingActive(config.thinkingLevel)) {
-    body.reasoning = { effort: config.thinkingLevel, summary: "auto" }
-  }
+  body.reasoning = thinkingActive(config.thinkingLevel)
+    ? { effort: config.thinkingLevel, summary: "auto" }
+    : { effort: "none" }
 
   if (systemParts.length > 0) {
     body.instructions = systemParts.join("\n\n")

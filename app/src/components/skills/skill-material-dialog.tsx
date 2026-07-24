@@ -58,6 +58,8 @@ function MaterialTreeNode({
             variant="ghost"
             className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground group-hover:text-foreground"
             aria-label={expanded ? `收起 ${node.name}` : `展开 ${node.name}`}
+            tooltip={expanded ? `收起 ${node.name}` : `展开 ${node.name}`}
+            tooltipSide="right"
             onClick={() => setExpanded((current) => !current)}
           >
             {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}

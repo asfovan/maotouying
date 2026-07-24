@@ -667,6 +667,7 @@ pub fn create_case(
         for directory in [
             "materials",
             "evidence",
+            "timeline",
             "drafts",
             "notes",
             "exports",
@@ -1263,6 +1264,31 @@ fn write_cache(original: &Path, text: &str) -> Result<(), String> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn create_case_includes_timeline_workspace_directory() {
+        let parent = tempdir().expect("case parent");
+        let created = create_case(
+            parent.path().to_string_lossy().to_string(),
+            "timeline-case".to_string(),
+            None,
+            None,
+        )
+        .expect("create case");
+        let case_path = Path::new(&created.path);
+
+        for directory in [
+            "materials",
+            "evidence",
+            "timeline",
+            "drafts",
+            "notes",
+            "exports",
+            ".zhenguo",
+        ] {
+            assert!(case_path.join(directory).is_dir(), "missing {directory}");
+        }
+    }
 
     #[test]
     fn cache_path_is_not_created_beside_original_file() {

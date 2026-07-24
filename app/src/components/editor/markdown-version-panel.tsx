@@ -74,7 +74,13 @@ export function MarkdownVersionPanel({
           <History className="h-4 w-4" />
           版本历史
         </div>
-        <Button variant="ghost" size="icon" className="h-6 w-6 text-base" onClick={onClose}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-6 w-6 text-base"
+          onClick={onClose}
+          tooltip="关闭版本历史"
+        >
           ×
         </Button>
       </div>
@@ -120,6 +126,7 @@ export function MarkdownVersionPanel({
                   variant="ghost"
                   size="icon"
                   className="h-5 w-5 shrink-0 opacity-0 group-hover:opacity-100"
+                  tooltip="删除版本"
                   onClick={(event) => {
                     event.stopPropagation()
                     void handleDelete(version.id)

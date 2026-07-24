@@ -82,7 +82,7 @@ function Button({
   return (
     <Tooltip>
       {props.disabled ? (
-        <TooltipTrigger render={<span className="inline-flex min-w-0" />}>
+        <TooltipTrigger render={<span className="inline-flex min-w-0" tabIndex={0} />}>
           {button}
         </TooltipTrigger>
       ) : (

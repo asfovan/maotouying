@@ -1,5 +1,6 @@
 import { create } from "zustand"
 import { readTimelineEvents, writeTimelineEvents } from "@/lib/timeline-events-persistence"
+import { showErrorToast } from "@/stores/toast-store"
 import type { TimelineEvent } from "@/types/timeline"
 
 interface TimelineEventsState {
@@ -69,6 +70,8 @@ export const useTimelineEventsStore = create<TimelineEventsState>((set, get) => 
     const now = new Date().toISOString()
     const newEvent: TimelineEvent = {
       ...draft,
+      manualRefs: draft.manualRefs ?? draft.refs,
+      generatedSources: draft.generatedSources ?? [],
       id: crypto.randomUUID(),
       createdAt: now,
       updatedAt: now,
@@ -79,8 +82,9 @@ export const useTimelineEventsStore = create<TimelineEventsState>((set, get) => 
     try {
       await writeTimelineEvents(casePath, next)
       set({ events: next, saving: false })
-    } catch {
+    } catch (error) {
       set({ saving: false })
+      showErrorToast(error, { operation: "新增时间线事件" })
     }
   },
 
@@ -102,8 +106,9 @@ export const useTimelineEventsStore = create<TimelineEventsState>((set, get) => 
     try {
       await writeTimelineEvents(casePath, next)
       set({ events: next, saving: false })
-    } catch {
+    } catch (error) {
       set({ saving: false })
+      showErrorToast(error, { operation: "编辑时间线事件" })
     }
   },
 
@@ -119,8 +124,9 @@ export const useTimelineEventsStore = create<TimelineEventsState>((set, get) => 
     try {
       await writeTimelineEvents(casePath, next)
       set({ events: next, saving: false })
-    } catch {
+    } catch (error) {
       set({ saving: false })
+      showErrorToast(error, { operation: "删除时间线事件" })
     }
   },
 

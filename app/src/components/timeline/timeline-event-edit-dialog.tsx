@@ -4,6 +4,7 @@ import {
   Dialog,
   DialogBody,
   DialogContent,
+  DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
@@ -35,10 +36,17 @@ function toDraft(initial?: Partial<TimelineEvent>): DraftState {
     date: initial?.date ?? "",
     dateConfidence: initial?.dateConfidence ?? "exact",
     event: initial?.event ?? "",
-    refsText: (initial?.refs ?? []).join(", "),
+    refsText: (initial?.manualRefs ?? initial?.refs ?? []).join(", "),
     parties: (initial?.parties ?? []).join(", "),
     notes: initial?.notes ?? "",
   }
+}
+
+function splitList(value: string) {
+  return value
+    .split(/[,，]/)
+    .map((item) => item.trim())
+    .filter(Boolean)
 }
 
 export function TimelineEventEditDialog({
@@ -60,21 +68,15 @@ export function TimelineEventEditDialog({
   }
 
   function handleSave() {
-    const refs = draft.refsText
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean)
-    const parties = draft.parties
-      .split(",")
-      .map((value) => value.trim())
-      .filter(Boolean)
-
+    const manualRefs = splitList(draft.refsText)
     onSave({
       date: draft.date.trim() || "unknown",
       dateConfidence: draft.dateConfidence,
       event: draft.event.trim(),
-      refs,
-      parties,
+      refs: manualRefs,
+      manualRefs,
+      generatedSources: initialValue?.generatedSources ?? [],
+      parties: splitList(draft.parties),
       notes: draft.notes.trim() || undefined,
       skillOrigin: initialValue?.skillOrigin,
     })
@@ -85,17 +87,24 @@ export function TimelineEventEditDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="md">
-        <DialogHeader>
+      <DialogContent
+        size="md"
+        className="skills-reference-surface gap-3 bg-[#FAF9F5] text-[var(--skill-foreground)]"
+      >
+        <DialogHeader className="gap-1">
           <DialogTitle>{initialValue?.id ? "编辑事件" : "新增事件"}</DialogTitle>
+          <DialogDescription className="text-xs text-[var(--skill-muted-foreground)]">
+            日期不完整时可填写年份或年月；无法确认时填写 unknown。
+          </DialogDescription>
         </DialogHeader>
 
-        <DialogBody className="space-y-4 px-0.5">
-          <div className="grid grid-cols-[1fr_auto] items-end gap-3">
+        <DialogBody className="space-y-3 px-0.5">
+          <div className="grid items-end gap-3 sm:grid-cols-[minmax(0,1fr)_120px]">
             <div className="space-y-1.5">
               <Label htmlFor="tl-date">日期</Label>
               <Input
                 id="tl-date"
+                className="bg-white dark:bg-[var(--skill-card)]"
                 value={draft.date}
                 onChange={(event) => update({ date: event.target.value })}
                 placeholder="YYYY-MM-DD / YYYY-MM / YYYY / unknown"
@@ -107,7 +116,7 @@ export function TimelineEventEditDialog({
                 value={draft.dateConfidence}
                 onValueChange={(value) => update({ dateConfidence: value as DateConfidence })}
               >
-                <SelectTrigger className="w-24">
+                <SelectTrigger className="w-full bg-white dark:bg-[var(--skill-card)]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -123,30 +132,33 @@ export function TimelineEventEditDialog({
             <Label htmlFor="tl-event">事件描述</Label>
             <Textarea
               id="tl-event"
+              className="min-h-24 bg-white dark:bg-[var(--skill-card)]"
               value={draft.event}
               onChange={(event) => update({ event: event.target.value })}
-              rows={4}
+              rows={3}
               placeholder="请输入事件内容…"
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="tl-refs">来源文件（相对路径，逗号分隔）</Label>
+            <Label htmlFor="tl-refs">来源文件</Label>
             <Input
               id="tl-refs"
+              className="bg-white dark:bg-[var(--skill-card)]"
               value={draft.refsText}
               onChange={(event) => update({ refsText: event.target.value })}
-              placeholder="合同/借款合同.pdf, 证据/发票.pdf"
+              placeholder="相对路径，多个文件用逗号分隔"
             />
           </div>
 
           <div className="space-y-1.5">
-            <Label htmlFor="tl-parties">相关当事人（逗号分隔，可选）</Label>
+            <Label htmlFor="tl-parties">相关当事人</Label>
             <Input
               id="tl-parties"
+              className="bg-white dark:bg-[var(--skill-card)]"
               value={draft.parties}
               onChange={(event) => update({ parties: event.target.value })}
-              placeholder="甲方, 乙方"
+              placeholder="可选，多个当事人用逗号分隔"
             />
           </div>
 
@@ -154,6 +166,7 @@ export function TimelineEventEditDialog({
             <Label htmlFor="tl-notes">备注（可选）</Label>
             <Textarea
               id="tl-notes"
+              className="min-h-16 bg-white dark:bg-[var(--skill-card)]"
               value={draft.notes}
               onChange={(event) => update({ notes: event.target.value })}
               rows={2}
@@ -161,11 +174,21 @@ export function TimelineEventEditDialog({
           </div>
         </DialogBody>
 
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+        <DialogFooter className="border-[var(--skill-border)] bg-[#F2EEE6] dark:bg-[var(--skill-muted)]">
+          <Button
+            type="button"
+            variant="outline"
+            className="rounded-full border-[var(--skill-border)] bg-white px-4 shadow-none dark:bg-[var(--skill-card)]"
+            onClick={() => onOpenChange(false)}
+          >
             取消
           </Button>
-          <Button type="button" onClick={handleSave} disabled={!canSave}>
+          <Button
+            type="button"
+            className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+            onClick={handleSave}
+            disabled={!canSave}
+          >
             保存
           </Button>
         </DialogFooter>

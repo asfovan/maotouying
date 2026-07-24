@@ -1,21 +1,27 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
-  canonicalizePath: vi.fn(),
+  assertWithinCase: vi.fn(),
+  refreshCaseFiles: vi.fn(),
+  ensureTimelineWorkspaceFile: vi.fn(),
   generateTimeline: vi.fn(),
-  listDirectory: vi.fn(),
   readTimelineEvents: vi.fn(),
   validateChatLlmConfig: vi.fn(),
+  assertTimelineWriteAccess: vi.fn(),
 }))
 
-vi.mock("@/commands/fs", () => ({
-  canonicalizePath: mocks.canonicalizePath,
-  listDirectory: mocks.listDirectory,
+vi.mock("@/lib/ai-tools/shared/case-paths", () => ({
+  assertWithinCase: mocks.assertWithinCase,
+  refreshCaseFiles: mocks.refreshCaseFiles,
 }))
 
 vi.mock("@/lib/timeline-generator", () => ({
-  TIMELINE_SUPPORTED_EXTENSIONS: new Set(["pdf", "docx", "xlsx", "txt", "md"]),
   generateTimeline: mocks.generateTimeline,
+}))
+
+vi.mock("@/lib/timeline-files", () => ({
+  ensureTimelineWorkspaceFile: mocks.ensureTimelineWorkspaceFile,
+  getTimelineDirectoryPath: (casePath: string) => `${casePath}/timeline`,
 }))
 
 vi.mock("@/lib/timeline-events-persistence", () => ({
@@ -24,6 +30,10 @@ vi.mock("@/lib/timeline-events-persistence", () => ({
 
 vi.mock("@/lib/llm-config", () => ({
   validateChatLlmConfig: mocks.validateChatLlmConfig,
+}))
+
+vi.mock("@/lib/timeline-write-access", () => ({
+  assertTimelineWriteAccess: mocks.assertTimelineWriteAccess,
 }))
 
 import { runTimelineExtractionTask } from "@/lib/timeline-task"
@@ -56,7 +66,7 @@ function createEvent(id: string): TimelineEvent {
     dateConfidence: "exact",
     event: "签订合同",
     parties: [],
-    refs: ["materials/笔录.md"],
+    refs: ["timeline/笔录.md"],
     createdAt: "2026-05-01T00:00:00.000Z",
     updatedAt: "2026-05-01T00:00:00.000Z",
   }
@@ -81,11 +91,15 @@ describe("runTimelineExtractionTask", () => {
       loading: false,
       saving: false,
     })
-    mocks.canonicalizePath.mockImplementation(async (path: string) => path)
+    mocks.assertWithinCase.mockResolvedValue("/cases/demo/materials/笔录.md")
+    mocks.refreshCaseFiles.mockResolvedValue(undefined)
+    mocks.ensureTimelineWorkspaceFile.mockResolvedValue({
+      absolutePath: "/cases/demo/timeline/笔录.md",
+      relativePath: "timeline/笔录.md",
+      reused: false,
+    })
     mocks.validateChatLlmConfig.mockReturnValue(null)
-    mocks.readTimelineEvents
-      .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([createEvent("event-1")])
+    mocks.readTimelineEvents.mockResolvedValue([createEvent("event-1")])
     mocks.generateTimeline.mockImplementation(async (params: {
       onProgress: (progress: TimelineGenerationProgress) => void
     }) => {
@@ -96,6 +110,11 @@ describe("runTimelineExtractionTask", () => {
         extractedEvents: 1,
         status: "done",
       })
+      return {
+        sourceFiles: ["timeline/笔录.md"],
+        extractedCount: 1,
+        failedFiles: [],
+      }
     })
   })
 
@@ -109,20 +128,55 @@ describe("runTimelineExtractionTask", () => {
       status: "completed",
       extractedCount: 1,
       mergedCount: 1,
-      sourceFiles: ["materials/笔录.md"],
+      sourceFiles: ["timeline/笔录.md"],
       timeRange: { earliest: "2024-01-01", latest: "2024-01-01" },
     })
     expect(mocks.generateTimeline).toHaveBeenCalledWith(expect.objectContaining({
       casePath: "/cases/demo",
-      targetDirectory: "/cases/demo/materials",
-      targetFile: "/cases/demo/materials/笔录.md",
+      mode: "file",
+      targetFile: "/cases/demo/timeline/笔录.md",
       config: LLM_CONFIG,
     }))
   })
 
-  it("returns a clear error for unsupported file formats", async () => {
+  it.each([
+    ["PNG", "/cases/demo/materials/照片.png", "/cases/demo/timeline/照片.png", "timeline/照片.png"],
+    ["JPG", "/cases/demo/materials/照片.jpg", "/cases/demo/timeline/照片.jpg", "timeline/照片.jpg"],
+    ["JPEG", "/cases/demo/materials/照片.jpeg", "/cases/demo/timeline/照片.jpeg", "timeline/照片.jpeg"],
+  ])("accepts %s images for OCR timeline extraction", async (
+    _format,
+    sourcePath,
+    absolutePath,
+    relativePath,
+  ) => {
+    mocks.assertWithinCase.mockResolvedValueOnce(sourcePath)
+    mocks.ensureTimelineWorkspaceFile.mockResolvedValueOnce({
+      absolutePath,
+      relativePath,
+      reused: false,
+    })
+    mocks.generateTimeline.mockResolvedValueOnce({
+      sourceFiles: [relativePath],
+      extractedCount: 0,
+      failedFiles: [],
+    })
+
     const result = await runTimelineExtractionTask(
-      { scope: "file", path: "materials/照片.png" },
+      { scope: "file", path: sourcePath },
+      { casePath: "/cases/demo", llmConfig: LLM_CONFIG },
+    )
+
+    expect(result.status).toBe("completed")
+    expect(mocks.generateTimeline).toHaveBeenCalledWith(expect.objectContaining({
+      mode: "file",
+      targetFile: absolutePath,
+    }))
+  })
+
+  it("returns a clear error for unsupported file formats", async () => {
+    mocks.assertWithinCase.mockResolvedValueOnce("/cases/demo/materials/动画.gif")
+    const result = await runTimelineExtractionTask(
+      { scope: "file", path: "materials/动画.gif" },
       { casePath: "/cases/demo", llmConfig: LLM_CONFIG },
     )
 

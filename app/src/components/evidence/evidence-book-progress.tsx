@@ -11,6 +11,7 @@ interface EvidenceBookProgressProps {
   done: number
   total: number
   current: string
+  detail?: string
   matchLog?: MatchLogEntry[]
   startTime?: number | null
   onCancel: () => void
@@ -29,6 +30,7 @@ export function EvidenceBookProgress({
   done,
   total,
   current,
+  detail,
   matchLog,
   startTime,
   onCancel,
@@ -84,7 +86,9 @@ export function EvidenceBookProgress({
               <p className="text-[10px] font-semibold tracking-[0.16em] text-[var(--skill-accent)]">
                 {isOcr ? "PROCESSING FILES" : "MATCHING ITEMS"}
               </p>
-              <h2 className="mt-1 text-sm font-semibold">{currentLabel}</h2>
+              <h2 className="mt-1 text-sm font-semibold">
+                {isOcr ? detail || "正在读取证据文件" : currentLabel}
+              </h2>
               <TruncatedTextTooltip
                 text={current || "准备中…"}
                 className="mt-1 block max-w-3xl text-xs text-[var(--skill-muted-foreground)]"

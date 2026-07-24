@@ -1,15 +1,19 @@
 import type { FileFingerprint } from "@/commands/fs"
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
+import { TIMELINE_INDEX_RELATIVE_PATH } from "@/lib/timeline-config"
 
-const TIMELINE_INDEX_FILE = ".zhenguo/timeline-index.json"
+export type TimelineFileRecordStatus = "success" | "failed"
 
 export interface TimelineFileRecord {
   relativePath: string
   processedAt: string
   eventsExtracted: number
-  sourceFingerprint: FileFingerprint
+  sourceFingerprint: FileFingerprint | null
   extractorVersion: string
+  status?: TimelineFileRecordStatus
+  attemptedAt?: string
+  error?: string
 }
 
 export interface TimelineIndex {
@@ -17,7 +21,7 @@ export interface TimelineIndex {
 }
 
 function getTimelineIndexPath(casePath: string) {
-  return normalizePath(joinPath(casePath, TIMELINE_INDEX_FILE))
+  return normalizePath(joinPath(casePath, TIMELINE_INDEX_RELATIVE_PATH))
 }
 
 function isTimelineFileRecord(value: unknown): value is TimelineFileRecord {
@@ -28,7 +32,8 @@ function isTimelineFileRecord(value: unknown): value is TimelineFileRecord {
     && typeof record.processedAt === "string"
     && typeof record.eventsExtracted === "number"
     && typeof record.extractorVersion === "string"
-    && record.sourceFingerprint != null
+    && (record.sourceFingerprint === null || typeof record.sourceFingerprint === "object")
+    && (record.status === undefined || record.status === "success" || record.status === "failed")
   )
 }
 
@@ -55,4 +60,43 @@ export async function upsertTimelineRecord(casePath: string, record: TimelineFil
   }
 
   await writeJsonFile(getTimelineIndexPath(casePath), index)
+}
+
+export async function removeTimelineRecord(casePath: string, relativePath: string): Promise<void> {
+  const index = await readTimelineIndex(casePath)
+  const next = index.processedFiles.filter((item) => item.relativePath !== relativePath)
+  if (next.length === index.processedFiles.length) {
+    return
+  }
+  await writeJsonFile(getTimelineIndexPath(casePath), { processedFiles: next })
+}
+
+export async function clearTimelineIndex(casePath: string): Promise<void> {
+  await writeJsonFile(getTimelineIndexPath(casePath), { processedFiles: [] })
+}
+
+export function timelineFingerprintsEqual(
+  left: FileFingerprint | null | undefined,
+  right: FileFingerprint | null | undefined,
+): boolean {
+  return Boolean(
+    left
+    && right
+    && left.sizeBytes === right.sizeBytes
+    && left.modifiedNs === right.modifiedNs
+    && left.sha256 === right.sha256,
+  )
+}
+
+export function isTimelineRecordCurrent(
+  record: TimelineFileRecord | undefined,
+  fingerprint: FileFingerprint,
+  extractorVersion: string,
+): boolean {
+  return Boolean(
+    record
+    && record.status !== "failed"
+    && record.extractorVersion === extractorVersion
+    && timelineFingerprintsEqual(record.sourceFingerprint, fingerprint),
+  )
 }

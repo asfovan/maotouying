@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   readDocumentAsMarkdown: vi.fn(),
   ftsIndexFile: vi.fn(),
   getFileFingerprint: vi.fn(),
+  listDirectory: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
   bumpDataVersion: vi.fn(),
@@ -22,7 +23,7 @@ vi.mock("@/commands/fs", () => ({
   deleteFile: vi.fn(),
   fileExists: vi.fn(),
   getFileFingerprint: mocks.getFileFingerprint,
-  listDirectory: vi.fn(),
+  listDirectory: mocks.listDirectory,
   preprocessFile: mocks.preprocessFile,
   readFile: mocks.readFile,
   writeFile: mocks.writeFile,
@@ -44,6 +45,7 @@ import {
   isOcrSupportedFile,
   readGlobalOcrCache,
   resetSharedOcrRuntimeForTests,
+  runOcrCache,
 } from "@/lib/ocr-cache"
 
 describe("ocr-cache shared coordination", () => {
@@ -138,6 +140,49 @@ describe("ocr-cache shared coordination", () => {
         signal: controller.signal,
       }),
     )
+  })
+
+  it("forwards document OCR stage messages through batch progress", async () => {
+    const progress: Array<{ detail?: string; currentFile: string }> = []
+    mocks.listDirectory.mockResolvedValue([{
+      path: "/cases/demo/materials/scan.pdf",
+      name: "scan.pdf",
+      is_dir: false,
+      size: 10,
+    }])
+    mocks.readDocumentAsMarkdown.mockImplementation(async (_path, _config, options) => {
+      options.onProgress?.({
+        requestId: "request-1",
+        stage: "pdf-ocr",
+        message: "正在识别 PDF 第 61-70 页...",
+      })
+      return {
+        markdown: "OCR text",
+        usedOcr: true,
+        complete: true,
+        warnings: [],
+      }
+    })
+
+    await runOcrCache(
+      "/cases/demo",
+      "/cases/demo/materials",
+      {
+        engine: "glm",
+        apiUrl: "https://example.com/ocr",
+        apiKey: "key",
+        model: "glm-ocr",
+      },
+      {
+        mode: "full",
+        onProgress: (next) => progress.push(next),
+      },
+    )
+
+    expect(progress).toContainEqual(expect.objectContaining({
+      currentFile: "materials/scan.pdf",
+      detail: "正在识别 PDF 第 61-70 页...",
+    }))
   })
 
   it("stops waiting for a slow fingerprint as soon as OCR is cancelled", async () => {

@@ -18,7 +18,11 @@ export function ensureOrganizableDocumentText(text: string): string {
   return trimmed
 }
 
-export function buildDocumentOrganizationMessages(fileLabel: string, extractedText: string): ChatMessage[] {
+export function buildDocumentOrganizationMessages(
+  fileLabel: string,
+  extractedText: string,
+  segment?: { index: number; total: number },
+): ChatMessage[] {
   const systemPrompt = [
     "你是猫头鹰法律文档整理助手。",
     "你的任务是把已经提取出的原始正文整理为适合律师继续编辑的 Markdown 草稿。",
@@ -31,9 +35,17 @@ export function buildDocumentOrganizationMessages(fileLabel: string, extractedTe
     "6. 只返回最终 Markdown，不要解释、不要加前言。",
   ].join("\n")
 
+  const segmentInstructions = segment && segment.total > 1
+    ? [
+        `当前分段：${segment.index}/${segment.total}`,
+        "只整理当前分段，不补写分段之外的内容，也不要添加代表整份文档的总标题或前言。",
+      ]
+    : []
+
   const userPrompt = [
     "请整理以下文档正文，并直接输出 Markdown 草稿。",
     `文件：${fileLabel}`,
+    ...segmentInstructions,
     "",
     "[原始正文开始]",
     extractedText,

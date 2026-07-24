@@ -330,7 +330,7 @@ export async function createDirectory(path: string): Promise<void> {
   return invoke<void>("create_directory", { path })
 }
 
-const CASE_SYSTEM_DIRS = ["materials", "evidence", "drafts", "notes", "exports"] as const
+const CASE_SYSTEM_DIRS = ["materials", "evidence", "timeline", "drafts", "notes", "exports"] as const
 const CASE_WORKSPACE_MARKER_DIRS = ["drafts", "evidence"] as const
 
 function normalizeCasePath(path: string): string {

@@ -704,7 +704,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                     >
                       <Timer className="h-4 w-4" />
-                      生成时间线
+                      提取时间线
                     </Button>
                   )}
                   {isContractFile(menu.node.path) && (
@@ -865,21 +865,6 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   >
                     <MessageSquarePlus className="h-4 w-4" />
                     问 AI
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={() => {
-                      setMenu(null)
-                      setPendingGenerationTarget(menu.node.path)
-                      setActiveView("timeline")
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <Timer className="h-4 w-4" />
-                    生成时间线
                   </Button>
                   <Button unstyled
                     variant="ghost"

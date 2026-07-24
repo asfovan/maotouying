@@ -12,6 +12,7 @@ import { usePendingPatchStore } from "@/stores/pending-patch-store"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import type { ToolExecutionOptions } from "@/lib/ai-tools/context"
 import { getToolSpec } from "@/lib/ai-tools/definitions"
+import { isTimelineEventsRelativePath } from "@/lib/timeline-config"
 import {
   assertWithinCase,
   getCanonicalCaseRoot,
@@ -112,6 +113,9 @@ async function executeProposeTextPatch(
   assertPatchableTextPath(targetPath)
   const caseRoot = await getCanonicalCaseRoot(casePath)
   const targetRelativePath = relativePath(caseRoot, targetPath) ?? targetPath
+  if (isTimelineEventsRelativePath(targetRelativePath)) {
+    throw new Error("PERMISSION_DENIED: 时间线事件 JSON 只能通过时间线工作流修改。")
+  }
 
   throwIfAborted(options.signal)
   const currentContent = await readFile(targetPath)

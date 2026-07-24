@@ -131,18 +131,22 @@ describe("run_timeline_extraction tool", () => {
         processedFiles: 1,
         currentFile: "materials/1.md",
         extractedEvents: 3,
+        totalChunks: 10,
+        processedChunks: 4,
+        currentChunk: 3,
+        currentFileChunks: 5,
         status: "extracting",
       })
       return createResult()
     })
 
     await runTimelineExtractionTool.execute(
-      { scope: "directory", path: "materials" },
+      { scope: "case" },
       { casePath: "/cases/demo", onProgress },
     )
 
     expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({
-      message: "已处理 1/2 个文件，已提取 3 条事件",
+      message: "正在分析 4/10 段",
       status: "running",
       progressRatio: expect.any(Number),
     }))
@@ -173,7 +177,7 @@ describe("run_timeline_extraction tool", () => {
     })
   })
 
-  it("blocks non-VIP chat execution before running the workflow task", async () => {
+  it("defensively blocks non-VIP persistence without restricting ordinary chat", async () => {
     useAuthStore.setState({
       status: "authenticated",
       user: {
@@ -192,11 +196,8 @@ describe("run_timeline_extraction tool", () => {
     expect(JSON.parse(result)).toMatchObject({
       ok: false,
       error: {
-        code: "VIP_REQUIRED",
+        code: "TIMELINE_WRITE_DISABLED",
         retryable: false,
-      },
-      fallback: {
-        recommendedTool: "read_file",
       },
     })
     expect(mocks.runTimelineExtractionTask).not.toHaveBeenCalled()

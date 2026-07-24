@@ -101,6 +101,7 @@ export interface OcrRunProgress {
   done: number
   total: number
   currentFile: string
+  detail?: string
   failures: Array<{ filePath: string; fileName: string; message: string }>
 }
 
@@ -875,6 +876,7 @@ export async function runOcrCache(
       done: index,
       total: files.length,
       currentFile: file.relativePath,
+      detail: "正在读取文件并检查正文缓存...",
       failures: [...failures],
     })
 
@@ -888,6 +890,13 @@ export async function runOcrCache(
         force: options.mode === "full",
         emptyTextFallback: EMPTY_OCR_TEXT_PLACEHOLDER,
         ...(options.signal ? { signal: options.signal } : {}),
+        onProgress: (progress) => options.onProgress({
+          done: index,
+          total: files.length,
+          currentFile: file.relativePath,
+          detail: progress.message,
+          failures: [...failures],
+        }),
       })
       succeededCount += 1
     } catch (error) {
@@ -908,6 +917,7 @@ export async function runOcrCache(
       done: index + 1,
       total: files.length,
       currentFile: file.relativePath,
+      detail: undefined,
       failures: [...failures],
     })
   }

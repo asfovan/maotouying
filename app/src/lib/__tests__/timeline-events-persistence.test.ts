@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   createDirectory: vi.fn(),
   readFile: vi.fn(),
   writeFile: vi.fn(),
+  assertTimelineWriteAccess: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -12,20 +13,38 @@ vi.mock("@/commands/fs", () => ({
   writeFile: mocks.writeFile,
 }))
 
+vi.mock("@/lib/timeline-write-access", () => ({
+  assertTimelineWriteAccess: mocks.assertTimelineWriteAccess,
+}))
+
 import {
   mergeGeneratedTimelineEvents,
   readTimelineEvents,
+  removeGeneratedTimelineSource,
+  replaceGeneratedTimelineEventsForSource,
   writeTimelineEvents,
 } from "@/lib/timeline-events-persistence"
 
 describe("timeline-events-persistence", () => {
+  let persistedContent: string | null
+
   beforeEach(() => {
     vi.clearAllMocks()
     vi.useRealTimers()
+    persistedContent = null
+    mocks.readFile.mockImplementation(async () => {
+      if (persistedContent === null) {
+        throw new Error("FILE_NOT_FOUND: missing")
+      }
+      return persistedContent
+    })
+    mocks.writeFile.mockImplementation(async (_path: string, content: string) => {
+      persistedContent = content
+    })
   })
 
   it("filters invalid records when reading events", async () => {
-    mocks.readFile.mockResolvedValue(JSON.stringify({
+    persistedContent = JSON.stringify({
       events: [
         {
           id: "evt-1",
@@ -39,7 +58,7 @@ describe("timeline-events-persistence", () => {
         },
         { id: 123, event: null },
       ],
-    }))
+    })
 
     await expect(readTimelineEvents("/cases/demo")).resolves.toEqual([
       expect.objectContaining({
@@ -89,7 +108,7 @@ describe("timeline-events-persistence", () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date("2024-01-02T03:04:05.000Z"))
 
-    mocks.readFile.mockResolvedValue(JSON.stringify({
+    persistedContent = JSON.stringify({
       events: [
         {
           id: "existing-id",
@@ -102,7 +121,7 @@ describe("timeline-events-persistence", () => {
           updatedAt: "2024-01-01T00:00:00.000Z",
         },
       ],
-    }))
+    })
 
     await mergeGeneratedTimelineEvents("/cases/demo", [
       { date: "2024-01-01", event: "签订合同", source: "materials/合同.pdf" },
@@ -117,7 +136,7 @@ describe("timeline-events-persistence", () => {
       { date: "unknown", event: "双方口头沟通", source: "notes/会议纪要.md" },
     ])
 
-    const [, writtenContent] = mocks.writeFile.mock.calls[0]
+    const writtenContent = persistedContent!
     const parsed = JSON.parse(writtenContent) as { events: Array<Record<string, unknown>>; updatedAt: string }
 
     expect(parsed.updatedAt).toBe("2024-01-02T03:04:05.000Z")
@@ -134,7 +153,9 @@ describe("timeline-events-persistence", () => {
         date: "2024-01-01",
         event: "签订合同",
         refs: ["materials/合同.pdf", "evidence/签约照片.jpg"],
-        notes: expect.stringContaining("#chars=11200-23200"),
+        generatedSources: expect.arrayContaining([
+          expect.objectContaining({ path: "evidence/签约照片.jpg" }),
+        ]),
       }),
       expect.objectContaining({
         date: "unknown",
@@ -144,5 +165,80 @@ describe("timeline-events-persistence", () => {
         skillOrigin: "timeline-generator",
       }),
     ])
+  })
+
+  it("removes only the selected generated source and preserves manual or shared events", async () => {
+    persistedContent = JSON.stringify({
+      events: [
+        {
+          id: "only-a",
+          date: "2024-01-01",
+          dateConfidence: "exact",
+          event: "仅由 A 生成",
+          parties: [],
+          refs: ["timeline/a.pdf"],
+          manualRefs: [],
+          generatedSources: [{ path: "timeline/a.pdf" }],
+          skillOrigin: "timeline-generator",
+          createdAt: "2024-01-01T00:00:00.000Z",
+          updatedAt: "2024-01-01T00:00:00.000Z",
+        },
+        {
+          id: "shared",
+          date: "2024-01-02",
+          dateConfidence: "exact",
+          event: "A 与 B 共同证明",
+          parties: [],
+          refs: ["timeline/a.pdf", "timeline/b.pdf"],
+          manualRefs: [],
+          generatedSources: [{ path: "timeline/a.pdf" }, { path: "timeline/b.pdf" }],
+          skillOrigin: "timeline-generator",
+          createdAt: "2024-01-01T00:00:00.000Z",
+          updatedAt: "2024-01-01T00:00:00.000Z",
+        },
+        {
+          id: "manual",
+          date: "2024-01-03",
+          dateConfidence: "exact",
+          event: "人工事件",
+          parties: [],
+          refs: ["notes/manual.md", "timeline/a.pdf"],
+          manualRefs: ["notes/manual.md"],
+          generatedSources: [{ path: "timeline/a.pdf" }],
+          createdAt: "2024-01-01T00:00:00.000Z",
+          updatedAt: "2024-01-01T00:00:00.000Z",
+        },
+      ],
+    })
+
+    await removeGeneratedTimelineSource("/cases/demo", "timeline/a.pdf")
+    const events = await readTimelineEvents("/cases/demo")
+
+    expect(events.map((event) => event.id)).toEqual(["shared", "manual"])
+    expect(events.find((event) => event.id === "shared")?.refs).toEqual(["timeline/b.pdf"])
+    expect(events.find((event) => event.id === "manual")?.refs).toEqual(["notes/manual.md"])
+    expect(events.find((event) => event.id === "manual")?.manualRefs).toEqual(["notes/manual.md"])
+    expect(events.find((event) => event.id === "manual")?.generatedSources).toEqual([])
+  })
+
+  it("treats a successful empty extraction as a source replacement", async () => {
+    persistedContent = JSON.stringify({
+      events: [{
+        id: "old",
+        date: "2024-01-01",
+        dateConfidence: "exact",
+        event: "旧事件",
+        parties: [],
+        refs: ["timeline/a.pdf"],
+        generatedSources: [{ path: "timeline/a.pdf" }],
+        skillOrigin: "timeline-generator",
+        createdAt: "2024-01-01T00:00:00.000Z",
+        updatedAt: "2024-01-01T00:00:00.000Z",
+      }],
+    })
+
+    await replaceGeneratedTimelineEventsForSource("/cases/demo", "timeline/a.pdf", [])
+
+    await expect(readTimelineEvents("/cases/demo")).resolves.toEqual([])
   })
 })

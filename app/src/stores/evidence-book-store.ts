@@ -85,6 +85,7 @@ interface ProgressState {
   done: number
   total: number
   currentFile: string
+  detail?: string
 }
 
 interface MatchProgressState {
@@ -710,6 +711,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           done: 0,
           total: files.length,
           currentFile: files[0]?.relativePath ?? "",
+          detail: "正在读取文件并检查正文缓存...",
         },
       })
 
@@ -729,6 +731,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           ocrProgress: {
             ...state.ocrProgress,
             currentFile: file.relativePath,
+            detail: "正在读取文件并检查正文缓存...",
           },
         }))
 
@@ -742,11 +745,12 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
             force: mode === "full",
             emptyTextFallback: "（OCR 未提取到可读文本）",
             signal: controller.signal,
-            onProgress: () => {
+            onProgress: (progress) => {
               set((state) => ({
                 ocrProgress: {
                   ...state.ocrProgress,
                   currentFile: file.relativePath,
+                  detail: progress.message,
                 },
               }))
             },
@@ -773,6 +777,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
             ...state.ocrProgress,
             done: index + 1,
             currentFile: file.relativePath,
+            detail: undefined,
           },
         }))
       }

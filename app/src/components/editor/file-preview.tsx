@@ -49,13 +49,20 @@ function getExtractionTaskProgress(message: string) {
   if (message.includes("命中整理后文档")) {
     return { progress: message, progressRatio: 0.8 }
   }
-  if (message.includes("整理 Markdown")) {
+  const organizingMatch = message.match(/正在整理\s*(\d+)\/(\d+)\s*段/)
+  if (organizingMatch) {
+    const done = Number.parseInt(organizingMatch[1], 10)
+    const total = Number.parseInt(organizingMatch[2], 10)
+    const ratio = total > 0 ? done / total : 0
+    return { progress: message, progressRatio: Math.min(0.88, 0.55 + ratio * 0.3) }
+  }
+  if (message.includes("准备整理") || message.includes("整理 Markdown")) {
     return { progress: message, progressRatio: 0.65 }
   }
   if (message.includes("保存整理后正文")) {
     return { progress: message, progressRatio: 0.9 }
   }
-  if (message.includes("OCR")) {
+  if (message.includes("OCR") || message.includes("正在识别 PDF") || message.includes("扫描页")) {
     return { progress: message, progressRatio: 0.45 }
   }
   if (message.includes("提取正文") || message.includes("正文缓存")) {

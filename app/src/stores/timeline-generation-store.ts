@@ -1,6 +1,9 @@
 import { create } from "zustand"
 import { createAppError, toAppError } from "@/lib/app-error"
-import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
+import type {
+  TimelineGenerationMode,
+  TimelineGenerationProgress,
+} from "@/lib/timeline-generator"
 import { runTimelineExtractionTask } from "@/lib/timeline-task"
 import type { LlmConfig } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -9,16 +12,13 @@ interface TimelineGenerationStore {
   casePath: string | null
   progress: TimelineGenerationProgress | null
   setProgress: (progress: TimelineGenerationProgress | null) => void
-  targetDirectory: string
-  setTargetDirectory: (dir: string) => void
   pendingGenerationTarget: string | null
   setPendingGenerationTarget: (path: string | null) => void
   abortController: AbortController | null
-  abortReason: "user" | "system" | null
   initializeForCase: (casePath: string | null) => void
   startGeneration: (params: {
     casePath: string
-    targetDirectory: string
+    mode: TimelineGenerationMode
     targetFile?: string
     config: LlmConfig
   }) => Promise<boolean>
@@ -26,16 +26,13 @@ interface TimelineGenerationStore {
   clearProgress: () => void
 }
 
-export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) => ({
+export const useTimelineGenerationStore = create<TimelineGenerationStore>((set, get) => ({
   casePath: null,
   progress: null,
   setProgress: (progress) => set({ progress }),
-  targetDirectory: "",
-  setTargetDirectory: (targetDirectory) => set({ targetDirectory }),
   pendingGenerationTarget: null,
   setPendingGenerationTarget: (pendingGenerationTarget) => set({ pendingGenerationTarget }),
   abortController: null,
-  abortReason: null,
   initializeForCase: (casePath) =>
     set((state) => {
       if (!casePath) {
@@ -43,20 +40,13 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
         return {
           casePath: null,
           progress: null,
-          targetDirectory: "",
           pendingGenerationTarget: null,
           abortController: null,
-          abortReason: null,
         }
       }
 
       if (state.casePath === casePath) {
-        return state.targetDirectory
-          ? { casePath }
-          : {
-              casePath,
-              targetDirectory: casePath,
-            }
+        return { casePath }
       }
 
       state.abortController?.abort()
@@ -64,13 +54,11 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
       return {
         casePath,
         progress: null,
-        targetDirectory: casePath,
         pendingGenerationTarget: null,
         abortController: null,
-        abortReason: null,
       }
     }),
-  startGeneration: async ({ casePath, targetDirectory, targetFile, config }) => {
+  startGeneration: async ({ casePath, mode, targetFile, config }) => {
     const existingController = useTimelineGenerationStore.getState().abortController
     if (existingController) {
       return false
@@ -80,9 +68,7 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
 
     set({
       casePath,
-      targetDirectory,
       abortController: controller,
-      abortReason: null,
       progress: null,
     })
 
@@ -91,24 +77,16 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
       if (state.abortController === controller) {
         set({
           abortController: null,
-          abortReason: null,
           progress: null,
         })
-      }
-
-      if (state.abortReason === "user") {
-        showToast("已取消时间线生成。", "info")
       }
     }
 
     try {
       const result = await runTimelineExtractionTask({
-        scope: targetFile
-          ? "file"
-          : targetDirectory === casePath
-            ? "case"
-            : "directory",
-        path: targetFile ?? (targetDirectory === casePath ? undefined : targetDirectory),
+        scope: targetFile ? "file" : "case",
+        path: targetFile,
+        ...(targetFile ? {} : { mode: mode === "generate" ? "generate" : "update" }),
       }, {
         casePath,
         llmConfig: config,
@@ -120,7 +98,6 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
 
           set({
             casePath,
-            targetDirectory,
             progress,
           })
         },
@@ -136,10 +113,19 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
       }
 
       const finalProgress = useTimelineGenerationStore.getState().progress
-      showToast(
-        `时间线已更新：从 ${finalProgress?.totalFiles ?? 0} 个文件提取 ${finalProgress?.extractedEvents ?? 0} 条事件。`,
-        "success",
-      )
+      if ((finalProgress?.totalFiles ?? 0) === 0 && mode === "update") {
+        showToast("时间线已是最新状态。", "info")
+      } else if ((result.failedFiles?.length ?? 0) > 0) {
+        showToast(
+          `时间线已更新，${result.failedFiles?.length ?? 0} 个文件未成功提取。`,
+          "warning",
+        )
+      } else {
+        showToast(
+          `时间线已更新：从 ${finalProgress?.totalFiles ?? 0} 个文件提取 ${finalProgress?.extractedEvents ?? 0} 条事件。`,
+          "success",
+        )
+      }
       return true
     } catch (error) {
       if (controller.signal.aborted) {
@@ -154,7 +140,6 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
       if (useTimelineGenerationStore.getState().abortController === controller) {
         set({
           abortController: null,
-          abortReason: null,
           progress: {
             totalFiles: 0,
             processedFiles: 0,
@@ -171,19 +156,19 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set) 
       if (useTimelineGenerationStore.getState().abortController === controller) {
         set({
           abortController: null,
-          abortReason: null,
         })
       }
     }
   },
   cancelGeneration: () => {
-    const controller = useTimelineGenerationStore.getState().abortController
+    const controller = get().abortController
     if (!controller) {
       return
     }
 
-    set({ abortReason: "user" })
     controller.abort()
+    set({ abortController: null, progress: null })
+    showToast("已取消时间线生成。", "info")
   },
   clearProgress: () =>
     set((state) => (

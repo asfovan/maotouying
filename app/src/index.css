@@ -130,13 +130,15 @@
   }
 
   .search-file-drawer,
-  .evidence-file-drawer {
+  .evidence-file-drawer,
+  .timeline-file-drawer {
     --drawer-content-width: min(65vw, 960px) !important;
   }
 
   @media (max-width: 760px) {
     .search-file-drawer,
-    .evidence-file-drawer {
+    .evidence-file-drawer,
+    .timeline-file-drawer {
       --drawer-content-width: 100vw !important;
     }
   }

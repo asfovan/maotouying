@@ -374,6 +374,47 @@ describe("evidence-book-store", () => {
     })
   })
 
+  it("keeps the current OCR page stage in evidence progress", async () => {
+    const evidenceFile = {
+      absolutePath: "/cases/demo/evidence/判决书.pdf",
+      relativePath: "evidence/判决书.pdf",
+      name: "判决书.pdf",
+      sizeBytes: 1,
+    }
+    let resolveOcr!: (value: {
+      text: string
+      documentResult: null
+      fromCache: false
+    }) => void
+    const pendingOcr = new Promise<{
+      text: string
+      documentResult: null
+      fromCache: false
+    }>((resolve) => {
+      resolveOcr = resolve
+    })
+
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([evidenceFile])
+    ocrCacheMocks.ensureSharedOcrText.mockImplementation((_options) => pendingOcr)
+
+    const pending = useEvidenceBookStore.getState().startOcr("/cases/demo")
+    await vi.waitFor(() => expect(ocrCacheMocks.ensureSharedOcrText).toHaveBeenCalledTimes(1))
+    const options = ocrCacheMocks.ensureSharedOcrText.mock.calls[0]?.[0]
+    options.onProgress({
+      requestId: "request-1",
+      stage: "pdf-ocr",
+      message: "正在识别 PDF 第 61-70 页...",
+    })
+
+    expect(useEvidenceBookStore.getState().ocrProgress).toMatchObject({
+      currentFile: "evidence/判决书.pdf",
+      detail: "正在识别 PDF 第 61-70 页...",
+    })
+
+    resolveOcr({ text: "OCR 文本", documentResult: null, fromCache: false })
+    await pending
+  })
+
   it("blocks matching while some evidence files still lack OCR cache", async () => {
     const bookNeedingMatch: EvidenceBook = {
       groups: [

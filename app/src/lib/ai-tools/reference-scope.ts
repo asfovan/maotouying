@@ -108,9 +108,6 @@ export async function getReferenceScopeDenial(
     if (args.scope === "file") {
       return validatePathAccess(args.path, "file", context)
     }
-    if (args.scope === "directory") {
-      return validatePathAccess(args.path, "directory", context)
-    }
     return null
   }
 

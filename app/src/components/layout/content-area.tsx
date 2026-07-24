@@ -42,8 +42,8 @@ const OcrCachePanel = lazy(() =>
 const TimelinePanel = lazy(() =>
   import("@/components/timeline/timeline-panel").then((module) => ({ default: module.TimelinePanel })),
 )
-const TimelineStatusSidebar = lazy(() =>
-  import("@/components/timeline/timeline-status-sidebar").then((module) => ({ default: module.TimelineStatusSidebar })),
+const TimelineFileList = lazy(() =>
+  import("@/components/timeline/timeline-file-list").then((module) => ({ default: module.TimelineFileList })),
 )
 const ContractReviewPanel = lazy(() =>
   import("@/components/contract-review/contract-review-panel").then((module) => ({ default: module.ContractReviewPanel })),
@@ -124,6 +124,7 @@ export function ContentArea() {
   const timelinePreviewFile = useTimelineEventsStore((state) => state.previewFile)
   const setTimelinePreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
   const [evidenceFilesCollapsed, setEvidenceFilesCollapsed] = useState(false)
+  const [timelineFilesCollapsed, setTimelineFilesCollapsed] = useState(false)
 
   function renderFileWorkspace(filePath: string) {
     const relativeSelectedPath = currentCase ? relativePath(currentCase.path, filePath) : null
@@ -216,18 +217,22 @@ export function ContentArea() {
     case "timeline":
       return (
         <CompatibilityColumns
-          sidebar={
-            <TimelineStatusSidebar
+          sidebarId="timeline-file-sidebar"
+          sidebarCollapsed={timelineFilesCollapsed}
+          sidebar={currentCase ? (
+            <TimelineFileList
+              casePath={currentCase.path}
               selectedFile={timelinePreviewFile}
               onFileSelect={setTimelinePreviewFile}
             />
-          }
+          ) : null}
         >
-          <WorkflowFrame>
-            <WorkflowVipGuard workflowKey="timeline">
-              {renderLazyView(<TimelinePanel />)}
-            </WorkflowVipGuard>
-          </WorkflowFrame>
+          {renderLazyView(
+            <TimelinePanel
+              timelineFilesCollapsed={timelineFilesCollapsed}
+              onToggleTimelineFiles={() => setTimelineFilesCollapsed((collapsed) => !collapsed)}
+            />,
+          )}
         </CompatibilityColumns>
       )
     case "contract-review":

@@ -366,6 +366,23 @@ export function EvidenceBookCatalog({
     showToast("无法在主工作区打开目录 PDF。", "error")
   }
 
+  const buildCatalogLabel = building
+    ? "正在计算并生成目录 PDF"
+    : pendingEntryCount > 0
+      ? "处理待补充项"
+      : sourceIssueEntryCount > 0
+        ? "处理装册文件"
+        : catalogPdfPath
+          ? "重新生成目录 PDF"
+          : "生成目录 PDF"
+  const buildCatalogTooltip = loading
+    ? "正在加载目录信息"
+    : savingTarget !== null
+      ? "正在保存或导出目录 PDF"
+      : totalEntries === 0
+        ? "暂无目录条目"
+        : buildCatalogLabel
+
   return (
     <>
       {actionsPortal ? createPortal(
@@ -403,6 +420,8 @@ export function EvidenceBookCatalog({
               void handleBuildCatalog()
             }}
             disabled={loading || building || savingTarget !== null || totalEntries === 0}
+            tooltip={buildCatalogTooltip}
+            tooltipSide="bottom"
           >
             {hasBlockers ? (
               <TriangleAlert className="size-3.5" aria-hidden="true" />

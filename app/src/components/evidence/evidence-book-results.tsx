@@ -204,6 +204,8 @@ export function EvidenceBookResultsActions({
         size="sm"
         className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
         onClick={onRerunMatching}
+        tooltip="重新匹配全部证据组"
+        tooltipSide="bottom"
       >
         <RefreshCw className="size-3.5" aria-hidden="true" />
         重新匹配

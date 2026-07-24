@@ -46,6 +46,10 @@ export function WorkflowsView() {
   })
 
   function handleCardEnter(meta: WorkflowMeta, config: WorkflowConfig) {
+    if (config.key === "timeline") {
+      enterWorkflow(meta.view)
+      return
+    }
     const decision = decideWorkflowAccess(lease, config.key)
     if (decision.allowed) {
       enterWorkflow(meta.view)

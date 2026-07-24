@@ -105,6 +105,8 @@ function DirectoryPickerTreeItem({
             size="icon-sm"
             onClick={() => onToggle(node.key)}
             aria-label={isExpanded ? `收起 ${node.name}` : `展开 ${node.name}`}
+            tooltip={isExpanded ? `收起 ${node.name}` : `展开 ${node.name}`}
+            tooltipSide="right"
           >
             {isExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </Button>

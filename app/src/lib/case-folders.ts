@@ -21,6 +21,13 @@ export const CASE_FOLDER_MAP: Record<string, CaseFolderInfo> = {
     editable: false,
     creatable: false,
   },
+  timeline: {
+    relativePath: "timeline",
+    name: "时间线文件",
+    description: "用于提取和更新时间线的案件材料副本",
+    editable: false,
+    creatable: false,
+  },
   drafts: {
     relativePath: "drafts",
     name: "草稿",
@@ -51,6 +58,10 @@ const CASE_FOLDER_SELECTION_MESSAGES: Record<string, CaseFolderSelectionContent>
   },
   evidence: {
     description: "证据册所需的原始材料，如 PDF、图片，最终按编号顺序装订成证据册正文。",
+    notice: "系统内置目录，请不要删除",
+  },
+  timeline: {
+    description: "用于生成和更新时间线的材料副本；已有时间线不会因删除文件自动消失。",
     notice: "系统内置目录，请不要删除",
   },
   drafts: {

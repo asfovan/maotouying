@@ -1,5 +1,11 @@
 export type DateConfidence = "exact" | "approx" | "unknown"
 
+export interface TimelineGeneratedSource {
+  path: string
+  sourceLocation?: string
+  excerpt?: string
+}
+
 export interface TimelineEvent {
   id: string
   date: string
@@ -7,6 +13,8 @@ export interface TimelineEvent {
   event: string
   parties: string[]
   refs: string[]
+  manualRefs?: string[]
+  generatedSources?: TimelineGeneratedSource[]
   notes?: string
   createdAt: string
   updatedAt: string

@@ -128,6 +128,8 @@ export function BackgroundTasksIndicator({ collapsed }: { collapsed: boolean }) 
                   className="ml-auto shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                   onClick={task.abort}
                   aria-label={`停止${task.label}`}
+                  tooltip={`停止${task.label}`}
+                  tooltipSide="left"
                 >
                   <Square className="size-3 fill-current" />
                 </Button>

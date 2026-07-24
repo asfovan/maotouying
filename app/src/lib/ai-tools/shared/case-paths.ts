@@ -9,7 +9,7 @@ import {
   resolvePath,
 } from "@/lib/path-utils"
 
-const CASE_OUTPUT_ROOTS = new Set(["materials", "evidence", "drafts", "notes", "exports", ".zhenguo"])
+const CASE_OUTPUT_ROOTS = new Set(["materials", "evidence", "timeline", "drafts", "notes", "exports", ".zhenguo"])
 const CREATE_DRAFT_ROOTS = new Set(["drafts", "notes"])
 const FILE_PATH_WITH_EXTENSION = /^(.*?\.[A-Za-z0-9]{1,8})(?:[\s\u3000].*)?$/
 
@@ -39,6 +39,10 @@ function buildFallbackRelativePaths(normalizedInputPath: string): string[] {
 
   if (!cleaned.startsWith("evidence/")) {
     candidates.add(`evidence/${cleaned}`)
+  }
+
+  if (!cleaned.startsWith("timeline/")) {
+    candidates.add(`timeline/${cleaned}`)
   }
 
   if (!cleaned.startsWith("notes/")) {

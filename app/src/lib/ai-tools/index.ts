@@ -55,6 +55,7 @@ export interface GetAiToolDefinitionsOptions {
   providerId?: ProviderId
   webSearchEnabled?: boolean
   mentionedFiles?: readonly AiToolReference[]
+  timelineWriteAllowed?: boolean
 }
 
 function providerUsesApplicationWebSearch(providerId: ProviderId | undefined): boolean {
@@ -68,6 +69,9 @@ export function getAiToolDefinitions(
   options: GetAiToolDefinitionsOptions = {},
 ): ToolDefinition[] {
   let all = getToolDefinitionsForToolset(toolset)
+  if (options.timelineWriteAllowed === false) {
+    all = all.filter((tool) => tool.function.name !== "run_timeline_extraction")
+  }
   const references = options.mentionedFiles ?? []
   if (references.length > 0) {
     all = all.filter((tool) => tool.function.name !== "read_by_ref")

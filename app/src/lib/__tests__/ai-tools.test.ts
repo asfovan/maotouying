@@ -386,6 +386,17 @@ describe("ai-tools", () => {
     expect(directoryNames).not.toContain("read_by_ref")
   })
 
+  it("hides only the persistent timeline tool when timeline writes are unavailable", () => {
+    const names = getAiToolDefinitions("general_chat", {
+      timelineWriteAllowed: false,
+    }).map((tool) => tool.function.name)
+
+    expect(names).toContain("read_file")
+    expect(names).toContain("list_directory")
+    expect(names).toContain("search_in_directory")
+    expect(names).not.toContain("run_timeline_extraction")
+  })
+
   it("surfaces cache hits without triggering another read path", async () => {
     mocks.readCaseDocumentText.mockResolvedValue({
       text: "cached markdown",
@@ -1181,6 +1192,50 @@ describe("ai-tools", () => {
     ).rejects.toThrow("文本补丁只允许纯文本文件")
 
     expect(mocks.readFile).not.toHaveBeenCalled()
+  })
+
+  it("never creates a generic patch for the protected timeline event source", async () => {
+    await expect(
+      executeToolCall(
+        {
+          function: {
+            name: "propose_text_patch",
+            arguments: JSON.stringify({
+              path: ".ZHENGUO/TIMELINE-EVENTS.JSON",
+              baseSha256: "auto",
+              replacements: [{ original: "旧事件", replacement: "新事件" }],
+              summary: "尝试绕过时间线工作流",
+            }),
+          },
+        },
+        "/cases/demo",
+      ),
+    ).rejects.toThrow("时间线事件 JSON 只能通过时间线工作流修改")
+
+    expect(mocks.readFile).not.toHaveBeenCalled()
+    expect(usePendingPatchStore.getState().patches).toEqual([])
+  })
+
+  it("refuses to apply a stale pending patch targeting the timeline event source", async () => {
+    const patchId = usePendingPatchStore.getState().addPendingPatch({
+      casePath: "/cases/demo",
+      conversationId: "conv",
+      messageId: "msg",
+      path: "/cases/demo/.zhenguo/timeline-events.json",
+      baseSha256: "irrelevant",
+      replacements: [{ original: "旧事件", replacement: "新事件" }],
+      summary: "历史遗留补丁",
+      reviewNotes: [],
+      diffPreview: "---",
+    })
+
+    await expect(applyPendingPatch(patchId)).resolves.toMatchObject({
+      status: "error",
+      restored: true,
+      message: expect.stringContaining("时间线事件 JSON 只能通过时间线工作流修改"),
+    })
+    expect(mocks.readFile).not.toHaveBeenCalled()
+    expect(mocks.writeFile).not.toHaveBeenCalled()
   })
 
   it("writes a patch record when applying a pending patch", async () => {

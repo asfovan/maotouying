@@ -3,30 +3,58 @@ import {
   CalendarDays,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
+  ChevronsUpDown,
+  CircleAlert,
+  Eraser,
+  FileText,
   Loader2,
-  Minus,
+  PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Plus,
+  RefreshCw,
+  Square,
+  Sparkles,
+  Trash2,
   X,
 } from "lucide-react"
-import { readFile } from "@/commands/fs"
-import { FilePreview } from "@/components/editor/file-preview"
 import { TimelineEventEditDialog } from "@/components/timeline/timeline-event-edit-dialog"
-import { Button } from "@/components/ui/button"
-import { ScrollArea } from "@/components/ui/scroll-area"
+import { TimelineFileDrawer } from "@/components/timeline/timeline-file-drawer"
 import {
-  ResizableHandle,
-  ResizablePanel,
-  ResizablePanelGroup,
-} from "@/components/ui/resizable"
-import { getFileCategory, isBinary } from "@/lib/file-types"
-import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
-import { dirname } from "@/lib/path-utils"
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Progress } from "@/components/ui/progress"
+import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
+import { clearTimelineEvents } from "@/lib/timeline-events-persistence"
+import { clearTimelineIndex } from "@/lib/timeline-index"
+import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
+import { decideTimelineWriteAccess } from "@/lib/timeline-write-access"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
+import { useTimelineFilesStore } from "@/stores/timeline-files-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
-import type { TimelineEvent } from "@/types/timeline"
+import { showErrorToast, showToast } from "@/stores/toast-store"
+import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
+import type { DateConfidence, TimelineEvent } from "@/types/timeline"
+
+type TimelineFilter = "all" | "exact" | "review"
 
 interface EventDayGroup {
   dayLabel: string
@@ -52,6 +80,41 @@ interface EditDialogState {
   onSave: (value: Omit<TimelineEvent, "id" | "createdAt" | "updatedAt">) => void
 }
 
+const CONFIDENCE_LABELS: Record<DateConfidence, string> = {
+  exact: "精确",
+  approx: "大约",
+  unknown: "不明",
+}
+
+function isExactDate(event: TimelineEvent) {
+  return event.date !== "unknown" && event.dateConfidence === "exact"
+}
+
+function filterTimelineEvents(events: TimelineEvent[], filter: TimelineFilter) {
+  if (filter === "exact") {
+    return events.filter(isExactDate)
+  }
+  if (filter === "review") {
+    return events.filter((event) => !isExactDate(event))
+  }
+  return events
+}
+
+function formatDayLabel(date: string) {
+  if (date === "unknown") {
+    return "日期不明"
+  }
+
+  const parts = date.split("-")
+  if (parts.length === 1) {
+    return "仅年份"
+  }
+  if (parts.length === 2) {
+    return `${Number(parts[1])}月`
+  }
+  return `${Number(parts[1])}月${Number(parts[2])}日`
+}
+
 function groupEventsByDate(events: TimelineEvent[]): EventGroup[] {
   const yearMap = new Map<string, Map<string, Map<string, TimelineEvent[]>>>()
 
@@ -75,17 +138,12 @@ function groupEventsByDate(events: TimelineEvent[]): EventGroup[] {
     if (!dayMap.has(dayKey)) {
       dayMap.set(dayKey, [])
     }
-
     dayMap.get(dayKey)!.push(event)
   }
 
   const sortedYears = [...yearMap.keys()].sort((left, right) => {
-    if (left === "unknown") {
-      return 1
-    }
-    if (right === "unknown") {
-      return -1
-    }
+    if (left === "unknown") return 1
+    if (right === "unknown") return -1
     return left.localeCompare(right)
   })
 
@@ -95,31 +153,16 @@ function groupEventsByDate(events: TimelineEvent[]): EventGroup[] {
       .sort(([left], [right]) => left.localeCompare(right))
       .map(([monthKey, dayMap]) => {
         const [, monthNum] = monthKey.split("-")
-        const monthLabel = monthNum && monthNum !== "unknown" ? `${Number(monthNum)}月` : "待补月份"
-        const days = [...dayMap.entries()]
-          .sort(([left], [right]) => left.localeCompare(right))
-          .map(([dayKey, dayEvents]) => {
-            const parts = dayKey.split("-")
-            const dayNum = parts[2]
-            const monthPart = parts[1] ? `${Number(parts[1])}月` : ""
-            const dayLabel =
-              dayKey === "unknown"
-                ? "日期不明"
-                : dayNum
-                  ? `${monthPart}${Number(dayNum)}日`
-                  : monthPart || "待核实日期"
-
-            return {
-              dayLabel,
+        return {
+          monthLabel: monthNum && monthNum !== "unknown" ? `${Number(monthNum)}月` : "月份待核实",
+          monthKey,
+          days: [...dayMap.entries()]
+            .sort(([left], [right]) => left.localeCompare(right))
+            .map(([dayKey, dayEvents]) => ({
+              dayLabel: formatDayLabel(dayKey),
               dayKey,
               events: dayEvents,
-            }
-          })
-
-        return {
-          monthLabel,
-          monthKey,
-          days,
+            })),
         }
       })
 
@@ -146,102 +189,193 @@ function countDateGroups(groups: EventGroup[]) {
 }
 
 function collectInitialExpandedKeys(groups: EventGroup[]) {
-  const latest = groups.at(-1)
-  return latest ? [latest.yearKey] : []
+  const latestKnown = [...groups].reverse().find((group) => group.yearKey !== "unknown")
+  const initial = latestKnown ?? groups.at(-1)
+  return initial ? [initial.yearKey] : []
+}
+
+function resolveTimelineReference(casePath: string, reference: string) {
+  const normalized = normalizePath(reference)
+  if (/^(?:[A-Za-z]:\/|\/)/.test(normalized)) {
+    return normalized
+  }
+  return normalizePath(joinPath(casePath, normalized.replace(/^\/+/, "")))
+}
+
+function progressValue(progress: ReturnType<typeof useTimelineGenerationStore.getState>["progress"]) {
+  if (!progress) return 0
+  if (progress.status === "done") return 100
+  if (progress.status === "scanning") return 5
+  const totalChunks = progress.totalChunks ?? 0
+  if (totalChunks > 0) {
+    const ratio = (progress.processedChunks ?? 0) / totalChunks
+    return Math.max(8, Math.min(96, Math.round((0.1 + 0.85 * ratio) * 100)))
+  }
+  if (progress.totalFiles <= 0) return progress.status === "error" ? 8 : 10
+  const ratio = progress.processedFiles / progress.totalFiles
+  return Math.max(8, Math.min(96, Math.round(ratio * 100)))
+}
+
+function TimelineStatCard({ label, value }: { label: string; value: number }) {
+  return (
+    <div className="min-w-0 rounded-[16px] border border-[#E4DDD1] bg-[#F2EEE6] px-3.5 py-2.5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] dark:border-[var(--skill-border)] dark:bg-[var(--skill-muted)]">
+      <p className="text-[11px] text-[var(--skill-muted-foreground)]">{label}</p>
+      <p className="mt-1 text-sm font-medium tabular-nums text-[var(--skill-foreground)]">{value}</p>
+    </div>
+  )
 }
 
 function TimelineEventCard({
   event,
+  canWrite,
+  existingTimelinePaths,
   onEdit,
   onRemove,
+  onPreviewReference,
 }: {
   event: TimelineEvent
+  canWrite: boolean
+  existingTimelinePaths: Set<string>
   onEdit: (event: TimelineEvent) => void
-  onRemove: (id: string) => void
+  onRemove: (event: TimelineEvent) => void
+  onPreviewReference: (reference: string) => void
 }) {
   return (
-    <div className="group rounded-xl border bg-background/90 px-3 py-2.5">
-      <div className="flex items-start gap-2">
-        <Button unstyled
-          variant="ghost"
-          type="button"
-          onClick={() => onRemove(event.id)}
-          className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
-          tooltip="删除"
-        >
-          <Minus className="h-3.5 w-3.5" />
-        </Button>
-
-        <div className="min-w-0 flex-1">
-          <p className="text-sm leading-6 text-foreground">{event.event}</p>
-
-          {(event.refs.length > 0 || event.parties.length > 0 || event.notes || event.dateConfidence !== "exact") ? (
-            <div className="mt-2 space-y-1 text-xs text-muted-foreground">
-              {event.dateConfidence !== "exact" ? <div>日期可信度：{event.dateConfidence}</div> : null}
-              {event.refs.length > 0 ? <div>来源：{event.refs.join("，")}</div> : null}
-              {event.parties.length > 0 ? <div>当事人：{event.parties.join("，")}</div> : null}
-              {event.notes ? <div>备注：{event.notes}</div> : null}
-            </div>
-          ) : null}
+    <article className="group rounded-[16px] border border-[var(--skill-border)] bg-[#F6F4EF] px-3 py-2.5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] dark:bg-[var(--skill-card)]">
+      <div className="flex items-start gap-3">
+        <p className="min-w-0 flex-1 text-sm leading-6 text-[var(--skill-foreground)]">{event.event}</p>
+        <div className="flex shrink-0 items-center gap-0.5 opacity-70 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            tooltip="编辑事件"
+            onClick={() => onEdit(event)}
+            disabled={!canWrite}
+          >
+            <Pencil className="size-3.5" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-xs"
+            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+            tooltip="删除事件"
+            onClick={() => onRemove(event)}
+            disabled={!canWrite}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+          </Button>
         </div>
-
-        <Button unstyled
-          variant="ghost"
-          type="button"
-          onClick={() => onEdit(event)}
-          className="mt-0.5 shrink-0 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity hover:bg-accent group-hover:opacity-100"
-          tooltip="编辑"
-        >
-          <Pencil className="h-3.5 w-3.5" />
-        </Button>
       </div>
-    </div>
+
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        <Badge
+          size="xs"
+          className="bg-[#E7E4DB] text-[#5F625D] dark:bg-[var(--skill-muted)] dark:text-[var(--skill-muted-foreground)]"
+        >
+          日期{CONFIDENCE_LABELS[event.dateConfidence]}
+        </Badge>
+        {event.parties.map((party) => (
+          <Badge
+            key={party}
+            size="xs"
+            className="max-w-48 truncate bg-[#E7E4DB] text-[#5F625D] dark:bg-[var(--skill-muted)] dark:text-[var(--skill-muted-foreground)]"
+          >
+            {party}
+          </Badge>
+        ))}
+        {event.refs.map((reference) => {
+          const normalizedReference = normalizePath(reference).replace(/^\/+/, "")
+          const missing = normalizedReference.startsWith("timeline/")
+            && !existingTimelinePaths.has(normalizedReference)
+          return (
+            <Button
+              key={reference}
+              unstyled
+              type="button"
+              className={cn(
+                "inline-flex h-5 max-w-56 items-center gap-1 rounded-full bg-[#E7E4DB] px-2 text-[10px] text-[#5F625D] transition-colors hover:bg-[#DDD9CF] hover:text-[var(--skill-foreground)] dark:bg-[var(--skill-muted)] dark:text-[var(--skill-muted-foreground)]",
+                missing && "text-destructive hover:text-destructive",
+              )}
+              tooltip={missing ? `来源文件已不存在：${reference}` : `打开来源：${reference}`}
+              onClick={() => onPreviewReference(reference)}
+            >
+              {missing ? (
+                <CircleAlert className="size-3 shrink-0" aria-hidden="true" />
+              ) : (
+                <FileText className="size-3 shrink-0" aria-hidden="true" />
+              )}
+              <span className="truncate">{reference}</span>
+            </Button>
+          )
+        })}
+      </div>
+
+      {event.notes ? (
+        <p className="mt-2 border-t border-[var(--skill-border)] pt-2 text-xs leading-5 text-[var(--skill-muted-foreground)]">
+          {event.notes}
+        </p>
+      ) : null}
+    </article>
   )
 }
 
 function TimelineMonthSection({
   month,
+  canWrite,
+  existingTimelinePaths,
   onAddEventForDate,
   onEditEvent,
   onRemoveEvent,
+  onPreviewReference,
 }: {
   month: EventMonthGroup
+  canWrite: boolean
+  existingTimelinePaths: Set<string>
   onAddEventForDate: (date: string) => void
   onEditEvent: (event: TimelineEvent) => void
-  onRemoveEvent: (id: string) => void
+  onRemoveEvent: (event: TimelineEvent) => void
+  onPreviewReference: (reference: string) => void
 }) {
   return (
-    <section className="grid gap-2 md:grid-cols-[76px_1fr] md:gap-3">
-      <div className="flex items-center gap-2 pt-1">
-        <span className="inline-flex items-center rounded-full border border-border/70 bg-muted/35 px-2.5 py-1 text-xs font-medium text-foreground">
+    <section className="grid gap-2 sm:grid-cols-[76px_minmax(0,1fr)] sm:gap-3">
+      <div className="flex items-start gap-1.5 pt-1 sm:flex-col">
+        <span className="inline-flex w-fit rounded-full bg-[#E7E4DB] px-2.5 py-1 text-[11px] font-medium text-[#5F625D] dark:bg-[var(--skill-muted)] dark:text-[var(--skill-muted-foreground)]">
           {month.monthLabel}
         </span>
-        <span className="text-xs text-muted-foreground">{countMonthEvents(month)} 条</span>
+        <span className="px-1 text-[10px] tabular-nums text-[var(--skill-muted-foreground)]">
+          {countMonthEvents(month)} 条
+        </span>
       </div>
 
       <div className="space-y-3">
         {month.days.map((day) => (
-          <div key={day.dayKey} className="grid gap-2 md:grid-cols-[112px_1fr] md:items-start">
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <span className="text-sm font-medium text-foreground">{day.dayLabel}</span>
-              <Button unstyled
-                variant="ghost"
+          <div key={day.dayKey} className="grid gap-2 sm:grid-cols-[104px_minmax(0,1fr)] sm:items-start">
+            <div className="flex h-7 items-center gap-1.5 sm:justify-between">
+              <span className="text-xs font-medium text-[var(--skill-foreground)]">{day.dayLabel}</span>
+              <Button
                 type="button"
+                variant="ghost"
+                size="icon-xs"
+                tooltip="在此日期新增事件"
                 onClick={() => onAddEventForDate(day.dayKey)}
-                className="rounded p-0.5 text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-                tooltip="在此日期下新增事件"
+                disabled={!canWrite}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="size-3.5" aria-hidden="true" />
               </Button>
             </div>
 
-            <div className="space-y-2">
+            <div className="space-y-2 border-l border-[#D8D5CC] pl-3 dark:border-[var(--skill-border)]">
               {day.events.map((event) => (
                 <TimelineEventCard
                   key={event.id}
                   event={event}
+                  canWrite={canWrite}
+                  existingTimelinePaths={existingTimelinePaths}
                   onEdit={onEditEvent}
                   onRemove={onRemoveEvent}
+                  onPreviewReference={onPreviewReference}
                 />
               ))}
             </div>
@@ -252,37 +386,87 @@ function TimelineMonthSection({
   )
 }
 
-export function TimelinePanel() {
+function TimelineTab({ value, count, children }: { value: TimelineFilter; count: number; children: string }) {
+  return (
+    <TabsTrigger
+      value={value}
+      className="z-10 h-7 flex-none rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none"
+    >
+      {children}
+      <span className="text-[10px] tabular-nums text-[var(--skill-muted-foreground)]">{count}</span>
+    </TabsTrigger>
+  )
+}
+
+export function TimelinePanel({
+  timelineFilesCollapsed,
+  onToggleTimelineFiles,
+}: {
+  timelineFilesCollapsed: boolean
+  onToggleTimelineFiles: () => void
+}) {
   const currentCase = useAppStore((state) => state.currentCase)
   const dataVersion = useAppStore((state) => state.dataVersion)
   const llmConfig = useAppStore((state) => state.llmConfig)
   const progress = useTimelineGenerationStore((state) => state.progress)
   const pendingGenerationTarget = useTimelineGenerationStore((state) => state.pendingGenerationTarget)
   const setPendingGenerationTarget = useTimelineGenerationStore((state) => state.setPendingGenerationTarget)
-  const setTargetDirectory = useTimelineGenerationStore((state) => state.setTargetDirectory)
   const abortController = useTimelineGenerationStore((state) => state.abortController)
   const initializeGenerationForCase = useTimelineGenerationStore((state) => state.initializeForCase)
   const startGeneration = useTimelineGenerationStore((state) => state.startGeneration)
   const cancelGeneration = useTimelineGenerationStore((state) => state.cancelGeneration)
+  const clearProgress = useTimelineGenerationStore((state) => state.clearProgress)
   const events = useTimelineEventsStore((state) => state.events)
   const loading = useTimelineEventsStore((state) => state.loading)
   const saving = useTimelineEventsStore((state) => state.saving)
-  const previewFile = useTimelineEventsStore((state) => state.previewFile)
   const reloadEvents = useTimelineEventsStore((state) => state.reloadEvents)
   const addEvent = useTimelineEventsStore((state) => state.addEvent)
   const updateEvent = useTimelineEventsStore((state) => state.updateEvent)
   const removeEvent = useTimelineEventsStore((state) => state.removeEvent)
   const setPreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
+  const timelineFiles = useTimelineFilesStore((state) => state.files)
+  const refreshTimelineFiles = useTimelineFilesStore((state) => state.refresh)
+  const entitlementLease = useWorkflowEntitlementStore((state) => state.lease)
+  const entitlementStatus = useWorkflowEntitlementStore((state) => state.status)
 
-  const [previewContent, setPreviewContent] = useState("")
+  const [filter, setFilter] = useState<TimelineFilter>("all")
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
   const [editDialog, setEditDialog] = useState<EditDialogState>({
     open: false,
     onSave: () => {},
   })
+  const [removeTarget, setRemoveTarget] = useState<TimelineEvent | null>(null)
+  const [removing, setRemoving] = useState(false)
+  const [clearStage, setClearStage] = useState<"first" | "second" | null>(null)
+  const [clearing, setClearing] = useState(false)
 
-  const groupedEvents = useMemo(() => groupEventsByDate(events), [events])
+  const exactEvents = useMemo(() => events.filter(isExactDate), [events])
+  const reviewEvents = useMemo(() => events.filter((event) => !isExactDate(event)), [events])
+  const visibleEvents = useMemo(() => filterTimelineEvents(events, filter), [events, filter])
+  const groupedEvents = useMemo(() => groupEventsByDate(visibleEvents), [visibleEvents])
+  const allYearsExpanded = groupedEvents.length > 0
+    && groupedEvents.every((group) => expandedKeys.has(group.yearKey))
+  const knownDates = useMemo(() => new Set(
+    events.map((event) => event.date).filter((date) => date !== "unknown"),
+  ), [events])
+  const knownYears = useMemo(() => new Set(
+    events
+      .map((event) => event.date.split("-")[0])
+      .filter((year) => year && year !== "unknown"),
+  ), [events])
   const generationRunning = abortController !== null
+  const writeDecision = useMemo(
+    () => decideTimelineWriteAccess(),
+    [entitlementLease, entitlementStatus],
+  )
+  const canWrite = writeDecision.allowed
+  const writeTooltip = canWrite
+    ? ""
+    : writeDecision.message
+  const existingTimelinePaths = useMemo(
+    () => new Set(timelineFiles.map((file) => file.relativePath)),
+    [timelineFiles],
+  )
 
   useEffect(() => {
     initializeGenerationForCase(currentCase?.path ?? null)
@@ -292,7 +476,6 @@ export function TimelinePanel() {
     if (!currentCase) {
       return
     }
-
     void useTimelineEventsStore.getState().initializeForCase(currentCase.path)
   }, [currentCase?.path])
 
@@ -300,52 +483,26 @@ export function TimelinePanel() {
     if (!currentCase) {
       return
     }
-
     void reloadEvents()
   }, [currentCase, dataVersion, reloadEvents])
 
   useEffect(() => {
-    if (!previewFile) {
-      setPreviewContent("")
-      return
-    }
-
-    if (isBinary(getFileCategory(previewFile))) {
-      setPreviewContent("")
-      return
-    }
-
-    let cancelled = false
-
-    readFile(previewFile)
-      .then((content) => {
-        if (!cancelled) {
-          setPreviewContent(content)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setPreviewContent("")
-        }
-      })
-
-    return () => {
-      cancelled = true
-    }
-  }, [previewFile])
-
-  useEffect(() => {
     const validKeys = new Set(groupedEvents.map((group) => group.yearKey))
-
     setExpandedKeys((current) => {
       const next = new Set([...current].filter((key) => validKeys.has(key)))
       if (next.size > 0) {
         return next
       }
-
       return new Set(collectInitialExpandedKeys(groupedEvents))
     })
   }, [groupedEvents])
+
+  useEffect(() => {
+    if (canWrite) return
+    setEditDialog((current) => ({ ...current, open: false }))
+    setRemoveTarget(null)
+    setClearStage(null)
+  }, [canWrite])
 
   useEffect(() => {
     if (!pendingGenerationTarget || !currentCase) {
@@ -354,32 +511,38 @@ export function TimelinePanel() {
 
     const target = pendingGenerationTarget
     setPendingGenerationTarget(null)
-    void triggerGenerationForPath(target)
-  }, [currentCase, pendingGenerationTarget, setPendingGenerationTarget])
-
-  if (!currentCase) {
-    return null
-  }
-
-  async function triggerGenerationForPath(targetPath: string) {
-    if (!currentCase || generationRunning) {
+    if (!canWrite) {
+      showToast(writeTooltip || "VIP 会员可提取时间线。", "warning")
       return
     }
+    void triggerGeneration("file", target)
+  }, [canWrite, currentCase, pendingGenerationTarget, setPendingGenerationTarget, writeTooltip])
 
-    const ext = (targetPath.split(".").pop() ?? "").toLowerCase()
-    const isFile = TIMELINE_SUPPORTED_EXTENSIONS.has(ext)
-    const nextTargetDirectory = isFile ? dirname(targetPath) : targetPath
+  if (!currentCase) {
+    return (
+      <div className="skills-reference-surface flex h-full items-center justify-center bg-[var(--skill-canvas)] p-8 text-center text-sm text-[var(--skill-muted-foreground)]">
+        请先打开案件，再查看时间线。
+      </div>
+    )
+  }
 
-    setTargetDirectory(nextTargetDirectory)
+  const activeCasePath = currentCase.path
+
+  async function triggerGeneration(mode: "generate" | "update" | "file", targetPath?: string) {
+    if (!currentCase || generationRunning || !canWrite) {
+      return
+    }
     await startGeneration({
       casePath: currentCase.path,
-      targetDirectory: nextTargetDirectory,
-      targetFile: isFile ? targetPath : undefined,
+      mode,
+      targetFile: mode === "file" ? targetPath : undefined,
       config: llmConfig,
     })
+    await refreshTimelineFiles()
   }
 
   function handleAddEventForDate(date: string) {
+    if (!canWrite) return
     setEditDialog({
       open: true,
       initialValue: { date },
@@ -388,6 +551,7 @@ export function TimelinePanel() {
   }
 
   function handleEditEvent(event: TimelineEvent) {
+    if (!canWrite) return
     setEditDialog({
       open: true,
       initialValue: event,
@@ -395,11 +559,8 @@ export function TimelinePanel() {
     })
   }
 
-  function handleRemoveEvent(id: string) {
-    void removeEvent(id)
-  }
-
   function handleAddEventGlobal() {
+    if (!canWrite) return
     setEditDialog({
       open: true,
       initialValue: {},
@@ -407,8 +568,38 @@ export function TimelinePanel() {
     })
   }
 
-  function handleCancelGeneration() {
-    cancelGeneration()
+  async function handleConfirmRemove() {
+    if (!removeTarget || !canWrite) {
+      return
+    }
+
+    setRemoving(true)
+    try {
+      await removeEvent(removeTarget.id)
+      setRemoveTarget(null)
+    } finally {
+      setRemoving(false)
+    }
+  }
+
+  async function handleConfirmClear() {
+    if (!currentCase || !canWrite || clearing) {
+      return
+    }
+    setClearing(true)
+    try {
+      await clearTimelineEvents(currentCase.path)
+      await clearTimelineIndex(currentCase.path)
+      await reloadEvents()
+      await refreshTimelineFiles()
+      useAppStore.getState().bumpDataVersion()
+      setClearStage(null)
+      showToast("时间线内容已清空，源文件和 OCR 缓存均已保留。", "success")
+    } catch (error) {
+      showErrorToast(error, { operation: "清空时间线" })
+    } finally {
+      setClearing(false)
+    }
   }
 
   function toggleExpanded(key: string) {
@@ -423,227 +614,334 @@ export function TimelinePanel() {
     })
   }
 
-  function handleExpandAll() {
-    setExpandedKeys(new Set(groupedEvents.map((group) => group.yearKey)))
+  function handlePreviewReference(reference: string) {
+    setPreviewFile(resolveTimelineReference(activeCasePath, reference))
   }
 
-  function handleCollapseAll() {
-    setExpandedKeys(new Set())
-  }
-
-  const statusText = (() => {
-    if (loading) {
-      return "加载中..."
-    }
-    if (saving) {
-      return "保存中..."
-    }
-    if (progress?.status === "scanning") {
-      return "正在扫描文件..."
-    }
-    if (progress?.status === "extracting") {
-      const parts: string[] = ["提取中"]
-      if (progress.totalFiles > 0) {
-        parts.push(`第 ${progress.processedFiles + 1}/${progress.totalFiles} 个文件`)
+  const progressLabel = (() => {
+    if (!progress) return ""
+    if (progress.status === "scanning") return "正在扫描时间线文件"
+    if (progress.status === "extracting") {
+      if (progress.detail) return progress.detail
+      if ((progress.totalChunks ?? 0) > 0) {
+        return `正在分析 ${progress.processedChunks ?? 0}/${progress.totalChunks} 段`
       }
-      if (progress.extractedEvents > 0) {
-        parts.push(`已提取 ${progress.extractedEvents} 条`)
-      }
-      return parts.join(" · ")
+      return progress.totalFiles > 0
+        ? `正在读取 ${progress.processedFiles}/${progress.totalFiles} 个文件`
+        : "正在读取时间线文件"
     }
-    if (progress?.status === "done") {
-      return `已提取 ${progress.extractedEvents} 条事件`
+    if (progress.status === "done") {
+      return `更新完成 · ${progress.processedFiles} 个文件 · ${progress.extractedEvents} 条事件`
     }
-    if (progress?.status === "error") {
-      return "生成失败"
-    }
-    return events.length > 0 ? `共 ${events.length} 条事件` : "就绪"
+    return "时间线更新失败"
   })()
+  const generationActionLabel = events.length === 0 ? "生成时间线" : "更新时间线"
+  const generationActionTooltip = !canWrite
+    ? `${generationActionLabel}：${writeTooltip}`
+    : timelineFiles.length === 0
+      ? `${generationActionLabel}：请先添加时间线文件`
+      : generationActionLabel
+  const yearsToggleTooltip = groupedEvents.length === 0
+    ? "暂无年份可展开"
+    : allYearsExpanded
+      ? "收起全部年份"
+      : "展开全部年份"
+  const clearTimelineTooltip = !canWrite
+    ? writeTooltip
+    : generationRunning
+      ? "时间线生成中，暂不能清空"
+      : events.length === 0
+        ? "暂无时间线内容可清空"
+        : "清空全部时间线内容"
 
   return (
     <>
-      <ResizablePanelGroup
-        id="timeline-preview-layout"
-        orientation="horizontal"
-        resizeTargetMinimumSize={{ fine: 6, coarse: 24 }}
-        className="h-full min-h-0 overflow-hidden"
-      >
-        <ResizablePanel id="timeline-workspace" minSize={240} className="min-w-0 overflow-hidden">
-          <div className="flex h-full min-w-0 flex-col">
-          <div className="flex items-center justify-between border-b px-4 py-2">
-            <div className="min-w-0">
-              <div className="text-sm font-medium">时间线</div>
-              <div className="text-xs text-muted-foreground">{statusText} · timeline-events.json</div>
-            </div>
+      <div className="skills-reference-surface flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+        <TooltipProvider delay={180}>
+          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--skill-border)] px-4 py-2 sm:px-6">
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            onClick={onToggleTimelineFiles}
+            aria-controls="timeline-file-sidebar"
+            aria-expanded={!timelineFilesCollapsed}
+            tooltip={timelineFilesCollapsed ? "展开时间线文件" : "折叠时间线文件"}
+            tooltipSide="bottom"
+          >
+            {timelineFilesCollapsed ? (
+              <PanelLeftOpen className="size-4" aria-hidden="true" />
+            ) : (
+              <PanelLeftClose className="size-4" aria-hidden="true" />
+            )}
+          </Button>
+          <Tabs
+            value={filter}
+            className="min-w-0 gap-0"
+            onValueChange={(value) => {
+              if (value === "all" || value === "exact" || value === "review") {
+                setFilter(value)
+              }
+            }}
+          >
+            <TabsList className="relative h-8 rounded-full bg-[var(--skill-muted)] p-0.5" aria-label="筛选时间线事件">
+              <TabsIndicator className="rounded-full bg-[var(--skill-card)] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+              <TimelineTab value="all" count={events.length}>全部</TimelineTab>
+              <TimelineTab value="exact" count={exactEvents.length}>日期明确</TimelineTab>
+              <TimelineTab value="review" count={reviewEvents.length}>待核实</TimelineTab>
+            </TabsList>
+          </Tabs>
 
-            <div className="flex items-center gap-2">
-              {progress?.status === "extracting" ? (
-                <Button type="button" variant="outline" size="sm" onClick={handleCancelGeneration}>
-                  <X className="mr-1 h-3.5 w-3.5" />
-                  取消生成
-                </Button>
-              ) : null}
-              <Button type="button" variant="outline" size="sm" onClick={handleAddEventGlobal}>
-                <Plus className="mr-1 h-3.5 w-3.5" />
-                新增事件
-              </Button>
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1.5">
+            {loading || saving ? (
+              <span className="mr-1 inline-flex items-center gap-1 text-[10px] text-[var(--skill-muted-foreground)]">
+                <Loader2 className="size-3 animate-spin" aria-hidden="true" />
+                {loading ? "加载中" : "保存中"}
+              </span>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              tooltip={yearsToggleTooltip}
+              tooltipSide="bottom"
+              onClick={() => setExpandedKeys(
+                allYearsExpanded
+                  ? new Set()
+                  : new Set(groupedEvents.map((group) => group.yearKey)),
+              )}
+              disabled={groupedEvents.length === 0}
+            >
+              {allYearsExpanded ? (
+                <ChevronsDownUp className="size-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronsUpDown className="size-3.5" aria-hidden="true" />
+              )}
+            </Button>
+            {!generationRunning ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={(
+                    <span
+                      className="inline-flex"
+                      tabIndex={!canWrite || timelineFiles.length === 0 ? 0 : undefined}
+                    />
+                  )}
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={generationActionLabel}
+                    onClick={() => void triggerGeneration(events.length === 0 ? "generate" : "update")}
+                    disabled={!canWrite || timelineFiles.length === 0}
+                  >
+                    {events.length === 0 ? (
+                      <Sparkles className="size-4" aria-hidden="true" />
+                    ) : (
+                      <RefreshCw className="size-4" aria-hidden="true" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent side="bottom">{generationActionTooltip}</TooltipContent>
+              </Tooltip>
+            ) : null}
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="rounded-full px-2.5 text-[11px] text-destructive hover:bg-destructive/10 hover:text-destructive"
+              tooltip={clearTimelineTooltip}
+              tooltipSide="bottom"
+              onClick={() => setClearStage("first")}
+              disabled={!canWrite || generationRunning || events.length === 0}
+            >
+              <Eraser className="size-3.5" aria-hidden="true" />
+              清空
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              className="rounded-full bg-[var(--skill-accent)] px-3 text-[11px] text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+              onClick={handleAddEventGlobal}
+              disabled={!canWrite}
+              tooltip={!canWrite ? writeTooltip : "新增时间线事件"}
+              tooltipSide="bottom"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              新增事件
+            </Button>
             </div>
           </div>
+        </TooltipProvider>
 
-          <div className="flex min-h-0 flex-1 flex-col p-4">
-            {progress?.status === "error" && progress.error ? (
-              <div className="mb-4 rounded-xl border border-destructive/20 bg-destructive/5 px-4 py-3 text-sm text-destructive">
-                {progress.error}
-              </div>
+        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 px-4 py-3 sm:px-6 lg:px-8">
+            <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+              <TimelineStatCard label="事件" value={events.length} />
+              <TimelineStatCard label="日期" value={knownDates.size} />
+              <TimelineStatCard label="年份" value={knownYears.size} />
+              <TimelineStatCard label="待核实" value={reviewEvents.length} />
+            </div>
+
+            {progress ? (
+              <section
+                className={cn(
+                  "rounded-[16px] border bg-[var(--skill-card)] px-3.5 py-3 shadow-[0_1px_2px_rgb(31_38_33_/_3%)]",
+                  progress.status === "error" ? "border-destructive/30" : "border-[var(--skill-border)]",
+                )}
+              >
+                <div className="flex items-start gap-2.5">
+                  {progress.status === "error" ? (
+                    <CircleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+                  ) : progress.status === "done" ? (
+                    <CalendarDays className="mt-0.5 size-4 shrink-0 text-[var(--skill-accent)]" aria-hidden="true" />
+                  ) : (
+                    <Loader2 className="mt-0.5 size-4 shrink-0 animate-spin text-[var(--skill-accent)]" aria-hidden="true" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex min-w-0 items-center gap-1">
+                      <p className={cn("min-w-0 truncate text-xs font-medium", progress.status === "error" && "text-destructive")}>
+                        {progressLabel}
+                      </p>
+                      {generationRunning ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="shrink-0 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                          tooltip="取消生成"
+                          onClick={cancelGeneration}
+                        >
+                          <Square className="size-3 fill-current" aria-hidden="true" />
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon-xs"
+                          className="ml-auto shrink-0"
+                          tooltip="关闭状态提示"
+                          onClick={clearProgress}
+                        >
+                          <X className="size-3.5" aria-hidden="true" />
+                        </Button>
+                      )}
+                    </div>
+                    {progress.error ? (
+                      <p className="mt-1 break-words text-[11px] leading-5 text-destructive/85">{progress.error}</p>
+                    ) : progress.currentFile ? (
+                      <p className="mt-1 truncate text-[10px] text-[var(--skill-muted-foreground)]">
+                        {getFileName(progress.currentFile)}
+                        {progress.currentChunk && progress.currentFileChunks
+                          ? ` · 第 ${progress.currentChunk}/${progress.currentFileChunks} 段`
+                          : ""}
+                      </p>
+                    ) : null}
+                    <Progress
+                      value={progressValue(progress)}
+                      className={cn(
+                        "mt-2 h-1 bg-[#E7E4DB] dark:bg-[var(--skill-muted)]",
+                        progress.status === "error" && "[&_[data-slot=progress-indicator]]:bg-destructive",
+                      )}
+                    />
+                  </div>
+                </div>
+              </section>
             ) : null}
 
-            {loading ? (
-              <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border bg-background text-sm text-muted-foreground">
-                <div className="flex items-center gap-2">
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>加载中...</span>
-                </div>
+            {loading && events.length === 0 ? (
+              <div className="flex min-h-52 items-center justify-center gap-2 text-xs text-[var(--skill-muted-foreground)]">
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                正在加载时间线...
               </div>
             ) : events.length === 0 ? (
-              <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border border-dashed px-8 text-center text-sm text-muted-foreground">
-                暂无时间线事件。请在材料面板右键文件，选择“生成时间线”。
+              <div className="flex min-h-56 flex-col items-center justify-center rounded-[20px] border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-card)] px-6 py-10 text-center">
+                <div className="flex size-11 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
+                  <CalendarDays className="size-5" aria-hidden="true" />
+                </div>
+                <h2 className="mt-3 text-sm font-medium">还没有时间线事件</h2>
+                <p className="mt-1 max-w-md text-xs leading-5 text-[var(--skill-muted-foreground)]">
+                  {canWrite
+                    ? "先在左侧添加时间线文件，再使用顶部按钮生成；也可以手动新增事件。"
+                    : "可以继续准备和预览时间线文件；恢复 VIP 后可生成或新增事件。"}
+                </p>
+              </div>
+            ) : visibleEvents.length === 0 ? (
+              <div className="flex min-h-44 flex-col items-center justify-center rounded-[20px] border border-dashed border-[var(--skill-border-strong)] px-6 py-8 text-center">
+                <p className="text-sm font-medium">当前筛选下暂无事件</p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-3 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
+                  onClick={() => setFilter("all")}
+                >
+                  查看全部
+                </Button>
               </div>
             ) : (
-              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-                <div className="mb-4 rounded-2xl border bg-card px-4 py-3 shadow-sm">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-muted text-emphasis">
-                        <CalendarDays className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-base font-semibold text-foreground">事实时间线</div>
-                        <div className="text-xs text-muted-foreground">
-                          按年月日分组管理事件，支持直接增改删。
+              <div className="space-y-3 pb-2">
+                {groupedEvents.map((group) => {
+                  const isExpanded = expandedKeys.has(group.yearKey)
+                  const eventCount = countGroupEvents(group)
+                  const dateCount = countDateGroups([group])
+
+                  return (
+                    <section
+                      key={group.yearKey}
+                      className={cn(
+                        "overflow-hidden rounded-[16px] transition-colors",
+                        isExpanded
+                          ? "bg-[#F2EEE6] dark:bg-[var(--skill-muted)]"
+                          : "bg-transparent hover:bg-[#F2EEE6] dark:hover:bg-[var(--skill-muted)]",
+                      )}
+                    >
+                      <Button
+                        unstyled
+                        type="button"
+                        onClick={() => toggleExpanded(group.yearKey)}
+                        className="flex min-h-12 w-full items-center gap-3 px-3.5 py-2.5 text-left"
+                      >
+                        <span className="inline-flex min-w-20 shrink-0 justify-center rounded-full bg-[#F2EEE6] px-3 py-1 text-xs font-medium text-[#5F625D] dark:bg-[var(--skill-muted)] dark:text-[var(--skill-muted-foreground)]">
+                          {group.yearLabel}
+                        </span>
+                        <span className="min-w-0 flex-1 text-[11px] text-[var(--skill-muted-foreground)]">
+                          {group.months.length} 个月份 · {dateCount} 个日期 · {eventCount} 条事件
+                        </span>
+                        {isExpanded ? (
+                          <ChevronDown className="size-4 shrink-0 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
+                        ) : (
+                          <ChevronRight className="size-4 shrink-0 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
+                        )}
+                      </Button>
+
+                      {isExpanded ? (
+                        <div className="space-y-4 border-t border-[#D8D5CC] px-3.5 py-3.5 dark:border-[var(--skill-border)]">
+                          {group.months.map((month) => (
+                            <TimelineMonthSection
+                              key={month.monthKey}
+                              month={month}
+                              canWrite={canWrite}
+                              existingTimelinePaths={existingTimelinePaths}
+                              onAddEventForDate={handleAddEventForDate}
+                              onEditEvent={handleEditEvent}
+                              onRemoveEvent={setRemoveTarget}
+                              onPreviewReference={handlePreviewReference}
+                            />
+                          ))}
                         </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                      <span className="rounded-full bg-muted px-3 py-1">年份 {groupedEvents.length}</span>
-                      <span className="rounded-full bg-muted px-3 py-1">日期 {countDateGroups(groupedEvents)}</span>
-                      <span className="rounded-full bg-muted px-3 py-1">事件 {events.length}</span>
-                      <Button type="button" variant="outline" size="sm" onClick={handleExpandAll}>
-                        展开全部
-                      </Button>
-                      <Button type="button" variant="outline" size="sm" onClick={handleCollapseAll}>
-                        收起全部
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="relative">
-                  <span className="absolute bottom-0 left-8 top-0 w-px bg-border sm:left-10" />
-
-                  <div className="space-y-0">
-                    {groupedEvents.map((group) => {
-                      const isExpanded = expandedKeys.has(group.yearKey)
-                      const eventCount = countGroupEvents(group)
-
-                      return (
-                        <section key={group.yearKey} className="relative pb-5 last:pb-0">
-                          <div className="absolute left-0 top-0 flex w-16 justify-center sm:w-20">
-                            <Button unstyled
-                              variant="ghost"
-                              type="button"
-                              onClick={() => toggleExpanded(group.yearKey)}
-                              className={cn(
-                                "inline-flex min-h-10 items-center justify-center rounded-full border px-3 py-2 text-xs font-semibold transition-colors sm:text-sm",
-                                isExpanded
-                                  ? "border-primary/30 bg-muted text-emphasis shadow-sm"
-                                  : "border-border bg-background text-foreground hover:border-primary/20 hover:bg-surface-hover",
-                              )}
-                            >
-                              {group.yearLabel}
-                            </Button>
-                          </div>
-
-                          <div className="ml-20 rounded-2xl border bg-card shadow-sm sm:ml-24">
-                            <Button unstyled
-                              variant="ghost"
-                              type="button"
-                              onClick={() => toggleExpanded(group.yearKey)}
-                              className="flex w-full items-start justify-between gap-4 px-4 py-3 text-left transition-colors hover:bg-surface-hover"
-                            >
-                              <div className="min-w-0 space-y-1.5">
-                                <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                                  <span className="rounded-full bg-muted px-2.5 py-1">
-                                    月份 {group.months.length}
-                                  </span>
-                                  <span className="rounded-full bg-muted px-2.5 py-1">
-                                    日期 {group.months.reduce((sum, month) => sum + month.days.length, 0)}
-                                  </span>
-                                  <span className="rounded-full bg-muted px-2.5 py-1">
-                                    事件 {eventCount}
-                                  </span>
-                                </div>
-                                <div className="text-xs text-muted-foreground">
-                                  {group.months.length > 0 ? "展开后可直接编辑事件与文件来源。" : "当前年份暂无事件。"}
-                                </div>
-                              </div>
-
-                              <div className="flex shrink-0 items-center gap-2 pt-1 text-xs text-muted-foreground">
-                                <span>{isExpanded ? "收起" : "展开"}</span>
-                                {isExpanded ? (
-                                  <ChevronDown className="h-4 w-4" />
-                                ) : (
-                                  <ChevronRight className="h-4 w-4" />
-                                )}
-                              </div>
-                            </Button>
-
-                            {isExpanded ? (
-                              <div className="space-y-4 border-t px-4 py-4">
-                                {group.months.map((month) => (
-                                  <TimelineMonthSection
-                                    key={month.monthKey}
-                                    month={month}
-                                    onAddEventForDate={handleAddEventForDate}
-                                    onEditEvent={handleEditEvent}
-                                    onRemoveEvent={handleRemoveEvent}
-                                  />
-                                ))}
-                              </div>
-                            ) : null}
-                          </div>
-                        </section>
-                      )
-                    })}
-                  </div>
-                </div>
+                      ) : null}
+                    </section>
+                  )
+                })}
               </div>
             )}
           </div>
-          </div>
-        </ResizablePanel>
+        </div>
+      </div>
 
-        {previewFile ? (
-          <>
-            <ResizableHandle aria-label="调整时间线文件预览宽度" />
-            <ResizablePanel
-              id="timeline-preview"
-              defaultSize={460}
-              minSize={260}
-              maxSize="70%"
-              groupResizeBehavior="preserve-pixel-size"
-              className="min-w-0 overflow-hidden"
-            >
-              <TimelinePreviewPanel
-                filePath={previewFile}
-                textContent={previewContent}
-                events={events}
-                onClose={() => setPreviewFile(null)}
-              />
-            </ResizablePanel>
-          </>
-        ) : null}
-      </ResizablePanelGroup>
+      <TimelineFileDrawer />
 
       <TimelineEventEditDialog
         open={editDialog.open}
@@ -651,64 +949,80 @@ export function TimelinePanel() {
         initialValue={editDialog.initialValue}
         onSave={editDialog.onSave}
       />
+
+      <AlertDialog
+        open={removeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !removing) {
+            setRemoveTarget(null)
+          }
+        }}
+      >
+        <AlertDialogContent size="sm" className="skills-reference-surface bg-[var(--skill-card)] text-[var(--skill-foreground)]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除这条时间线事件？</AlertDialogTitle>
+            <AlertDialogDescription className="text-xs leading-5 text-[var(--skill-muted-foreground)]">
+              删除后会立即写入案件时间线文件，此操作无法撤销。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="border-[var(--skill-border)] bg-[var(--skill-muted)]">
+            <AlertDialogCancel
+              className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-4 shadow-none"
+              disabled={removing}
+            >
+              取消
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="rounded-full px-4 shadow-none"
+              disabled={removing || !canWrite}
+              onClick={() => void handleConfirmRemove()}
+            >
+              {removing ? "删除中..." : "确认删除"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={clearStage !== null}
+        onOpenChange={(open) => {
+          if (!open && !clearing) setClearStage(null)
+        }}
+      >
+        <AlertDialogContent size="sm" className="skills-reference-surface bg-[#FAF9F5] text-[var(--skill-foreground)]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>
+              {clearStage === "second" ? "再次确认清空时间线" : "清空全部时间线内容？"}
+            </AlertDialogTitle>
+            <AlertDialogDescription className="text-xs leading-5 text-[var(--skill-muted-foreground)]">
+              {clearStage === "second"
+                ? "这是最后一次确认。全部自动及手工事件都会被删除，之后需要重新生成。"
+                : "此操作会清空时间线事件和提取状态，但保留左侧源文件与 OCR 缓存。"}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="border-[var(--skill-border)] bg-[#F2EEE6]">
+            <AlertDialogCancel disabled={clearing}>取消</AlertDialogCancel>
+            <AlertDialogAction
+              variant="ghost"
+              className="bg-destructive/10 text-destructive shadow-none hover:bg-destructive/10 hover:text-destructive"
+              disabled={clearing || !canWrite}
+              onClick={(event) => {
+                if (clearStage === "first") {
+                  event.preventDefault()
+                  setClearStage("second")
+                  return
+                }
+                event.preventDefault()
+                void handleConfirmClear()
+              }}
+            >
+              {clearing
+                ? "清空中..."
+                : "确认清空"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </>
-  )
-}
-
-function TimelinePreviewPanel({
-  filePath,
-  textContent,
-  events,
-  onClose,
-}: {
-  filePath: string
-  textContent: string
-  events: TimelineEvent[]
-  onClose: () => void
-}) {
-  const fileName = filePath.split("/").pop() ?? filePath
-  const fileEvents = events.filter((event) => (
-    event.refs.some((ref) => filePath.endsWith(ref) || filePath.includes(ref))
-  ))
-
-  return (
-    <div className="flex h-full min-w-0 flex-col bg-background">
-      <div className="flex items-center justify-between border-b px-3 py-2">
-        <span className="truncate text-sm font-medium">{fileName}</span>
-        <Button unstyled variant="ghost" type="button" onClick={onClose} className="ml-2 shrink-0 rounded p-0.5 hover:bg-accent">
-          <X className="h-3.5 w-3.5" />
-        </Button>
-      </div>
-
-      <div className="min-h-0 flex-[3] overflow-auto border-b">
-        <FilePreview filePath={filePath} textContent={textContent} hideContentHeader />
-      </div>
-
-      <div className="flex min-h-0 flex-[2] flex-col">
-        <div className="border-b px-3 py-2 text-xs font-medium text-muted-foreground">
-          本文件抽取事件（{fileEvents.length} 条）
-        </div>
-        {fileEvents.length === 0 ? (
-          <div className="flex flex-1 items-center justify-center text-sm text-muted-foreground">
-            该文件暂无抽取事件
-          </div>
-        ) : (
-          <ScrollArea className="flex-1">
-            <div className="space-y-2 p-3">
-              {fileEvents.map((event) => (
-                <div key={event.id} className="rounded-lg border bg-muted/30 px-3 py-2">
-                  <div className="flex items-center gap-2">
-                    <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-xs text-emphasis">
-                      {event.date}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-sm">{event.event}</p>
-                </div>
-              ))}
-            </div>
-          </ScrollArea>
-        )}
-      </div>
-    </div>
   )
 }

@@ -299,7 +299,7 @@ export function CreateCaseDialog({
             <div className="rounded-2xl border border-border/70 bg-muted p-4">
               <p className="text-xs font-medium text-foreground">将自动创建标准目录</p>
               <div className="mt-3 flex flex-wrap gap-2 text-xs text-muted-foreground">
-                {["materials/", "evidence/", "drafts/", "notes/", "exports/"].map((folder) => (
+                {["materials/", "evidence/", "timeline/", "drafts/", "notes/", "exports/"].map((folder) => (
                   <code key={folder} className="rounded-lg border border-border/70 bg-card px-2 py-1 font-mono">
                     {folder}
                   </code>

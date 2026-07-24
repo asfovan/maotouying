@@ -12,6 +12,7 @@ import { usePermissionStore } from "@/stores/permission-store"
 import type { PermissionTag } from "@/lib/permissions"
 import { canPersistPermissionAlways } from "@/lib/permissions"
 import { assertPatchableTextPath } from "@/lib/text-file-policy"
+import { isTimelineEventsRelativePath } from "@/lib/timeline-config"
 
 export interface PendingPatch {
   id: string
@@ -220,6 +221,9 @@ export async function applyPendingPatch(patchId: string): Promise<ApplyPendingPa
 
   try {
     assertPatchableTextPath(patch.path)
+    if (isTimelineEventsRelativePath(getCaseRelativePath(patch.casePath, patch.path))) {
+      throw new Error("PERMISSION_DENIED: 时间线事件 JSON 只能通过时间线工作流修改。")
+    }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     store.markError(patch.id, message)

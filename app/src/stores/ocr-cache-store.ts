@@ -358,9 +358,9 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
           }
           set({ progress })
           useBackgroundTaskStore.getState().updateTask(taskId, {
-            progress: progress.currentFile
+            progress: progress.detail ?? (progress.currentFile
               ? `已处理 ${progress.done}/${progress.total}：${progress.currentFile}`
-              : `正在准备 ${progress.total} 个文件`,
+              : `正在准备 ${progress.total} 个文件`),
             progressRatio: progress.total > 0 ? progress.done / progress.total : 0,
           })
         },

@@ -32,7 +32,13 @@ export function MarkdownDiffViewer({
             {versionB.id}：{versionB.label}
           </span>
         </div>
-        <Button variant="ghost" size="icon" className="h-7 w-7" onClick={onClose}>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="h-7 w-7"
+          onClick={onClose}
+          tooltip="关闭版本对比"
+        >
           <X className="h-4 w-4" />
         </Button>
       </div>

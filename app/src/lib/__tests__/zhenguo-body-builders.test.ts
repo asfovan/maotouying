@@ -250,7 +250,7 @@ describe("zhenguo body builders", () => {
 
     const offProvider = getProviderConfig({ ...makeConfig("openai"), thinkingLevel: "off" })
     const offBody = offProvider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-    expect(offBody.reasoning).toBeUndefined()
+    expect(offBody.reasoning).toEqual({ effort: "none" })
   })
 
   it("builds responses input with function call items and reasoning", () => {

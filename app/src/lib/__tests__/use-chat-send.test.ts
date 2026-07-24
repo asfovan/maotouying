@@ -43,6 +43,18 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("不要在每轮自动读取全部材料")
   })
 
+  it("handles non-VIP timeline requests as ordinary prompts without persistence tools", async () => {
+    const [systemMessage] = await buildSystemMessages({
+      currentCase: null,
+      timelineWriteAllowed: false,
+    })
+
+    expect(systemMessage?.content).toContain("按普通 Prompt 处理")
+    expect(systemMessage?.content).toContain("直接在聊天中返回完整结果")
+    expect(systemMessage?.content).toContain("可以读取 timeline/ 文件和已有时间线 JSON")
+    expect(systemMessage?.content).not.toContain("不要误用 run_timeline_extraction")
+  })
+
   it("treats file references as the only readable material scope", async () => {
     const [systemMessage] = await buildSystemMessages({
       currentCase: null,

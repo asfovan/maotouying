@@ -88,7 +88,7 @@ describe("document-extract-pipeline", () => {
     mocks.readFile.mockResolvedValue("# 已整理正文")
     mocks.readJsonFile.mockResolvedValue({
       schemaVersion: 1,
-      extractorVersion: "maotouying-organizer-2026-07-13",
+      extractorVersion: "maotouying-organizer-2026-07-24-chunked-1",
       sourceRelativePath: "materials/contract.pdf",
       sourceFingerprint,
       createdAt: "2026-07-13T00:00:00.000Z",
@@ -202,7 +202,77 @@ describe("document-extract-pipeline", () => {
       }),
     )
     expect(progress).toContain("正在提取正文（OCR/解析）...")
-    expect(progress).toContain("正文提取完成，正在整理 Markdown 结构...")
+    expect(progress).toContain("正文提取完成，准备整理 1 段...")
+    expect(progress).toContain("正在整理 1/1 段...")
+  })
+
+  it("organizes long documents in ordered chunks with at most three concurrent requests", async () => {
+    const sourceText = "原文".repeat(13_000)
+    let active = 0
+    let maxActive = 0
+    const progress: string[] = []
+
+    mocks.readCaseDocumentText.mockResolvedValue({ text: sourceText, source: "ocr" })
+    mocks.streamChat.mockImplementation(async (_config, messages, callbacks) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      const userMessage = String(messages[1]?.content ?? "")
+      const segment = userMessage.match(/当前分段：(\d+)\/(\d+)/)?.[1] ?? "1"
+      const extracted = userMessage.match(/\[原始正文开始\]\n([\s\S]*?)\n\[原始正文结束\]/)?.[1] ?? ""
+      await new Promise((resolve) => setTimeout(resolve, (4 - Number(segment)) * 5))
+      callbacks.onToken(`## 分段 ${segment}\n\n${extracted}`)
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+      active -= 1
+    })
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/long.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+      onProgress: (message) => progress.push(message),
+    })
+
+    expect(mocks.streamChat).toHaveBeenCalledTimes(3)
+    expect(maxActive).toBe(3)
+    expect(result.organizedMarkdown.indexOf("## 分段 1"))
+      .toBeLessThan(result.organizedMarkdown.indexOf("## 分段 2"))
+    expect(result.organizedMarkdown.indexOf("## 分段 2"))
+      .toBeLessThan(result.organizedMarkdown.indexOf("## 分段 3"))
+    expect(progress).toContain("正文提取完成，准备整理 3 段...")
+    expect(progress).toContain("正在整理 3/3 段...")
+    expect(mocks.writeCaseFile).toHaveBeenCalledTimes(1)
+  })
+
+  it("does not save partial organized text when one chunk fails", async () => {
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "原文".repeat(13_000),
+      source: "ocr",
+    })
+    let callIndex = 0
+    mocks.streamChat.mockImplementation(async (_config, messages, callbacks) => {
+      callIndex += 1
+      if (callIndex === 2) {
+        callbacks.onError(new Error("chunk failed"))
+        return
+      }
+      const userMessage = String(messages[1]?.content ?? "")
+      const extracted = userMessage.match(/\[原始正文开始\]\n([\s\S]*?)\n\[原始正文结束\]/)?.[1] ?? ""
+      callbacks.onToken(extracted)
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+    })
+
+    await expect(extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/long.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+    })).rejects.toThrow("chunk failed")
+
+    expect(mocks.writeCaseFile).not.toHaveBeenCalled()
+    expect(mocks.writeJsonFile).not.toHaveBeenCalled()
   })
 
   it("rejects organized markdown that is suspiciously short", async () => {

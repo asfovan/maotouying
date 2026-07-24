@@ -5,6 +5,7 @@ import {
   writeCaseFile,
   type FileFingerprint,
 } from "@/commands/fs"
+import PQueue from "p-queue"
 import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
   createAppError,
@@ -35,8 +36,10 @@ import type { Case } from "@/types/case"
 const DIRECT_TEXT_EXTENSIONS = new Set(["md", "markdown", "txt"])
 const ORGANIZED_MARKDOWN_MIN_COVERAGE_RATIO = 0.6
 const ORGANIZED_MARKDOWN_MIN_CHECK_CHARS = 200
+const DOCUMENT_ORGANIZATION_CHUNK_CHARS = 12_000
+const DOCUMENT_ORGANIZATION_MIN_BOUNDARY_CHARS = 6_000
 const ORGANIZED_DRAFT_SCHEMA_VERSION = 1
-const ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-07-13"
+const ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-07-24-chunked-1"
 
 interface OrganizedDraftMetadata {
   schemaVersion: number
@@ -112,6 +115,34 @@ function getOrganizedMarkdownCoverageError(
   return "整理后的 Markdown 内容明显短于提取正文，已停止保存以避免遗漏。请重试或检查模型输出。"
 }
 
+export function buildDocumentOrganizationChunks(sourceText: string): string[] {
+  const normalized = sourceText.trim()
+  if (!normalized) {
+    return []
+  }
+
+  const chunks: string[] = []
+  let start = 0
+  while (start < normalized.length) {
+    const hardEnd = Math.min(normalized.length, start + DOCUMENT_ORGANIZATION_CHUNK_CHARS)
+    let end = hardEnd
+    if (hardEnd < normalized.length) {
+      const paragraphEnd = normalized.lastIndexOf("\n", hardEnd)
+      if (paragraphEnd >= start + DOCUMENT_ORGANIZATION_MIN_BOUNDARY_CHARS) {
+        end = paragraphEnd + 1
+      }
+    }
+
+    const chunk = normalized.slice(start, end).trim()
+    if (chunk) {
+      chunks.push(chunk)
+    }
+    start = end
+  }
+
+  return chunks
+}
+
 async function collectModelResponse(
   config: LlmConfig,
   messages: ChatMessage[],
@@ -154,6 +185,58 @@ async function collectModelResponse(
   }
 
   return response.trim()
+}
+
+async function organizeDocumentText(
+  sourceText: string,
+  fileLabel: string,
+  config: LlmConfig,
+  signal: AbortSignal,
+  onProgress?: (message: string) => void,
+): Promise<string> {
+  const chunks = buildDocumentOrganizationChunks(sourceText)
+  if (chunks.length === 0) {
+    return ""
+  }
+
+  const queue = new PQueue({ concurrency: 3 })
+  let completedChunks = 0
+  onProgress?.(`正文提取完成，准备整理 ${chunks.length} 段...`)
+
+  const tasks = chunks.map((chunk, index) => queue.add(async (): Promise<string> => {
+    throwIfAborted(signal)
+    onProgress?.(`正在整理 ${completedChunks}/${chunks.length} 段 · 当前第 ${index + 1}/${chunks.length} 段...`)
+    const organized = normalizeOrganizedDocumentMarkdown(
+      await collectModelResponse(
+        config,
+        buildDocumentOrganizationMessages(fileLabel, chunk, {
+          index: index + 1,
+          total: chunks.length,
+        }),
+        signal,
+      ),
+    )
+    if (!organized) {
+      throw createAppError("UPSTREAM_FAILURE", `第 ${index + 1}/${chunks.length} 段未返回可用的整理结果。`, {
+        hint: "请重试一次；若多次失败，请检查 LLM 设置或更换模型。",
+      })
+    }
+    completedChunks += 1
+    onProgress?.(`正在整理 ${completedChunks}/${chunks.length} 段...`)
+    return organized
+  }))
+
+  const settled = await Promise.allSettled(tasks)
+  const failure = settled.find(
+    (result): result is PromiseRejectedResult => result.status === "rejected",
+  )
+  if (failure) {
+    throw failure.reason
+  }
+
+  return normalizeOrganizedDocumentMarkdown(settled.flatMap((result) => (
+    result.status === "fulfilled" ? result.value : []
+  )).join("\n\n"))
 }
 
 export async function extractAndOrganizeDocument({
@@ -238,19 +321,16 @@ export async function extractAndOrganizeDocument({
   throwIfAborted(signal)
 
   const sourceText = ensureOrganizableDocumentText(draftResult.text)
-  onProgress?.(
-    draftResult.source === "cache"
-      ? "已命中正文缓存，正在整理 Markdown 结构..."
-      : "正文提取完成，正在整理 Markdown 结构...",
-  )
-
   const fileLabel = relativePath(currentCase.path, filePath) ?? getFileName(filePath)
-  const organizedMarkdown = normalizeOrganizedDocumentMarkdown(
-    await collectModelResponse(
-      llmConfig,
-      buildDocumentOrganizationMessages(fileLabel, sourceText),
-      signal,
-    ),
+  if (draftResult.source === "cache") {
+    onProgress?.("已命中正文缓存，准备整理 Markdown 结构...")
+  }
+  const organizedMarkdown = await organizeDocumentText(
+    sourceText,
+    fileLabel,
+    llmConfig,
+    signal,
+    onProgress,
   )
   throwIfAborted(signal)
 

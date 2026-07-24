@@ -1,27 +1,32 @@
-import { listDirectory } from "@/commands/fs"
 import { createAppError } from "@/lib/app-error"
-import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
+import { assertWithinCase, refreshCaseFiles } from "@/lib/ai-tools/shared/case-paths"
 import { throwIfAborted } from "@/lib/ai-tools/shared/common"
-import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
-import { dirname, getFileName, normalizePath, relativePath } from "@/lib/path-utils"
+import { getTimelineFileExtension, isTimelineSupportedFile } from "@/lib/timeline-config"
+import {
+  ensureTimelineWorkspaceFile,
+  getTimelineDirectoryPath,
+} from "@/lib/timeline-files"
 import {
   generateTimeline,
-  TIMELINE_SUPPORTED_EXTENSIONS,
+  type TimelineGenerationMode,
   type TimelineGenerationProgress,
 } from "@/lib/timeline-generator"
 import { readTimelineEvents } from "@/lib/timeline-events-persistence"
+import { assertTimelineWriteAccess } from "@/lib/timeline-write-access"
+import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
+import { getFileName, normalizePath } from "@/lib/path-utils"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
-import type { FileNode } from "@/types/case"
 import type { TimelineEvent } from "@/types/timeline"
 
-export type TimelineExtractionScope = "file" | "directory" | "case"
+export type TimelineExtractionScope = "file" | "case"
 
 export interface TimelineExtractionTaskInput {
   scope: TimelineExtractionScope
   path?: string
+  mode?: Exclude<TimelineGenerationMode, "file">
 }
 
 export interface TimelineExtractionTaskResult {
@@ -32,56 +37,20 @@ export interface TimelineExtractionTaskResult {
   timeRange: { earliest: string; latest: string } | null
   sampleEvents: TimelineEvent[]
   sourceFiles: string[]
+  failedFiles?: string[]
   durationMs: number
   error?: { code: string; message: string }
 }
 
-interface TimelineFileEntry {
-  absolutePath: string
-  relativePath: string
+interface ResolvedTimelineTarget {
+  mode: TimelineGenerationMode
+  targetFile?: string
+  sourceFilePath: string
+  sourceFiles: string[]
 }
 
 function getDuration(startedAt: number) {
   return Math.max(0, Date.now() - startedAt)
-}
-
-function getExtension(filePath: string) {
-  const name = getFileName(filePath)
-  const dotIndex = name.lastIndexOf(".")
-  return dotIndex >= 0 ? name.slice(dotIndex + 1).toLowerCase() : ""
-}
-
-function flattenFileTree(nodes: FileNode[]): FileNode[] {
-  const output: FileNode[] = []
-
-  for (const node of nodes) {
-    output.push(node)
-    if (node.children?.length) {
-      output.push(...flattenFileTree(node.children))
-    }
-  }
-
-  return output
-}
-
-async function collectSourceFiles(targetDirectory: string, casePath: string): Promise<TimelineFileEntry[]> {
-  const nodes = flattenFileTree(await listDirectory(targetDirectory))
-
-  return nodes
-    .filter((node) => !node.is_dir)
-    .map((node) => {
-      const nextRelativePath = relativePath(casePath, node.path)
-      return nextRelativePath
-        ? {
-            absolutePath: node.path,
-            relativePath: normalizePath(nextRelativePath).replace(/^\/+/, ""),
-          }
-        : null
-    })
-    .filter((entry): entry is TimelineFileEntry => Boolean(entry))
-    .filter((entry) => !entry.relativePath.startsWith(".zhenguo/"))
-    .filter((entry) => TIMELINE_SUPPORTED_EXTENSIONS.has(getExtension(entry.absolutePath)))
-    .sort((left, right) => left.relativePath.localeCompare(right.relativePath, "zh-CN"))
 }
 
 function sortEvents(events: TimelineEvent[]) {
@@ -121,10 +90,13 @@ function classifyTaskError(message: string): string {
   if (message === "aborted" || message.includes("cancelled") || message.includes("canceled")) {
     return "ABORTED"
   }
+  if (message.includes("PERMISSION_DENIED")) {
+    return "TIMELINE_WRITE_DISABLED"
+  }
   if (message.includes("路径越权")) {
     return "PATH_OUT_OF_CASE"
   }
-  if (message.includes("路径不存在")) {
+  if (message.includes("路径不存在") || message.includes("FILE_NOT_FOUND")) {
     return "PATH_NOT_FOUND"
   }
   if (message.includes("UNSUPPORTED_SCOPE_PATH_COMBINATION")) {
@@ -137,35 +109,41 @@ function classifyTaskError(message: string): string {
 }
 
 function progressRatio(progress: TimelineGenerationProgress) {
-  if (progress.status === "done") {
-    return 1
-  }
+  if (progress.status === "done") return 1
   if (progress.status === "error") {
+    const totalChunks = progress.totalChunks ?? 0
+    if (totalChunks > 0) {
+      return Math.max(0.05, (progress.processedChunks ?? 0) / totalChunks)
+    }
     return Math.max(0.05, progress.totalFiles > 0 ? progress.processedFiles / progress.totalFiles : 0.05)
   }
-  if (progress.status === "scanning") {
-    return 0.05
+  if (progress.status === "scanning") return 0.05
+  const totalChunks = progress.totalChunks ?? 0
+  if (totalChunks > 0) {
+    return Math.min(0.95, 0.1 + 0.85 * ((progress.processedChunks ?? 0) / totalChunks))
   }
-  if (progress.totalFiles <= 0) {
-    return 0.1
-  }
+  if (progress.totalFiles <= 0) return 0.1
   return Math.min(0.95, 0.1 + 0.85 * (progress.processedFiles / progress.totalFiles))
 }
 
 function progressMessage(progress: TimelineGenerationProgress) {
-  if (progress.status === "scanning") {
-    return "正在扫描可提取时间线的材料..."
-  }
+  if (progress.status === "scanning") return "正在扫描时间线文件..."
   if (progress.status === "done") {
     return `时间线提取完成：处理 ${progress.processedFiles} 个文件，提取 ${progress.extractedEvents} 条事件`
   }
   if (progress.status === "error") {
     return progress.error ? `时间线提取失败：${progress.error}` : "时间线提取失败"
   }
-  if (progress.totalFiles > 0) {
-    return `正在提取时间事件：已处理 ${progress.processedFiles}/${progress.totalFiles} 个文件，已提取 ${progress.extractedEvents} 条`
+  if (progress.detail) {
+    return progress.detail
   }
-  return "正在提取时间事件..."
+  if ((progress.totalChunks ?? 0) > 0) {
+    return `正在分析 ${progress.processedChunks ?? 0}/${progress.totalChunks} 段`
+  }
+  if (progress.totalFiles > 0) {
+    return `正在读取时间线文件：已处理 ${progress.processedFiles}/${progress.totalFiles} 个文件`
+  }
+  return "正在读取时间线文件..."
 }
 
 async function refreshTimelineState(casePath: string) {
@@ -178,63 +156,43 @@ async function refreshTimelineState(casePath: string) {
   }
 }
 
-async function resolveTimelineTarget(input: TimelineExtractionTaskInput, casePath: string): Promise<{
-  targetDirectory: string
-  targetFile?: string
-  sourceFiles: string[]
-  sourceFilePath: string
-}> {
-  switch (input.scope) {
-    case "case": {
-      const files = await collectSourceFiles(casePath, casePath)
-      return {
-        targetDirectory: casePath,
-        sourceFiles: files.map((file) => file.relativePath),
-        sourceFilePath: casePath,
-      }
+function eventReferencesAnySource(event: TimelineEvent, sourceFiles: Set<string>): boolean {
+  return event.refs.some((reference) => sourceFiles.has(normalizePath(reference).replace(/^\/+/, "")))
+}
+
+async function resolveTimelineTarget(
+  input: TimelineExtractionTaskInput,
+  casePath: string,
+): Promise<ResolvedTimelineTarget> {
+  if (input.scope === "case") {
+    return {
+      mode: input.mode ?? "update",
+      sourceFilePath: getTimelineDirectoryPath(casePath),
+      sourceFiles: [],
     }
-    case "directory": {
-      if (!input.path?.trim()) {
-        throw new Error("UNSUPPORTED_SCOPE_PATH_COMBINATION：scope=directory 时必须提供 path")
-      }
+  }
 
-      const targetDirectory = await assertWithinCase(input.path, casePath)
-      const files = await collectSourceFiles(targetDirectory, casePath).catch((error) => {
-        const detail = error instanceof Error ? error.message : String(error)
-        throw new Error(`UNSUPPORTED_SCOPE_PATH_COMBINATION：scope=directory 时 path 必须指向目录。${detail}`)
-      })
+  if (input.scope !== "file") {
+    throw new Error("UNSUPPORTED_SCOPE_PATH_COMBINATION：scope 只支持 file、case")
+  }
+  if (!input.path?.trim()) {
+    throw new Error("UNSUPPORTED_SCOPE_PATH_COMBINATION：scope=file 时必须提供 path")
+  }
 
-      return {
-        targetDirectory,
-        sourceFiles: files.map((file) => file.relativePath),
-        sourceFilePath: targetDirectory,
-      }
-    }
-    case "file": {
-      if (!input.path?.trim()) {
-        throw new Error("UNSUPPORTED_SCOPE_PATH_COMBINATION：scope=file 时必须提供 path")
-      }
+  const sourceFile = await assertWithinCase(input.path, casePath)
+  if (!isTimelineSupportedFile(sourceFile)) {
+    throw new Error(
+      `UNSUPPORTED_SCOPE_PATH_COMBINATION：时间线提取暂不支持 .${getTimelineFileExtension(sourceFile) || "unknown"} 文件`,
+    )
+  }
 
-      const targetFile = await assertWithinCase(input.path, casePath)
-      const extension = getExtension(targetFile)
-      if (!TIMELINE_SUPPORTED_EXTENSIONS.has(extension)) {
-        throw new Error(
-          `UNSUPPORTED_SCOPE_PATH_COMBINATION：时间线提取暂不支持 .${extension || "unknown"} 文件`,
-        )
-      }
-
-      const fileRelativePath = normalizePath(relativePath(casePath, targetFile) ?? targetFile)
-        .replace(/^\/+/, "")
-
-      return {
-        targetDirectory: dirname(targetFile),
-        targetFile,
-        sourceFiles: [fileRelativePath],
-        sourceFilePath: targetFile,
-      }
-    }
-    default:
-      throw new Error("UNSUPPORTED_SCOPE_PATH_COMBINATION：scope 只支持 file、directory、case")
+  const timelineFile = await ensureTimelineWorkspaceFile(casePath, sourceFile)
+  await refreshCaseFiles(casePath)
+  return {
+    mode: "file",
+    targetFile: timelineFile.absolutePath,
+    sourceFilePath: timelineFile.absolutePath,
+    sourceFiles: [timelineFile.relativePath],
   }
 }
 
@@ -262,7 +220,7 @@ export async function runTimelineExtractionTask(
   ctx.onAbortController?.(controller)
 
   const backgroundStore = useBackgroundTaskStore.getState()
-  let sourceFilePath = casePath
+  let sourceFilePath = getTimelineDirectoryPath(casePath)
   let sourceFiles: string[] = []
 
   const updateProgress = (progress: TimelineGenerationProgress) => {
@@ -274,6 +232,7 @@ export async function runTimelineExtractionTask(
   }
 
   try {
+    assertTimelineWriteAccess()
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
       throw createAppError("MISSING_CONFIG", configError)
@@ -286,18 +245,16 @@ export async function runTimelineExtractionTask(
     backgroundStore.addTask({
       id: taskId,
       taskType: "timeline",
-      label: `时间线提取：${getFileName(sourceFilePath) || "当前案件"}`,
+      label: `时间线提取：${getFileName(sourceFilePath) || "时间线文件"}`,
       sourceFilePath,
       startedAt,
       abort: () => controller.abort(),
       open: () => useAppStore.getState().setActiveView("timeline"),
     })
 
-    const beforeEvents = await readTimelineEvents(casePath)
-
-    await generateTimeline({
+    const generation = await generateTimeline({
       casePath,
-      targetDirectory: target.targetDirectory,
+      mode: target.mode,
       targetFile: target.targetFile,
       config: llmConfig,
       signal: controller.signal,
@@ -305,34 +262,50 @@ export async function runTimelineExtractionTask(
     })
     throwIfAborted(controller.signal)
 
+    sourceFiles = generation.sourceFiles.length > 0
+      ? generation.sourceFiles
+      : sourceFiles
     const afterEvents = sortEvents(await readTimelineEvents(casePath))
+    const sourceSet = new Set(sourceFiles)
+    const runEvents = sourceSet.size > 0
+      ? afterEvents.filter((event) => eventReferencesAnySource(event, sourceSet))
+      : []
     await refreshTimelineState(casePath)
 
     backgroundStore.updateTask(taskId, {
       status: "done",
-      progress: "时间线提取已完成",
+      progress: generation.failedFiles.length > 0
+        ? `时间线提取完成，${generation.failedFiles.length} 个文件未成功`
+        : "时间线提取已完成",
       progressRatio: 1,
     })
 
     return {
       taskId,
       status: "completed",
-      extractedCount: Math.max(0, afterEvents.length - beforeEvents.length),
+      extractedCount: generation.extractedCount,
       mergedCount: afterEvents.length,
-      timeRange: computeTimeRange(afterEvents),
-      sampleEvents: afterEvents.slice(0, 10),
+      timeRange: computeTimeRange(runEvents),
+      sampleEvents: runEvents.slice(0, 10),
       sourceFiles,
+      failedFiles: generation.failedFiles,
       durationMs: getDuration(startedAt),
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    const code = classifyTaskError(message)
+    const code = controller.signal.aborted ? "ABORTED" : classifyTaskError(message)
 
-    backgroundStore.updateTask(taskId, {
-      status: "error",
-      error: message,
-      progress: `时间线提取失败：${message}`,
-    })
+    backgroundStore.updateTask(taskId, code === "ABORTED"
+      ? {
+          status: "done",
+          error: null,
+          progress: "时间线提取已取消",
+        }
+      : {
+          status: "error",
+          error: message,
+          progress: `时间线提取失败：${message}`,
+        })
 
     return {
       taskId,
@@ -342,6 +315,7 @@ export async function runTimelineExtractionTask(
       timeRange: null,
       sampleEvents: [],
       sourceFiles,
+      failedFiles: [],
       durationMs: getDuration(startedAt),
       error: { code, message },
     }

@@ -202,7 +202,13 @@ describe("ocr-cache-store", () => {
   it("keeps OCR running in the store, publishes background progress, and opens the OCR view", async () => {
     const run = deferred<{ succeededCount: number; failures: [] }>()
     mocks.runOcrCache.mockImplementation(async (_casePath, _targetDir, _config, options) => {
-      options.onProgress({ done: 1, total: 3, currentFile: "materials/a.pdf", failures: [] })
+      options.onProgress({
+        done: 1,
+        total: 3,
+        currentFile: "materials/a.pdf",
+        detail: "正在识别 PDF 第 61-70 页...",
+        failures: [],
+      })
       return run.promise
     })
     mocks.getOcrDirectoryStats.mockResolvedValue(stats(3, 0))
@@ -216,11 +222,19 @@ describe("ocr-cache-store", () => {
     expect(appState.setActiveView).toHaveBeenCalledWith("ocr-cache")
     expect(useOcrCacheStore.getState()).toMatchObject({
       phase: "processing",
-      progress: { done: 1, total: 3, currentFile: "materials/a.pdf" },
+      progress: {
+        done: 1,
+        total: 3,
+        currentFile: "materials/a.pdf",
+        detail: "正在识别 PDF 第 61-70 页...",
+      },
     })
     expect(backgroundState.updateTask).toHaveBeenCalledWith(
       expect.any(String),
-      expect.objectContaining({ progressRatio: 1 / 3 }),
+      expect.objectContaining({
+        progress: "正在识别 PDF 第 61-70 页...",
+        progressRatio: 1 / 3,
+      }),
     )
 
     run.resolve({ succeededCount: 3, failures: [] })
