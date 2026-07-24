@@ -14,7 +14,7 @@ const UsageTab = lazy(() => import("@/components/account/tabs/usage-tab"))
 const TAB_HEADERS: Record<AccountTab, { title: string; subtitle?: string }> = {
   profile: { title: "个人资料" },
   keys: { title: "API Key", subtitle: "猫头鹰网关 Key 管理" },
-  wallet: { title: "钱包", subtitle: "余额、充值与订单" },
+  wallet: { title: "钱包" },
   membership: { title: "会员", subtitle: "VIP 套餐与订阅状态" },
   redeem: { title: "兑换码", subtitle: "兑换码及历史记录" },
   usage: { title: "用量", subtitle: "请求、费用、模型分布与调用明细" },
