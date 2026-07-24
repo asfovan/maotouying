@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, FileText, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react"
+import { Check, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -24,11 +24,12 @@ import {
 } from "@/lib/document-desensitization-prompts"
 import { cn } from "@/lib/utils"
 
+export type DocumentDesensitizationConfigScope = "all" | "builtin" | "custom"
+
 interface DocumentDesensitizationConfigProps {
   value: DocumentDesensitizationConfig
   onChange: (nextValue: DocumentDesensitizationConfig) => void
-  sourceFileLabel?: string | null
-  saveStatus?: "idle" | "loading" | "saving" | "saved" | "error"
+  scope?: DocumentDesensitizationConfigScope
   disabled?: boolean
 }
 
@@ -328,12 +329,13 @@ function CustomFieldCard({
 export function DocumentDesensitizationConfigView({
   value,
   onChange,
-  sourceFileLabel = null,
-  saveStatus = "idle",
+  scope = "all",
   disabled = false,
 }: DocumentDesensitizationConfigProps) {
   const activeCustomFields = getActiveCustomDesensitizationFields(value)
   const incompleteCustomFieldCount = value.customFields.length - activeCustomFields.length
+  const showBuiltinFields = scope === "all" || scope === "builtin"
+  const showCustomFields = scope === "all" || scope === "custom"
 
   function toggleField(fieldId: DesensitizationFieldId) {
     const nextFieldIds = value.selectedFieldIds.includes(fieldId)
@@ -417,134 +419,111 @@ export function DocumentDesensitizationConfigView({
   return (
     <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
       <div className="mx-auto w-full max-w-[1180px] px-4 py-4 sm:px-6 lg:px-8">
-          <div className="mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[14px] border border-[var(--skill-border)] bg-[var(--skill-card)] px-3 py-2 text-[11px] text-[var(--skill-muted-foreground)]">
-            <span className="shrink-0 font-medium text-[var(--skill-foreground)]">
-              本账号全局配置 · {saveStatus === "error" ? "自动保存失败" : saveStatus === "loading" ? "正在加载" : saveStatus === "saving" ? "正在自动保存" : "自动保存"}
-            </span>
-            <span className="hidden text-[var(--skill-border-strong)] sm:inline" aria-hidden="true">|</span>
-            <span className="flex min-w-0 items-center gap-1.5">
-              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
-              <span className="shrink-0">当前待处理源文件：</span>
-              <span className="truncate text-[var(--skill-foreground)]">
-                {sourceFileLabel ?? "未选择文件"}
-              </span>
-            </span>
-          </div>
-          <section className="min-w-0">
-            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-              <SectionHeading
-                step="STEP 1"
-                title="选择常用字段"
-                description="勾选需要处理的敏感信息；展开字段可微调识别与替换规则。"
-              />
-              <div className="flex shrink-0 items-center gap-1">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="rounded-full px-2 text-[11px]"
-                  onClick={selectAllPresetFields}
-                  disabled={disabled || value.selectedFieldIds.length === DESENSITIZATION_FIELD_DEFINITIONS.length}
-                >
-                  全选
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="xs"
-                  className="rounded-full px-2 text-[11px]"
-                  onClick={clearPresetFields}
-                  disabled={disabled || value.selectedFieldIds.length === 0}
-                >
-                  清空
-                </Button>
-                <Badge variant="muted" size="sm" className="ml-1">
-                  {value.selectedFieldIds.length}/{DESENSITIZATION_FIELD_DEFINITIONS.length}
-                </Badge>
+        <section className="min-w-0">
+          {showBuiltinFields ? (
+            <div>
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                <SectionHeading title="系统内置字段" />
+                <div className="flex shrink-0 items-center gap-1">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="rounded-full px-2 text-[11px]"
+                    onClick={selectAllPresetFields}
+                    disabled={disabled || value.selectedFieldIds.length === DESENSITIZATION_FIELD_DEFINITIONS.length}
+                  >
+                    全选
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="xs"
+                    className="rounded-full px-2 text-[11px]"
+                    onClick={clearPresetFields}
+                    disabled={disabled || value.selectedFieldIds.length === 0}
+                  >
+                    清空
+                  </Button>
+                  <Badge variant="muted" size="sm" className="ml-1">
+                    {value.selectedFieldIds.length}/{DESENSITIZATION_FIELD_DEFINITIONS.length}
+                  </Badge>
+                </div>
               </div>
-            </div>
 
-            <div className="mt-4 grid items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
-              {DESENSITIZATION_FIELD_DEFINITIONS.map((field) => (
-                <PresetFieldCard
-                  key={field.id}
-                  fieldId={field.id}
-                  config={value}
-                  disabled={disabled}
-                  onToggle={toggleField}
-                  onUpdate={updatePresetField}
-                />
-              ))}
-            </div>
-
-            <div className="my-5 border-t border-[var(--skill-border)]" />
-
-            <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-              <SectionHeading
-                step="STEP 2"
-                title="补充自定义字段"
-                description="适合项目名称、账号、内部编号等案件特有信息；名称与规则填写完整后自动启用。"
-              />
-              <Badge variant={incompleteCustomFieldCount > 0 ? "warning" : "muted"} size="sm" className="shrink-0">
-                {activeCustomFields.length} 个已启用
-              </Badge>
-            </div>
-
-            {value.customFields.length > 0 ? (
               <div className="mt-4 grid items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
-                {value.customFields.map((field, index) => (
-                  <CustomFieldCard
+                {DESENSITIZATION_FIELD_DEFINITIONS.map((field) => (
+                  <PresetFieldCard
                     key={field.id}
-                    field={field}
-                    index={index}
+                    fieldId={field.id}
+                    config={value}
                     disabled={disabled}
-                    onUpdate={updateCustomField}
-                    onToggle={toggleCustomField}
-                    onRemove={removeCustomField}
+                    onToggle={toggleField}
+                    onUpdate={updatePresetField}
                   />
                 ))}
               </div>
-            ) : (
-              <div className="mt-4 flex min-h-24 flex-col items-center justify-center rounded-[18px] border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-card)] px-5 py-5 text-center">
-                <p className="text-xs font-medium">暂无自定义字段</p>
-                <p className="mt-1 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
-                  常用字段已覆盖多数文书场景，需要时再补充案件专属规则。
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  className="mt-3 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
-                  onClick={addCustomField}
-                  disabled={disabled}
-                >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                  新增字段
-                </Button>
+            </div>
+          ) : null}
+
+          {showBuiltinFields && showCustomFields ? (
+            <div className="my-5 border-t border-[var(--skill-border)]" />
+          ) : null}
+
+          {showCustomFields ? (
+            <div>
+              <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+                <SectionHeading title="自定义字段" />
+                <Badge variant={incompleteCustomFieldCount > 0 ? "warning" : "muted"} size="sm" className="shrink-0">
+                  {activeCustomFields.length} 个已启用
+                </Badge>
               </div>
-            )}
-          </section>
+
+              {value.customFields.length > 0 ? (
+                <div className="mt-4 grid items-start gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                  {value.customFields.map((field, index) => (
+                    <CustomFieldCard
+                      key={field.id}
+                      field={field}
+                      index={index}
+                      disabled={disabled}
+                      onUpdate={updateCustomField}
+                      onToggle={toggleCustomField}
+                      onRemove={removeCustomField}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-4 flex min-h-24 flex-col items-center justify-center rounded-[18px] border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-card)] px-5 py-5 text-center">
+                  <p className="text-xs font-medium">暂无自定义字段</p>
+                  <p className="mt-1 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
+                    常用字段已覆盖多数文书场景，需要时再补充案件专属规则。
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-3 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
+                    onClick={addCustomField}
+                    disabled={disabled}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    新增字段
+                  </Button>
+                </div>
+              )}
+            </div>
+          ) : null}
+        </section>
       </div>
     </div>
   )
 }
 
-function SectionHeading({
-  step,
-  title,
-  description,
-}: {
-  step: string
-  title: string
-  description: string
-}) {
+function SectionHeading({ title }: { title: string }) {
   return (
     <div className="min-w-0">
-      <div className="flex items-center gap-2">
-        <span className="text-[10px] font-semibold tracking-[0.16em] text-[var(--skill-accent)]">{step}</span>
-        <h2 className="text-sm font-semibold">{title}</h2>
-      </div>
-      <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">{description}</p>
+      <h2 className="text-sm font-semibold">{title}</h2>
     </div>
   )
 }

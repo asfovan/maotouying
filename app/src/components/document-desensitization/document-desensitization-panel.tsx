@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react"
-import { Plus, RefreshCw, ShieldOff, Sparkles, TriangleAlert } from "lucide-react"
+import { FileText, Plus, RefreshCw, ShieldOff, Sparkles, TriangleAlert } from "lucide-react"
 import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { WorkflowAccessNotice } from "@/components/workflows/workflow-access-notice"
 import {
@@ -8,7 +8,10 @@ import {
 import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { Button } from "@/components/ui/button"
-import { DocumentDesensitizationConfigView } from "./document-desensitization-config"
+import {
+  DocumentDesensitizationConfigView,
+  type DocumentDesensitizationConfigScope,
+} from "./document-desensitization-config"
 import { DocumentDesensitizationHistorySidebar } from "./document-desensitization-history-sidebar"
 import { DocumentDesensitizationProgress } from "./document-desensitization-progress"
 import { DocumentDesensitizationResults } from "./document-desensitization-results"
@@ -23,8 +26,10 @@ function formatDesensitizationDate(date: Date) {
   return date.toLocaleString("zh-CN")
 }
 
+type DocumentDesensitizationHomeTab = DocumentDesensitizationConfigScope | "history"
+
 export function DocumentDesensitizationPanel() {
-  const [homeTab, setHomeTab] = useState<"config" | "history">("config")
+  const [homeTab, setHomeTab] = useState<DocumentDesensitizationHomeTab>("all")
   const executeDecision = useWorkflowActionDecision("document_desensitization", "execute")
   const canExecute = executeDecision.allowed
   const executeDisabledReason = canExecute
@@ -58,12 +63,17 @@ export function DocumentDesensitizationPanel() {
   } =
     desensitizationStore
   const activeFilePath = documentDesensitizationFile ?? documentFilePath
+  const activeFileLabel = activeFilePath
+    ? (relativePath(currentCase?.path ?? "", activeFilePath) ?? getFileName(activeFilePath))
+    : null
   const globalConfigLoading = globalConfigSaveStatus === "loading"
   const configError = validateDocumentDesensitizationConfig(globalConfig)
-  const startDisabled = !canExecute || globalConfigLoading || Boolean(configError)
+  const startDisabled = !activeFilePath || !canExecute || globalConfigLoading || Boolean(configError)
   const startDisabledReason = !canExecute
     ? executeDisabledReason
-    : globalConfigLoading ? "正在加载本账号的全局字段配置" : configError ?? undefined
+    : !activeFilePath
+      ? "请先选择待处理源文件"
+      : globalConfigLoading ? "正在加载本账号的全局字段配置" : configError ?? undefined
 
   function withAccessNotice(content: ReactNode) {
     return (
@@ -99,7 +109,7 @@ export function DocumentDesensitizationPanel() {
   }
 
   function handleBackToConfig() {
-    setHomeTab("config")
+    setHomeTab("all")
     if (activeFilePath) {
       setDocumentDesensitizationFile(activeFilePath)
     }
@@ -150,43 +160,64 @@ export function DocumentDesensitizationPanel() {
       <Tabs
         value={homeTab}
         onValueChange={(value) => {
-          if (value === "config" || value === "history") setHomeTab(value)
+          if (
+            value === "all"
+            || value === "builtin"
+            || value === "custom"
+            || value === "history"
+          ) {
+            setHomeTab(value)
+          }
         }}
         className="skills-reference-surface h-full min-h-0 gap-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)]"
       >
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-[var(--skill-border)] px-4 py-2 sm:px-6">
-          <TabsList className="relative h-8 rounded-full bg-[var(--skill-muted)] p-0.5" aria-label="文档脱敏主页">
-            <TabsIndicator className="rounded-full bg-[var(--skill-card)] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
-            <TabsTrigger
-              value="config"
-              className="z-10 h-7 rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none"
-            >
-              字段配置
-            </TabsTrigger>
-            <TabsTrigger
-              value="history"
-              className="z-10 h-7 rounded-full px-3 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none"
-            >
-              脱敏历史
-            </TabsTrigger>
-          </TabsList>
-
-          {homeTab === "config" ? (
-            <div className="ml-auto flex shrink-0 items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={handleAddCustomField}
-                disabled={!canExecute || globalConfigLoading}
-                tooltip={!canExecute ? executeDisabledReason : globalConfigLoading ? "正在加载本账号的全局字段配置" : undefined}
-                tooltipSide="bottom"
-                className="h-8 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
+        <div className="flex shrink-0 flex-col gap-2 border-b border-[var(--skill-border)] px-4 py-2 sm:px-6">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <TabsList className="relative h-8 w-full max-w-full rounded-full bg-[var(--skill-muted)] p-0.5 sm:w-fit" aria-label="文档脱敏主页">
+              <TabsIndicator className="rounded-full bg-[var(--skill-card)] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+              <TabsTrigger
+                value="all"
+                className="z-10 h-7 rounded-full px-2 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none sm:px-3"
               >
-                <Plus className="size-3.5" aria-hidden="true" />
-                自定义字段
-              </Button>
-              {activeFilePath ? (
+                全部
+              </TabsTrigger>
+              <TabsTrigger
+                value="builtin"
+                className="z-10 h-7 rounded-full px-2 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none sm:px-3"
+              >
+                内置
+              </TabsTrigger>
+              <TabsTrigger
+                value="custom"
+                className="z-10 h-7 rounded-full px-2 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none sm:px-3"
+              >
+                自定义
+              </TabsTrigger>
+              <TabsTrigger
+                value="history"
+                className="z-10 h-7 rounded-full px-2 text-xs text-[var(--skill-muted-foreground)] data-active:bg-transparent data-active:text-[var(--skill-foreground)] data-active:shadow-none sm:px-3"
+              >
+                脱敏历史
+              </TabsTrigger>
+            </TabsList>
+
+            {homeTab !== "history" ? (
+              <div className="ml-auto flex shrink-0 items-center gap-2">
+                {homeTab === "all" || homeTab === "custom" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={handleAddCustomField}
+                    disabled={!canExecute || globalConfigLoading}
+                    tooltip={!canExecute ? executeDisabledReason : globalConfigLoading ? "正在加载本账号的全局字段配置" : undefined}
+                    tooltipSide="bottom"
+                    className="h-8 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    自定义字段
+                  </Button>
+                ) : null}
                 <Button
                   type="button"
                   size="sm"
@@ -199,21 +230,42 @@ export function DocumentDesensitizationPanel() {
                   <Sparkles className="size-3.5" aria-hidden="true" />
                   开始脱敏
                 </Button>
-              ) : null}
-            </div>
-          ) : null}
+              </div>
+            ) : null}
+          </div>
+
+          <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--skill-muted-foreground)]">
+            <span className="flex min-w-0 flex-1 basis-[240px] items-center gap-1.5">
+              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="shrink-0">当前待处理源文件：</span>
+              <span className="min-w-0 truncate text-[var(--skill-foreground)]">
+                {activeFileLabel ?? "未选择文件"}
+              </span>
+            </span>
+          </div>
         </div>
 
-        <TabsContent value="config" className="min-h-0 min-w-0 overflow-hidden">
+        <TabsContent value="all" className="min-h-0 min-w-0 overflow-hidden">
           <DocumentDesensitizationConfigView
             value={globalConfig}
             onChange={desensitizationStore.setGlobalConfig}
-            sourceFileLabel={
-              activeFilePath
-                ? (relativePath(currentCase?.path ?? "", activeFilePath) ?? getFileName(activeFilePath))
-                : null
-            }
-            saveStatus={globalConfigSaveStatus}
+            scope="all"
+            disabled={!canExecute || globalConfigLoading}
+          />
+        </TabsContent>
+        <TabsContent value="builtin" className="min-h-0 min-w-0 overflow-hidden">
+          <DocumentDesensitizationConfigView
+            value={globalConfig}
+            onChange={desensitizationStore.setGlobalConfig}
+            scope="builtin"
+            disabled={!canExecute || globalConfigLoading}
+          />
+        </TabsContent>
+        <TabsContent value="custom" className="min-h-0 min-w-0 overflow-hidden">
+          <DocumentDesensitizationConfigView
+            value={globalConfig}
+            onChange={desensitizationStore.setGlobalConfig}
+            scope="custom"
             disabled={!canExecute || globalConfigLoading}
           />
         </TabsContent>

@@ -115,6 +115,21 @@ describe("document-desensitization-store", () => {
     })
   })
 
+  it("freezes the complete latest global config when preparing a new run", () => {
+    useDocumentDesensitizationStore.getState().prepareNewRun()
+
+    expect(useDocumentDesensitizationStore.getState().pendingRunConfigSnapshot).toEqual({
+      selectedFieldIds: ["personal_name"],
+      fieldOverrides: {},
+      customFields: [{
+        id: "global-project",
+        title: "项目名称",
+        description: "替换项目名称",
+        enabled: true,
+      }],
+    })
+  })
+
   it("aborts an active new run and returns to the configuration page", () => {
     const controller = new AbortController()
     const abortSpy = vi.spyOn(controller, "abort")
