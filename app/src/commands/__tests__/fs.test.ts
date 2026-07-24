@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import type { FileNode } from "@/types/case"
 
 const mocks = vi.hoisted(() => ({
@@ -21,6 +21,7 @@ import {
   openCase,
   readPdfFileBytes,
   readPdfFileRange,
+  updateCaseMetadata,
   writeCaseFile,
   writeCaseFileBytes,
   writeCaseFileIfFingerprint,
@@ -168,6 +169,64 @@ describe("commands/fs createCase", () => {
     })
     expect(mocks.invoke).toHaveBeenNthCalledWith(2, "authorize_case_assets", {
       casePath: "E:/cases/合同纠纷",
+    })
+  })
+})
+
+describe("commands/fs updateCaseMetadata", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.useFakeTimers()
+    vi.setSystemTime(new Date("2026-07-24T08:00:00.000Z"))
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it("updates case number and type while preserving identity metadata", async () => {
+    mocks.invoke.mockImplementation(async (command: string, args: Record<string, unknown>) => {
+      if (command === "read_file") {
+        return JSON.stringify({
+          name: "demo 测试案件",
+          case_number: "旧案号",
+          case_type: "旧案由",
+          created_at: "2026-04-22T09:37:22.357Z",
+          updated_at: "2026-04-26T16:03:35.264Z",
+          version: 4,
+        })
+      }
+
+      if (command === "write_case_file") {
+        const metadata = JSON.parse(String(args.contents))
+        expect(args).toMatchObject({
+          casePath: "F:/mycase/demo 测试案件",
+          path: "F:/mycase/demo 测试案件/.zhenguo/case.json",
+          overwrite: true,
+        })
+        expect(metadata).toEqual({
+          name: "demo 测试案件",
+          case_number: "(2026)沪0101民初1号",
+          case_type: "离婚纠纷",
+          created_at: "2026-04-22T09:37:22.357Z",
+          updated_at: "2026-07-24T08:00:00.000Z",
+          version: 5,
+        })
+        return undefined
+      }
+
+      throw new Error(`Unexpected command: ${command}`)
+    })
+
+    await expect(updateCaseMetadata("F:\\mycase\\demo 测试案件\\", {
+      caseNumber: "  (2026)沪0101民初1号  ",
+      caseType: "  离婚纠纷  ",
+    })).resolves.toEqual({
+      name: "demo 测试案件",
+      path: "F:/mycase/demo 测试案件",
+      caseNumber: "(2026)沪0101民初1号",
+      caseType: "离婚纠纷",
+      createdAt: "2026-04-22T09:37:22.357Z",
     })
   })
 })
