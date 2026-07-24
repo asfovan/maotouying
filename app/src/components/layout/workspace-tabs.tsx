@@ -8,12 +8,12 @@ import {
   type ReactNode,
 } from "react"
 import {
+  ArrowLeftRight,
   Ellipsis,
   PanelLeftClose,
   PanelLeftOpen,
   PanelRightClose,
   PanelRightOpen,
-  Plus,
   X,
 } from "lucide-react"
 import {
@@ -46,6 +46,7 @@ interface WorkspaceTabsProps {
   rightCollapsed: boolean
   rightToggleDisabled: boolean
   onToggleRight: () => void
+  onSwitchCase: () => void | Promise<void>
 }
 
 interface TabMeasurements {
@@ -123,6 +124,7 @@ export function WorkspaceTabs({
   rightCollapsed,
   rightToggleDisabled,
   onToggleRight,
+  onSwitchCase,
 }: WorkspaceTabsProps) {
   const currentCase = useAppStore((state) => state.currentCase)
   const tabs = useAppStore((state) => state.workspaceTabs)
@@ -231,14 +233,14 @@ export function WorkspaceTabs({
             <Button unstyled
               variant="ghost"
               type="button"
-              disabled
-              className="flex size-7 cursor-not-allowed items-center justify-center rounded-md text-muted-foreground opacity-55"
-              aria-label="添加案件（尚未开放）"
+              onClick={() => void onSwitchCase()}
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground"
+              aria-label="切换案件"
             >
-              <Plus className="size-4" />
+              <ArrowLeftRight className="size-4" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent side="bottom">多案件工作区尚未开放</TooltipContent>
+          <TooltipContent side="bottom">切换案件</TooltipContent>
         </Tooltip>
         <Tooltip>
           <TooltipTrigger render={<span className="ml-auto mr-2 inline-flex shrink-0" />}>

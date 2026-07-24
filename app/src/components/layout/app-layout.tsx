@@ -225,10 +225,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           groupResizeBehavior="preserve-pixel-size"
           className="min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-left-sidebar"
         >
-          <IconSidebar
-            collapsed={leftCollapsed}
-            onSwitchCase={onSwitchCase}
-          />
+          <IconSidebar collapsed={leftCollapsed} />
         </ResizablePanel>
 
         <ResizableHandle
@@ -249,6 +246,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
               rightCollapsed={rightCollapsed}
               rightToggleDisabled={responsiveCollapsed}
               onToggleRight={handleToggleRight}
+              onSwitchCase={onSwitchCase}
             >
               <div className="h-full min-h-0 min-w-0 overflow-hidden">
                 <ErrorBoundary>

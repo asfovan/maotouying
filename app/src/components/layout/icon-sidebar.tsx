@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react"
 import {
-  ArrowLeftRight,
   Bell,
   LayoutDashboard,
   Settings,
   User,
 } from "lucide-react"
 import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
+import { CustomerServiceContactIndicator } from "@/components/layout/customer-service-contact-indicator"
 import { WORKSPACE_VIEW_ICONS } from "@/components/layout/workspace-view-icons"
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -37,12 +37,10 @@ const INACTIVE_ITEM_CLASS =
 
 interface IconSidebarProps {
   collapsed: boolean
-  onSwitchCase: () => void | Promise<void>
 }
 
 export function IconSidebar({
   collapsed,
-  onSwitchCase,
 }: IconSidebarProps) {
   const activeWorkspaceView = useAppStore((state) => {
     const activeTab = state.workspaceTabs.find(
@@ -161,6 +159,8 @@ export function IconSidebar({
           <BackgroundTasksIndicator collapsed={collapsed} />
         ) : null}
 
+        <CustomerServiceContactIndicator collapsed={collapsed} />
+
         <div className="flex shrink-0 flex-col gap-1 border-t border-[#E7E4DB] pt-1.5">
           {renderItem({
             key: "notifications",
@@ -189,12 +189,6 @@ export function IconSidebar({
             label: "设置",
             icon: Settings,
             onClick: () => setSettingsDialogOpen(true),
-          })}
-          {renderItem({
-            key: "switch-case",
-            label: "切换案件",
-            icon: ArrowLeftRight,
-            onClick: () => void onSwitchCase(),
           })}
         </div>
       </div>

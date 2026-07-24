@@ -61,9 +61,6 @@ const WorkflowsView = lazy(() =>
 const AnnouncementsView = lazy(() =>
   import("@/components/announcements/announcements-view").then((module) => ({ default: module.AnnouncementsView })),
 )
-const CustomerServiceContactNav = lazy(() =>
-  import("@/components/announcements/customer-service-contact-nav").then((module) => ({ default: module.CustomerServiceContactNav })),
-)
 
 function renderLoadingState() {
   return (
@@ -181,11 +178,7 @@ export function ContentArea() {
     case "ocr-cache":
       return renderLazyView(<OcrCachePanel />)
     case "notifications":
-      return (
-        <CompatibilityColumns sidebar={<CustomerServiceContactNav />} sidebarClassName="w-[300px]">
-          {renderLazyView(<AnnouncementsView />)}
-        </CompatibilityColumns>
-      )
+      return renderLazyView(<AnnouncementsView />)
     case "evidence":
       return (
         <CompatibilityColumns
