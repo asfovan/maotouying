@@ -12,7 +12,6 @@ import {
 } from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import {
   deleteDocumentDesensitizationRecord,
   readDocumentDesensitizationHistory,
@@ -46,9 +45,10 @@ export function DocumentDesensitizationHistorySidebar() {
   const setDocumentDesensitizationFile = useAppStore(
     (state) => state.setDocumentDesensitizationFile,
   )
-  const documentDesensitizationFile = useAppStore((state) => state.documentDesensitizationFile)
   const phase = useDocumentDesensitizationStore((state) => state.phase)
-  const activeOutputPath = useDocumentDesensitizationStore((state) => state.result?.outputPath)
+  const activeHistoryRecordId = useDocumentDesensitizationStore(
+    (state) => state.activeHistoryRecordId,
+  )
   const loadFromHistory = useDocumentDesensitizationStore((state) => state.loadFromHistory)
 
   const [records, setRecords] = useState<DocumentDesensitizationHistoryRecord[]>([])
@@ -134,9 +134,7 @@ export function DocumentDesensitizationHistorySidebar() {
         ) : (
           <div className={cn("grid gap-2 md:grid-cols-2 xl:grid-cols-3", isRunning && "opacity-60")}>
             {records.map((record) => {
-              const isSelected = activeOutputPath
-                ? activeOutputPath === record.outputFilePath
-                : documentDesensitizationFile === record.sourceFilePath
+              const isSelected = activeHistoryRecordId === record.id
 
               return (
                 <article key={record.id} className="group relative min-w-0">
@@ -146,19 +144,15 @@ export function DocumentDesensitizationHistorySidebar() {
                     onClick={() => handleSelect(record)}
                     disabled={isRunning}
                     className={cn(
-                      "w-full min-w-0 rounded-[16px] border border-transparent px-3 py-2.5 pr-9 text-left transition-[border-color,background-color,box-shadow] hover:border-[var(--skill-border)] hover:shadow-[0_4px_14px_rgb(31_38_33_/_5%)]",
+                      "flex h-[120px] w-full min-w-0 flex-col rounded-[16px] border border-transparent px-3 py-2.5 pr-9 text-left transition-[border-color,background-color,box-shadow] hover:border-[var(--skill-border)] hover:shadow-[0_4px_14px_rgb(31_38_33_/_5%)]",
                       isSelected
                         ? "border-[var(--skill-accent)]/25 bg-[var(--skill-accent-soft)] shadow-[0_1px_2px_rgb(31_38_33_/_4%)]"
                         : "bg-[#F2EEE6] hover:bg-[#E7E4DB] dark:bg-[var(--skill-card)] dark:hover:bg-[var(--skill-muted)]",
                     )}
                   >
-                    <TruncatedTextTooltip
-                      text={record.sourceFileName}
-                      className="block min-w-0 text-xs font-semibold"
-                      tooltipClassName="max-w-md"
-                      side="right"
-                      align="start"
-                    />
+                    <p className="min-w-0 truncate text-xs font-semibold leading-5">
+                      {record.sourceFileName}
+                    </p>
                     <div className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
                       <Badge variant={record.replacementCount > 0 ? "success" : "muted"} size="xs">
                         {record.replacementCount} 处替换
@@ -167,17 +161,14 @@ export function DocumentDesensitizationHistorySidebar() {
                         {record.fieldCount} 个字段
                       </span>
                     </div>
-                    {record.outputFileName ? (
-                      <TruncatedTextTooltip
-                        text={record.outputFileName}
-                        tooltipText={record.outputFilePath}
-                        className="mt-2 block text-[10px] text-[var(--skill-muted-foreground)]"
-                        tooltipClassName="max-w-md"
-                        side="right"
-                        align="start"
-                      />
-                    ) : null}
-                    <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-[var(--skill-muted-foreground)]">
+                    <div className="mt-2 min-h-4 min-w-0">
+                      {record.outputFileName ? (
+                        <p className="truncate text-[10px] leading-4 text-[var(--skill-muted-foreground)]">
+                          {record.outputFileName}
+                        </p>
+                      ) : null}
+                    </div>
+                    <div className="mt-auto flex items-center justify-between gap-2 text-[10px] text-[var(--skill-muted-foreground)]">
                       <span>{record.customFieldCount > 0 ? `自定义 ${record.customFieldCount}` : "常用字段"}</span>
                       <span className="shrink-0 tabular-nums">{formatDesensitizedAt(record.desensitizedAt)}</span>
                     </div>

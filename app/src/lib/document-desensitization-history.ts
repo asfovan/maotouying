@@ -2,6 +2,7 @@ import type {
   DocumentDesensitizationConfig,
   DocumentDesensitizationResult,
 } from "@/lib/document-desensitization-prompts"
+import { normalizeDocumentDesensitizationConfig } from "@/lib/document-desensitization-config"
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 
@@ -67,6 +68,25 @@ export async function appendDocumentDesensitizationRecord(
   const index = await readDocumentDesensitizationHistory(casePath)
   index.records.push(record)
 
+  await writeJsonFile(getIndexFilePath(casePath), index)
+}
+
+export async function replaceDocumentDesensitizationRecord(
+  casePath: string,
+  id: string,
+  record: DocumentDesensitizationHistoryRecord,
+): Promise<void> {
+  const index = await readDocumentDesensitizationHistory(casePath)
+  const recordIndex = index.records.findIndex((item) => item.id === id)
+  if (recordIndex < 0) {
+    throw new Error("待覆盖的文档脱敏历史记录已不存在。")
+  }
+
+  index.records[recordIndex] = {
+    ...record,
+    id,
+    config: normalizeDocumentDesensitizationConfig(record.config),
+  }
   await writeJsonFile(getIndexFilePath(casePath), index)
 }
 

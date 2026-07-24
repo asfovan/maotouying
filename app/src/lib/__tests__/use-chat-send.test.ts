@@ -7,6 +7,7 @@ import {
   formatChatRequestFailure,
   formatToolPreparingStatusLabel,
   formatToolStatusLabel,
+  isDirectDocumentDesensitizationRequest,
   isCurrentChatRequest,
   MANUAL_STOP_NOTICE,
   MANUAL_STOP_TOOL_ERROR,
@@ -167,6 +168,33 @@ describe("use-chat-send helpers", () => {
     expect(formatToolPreparingStatusLabel("run_timeline_extraction", args)).toBe(
       "正在准备提取 笔录.docx 的时间线",
     )
+  })
+
+  it("routes explicit file desensitization requests to the dedicated workflow", () => {
+    const mentions = [{
+      title: "合同.pdf",
+      path: "/cases/demo/materials/合同.pdf",
+      kind: "file" as const,
+    }]
+
+    expect(isDirectDocumentDesensitizationRequest("请把这份合同脱敏", mentions)).toBe(true)
+    expect(isDirectDocumentDesensitizationRequest("脱敏一下", mentions)).toBe(true)
+    expect(isDirectDocumentDesensitizationRequest("请将 materials/合同.pdf 匿名化")).toBe(true)
+  })
+
+  it("keeps desensitization questions and configuration management as ordinary chat", () => {
+    const mentions = [{
+      title: "合同.pdf",
+      path: "/cases/demo/materials/合同.pdf",
+      kind: "file" as const,
+    }]
+
+    expect(isDirectDocumentDesensitizationRequest("什么是文档脱敏？", mentions)).toBe(false)
+    expect(isDirectDocumentDesensitizationRequest("请解释如何进行文档脱敏", mentions)).toBe(false)
+    expect(isDirectDocumentDesensitizationRequest("这个文件是否需要脱敏？", mentions)).toBe(false)
+    expect(isDirectDocumentDesensitizationRequest("这个文件脱敏了吗？", mentions)).toBe(false)
+    expect(isDirectDocumentDesensitizationRequest("帮我调整脱敏规则", mentions)).toBe(false)
+    expect(isDirectDocumentDesensitizationRequest("请帮我总结这份合同", mentions)).toBe(false)
   })
 
   it("uses explicit stop texts for manual cancellation", () => {

@@ -50,6 +50,7 @@
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
         "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+        "src/components/document-desensitization/document-desensitization-results.tsx",
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/layout/account-footer.tsx",
         "src/components/layout/file-tree.tsx",
@@ -555,7 +556,6 @@
         "src/components/contract-review/contract-review-history-sidebar.tsx",
         "src/components/contract-review/contract-review-progress.tsx",
         "src/components/contract-review/contract-review-results.tsx",
-        "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
         "src/components/document-desensitization/document-desensitization-progress.tsx",
         "src/components/document-desensitization/document-desensitization-results.tsx",
         "src/components/evidence/evidence-book-progress.tsx",
@@ -755,6 +755,19 @@
     {
       "id": "src/components/document-desensitization/document-desensitization-history-sidebar.tsx#AlertDialog#1",
       "file": "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
+      "kind": "AlertDialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
+      }
+    },
+    {
+      "id": "src/components/document-desensitization/document-desensitization-results.tsx#AlertDialog#1",
+      "file": "src/components/document-desensitization/document-desensitization-results.tsx",
       "kind": "AlertDialog",
       "status": "已迁移",
       "checks": {
@@ -1194,6 +1207,10 @@
       "src/components/document-desensitization/document-desensitization-history-sidebar.tsx#AlertDialog#1": {
         "phase": "PHASE 9",
         "reason": "文档脱敏历史删除确认的正常、任务中禁用、删除中和长文件名状态随 PHASE 9 Windows 真机验收。"
+      },
+      "src/components/document-desensitization/document-desensitization-results.tsx#AlertDialog#1": {
+        "phase": "PHASE 9",
+        "reason": "文档脱敏重新执行确认的正常、禁用、失败保留旧结果、长文件名与最小窗口状态随 PHASE 9 Windows 真机验收。"
       },
       "src/components/evidence/evidence-book-panel.tsx#AlertDialog#1": {
         "phase": "PHASE 7",

@@ -25,6 +25,7 @@ interface RunConversationParams {
   config: LlmConfig
   messages: ChatMessage[]
   tools: ToolDefinition[]
+  initialToolChoice?: "auto" | "none" | "required"
   signal?: AbortSignal
   executeToolCall: (call: ToolCallRequest) => Promise<string>
   onAssistantContent?: (token: string, round: number) => void
@@ -138,6 +139,7 @@ export async function runConversation({
   config,
   messages,
   tools,
+  initialToolChoice,
   signal,
   executeToolCall,
   onAssistantContent,
@@ -197,6 +199,7 @@ export async function runConversation({
       {
         signal,
         tools,
+        ...(round === 1 && initialToolChoice ? { toolChoice: initialToolChoice } : {}),
       },
     )
 

@@ -47,6 +47,34 @@ describe("ai-tool-runner", () => {
     vi.clearAllMocks()
   })
 
+  it("forces the configured tool choice only on the first round", async () => {
+    let round = 0
+    const toolChoices: Array<unknown> = []
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks, options?: { toolChoice?: string }) => {
+        toolChoices.push(options?.toolChoice)
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([readCall("forced-call")])
+        } else {
+          callbacks.onToken("done")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "直接处理文件" }],
+      tools: [],
+      initialToolChoice: "required",
+      executeToolCall: vi.fn(async () => "ok"),
+    })
+
+    expect(toolChoices).toEqual(["required", undefined])
+  })
+
   it("returns a DOOM_LOOP tool result on the third identical tool call", async () => {
     let round = 0
     const toolResults: string[] = []

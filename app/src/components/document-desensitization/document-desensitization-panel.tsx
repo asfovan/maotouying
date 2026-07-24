@@ -4,7 +4,6 @@ import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/compo
 import { WorkflowAccessNotice } from "@/components/workflows/workflow-access-notice"
 import {
   validateDocumentDesensitizationConfig,
-  type DocumentDesensitizationConfig,
 } from "@/lib/document-desensitization-prompts"
 import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { getFileName, relativePath } from "@/lib/path-utils"
@@ -18,6 +17,7 @@ import {
   isDocumentDesensitizingPhase,
   useDocumentDesensitizationStore,
 } from "@/stores/document-desensitization-store"
+import { showToast } from "@/stores/toast-store"
 
 function formatDesensitizationDate(date: Date) {
   return date.toLocaleString("zh-CN")
@@ -44,7 +44,9 @@ export function DocumentDesensitizationPanel() {
   const desensitizationStore = useDocumentDesensitizationStore()
   const {
     phase,
-    config,
+    globalConfig,
+    globalConfigSaveStatus,
+    resultConfigSnapshot,
     result,
     desensitizedAt,
     error,
@@ -56,9 +58,12 @@ export function DocumentDesensitizationPanel() {
   } =
     desensitizationStore
   const activeFilePath = documentDesensitizationFile ?? documentFilePath
-  const configError = validateDocumentDesensitizationConfig(config)
-  const startDisabled = !canExecute || Boolean(configError)
-  const startDisabledReason = !canExecute ? executeDisabledReason : configError ?? undefined
+  const globalConfigLoading = globalConfigSaveStatus === "loading"
+  const configError = validateDocumentDesensitizationConfig(globalConfig)
+  const startDisabled = !canExecute || globalConfigLoading || Boolean(configError)
+  const startDisabledReason = !canExecute
+    ? executeDisabledReason
+    : globalConfigLoading ? "正在加载本账号的全局字段配置" : configError ?? undefined
 
   function withAccessNotice(content: ReactNode) {
     return (
@@ -95,12 +100,15 @@ export function DocumentDesensitizationPanel() {
 
   function handleBackToConfig() {
     setHomeTab("config")
+    if (activeFilePath) {
+      setDocumentDesensitizationFile(activeFilePath)
+    }
     desensitizationStore.resetToConfig()
   }
 
-  function handleBackToHome() {
+  function handleClose() {
     setDocumentDesensitizationFile(null)
-    desensitizationStore.resetToConfig()
+    desensitizationStore.resetToHome()
   }
 
   function handleStart() {
@@ -108,19 +116,25 @@ export function DocumentDesensitizationPanel() {
       return
     }
 
+    desensitizationStore.prepareNewRun()
     requestDocumentDesensitizationRun(activeFilePath)
     setActiveView("document-desensitization")
   }
 
-  function handleRunAgain() {
-    handleStart()
+  function handleReplaceCurrentResult() {
+    if (!activeFilePath || !desensitizationStore.prepareHistoryReplacement()) {
+      showToast("当前脱敏历史记录不可覆盖，请重新打开历史记录后再试", "error")
+      return
+    }
+    requestDocumentDesensitizationRun(activeFilePath)
+    setActiveView("document-desensitization")
   }
 
   function handleAddCustomField() {
-    desensitizationStore.setConfig({
-      ...config,
+    desensitizationStore.setGlobalConfig({
+      ...globalConfig,
       customFields: [
-        ...config.customFields,
+        ...globalConfig.customFields,
         {
           id: `custom_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
           title: "",
@@ -164,8 +178,8 @@ export function DocumentDesensitizationPanel() {
                 variant="outline"
                 size="sm"
                 onClick={handleAddCustomField}
-                disabled={!canExecute}
-                tooltip={!canExecute ? executeDisabledReason : undefined}
+                disabled={!canExecute || globalConfigLoading}
+                tooltip={!canExecute ? executeDisabledReason : globalConfigLoading ? "正在加载本账号的全局字段配置" : undefined}
                 tooltipSide="bottom"
                 className="h-8 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
               >
@@ -192,11 +206,15 @@ export function DocumentDesensitizationPanel() {
 
         <TabsContent value="config" className="min-h-0 min-w-0 overflow-hidden">
           <DocumentDesensitizationConfigView
-            value={config}
-            onChange={(nextConfig: DocumentDesensitizationConfig) =>
-              desensitizationStore.setConfig(nextConfig)
+            value={globalConfig}
+            onChange={desensitizationStore.setGlobalConfig}
+            sourceFileLabel={
+              activeFilePath
+                ? (relativePath(currentCase?.path ?? "", activeFilePath) ?? getFileName(activeFilePath))
+                : null
             }
-            disabled={!canExecute}
+            saveStatus={globalConfigSaveStatus}
+            disabled={!canExecute || globalConfigLoading}
           />
         </TabsContent>
         <TabsContent value="history" className="min-h-0 min-w-0 overflow-hidden">
@@ -241,18 +259,17 @@ export function DocumentDesensitizationPanel() {
             ? (relativePath(currentCase?.path ?? "", result.outputPath) ?? getFileName(result.outputPath))
             : null
         }
-        config={config}
+        config={resultConfigSnapshot ?? globalConfig}
         result={result}
         desensitizedAtLabel={formatDesensitizationDate(desensitizedAt)}
         durationMs={durationMs ?? result.durationMs ?? null}
-        onBackToHome={handleBackToHome}
+        onBackToHome={handleBackToConfig}
         onOpenSource={handleOpenSource}
         onOpenOrganizedSource={handleOpenOrganizedSource}
         onOpenOutput={handleOpenOutput}
-        onBackToConfig={handleBackToConfig}
-        onRunAgain={handleRunAgain}
-        runAgainDisabled={!canExecute}
-        runAgainDisabledReason={executeDisabledReason}
+        onRunAgain={handleReplaceCurrentResult}
+        runAgainDisabled={startDisabled}
+        runAgainDisabledReason={startDisabledReason}
       />,
     )
   }
@@ -297,7 +314,7 @@ export function DocumentDesensitizationPanel() {
               variant="ghost"
               size="sm"
               className="rounded-full"
-              onClick={handleBackToHome}
+              onClick={handleClose}
             >
               关闭
             </Button>
@@ -307,8 +324,8 @@ export function DocumentDesensitizationPanel() {
               size="sm"
               className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
               onClick={handleBackToConfig}
-              disabled={!canExecute}
-              tooltip={executeDisabledReason}
+              disabled={startDisabled}
+              tooltip={startDisabledReason}
             >
               调整字段
             </Button>
@@ -316,7 +333,7 @@ export function DocumentDesensitizationPanel() {
               type="button"
               size="sm"
               className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
-              onClick={handleRunAgain}
+              onClick={handleStart}
               disabled={!canExecute}
               tooltip={executeDisabledReason}
             >

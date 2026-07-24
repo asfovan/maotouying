@@ -18,7 +18,7 @@ export function enterWorkflow(view: WorkflowView): void {
 
     if (!shouldPreserveExecution) {
       appState.setDocumentDesensitizationFile(null)
-      documentDesensitizationState.resetToConfig()
+      documentDesensitizationState.resetToHome()
     }
   }
 

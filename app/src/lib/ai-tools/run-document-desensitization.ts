@@ -7,9 +7,12 @@ import {
   type DesensitizationTaskInput,
 } from "@/lib/document-desensitization-task"
 import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
+import { useAuthStore } from "@/stores/auth-store"
+import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 import type {
   CustomDesensitizationField,
   DesensitizationFieldId,
+  DocumentDesensitizationConfig,
 } from "@/lib/document-desensitization-prompts"
 
 const FIELD_IDS = new Set<DesensitizationFieldId>([
@@ -108,9 +111,53 @@ async function executeRunDocumentDesensitization(
     )
   }
 
+  const userId = useAuthStore.getState().user?.id
+  if (typeof userId !== "number") {
+    return JSON.stringify(
+      {
+        ok: false,
+        error: {
+          code: "AUTH_REQUIRED",
+          message: "请先登录后再执行文档脱敏。",
+          retryable: true,
+        },
+      },
+      null,
+      2,
+    )
+  }
+
+  let globalConfig: DocumentDesensitizationConfig
+  try {
+    ctx.onProgress?.("正在加载本账号的全局脱敏配置...")
+    globalConfig = await useDocumentDesensitizationStore.getState().ensureGlobalConfig(userId)
+  } catch (error) {
+    return JSON.stringify(
+      {
+        ok: false,
+        error: {
+          code: "MISSING_CONFIG",
+          message: error instanceof Error ? error.message : String(error),
+          retryable: true,
+        },
+      },
+      null,
+      2,
+    )
+  }
+
   const path = await assertWithinCase(input.path, casePath)
+  const taskInput: DesensitizationTaskInput = {
+    ...input,
+    path,
+    configOverride: {
+      selectedFieldIds: input.configOverride?.selectedFieldIds ?? globalConfig.selectedFieldIds,
+      fieldOverrides: input.configOverride?.fieldOverrides ?? globalConfig.fieldOverrides,
+      customFields: input.configOverride?.customFields ?? globalConfig.customFields,
+    },
+  }
   const result = await runDocumentDesensitizationTask(
-    { ...input, path },
+    taskInput,
     {
       casePath,
       abortSignal: ctx.signal,
@@ -139,6 +186,7 @@ async function executeRunDocumentDesensitization(
     {
       taskId: result.taskId,
       outputPath: result.outputPath,
+      historyRecordId: result.historyRecordId,
       patchId: result.patchId,
       bytesWritten: result.bytesWritten,
       replacementCount: result.replacementCount,

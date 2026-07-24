@@ -38,6 +38,36 @@ export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
 }
 
+const DOCUMENT_DESENSITIZATION_TERM_PATTERN = /(?:文档)?脱敏|匿名化|去敏/
+const DOCUMENT_DESENSITIZATION_EXPLANATION_PATTERN =
+  /(?:什么是|如何|怎么|怎样|为什么|为何|介绍|解释|说明|教程|方法|流程|原理|区别|含义|意思|是否可以|能不能|是否|需不需要|要不要|应不应该).{0,20}(?:(?:文档)?脱敏|匿名化|去敏)|(?:(?:文档)?脱敏|匿名化|去敏).{0,20}(?:是什么|如何做|怎么做|怎样做|方法|流程|原理|区别|含义|意思)/
+const DOCUMENT_DESENSITIZATION_MANAGEMENT_PATTERN =
+  /(?:删除|查看|打开|恢复|导出|调整|修改|配置|设置).{0,16}脱敏(?:历史|记录|规则|配置|字段|结果|页面|功能)/
+const DOCUMENT_DESENSITIZATION_EXECUTION_PATTERN =
+  /(?:请|帮我|帮忙|麻烦|替我|给我|把|将|对|为|直接|立即|执行|开始|进行|我要|我想).{0,40}(?:(?:文档)?脱敏|匿名化|去敏)|(?:(?:文档)?脱敏|匿名化|去敏)(?:一下|处理|这个|该|当前|文件|文档|材料)|(?:(?:文档)?脱敏|匿名化|去敏)(?:一下|处理|执行)?[。！!]*$/
+const DOCUMENT_FILE_TARGET_PATTERN =
+  /(?:这个|该|当前)(?:文件|文档|材料)|(?:^|[\s/\\])[^\s`]+\.(?:pdf|docx?|md|markdown|txt)(?:$|[\s，。！？,.!?])/i
+
+export function isDirectDocumentDesensitizationRequest(
+  text: string,
+  mentions: readonly MessageReference[] = [],
+): boolean {
+  const normalized = text.replace(/\s+/g, " ").trim()
+  if (!DOCUMENT_DESENSITIZATION_TERM_PATTERN.test(normalized)) {
+    return false
+  }
+  if (
+    DOCUMENT_DESENSITIZATION_EXPLANATION_PATTERN.test(normalized)
+    || DOCUMENT_DESENSITIZATION_MANAGEMENT_PATTERN.test(normalized)
+  ) {
+    return false
+  }
+
+  const hasFileTarget = mentions.some((mention) => mention.kind === "file")
+    || DOCUMENT_FILE_TARGET_PATTERN.test(normalized)
+  return hasFileTarget && DOCUMENT_DESENSITIZATION_EXECUTION_PATTERN.test(normalized)
+}
+
 let activeAbortController: AbortController | null = null
 let activeRequestId = 0
 let activeStreamBuffer:
@@ -604,7 +634,7 @@ export async function buildSystemMessages(params: {
     "- 不要主动写入 materials/、evidence/；如确需修改原始材料或证据，必须先用 propose_text_patch 生成补丁让用户审阅。",
     "- 要修改已存在文件时，先 read_file 读取目标文件，再调用 propose_text_patch；如果无法计算 baseSha256，可传 auto，工具会以当前文件作为 base 并在应用阶段继续校验。",
     "- 新起草、摘要、整理类文档默认写到 drafts/；工作笔记可写到 notes/。",
-    "- 当用户明确要求“脱敏 / 匿名化 / 处理敏感信息”且指明文件路径时，首选 run_document_desensitization，而不是 read_file + propose_text_patch。run_document_desensitization 会跑完整的本地规则 + LLM 实体抽取流水线。",
+    "- 当用户明确要求“脱敏 / 匿名化 / 处理敏感信息”且指明文件路径时，必须调用 run_document_desensitization，不得按普通 Prompt 回答，也不得改用 read_file + propose_text_patch。run_document_desensitization 会跑完整的本地规则 + LLM 实体抽取流水线。",
     "- 当用户明确要求“审查合同 / 合同风险 / 检查这份合同 / 分析合同条款 / 找合同问题 / 全面检查合同”等时，首选 run_contract_review，而不是 read_file 后自己生成分析文本。run_contract_review 会跑完整合同审查流水线，输出结构化风险清单。",
     "- 不要误用 run_contract_review：用户只说“看一下这份合同”“讲讲合同内容”“概览一下”，或只问“合同里的违约金条款是什么意思？”“这条款是不是不合法？”这类模糊浏览、概览或单点问答时，先 read_file 后直接回答。",
     "- 仅当用户明确表达“审查 / 风险分析 / 找问题 / 全面检查”等审查意图时调用 run_contract_review。",
@@ -807,7 +837,20 @@ export function useChatSend() {
     async (text: string, options: SendMessageOptions = {}) => {
       const mentions = options.mentionedFiles ?? []
       const requestId = ++activeRequestId
-      const currentCase = useAppStore.getState().currentCase
+      const appState = useAppStore.getState()
+      const currentCase = appState.currentCase
+      const directDocumentDesensitization = !options.skillMeta
+        && isDirectDocumentDesensitizationRequest(text, mentions)
+      const workflowMentions = directDocumentDesensitization
+        && !mentions.some((mention) => mention.kind === "file")
+        && appState.selectedFile
+        && /(?:这个|该|当前)(?:文件|文档|材料)/.test(text)
+        ? [{
+            title: getFileName(appState.selectedFile),
+            path: appState.selectedFile,
+            kind: "file" as const,
+          }]
+        : mentions
 
       if (!currentCase) {
         if (!useChatStore.getState().activeConversationId) {
@@ -899,7 +942,7 @@ export function useChatSend() {
         const history = useChatStore.getState().getActiveMessages().slice(-maxHistoryMessages)
         const systemMessages = await buildSystemMessages({
           currentCase,
-          mentions,
+          mentions: workflowMentions,
           systemAddon: options.systemAddon,
           webSearchEnabled,
           providerId: activeLlmConfig.selectedProvider,
@@ -911,6 +954,18 @@ export function useChatSend() {
             setStreamingStatusText(message)
           },
         })
+        if (directDocumentDesensitization) {
+          systemMessages.push({
+            role: "system",
+            content: [
+              "本轮已由应用识别为文档脱敏执行请求，不是普通问答。",
+              "首轮必须立即调用 run_document_desensitization；不得先读取文件、生成普通文本答案或改用其他工具。",
+              "用户未明确指定字段覆盖时省略 configOverride，以使用当前账号的最新全局字段配置。",
+              "如用户明确要求多个文件，对每个文件分别调用一次该工作流。",
+              "如果工作流失败，只需准确说明错误；不得建议或声称可以改用 read_file + propose_text_patch 手动降级脱敏。",
+            ].join("\n"),
+          })
+        }
 
         if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
           discardStreamBuffer()
@@ -922,15 +977,21 @@ export function useChatSend() {
           ...chatMessagesToLLM(history),
         ]
 
+        const availableTools = getAiToolDefinitions("general_chat", {
+          providerId: activeLlmConfig.selectedProvider,
+          webSearchEnabled,
+          mentionedFiles: workflowMentions,
+          timelineWriteAllowed,
+        })
+        const requestTools = directDocumentDesensitization
+          ? availableTools.filter((tool) => tool.function.name === "run_document_desensitization")
+          : availableTools
+
         await runConversation({
           config: activeLlmConfig,
           messages: llmMessages,
-          tools: getAiToolDefinitions("general_chat", {
-            providerId: activeLlmConfig.selectedProvider,
-            webSearchEnabled,
-            mentionedFiles: mentions,
-            timelineWriteAllowed,
-          }),
+          tools: requestTools,
+          initialToolChoice: directDocumentDesensitization ? "required" : undefined,
           signal: controller.signal,
           executeToolCall: async (call) => {
             const deniedTag = await requestToolPermissions(call)
@@ -939,7 +1000,7 @@ export function useChatSend() {
             }
 
             return executeToolCall(call, currentCase.path, {
-              mentionedFiles: mentions,
+              mentionedFiles: workflowMentions,
               folderSkillPlan: options.skillMeta?.folderPlan,
               signal: controller.signal,
               conversationId,

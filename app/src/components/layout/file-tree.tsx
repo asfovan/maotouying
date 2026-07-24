@@ -337,6 +337,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const openWorkspaceView = useAppStore((s) => s.openWorkspaceView)
   const openFileTab = useAppStore((s) => s.openFileTab)
   const removeFileTabsUnderPath = useAppStore((s) => s.removeFileTabsUnderPath)
   const contractReviewFile = useAppStore((s) => s.contractReviewFile)
@@ -748,14 +749,19 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                           "document_desensitization",
                           "execute",
                         )
+                        if (!openWorkspaceView("document-desensitization")) {
+                          return
+                        }
+
+                        const desensitizationStore = useDocumentDesensitizationStore.getState()
+                        setDocumentDesensitizationFile(menu.node.path)
+                        desensitizationStore.resetForNewFile(menu.node.path)
                         if (decision.allowed) {
+                          desensitizationStore.prepareNewRun()
                           requestDocumentDesensitizationRun(menu.node.path)
                         } else {
-                          setDocumentDesensitizationFile(menu.node.path)
-                          useDocumentDesensitizationStore.getState().resetForNewFile(menu.node.path)
                           showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
                         }
-                        setActiveView("document-desensitization")
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                     >

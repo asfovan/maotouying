@@ -1,10 +1,16 @@
-import { fileExists, listDirectory, writeFile } from "@/commands/fs"
+import { deleteFile, fileExists, listDirectory, readFile, writeFile } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { createAppError } from "@/lib/app-error"
 import {
   appendDocumentDesensitizationRecord,
+  readDocumentDesensitizationHistory,
+  replaceDocumentDesensitizationRecord,
   type DocumentDesensitizationHistoryRecord,
 } from "@/lib/document-desensitization-history"
+import {
+  normalizeDocumentDesensitizationConfig,
+  snapshotDocumentDesensitizationConfig,
+} from "@/lib/document-desensitization-config"
 import { extractAndOrganizeDocument } from "@/lib/document-extract-pipeline"
 import {
   buildDocumentDesensitizationEntityMessages,
@@ -34,12 +40,21 @@ import {
   type ReplacementFieldStatUpdate,
 } from "@/lib/document-desensitization-entity-replace"
 import { sanitizeFilename } from "@/lib/file-name"
+import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { createUnifiedDiffPreview, sha256Text, type ReviewNote, type TextReplacement } from "@/lib/text-artifacts"
-import { getFileName, getFileStem, joinPath, relativePath } from "@/lib/path-utils"
+import {
+  getFileName,
+  getFileStem,
+  joinPath,
+  normalizePath,
+  relativePath,
+  resolvePath,
+} from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
+import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 import { usePendingPatchStore } from "@/stores/pending-patch-store"
 import {
   assertWorkflowRunPermit,
@@ -58,6 +73,10 @@ export interface DesensitizationTaskInput {
     customFields?: CustomDesensitizationField[]
   }
   outputMode?: "new_draft" | "patch_proposal"
+  historyReplacement?: {
+    recordId: string
+    outputPath?: string
+  }
 }
 
 export interface TaskProgress {
@@ -70,6 +89,7 @@ export interface DesensitizationTaskResult {
   taskId: string
   status: "completed" | "failed"
   outputPath?: string
+  historyRecordId?: string
   bytesWritten?: number
   patchId?: string
   replacementCount: number
@@ -414,14 +434,27 @@ async function desensitizeDocumentText({
 }
 
 function buildConfig(input: DesensitizationTaskInput): DocumentDesensitizationConfig {
-  return {
-    ...DEFAULT_DOCUMENT_DESENSITIZATION_CONFIG,
-    selectedFieldIds:
-      input.configOverride?.selectedFieldIds ??
-      DEFAULT_DOCUMENT_DESENSITIZATION_CONFIG.selectedFieldIds,
-    fieldOverrides: input.configOverride?.fieldOverrides,
-    customFields: input.configOverride?.customFields ?? [],
-  }
+  const globalConfig = snapshotDocumentDesensitizationConfig(
+    useDocumentDesensitizationStore.getState().globalConfig
+      ?? DEFAULT_DOCUMENT_DESENSITIZATION_CONFIG,
+  )
+  return normalizeDocumentDesensitizationConfig({
+    ...globalConfig,
+    selectedFieldIds: input.configOverride?.selectedFieldIds ?? globalConfig.selectedFieldIds,
+    fieldOverrides: input.configOverride?.fieldOverrides ?? globalConfig.fieldOverrides,
+    customFields: input.configOverride?.customFields ?? globalConfig.customFields,
+  })
+}
+
+function hasExplicitConfigOverride(input: DesensitizationTaskInput): boolean {
+  return Boolean(
+    input.configOverride
+    && (
+      input.configOverride.selectedFieldIds !== undefined
+      || input.configOverride.fieldOverrides !== undefined
+      || input.configOverride.customFields !== undefined
+    ),
+  )
 }
 
 function getReviewNotes(fields: DocumentDesensitizationFieldResult[]): ReviewNote[] {
@@ -460,6 +493,206 @@ async function refreshCaseFiles(casePath: string): Promise<void> {
   }
 }
 
+function comparablePath(path: string): string {
+  return resolvePath(normalizePath(path)).replace(/\/+$/, "")
+}
+
+function getRecordOutputPath(record: DocumentDesensitizationHistoryRecord): string | undefined {
+  return record.outputFilePath ?? record.result.outputPath
+}
+
+interface ValidatedHistoryReplacement {
+  record: DocumentDesensitizationHistoryRecord
+  sourceFilePath: string
+  outputPath?: string
+}
+
+async function validateHistoryReplacement(
+  casePath: string,
+  sourceFilePath: string,
+  target: NonNullable<DesensitizationTaskInput["historyReplacement"]>,
+): Promise<ValidatedHistoryReplacement> {
+  const index = await readDocumentDesensitizationHistory(casePath)
+  const record = index.records.find((item) => item.id === target.recordId)
+  if (!record) {
+    throw new Error("待覆盖的文档脱敏历史记录已不存在。")
+  }
+
+  const [validatedSourcePath, validatedRecordSourcePath] = await Promise.all([
+    assertWithinCase(sourceFilePath, casePath),
+    assertWithinCase(record.sourceFilePath, casePath),
+  ])
+  if (comparablePath(validatedSourcePath) !== comparablePath(validatedRecordSourcePath)) {
+    throw new Error("待覆盖的历史记录与当前源文件不一致，已拒绝重新脱敏。")
+  }
+
+  const persistedOutputPath = getRecordOutputPath(record)
+  if (!persistedOutputPath) {
+    if (target.outputPath) {
+      throw new Error("历史记录未保存脱敏草稿路径，不能使用外部路径覆盖。")
+    }
+    return {
+      record,
+      sourceFilePath: validatedSourcePath,
+    }
+  }
+
+  const validatedOutputPath = await assertWithinCase(persistedOutputPath, casePath)
+  if (
+    target.outputPath
+    && comparablePath(target.outputPath) !== comparablePath(persistedOutputPath)
+  ) {
+    throw new Error("历史记录的脱敏草稿路径已变化，请重新打开该记录后再试。")
+  }
+
+  return {
+    record,
+    sourceFilePath: validatedSourcePath,
+    outputPath: validatedOutputPath,
+  }
+}
+
+function buildHistoryRecord({
+  id,
+  filePath,
+  fileLabel,
+  outputPath,
+  completedAt,
+  durationMs,
+  organizedFilePath,
+  organizedSourceReused,
+  config,
+  result,
+}: {
+  id: string
+  filePath: string
+  fileLabel: string
+  outputPath: string
+  completedAt: Date
+  durationMs: number
+  organizedFilePath: string
+  organizedSourceReused: boolean
+  config: DocumentDesensitizationConfig
+  result: DocumentDesensitizationResult
+}): DocumentDesensitizationHistoryRecord {
+  const customFieldCount = getActiveCustomDesensitizationFields(config).length
+  return {
+    id,
+    sourceFilePath: filePath,
+    sourceFileName: fileLabel,
+    outputFilePath: outputPath,
+    outputFileName: getFileName(outputPath),
+    desensitizedAt: completedAt.toISOString(),
+    replacementCount: result.replacementCount,
+    fieldCount: config.selectedFieldIds.length + customFieldCount,
+    customFieldCount,
+    durationMs,
+    organizedSourcePath: organizedFilePath,
+    organizedSourceReused,
+    config: snapshotDocumentDesensitizationConfig(config),
+    result,
+  }
+}
+
+async function commitHistoryReplacement({
+  casePath,
+  target,
+  validated,
+  filePath,
+  fileLabel,
+  completedAt,
+  durationMs,
+  organizedFilePath,
+  organizedSourceReused,
+  config,
+  result,
+  assertRunActive,
+}: {
+  casePath: string
+  target: NonNullable<DesensitizationTaskInput["historyReplacement"]>
+  validated: ValidatedHistoryReplacement
+  filePath: string
+  fileLabel: string
+  completedAt: Date
+  durationMs: number
+  organizedFilePath: string
+  organizedSourceReused: boolean
+  config: DocumentDesensitizationConfig
+  result: DocumentDesensitizationResult
+  assertRunActive: () => void
+}): Promise<{ record: DocumentDesensitizationHistoryRecord; outputPath: string }> {
+  const latest = await validateHistoryReplacement(casePath, filePath, target)
+  if (comparablePath(latest.sourceFilePath) !== comparablePath(validated.sourceFilePath)) {
+    throw new Error("历史记录的源文件已变化，原结果已保留。")
+  }
+  if ((latest.outputPath ?? null) !== (validated.outputPath ?? null)) {
+    throw new Error("历史记录的脱敏草稿路径已变化，原结果已保留。")
+  }
+
+  const outputPath = latest.outputPath ?? await resolveUniqueDraftPath(
+    casePath,
+    buildDraftBaseName(filePath, completedAt),
+  )
+  const oldDraftContent = latest.outputPath ? await readFile(latest.outputPath) : null
+  const resultWithOutput: DocumentDesensitizationResult = {
+    ...result,
+    organizedSourcePath: organizedFilePath,
+    organizedSourceReused,
+    outputPath,
+    durationMs,
+  }
+  const nextRecord = buildHistoryRecord({
+    id: target.recordId,
+    filePath,
+    fileLabel,
+    outputPath,
+    completedAt,
+    durationMs,
+    organizedFilePath,
+    organizedSourceReused,
+    config,
+    result: resultWithOutput,
+  })
+
+  let draftWritten = false
+  let historyWritten = false
+  try {
+    await writeFile(outputPath, resultWithOutput.redactedMarkdown)
+    draftWritten = true
+    assertRunActive()
+    await replaceDocumentDesensitizationRecord(casePath, target.recordId, nextRecord)
+    historyWritten = true
+  } catch (error) {
+    const rollbackErrors: string[] = []
+    if (historyWritten) {
+      try {
+        await replaceDocumentDesensitizationRecord(casePath, target.recordId, latest.record)
+      } catch (rollbackError) {
+        rollbackErrors.push(`恢复历史索引失败：${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`)
+      }
+    }
+    if (draftWritten) {
+      try {
+        if (oldDraftContent === null) {
+          await deleteFile(outputPath)
+        } else {
+          await writeFile(outputPath, oldDraftContent)
+        }
+      } catch (rollbackError) {
+        rollbackErrors.push(`恢复脱敏草稿失败：${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`)
+      }
+    }
+
+    const detail = error instanceof Error ? error.message : String(error)
+    throw new Error([
+      `重新脱敏提交失败：${detail}`,
+      ...rollbackErrors,
+    ].join("；"))
+  }
+
+  return { record: nextRecord, outputPath }
+}
+
 export async function runDocumentDesensitizationTask(
   input: DesensitizationTaskInput,
   ctx: {
@@ -493,6 +726,7 @@ export async function runDocumentDesensitizationTask(
   const backgroundStore = useBackgroundTaskStore.getState()
   let permit: WorkflowRunPermit | null = null
   let releasePermitAbortBinding: (() => void) | null = null
+  let validatedHistoryReplacement: ValidatedHistoryReplacement | null = null
 
   const updateProgress = (progress: TaskProgress) => {
     ctx.onProgress?.(progress)
@@ -520,9 +754,31 @@ export async function runDocumentDesensitizationTask(
       throw createAppError("MISSING_CONFIG", configError)
     }
 
+    const globalConfigState = useDocumentDesensitizationStore.getState()
+    if (
+      !hasExplicitConfigOverride(input)
+      && (
+        globalConfigState.globalConfigUserId === null
+        || globalConfigState.globalConfigSaveStatus === "loading"
+      )
+    ) {
+      throw createAppError("MISSING_CONFIG", "本账号的文档脱敏全局配置仍在加载，请稍后重试。")
+    }
+
     const ruleError = validateDocumentDesensitizationConfig(config)
     if (ruleError) {
       throw createAppError("MISSING_CONFIG", ruleError)
+    }
+
+    if (input.historyReplacement) {
+      if (outputMode !== "new_draft") {
+        throw new Error("历史结果覆盖仅支持脱敏草稿模式。")
+      }
+      validatedHistoryReplacement = await validateHistoryReplacement(
+        currentCase.path,
+        filePath,
+        input.historyReplacement,
+      )
     }
 
     updateProgress({
@@ -617,54 +873,84 @@ export async function runDocumentDesensitizationTask(
       message: "正在保存脱敏草稿...",
       progressRatio: getTaskProgressRatio("saving"),
     })
-    const outputPath = await resolveUniqueDraftPath(
-      currentCase.path,
-      buildDraftBaseName(filePath, completedAt),
-    )
-    const resultWithOutput: DocumentDesensitizationResult = {
-      ...result,
-      organizedSourcePath: organizedFilePath,
-      organizedSourceReused: source === "cache-file",
-      outputPath,
-      durationMs,
-    }
-    assertWorkflowRunPermit(permit, "document_desensitization")
-    await writeFile(outputPath, resultWithOutput.redactedMarkdown)
-    assertWorkflowRunPermit(permit, "document_desensitization")
-    await refreshCaseFiles(currentCase.path)
-    assertWorkflowRunPermit(permit, "document_desensitization")
-
-    const customFieldCount = getActiveCustomDesensitizationFields(config).length
-    const record: DocumentDesensitizationHistoryRecord = {
-      id: crypto.randomUUID(),
-      sourceFilePath: filePath,
-      sourceFileName: fileLabel,
-      outputFilePath: outputPath,
-      outputFileName: getFileName(outputPath),
-      desensitizedAt: completedAt.toISOString(),
-      replacementCount: resultWithOutput.replacementCount,
-      fieldCount: config.selectedFieldIds.length + customFieldCount,
-      customFieldCount,
-      durationMs,
-      organizedSourcePath: organizedFilePath,
-      organizedSourceReused: source === "cache-file",
-      config,
-      result: resultWithOutput,
-    }
-
     const warnings: string[] = []
-    assertWorkflowRunPermit(permit, "document_desensitization")
+    let outputPath: string
+    let historyRecordId: string
+    let resultWithOutput: DocumentDesensitizationResult
+
+    if (input.historyReplacement) {
+      if (!validatedHistoryReplacement) {
+        throw new Error("重新脱敏上下文缺失，原结果已保留。")
+      }
+      assertWorkflowRunPermit(permit, "document_desensitization")
+      const committed = await commitHistoryReplacement({
+        casePath: currentCase.path,
+        target: input.historyReplacement,
+        validated: validatedHistoryReplacement,
+        filePath,
+        fileLabel,
+        completedAt,
+        durationMs,
+        organizedFilePath,
+        organizedSourceReused: source === "cache-file",
+        config,
+        result,
+        assertRunActive: () => assertWorkflowRunPermit(permit!, "document_desensitization"),
+      })
+      outputPath = committed.outputPath
+      historyRecordId = committed.record.id
+      resultWithOutput = committed.record.result
+    } else {
+      outputPath = await resolveUniqueDraftPath(
+        currentCase.path,
+        buildDraftBaseName(filePath, completedAt),
+      )
+      resultWithOutput = {
+        ...result,
+        organizedSourcePath: organizedFilePath,
+        organizedSourceReused: source === "cache-file",
+        outputPath,
+        durationMs,
+      }
+      const record = buildHistoryRecord({
+        id: crypto.randomUUID(),
+        filePath,
+        fileLabel,
+        outputPath,
+        completedAt,
+        durationMs,
+        organizedFilePath,
+        organizedSourceReused: source === "cache-file",
+        config,
+        result: resultWithOutput,
+      })
+      historyRecordId = record.id
+
+      assertWorkflowRunPermit(permit, "document_desensitization")
+      let draftWritten = false
+      try {
+        await writeFile(outputPath, resultWithOutput.redactedMarkdown)
+        draftWritten = true
+        assertWorkflowRunPermit(permit, "document_desensitization")
+        await appendDocumentDesensitizationRecord(currentCase.path, record)
+      } catch (historyError) {
+        if (draftWritten) {
+          await deleteFile(outputPath).catch(() => {})
+        }
+        throw historyError
+      }
+    }
+
     try {
-      await appendDocumentDesensitizationRecord(currentCase.path, record)
-    } catch (historyError) {
+      await refreshCaseFiles(currentCase.path)
+    } catch (refreshError) {
       warnings.push(
-        `脱敏草稿已保存，但历史记录保存失败：${historyError instanceof Error ? historyError.message : String(historyError)}`,
+        `脱敏结果已保存，但材料列表刷新失败：${refreshError instanceof Error ? refreshError.message : String(refreshError)}`,
       )
     }
-    assertWorkflowRunPermit(permit, "document_desensitization")
     backgroundStore.updateTask(taskId, {
       status: "done",
-      progress: "文档脱敏已完成",
+      progress: input.historyReplacement ? "文档已重新脱敏" : "文档脱敏已完成",
       progressRatio: 1,
     })
 
@@ -672,6 +958,7 @@ export async function runDocumentDesensitizationTask(
       taskId,
       status: "completed",
       outputPath,
+      historyRecordId,
       bytesWritten: new TextEncoder().encode(resultWithOutput.redactedMarkdown).length,
       replacementCount: resultWithOutput.replacementCount,
       fields: resultWithOutput.fields.map((field) => ({ fieldId: field.title, matched: field.count })),

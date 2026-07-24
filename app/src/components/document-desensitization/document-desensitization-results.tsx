@@ -1,15 +1,24 @@
-import { useMemo } from "react"
+import { useMemo, useState } from "react"
 import {
   AlertTriangle,
   ArrowLeft,
   ChevronDown,
+  ExternalLink,
   FileInput,
-  FileOutput,
   FileText,
   RotateCcw,
   ShieldCheck,
-  SlidersHorizontal,
 } from "lucide-react"
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -45,7 +54,6 @@ interface DocumentDesensitizationResultsProps {
   onOpenSource: () => void
   onOpenOrganizedSource: () => void
   onOpenOutput: () => void
-  onBackToConfig: () => void
   onRunAgain: () => void
   runAgainDisabled?: boolean
   runAgainDisabledReason?: string
@@ -86,11 +94,11 @@ export function DocumentDesensitizationResults({
   onOpenSource,
   onOpenOrganizedSource,
   onOpenOutput,
-  onBackToConfig,
   onRunAgain,
   runAgainDisabled = false,
   runAgainDisabledReason,
 }: DocumentDesensitizationResultsProps) {
+  const [replaceConfirmationOpen, setReplaceConfirmationOpen] = useState(false)
   const displayFields = buildDisplayFields(config, result.fields)
   const hitFieldCount = displayFields.filter((field) => field.count > 0).length
   const customFieldCount = getActiveCustomDesensitizationFields(config).length
@@ -119,14 +127,11 @@ export function DocumentDesensitizationResults({
               size="icon-sm"
               onClick={onBackToHome}
               className="shrink-0 rounded-full text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]"
-              tooltip="返回脱敏主页"
+              tooltip="返回"
               tooltipSide="bottom"
             >
-              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              <ArrowLeft className="size-4" aria-hidden="true" />
             </Button>
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
-              <ShieldCheck className="size-5" aria-hidden="true" />
-            </div>
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 <h1 className="shrink-0 text-lg font-semibold tracking-tight">文档脱敏结果</h1>
@@ -165,28 +170,12 @@ export function DocumentDesensitizationResults({
                     打开整理后正文
                   </DropdownMenuItem>
                 ) : null}
-                {outputLabel ? (
-                  <DropdownMenuItem className="text-xs" onClick={onOpenOutput}>
-                    <FileOutput className="size-4" aria-hidden="true" />
-                    打开脱敏草稿
-                  </DropdownMenuItem>
-                ) : null}
               </DropdownMenuContent>
             </DropdownMenu>
             <Button
               type="button"
-              variant="outline"
               size="sm"
-              onClick={onBackToConfig}
-              className="h-8 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
-            >
-              <SlidersHorizontal className="size-3.5" aria-hidden="true" />
-              调整字段
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              onClick={onRunAgain}
+              onClick={() => setReplaceConfirmationOpen(true)}
               disabled={runAgainDisabled}
               tooltip={runAgainDisabled ? runAgainDisabledReason : undefined}
               tooltipSide="bottom"
@@ -224,9 +213,23 @@ export function DocumentDesensitizationResults({
                     页面仅用于快速复核，完整内容已保存到脱敏草稿。
                   </p>
                 </div>
-                <Badge variant="muted" size="xs" className="shrink-0 tabular-nums">
-                  {result.redactedMarkdown.length.toLocaleString("zh-CN")} 字符
-                </Badge>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <Badge variant="muted" size="xs" className="tabular-nums">
+                    {result.redactedMarkdown.length.toLocaleString("zh-CN")} 字符
+                  </Badge>
+                  {outputLabel ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="xs"
+                      onClick={onOpenOutput}
+                      className="h-6 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-2 text-[10px] shadow-none"
+                    >
+                      <ExternalLink className="size-3" aria-hidden="true" />
+                      新窗口打开
+                    </Button>
+                  ) : null}
+                </div>
               </div>
               {preview.truncated ? (
                 <div className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-[11px] leading-5 text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/20 dark:text-amber-300 sm:px-5">
@@ -305,6 +308,31 @@ export function DocumentDesensitizationResults({
           请在对外发送前人工复核脱敏草稿，重点检查同名主体、简称、图片内容和格式复杂区域。
         </footer>
       </div>
+
+      <AlertDialog open={replaceConfirmationOpen} onOpenChange={setReplaceConfirmationOpen}>
+        <AlertDialogContent size="sm" className="skills-reference-surface bg-[var(--skill-card)] text-[var(--skill-foreground)]">
+          <AlertDialogHeader>
+            <AlertDialogTitle>使用最新全局配置重新脱敏？</AlertDialogTitle>
+            <AlertDialogDescription className="text-xs leading-5 text-[var(--skill-muted-foreground)]">
+              重新脱敏成功后，将使用本账号最新的全局字段配置覆盖当前历史结果和同一份脱敏草稿；不会新增历史记录。若处理或保存失败，原结果会保留。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="border-[var(--skill-border)] bg-[var(--skill-muted)]">
+            <AlertDialogCancel className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-4 shadow-none">
+              取消
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="rounded-full px-4 shadow-none"
+              onClick={() => {
+                setReplaceConfirmationOpen(false)
+                onRunAgain()
+              }}
+            >
+              确认并覆盖
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   )
 }

@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { Check, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react"
+import { Check, FileText, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
@@ -27,6 +27,8 @@ import { cn } from "@/lib/utils"
 interface DocumentDesensitizationConfigProps {
   value: DocumentDesensitizationConfig
   onChange: (nextValue: DocumentDesensitizationConfig) => void
+  sourceFileLabel?: string | null
+  saveStatus?: "idle" | "loading" | "saving" | "saved" | "error"
   disabled?: boolean
 }
 
@@ -71,7 +73,6 @@ interface FieldEditorSheetProps {
   disabled: boolean
   titleEditable?: boolean
   onUpdate: (patch: Partial<Pick<CustomDesensitizationField, "title" | "description">>) => void
-  onRemove?: () => void
 }
 
 function FieldEditorSheet({
@@ -83,7 +84,6 @@ function FieldEditorSheet({
   disabled,
   titleEditable = true,
   onUpdate,
-  onRemove,
 }: FieldEditorSheetProps) {
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
@@ -148,27 +148,10 @@ function FieldEditorSheet({
         </div>
 
         <SheetFooter className="border-t border-[var(--skill-border)] bg-[var(--skill-card)] px-5 py-3">
-          <div className="mx-auto grid w-full max-w-[760px] grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-            {onRemove ? (
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                className="justify-self-start rounded-full"
-                onClick={() => {
-                  onOpenChange(false)
-                  onRemove()
-                }}
-                disabled={disabled}
-              >
-                <Trash2 className="size-3.5" aria-hidden="true" />
-                删除字段
-              </Button>
-            ) : <span aria-hidden="true" />}
+          <div className="mx-auto flex w-full max-w-[760px] justify-center">
             <SheetClose render={<Button type="button" variant="outline" size="sm" className="rounded-full px-4" />}>
               完成
             </SheetClose>
-            <span aria-hidden="true" />
           </div>
         </SheetFooter>
       </SheetContent>
@@ -273,7 +256,7 @@ function CustomFieldCard({
     <>
       <div
         className={cn(
-          "group grid h-[76px] grid-cols-[minmax(0,1fr)_2.5rem] items-stretch overflow-hidden rounded-[16px] border border-dashed transition-colors hover:bg-[#EBEAE4] dark:hover:bg-[var(--skill-muted)]",
+          "group grid h-[76px] grid-cols-[minmax(0,1fr)_2.5rem_2.5rem] items-stretch overflow-hidden rounded-[16px] border border-dashed transition-colors hover:bg-[#EBEAE4] dark:hover:bg-[var(--skill-muted)]",
           selected ? "border-[var(--skill-accent)]/55 bg-[var(--skill-accent-soft)]" : "border-[var(--skill-border-strong)] bg-transparent",
           disabled && "opacity-60",
         )}
@@ -315,6 +298,19 @@ function CustomFieldCard({
         >
           <Pencil className="size-3.5" aria-hidden="true" />
         </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-xs"
+          onClick={() => onRemove(field.id)}
+          disabled={disabled}
+          className="self-center justify-self-center rounded-full text-[var(--skill-muted-foreground)] hover:bg-red-100 hover:text-red-700 dark:hover:bg-red-950/40 dark:hover:text-red-300"
+          tooltip={`删除${title}`}
+          tooltipSide="bottom"
+          aria-label={`删除${title}`}
+        >
+          <Trash2 className="size-3.5" aria-hidden="true" />
+        </Button>
       </div>
       <FieldEditorSheet
         open={editorOpen}
@@ -324,7 +320,6 @@ function CustomFieldCard({
         description={field.description}
         disabled={disabled}
         onUpdate={(patch) => onUpdate(field.id, patch)}
-        onRemove={() => onRemove(field.id)}
       />
     </>
   )
@@ -333,6 +328,8 @@ function CustomFieldCard({
 export function DocumentDesensitizationConfigView({
   value,
   onChange,
+  sourceFileLabel = null,
+  saveStatus = "idle",
   disabled = false,
 }: DocumentDesensitizationConfigProps) {
   const activeCustomFields = getActiveCustomDesensitizationFields(value)
@@ -420,6 +417,19 @@ export function DocumentDesensitizationConfigView({
   return (
     <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
       <div className="mx-auto w-full max-w-[1180px] px-4 py-4 sm:px-6 lg:px-8">
+          <div className="mb-4 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 rounded-[14px] border border-[var(--skill-border)] bg-[var(--skill-card)] px-3 py-2 text-[11px] text-[var(--skill-muted-foreground)]">
+            <span className="shrink-0 font-medium text-[var(--skill-foreground)]">
+              本账号全局配置 · {saveStatus === "error" ? "自动保存失败" : saveStatus === "loading" ? "正在加载" : saveStatus === "saving" ? "正在自动保存" : "自动保存"}
+            </span>
+            <span className="hidden text-[var(--skill-border-strong)] sm:inline" aria-hidden="true">|</span>
+            <span className="flex min-w-0 items-center gap-1.5">
+              <FileText className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="shrink-0">当前待处理源文件：</span>
+              <span className="truncate text-[var(--skill-foreground)]">
+                {sourceFileLabel ?? "未选择文件"}
+              </span>
+            </span>
+          </div>
           <section className="min-w-0">
             <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
               <SectionHeading

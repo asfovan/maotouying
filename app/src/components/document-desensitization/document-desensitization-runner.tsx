@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react"
 import { createAppError, toAppError } from "@/lib/app-error"
+import { snapshotDocumentDesensitizationConfig } from "@/lib/document-desensitization-config"
 import { runDocumentDesensitizationTask } from "@/lib/document-desensitization-task"
 import { useAppStore } from "@/stores/app-store"
 import {
@@ -53,10 +54,21 @@ export function DocumentDesensitizationRunner() {
       return
     }
 
+    if (store.globalConfigUserId === null || store.globalConfigSaveStatus === "loading") {
+      appState.setDocumentDesensitizationFile(filePath)
+      store.resetForNewFile(filePath)
+      appState.setActiveView("document-desensitization")
+      showToast("正在加载本账号的全局字段配置，请稍后再试", "warning")
+      return
+    }
+
     const controller = new AbortController()
     const startedAt = Date.now()
-    const config = store.config
-    store.startRun(filePath, controller, startedAt)
+    const config = snapshotDocumentDesensitizationConfig(
+      store.pendingRunConfigSnapshot ?? store.globalConfig,
+    )
+    const historyReplacement = store.pendingHistoryReplacement
+    store.startRun(filePath, controller, startedAt, config, historyReplacement)
 
     try {
       const taskResult = await runDocumentDesensitizationTask(
@@ -67,6 +79,7 @@ export function DocumentDesensitizationRunner() {
             fieldOverrides: config.fieldOverrides,
             customFields: config.customFields,
           },
+          ...(historyReplacement ? { historyReplacement } : {}),
         },
         {
           casePath: currentCase.path,
@@ -95,12 +108,26 @@ export function DocumentDesensitizationRunner() {
           hint: "请重试一次；若仍失败，请记录文件与模型组合。",
         })
       }
+      if (!taskResult.historyRecordId) {
+        throw createAppError("UNKNOWN", "文档脱敏历史记录缺失。", {
+          hint: "结果未提交到历史记录，已停止更新界面。",
+        })
+      }
 
-      useDocumentDesensitizationStore.getState().setResult(taskResult.result, new Date())
+      useDocumentDesensitizationStore.getState().setResult(
+        taskResult.result,
+        new Date(),
+        taskResult.historyRecordId,
+      )
       if (taskResult.warnings?.length) {
         showToast(taskResult.warnings.join("\n"), "warning")
       }
-      showToast(`文档脱敏草稿已生成：${taskResult.outputPath ?? "草稿目录"}`, "success")
+      showToast(
+        historyReplacement
+          ? `已使用最新全局配置覆盖脱敏结果：${taskResult.outputPath ?? "脱敏草稿"}`
+          : `文档脱敏草稿已生成：${taskResult.outputPath ?? "草稿目录"}`,
+        "success",
+      )
     } catch (error) {
       if (controller.signal.aborted) {
         return
@@ -109,6 +136,12 @@ export function DocumentDesensitizationRunner() {
       const inlineMessage = appError.hint
         ? `${appError.title}：${appError.detail}（${appError.hint}）`
         : `${appError.title}：${appError.detail}`
+      if (historyReplacement) {
+        useDocumentDesensitizationStore.getState().restoreAfterReplacementFailure()
+        showToast("重新脱敏失败，原结果已保留", "error")
+        console.error("Document desensitization replacement failed:", inlineMessage)
+        return
+      }
       useDocumentDesensitizationStore.getState().setError(inlineMessage)
       showErrorToast(error, { operation: "文档脱敏" })
     }

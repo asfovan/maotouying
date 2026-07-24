@@ -26,6 +26,7 @@ import type {
   TwoFactorChallenge,
 } from "@/lib/api/auth"
 import type { UserProfile } from "@/lib/api/user"
+import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 
 export type AuthStatus = "idle" | "authenticating" | "authenticated" | "unauthenticated"
 
@@ -151,6 +152,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       accountStore.getAuthUser(),
     ])
 
+    if (get().generation !== generation) {
+      return
+    }
+
+    await prepareDocumentDesensitizationAccountChange(tokens ? cachedUser?.id ?? null : null)
     if (get().generation !== generation) {
       return
     }
@@ -306,6 +312,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       const tokens = authApi.tokensFromLoginResponse(response)
+      await prepareDocumentDesensitizationAccountChange(response.user.id)
       if (!(await persistLoginSessionIfCurrent(
         tokens,
         response.user,
@@ -351,6 +358,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const response = await authApi.register(req)
       const tokens = authApi.tokensFromLoginResponse(response)
+      await prepareDocumentDesensitizationAccountChange(response.user.id)
       if (!(await persistLoginSessionIfCurrent(
         tokens,
         response.user,
@@ -425,6 +433,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return false
     }
 
+    await prepareDocumentDesensitizationAccountChange(tokens ? user?.id ?? null : null)
+    if (!isCurrent()) {
+      return false
+    }
+
     const committed = await enqueueAuthPersistence(async () => {
       if (!isCurrent()) {
         return false
@@ -458,6 +471,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   clearSession: async () => {
+    await prepareDocumentDesensitizationAccountChange(null)
     invalidateWorkflowRunPermits()
     const generation = get().generation + 1
     set({
@@ -486,6 +500,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       accountStore.getAuthTokens(),
       accountStore.getAuthUser(),
     ])
+    await prepareDocumentDesensitizationAccountChange(tokens ? user?.id ?? null : null)
     if (!tokens) {
       invalidateWorkflowRunPermits()
       set({ ...INITIAL_AUTH_STATE, generation, status: "unauthenticated" })
@@ -590,6 +605,17 @@ async function applyRemoteWorkflowEntitlement(
 }
 
 let authPersistenceQueue = Promise.resolve()
+
+async function prepareDocumentDesensitizationAccountChange(
+  nextUserId: number | null,
+): Promise<void> {
+  const store = useDocumentDesensitizationStore.getState()
+  if (store.globalConfigUserId === nextUserId) {
+    return
+  }
+  await store.flushGlobalConfig()
+  useDocumentDesensitizationStore.getState().clearForAccountChange()
+}
 
 function enqueueAuthPersistence<T>(operation: () => Promise<T>): Promise<T> {
   const result = authPersistenceQueue.catch(() => {}).then(operation)

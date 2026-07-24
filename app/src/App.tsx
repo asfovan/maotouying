@@ -49,6 +49,8 @@ import {
 import type { FileNode } from "@/types/case"
 import { setupMainAssistantWindowBridge } from "@/lib/assistant-window"
 import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
+import { useAuthStore } from "@/stores/auth-store"
+import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 
 const INIT_TIMEOUT_MS = 3000
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
@@ -98,6 +100,7 @@ async function loadLlmConfigWithRetry() {
 }
 
 function AuthenticatedApp() {
+  const authUserId = useAuthStore((state) => state.user?.id ?? null)
   const currentCase = useAppStore((s) => s.currentCase)
   const setCurrentCase = useAppStore((s) => s.setCurrentCase)
   const setFileTree = useAppStore((s) => s.setFileTree)
@@ -177,6 +180,16 @@ function AuthenticatedApp() {
   }, [refreshSkills])
 
   useEffect(() => {
+    if (authUserId === null) {
+      if (useDocumentDesensitizationStore.getState().globalConfigUserId !== null) {
+        useDocumentDesensitizationStore.getState().clearForAccountChange()
+      }
+      return
+    }
+    void useDocumentDesensitizationStore.getState().loadGlobalConfig(authUserId)
+  }, [authUserId])
+
+  useEffect(() => {
     let cancelled = false
 
     async function init() {
@@ -250,6 +263,7 @@ function AuthenticatedApp() {
     setSearchQuery("")
     setContractReviewFile(null)
     setDocumentDesensitizationFile(null)
+    useDocumentDesensitizationStore.getState().resetToHome()
     setFileTree([])
     useChatStore.getState().reset()
     await saveLastCase(nextCase)
@@ -349,6 +363,7 @@ function AuthenticatedApp() {
     setSearchQuery("")
     setContractReviewFile(null)
     setDocumentDesensitizationFile(null)
+    useDocumentDesensitizationStore.getState().resetToHome()
     useChatStore.getState().reset()
   }
 
