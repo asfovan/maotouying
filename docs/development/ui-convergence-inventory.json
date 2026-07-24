@@ -52,7 +52,6 @@
         "src/components/document-desensitization/document-desensitization-history-sidebar.tsx",
         "src/components/document-desensitization/document-desensitization-results.tsx",
         "src/components/evidence/evidence-book-panel.tsx",
-        "src/components/layout/account-footer.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/skills/skill-card.tsx",
@@ -61,6 +60,15 @@
         "src/components/timeline/timeline-panel.tsx"
       ],
       "modifications": "同步 Base UI 结构，增加视口高度保护与 size 数据属性。"
+    },
+    {
+      "module": "avatar",
+      "upstream": "shadcn@4.1.2 base-nova/avatar",
+      "status": "已同步",
+      "consumers": [
+        "src/components/layout/account-footer.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
     {
       "module": "badge",
@@ -100,7 +108,6 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/account/account-auth-empty.tsx",
-        "src/components/account/account-nav.tsx",
         "src/components/account/dialogs/purchase-subscription-dialog.tsx",
         "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/tabs/keys-tab.tsx",
@@ -900,19 +907,6 @@
       }
     },
     {
-      "id": "src/components/layout/account-footer.tsx#AlertDialog#1",
-      "file": "src/components/layout/account-footer.tsx",
-      "kind": "AlertDialog",
-      "status": "已真机验证",
-      "checks": {
-        "normal": "已真机验证",
-        "disabled": "已真机验证",
-        "loading": "已真机验证",
-        "error": "已真机验证",
-        "longContent": "已真机验证"
-      }
-    },
-    {
       "id": "src/components/layout/file-tree.tsx#AlertDialog#1",
       "file": "src/components/layout/file-tree.tsx",
       "kind": "AlertDialog",
@@ -1174,6 +1168,10 @@
   ],
   "deferredVerification": {
     "components": {
+      "avatar": {
+        "phase": "PHASE 10",
+        "reason": "主左侧栏底部账户头像、真实图片加载、fallback 首字、折叠态提示与统一设置入口随 PHASE 10 Windows 真机验收。"
+      },
       "carousel": {
         "phase": "PHASE 7",
         "reason": "共享 PDF 预览的按钮、拖拽/触控翻页、页码跳转、边界禁用及放大后滚动等待 PHASE 7 Windows 真机验收。"

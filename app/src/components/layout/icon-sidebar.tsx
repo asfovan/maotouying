@@ -2,9 +2,8 @@ import { useEffect, useState } from "react"
 import {
   Bell,
   LayoutDashboard,
-  Settings,
-  User,
 } from "lucide-react"
+import { AccountFooter } from "@/components/layout/account-footer"
 import { BackgroundTasksIndicator } from "@/components/layout/background-tasks-indicator"
 import { CustomerServiceContactIndicator } from "@/components/layout/customer-service-contact-indicator"
 import { WORKSPACE_VIEW_ICONS } from "@/components/layout/workspace-view-icons"
@@ -12,7 +11,6 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useUnreadAnnouncementCount } from "@/stores/announcement-store"
-import { useAuthStore } from "@/stores/auth-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import type { WorkspaceView } from "@/types/workspace"
 import { openAssistantWindow } from "@/lib/assistant-window"
@@ -49,11 +47,7 @@ export function IconSidebar({
     return activeTab?.type === "view" ? activeTab.view : null
   })
   const openWorkspaceView = useAppStore((state) => state.openWorkspaceView)
-  const setAccountDialogOpen = useAppStore((state) => state.setAccountDialogOpen)
-  const setSettingsDialogOpen = useAppStore((state) => state.setSettingsDialogOpen)
   const unreadAnnouncements = useUnreadAnnouncementCount()
-  const authStatus = useAuthStore((state) => state.status)
-  const setLoginDialogOpen = useAuthStore((state) => state.setLoginDialogOpen)
   const runningTaskCount = useBackgroundTaskStore((state) =>
     state.tasks.filter((task) => task.status === "running").length,
   )
@@ -172,24 +166,7 @@ export function IconSidebar({
               : undefined,
             onClick: () => openWorkspaceView("notifications"),
           })}
-          {renderItem({
-            key: "account",
-            label: "账户",
-            icon: User,
-            onClick: () => {
-              if (authStatus === "authenticated") {
-                setAccountDialogOpen(true)
-              } else {
-                setLoginDialogOpen(true)
-              }
-            },
-          })}
-          {renderItem({
-            key: "settings",
-            label: "设置",
-            icon: Settings,
-            onClick: () => setSettingsDialogOpen(true),
-          })}
+          <AccountFooter collapsed={collapsed} />
         </div>
       </div>
     </TooltipProvider>

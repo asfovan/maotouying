@@ -4,8 +4,8 @@
 > Windows 真机入口与操作步骤见 `ui-convergence-windows-guide.md`。
 
 - 当前状态：批次 1-5 已真机验收；PHASE 5、PHASE 6、PHASE 7、PHASE 8 与 PHASE 9 代码已迁移，等待 Windows 真机验收
-- UI 组件：21/26 已真机验证
-- Dialog/AlertDialog：17/44 已真机验证
+- UI 组件：21/27 已真机验证
+- Dialog/AlertDialog：16/43 已真机验证
 - 已验收批次：1、2、3、4、5
 - 当前门禁范围用户明确验收：是
 
@@ -21,9 +21,10 @@
 
 | 模块 | 上游 | 状态 | 延后验证 | 消费者数 | 本地改造 |
 | --- | --- | --- | --- | ---: | --- |
-| alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 16 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性。 |
+| alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 15 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性。 |
+| avatar | shadcn@4.1.2 base-nova/avatar | 已同步 | PHASE 10：主左侧栏底部账户头像、真实图片加载、fallback 首字、折叠态提示与统一设置入口随 PHASE 10 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 24 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
-| button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 97 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
+| button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 96 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
 | carousel | shadcn@4.14.0 base-nova/carousel + embla-carousel-react@8.6.0 | 已同步 | PHASE 7：共享 PDF 预览的按钮、拖拽/触控翻页、页码跳转、边界禁用及放大后滚动等待 PHASE 7 Windows 真机验收。 | 1 | 通过 shadcn CLI 同步上游结构，使用项目 Button、路径别名与 Lucide 图标，并将无障碍标签本地化为中文；PDF 消费者采用上一页/当前页/下一页三页窗口，避免整本 PDF 同时渲染。 |
 | checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | PHASE 6：合同审查重点关注项 Checkbox 随 PHASE 6 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 6 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
@@ -77,7 +78,6 @@
 | src/components/evidence/evidence-meta-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据册元信息随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-ocr-mode-dialog.tsx | Dialog | 已迁移 | PHASE 7：证据 OCR 方式随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-proof-item-dialog.tsx | Dialog | 已迁移 | PHASE 7：证明条目编辑随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/layout/account-footer.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
 | src/components/layout/file-tree.tsx | AlertDialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
 | src/components/layout/file-tree.tsx | AlertDialog | 已迁移 | PHASE 3：文件树运行大文件夹技能的风险确认随 PHASE 3 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/layout/workspace-dialogs.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |

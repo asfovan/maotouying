@@ -176,3 +176,29 @@ describe("app-store workspace tabs", () => {
     expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:overview")
   })
 })
+
+describe("app-store settings dialog", () => {
+  beforeEach(() => {
+    useAppStore.setState({
+      settingsDialogOpen: false,
+      settingsSection: "llm",
+      accountTab: "profile",
+    })
+  })
+
+  it("opens account content inside the unified settings dialog", () => {
+    useAppStore.getState().setAccountTab("membership")
+    useAppStore.getState().setActiveView("account")
+
+    expect(useAppStore.getState().settingsDialogOpen).toBe(true)
+    expect(useAppStore.getState().settingsSection).toBe("account")
+    expect(useAppStore.getState().accountTab).toBe("membership")
+  })
+
+  it("keeps the regular settings entry compatible", () => {
+    useAppStore.getState().setActiveView("settings")
+
+    expect(useAppStore.getState().settingsDialogOpen).toBe(true)
+    expect(useAppStore.getState().settingsSection).toBe("llm")
+  })
+})

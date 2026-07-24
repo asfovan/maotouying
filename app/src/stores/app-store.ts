@@ -47,7 +47,7 @@ interface LlmConfig {
 }
 
 type ActiveView = WorkspaceView | "account" | "settings"
-type SettingsSection = "llm" | "permissions" | "about"
+type SettingsSection = "account" | "llm" | "permissions" | "about"
 type LlmSettingsSection = "chat-model" | "api-keys" | "ocr" | "advanced"
 type AccountTab = "profile" | "keys" | "wallet" | "membership" | "redeem" | "usage"
 
@@ -63,7 +63,6 @@ interface AppState {
   activeWorkspaceTabId: string
   workspaceSessionCasePath: string | null
   panelLayoutState: PanelLayoutState
-  accountDialogOpen: boolean
   settingsDialogOpen: boolean
   settingsSection: SettingsSection
   llmSettingsSection: LlmSettingsSection
@@ -96,7 +95,6 @@ interface AppState {
   restoreWorkspaceSession: (casePath: string, session: WorkspaceSessionV1) => void
   resetWorkspaceSession: (casePath?: string | null) => void
   setPanelLayoutState: (state: PanelLayoutState) => void
-  setAccountDialogOpen: (open: boolean) => void
   setSettingsDialogOpen: (open: boolean) => void
   setSettingsSection: (section: SettingsSection) => void
   setLlmSettingsSection: (section: LlmSettingsSection) => void
@@ -175,7 +173,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     leftCollapsed: false,
     rightCollapsed: false,
   },
-  accountDialogOpen: false,
   settingsDialogOpen: false,
   settingsSection: "llm",
   llmSettingsSection: "chat-model",
@@ -240,7 +237,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     })),
   setActiveView: (activeView) => {
     if (activeView === "account") {
-      set({ accountDialogOpen: true })
+      set({ settingsDialogOpen: true, settingsSection: "account" })
       return
     }
     if (activeView === "settings") {
@@ -407,7 +404,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
   },
   setPanelLayoutState: (panelLayoutState) => set({ panelLayoutState }),
-  setAccountDialogOpen: (accountDialogOpen) => set({ accountDialogOpen }),
   setSettingsDialogOpen: (settingsDialogOpen) => set({ settingsDialogOpen }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),
   setLlmSettingsSection: (llmSettingsSection) => set({ llmSettingsSection }),

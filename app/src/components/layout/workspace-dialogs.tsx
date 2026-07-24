@@ -2,9 +2,6 @@ import { lazy, Suspense, type ReactNode } from "react"
 import { Dialog, DialogBody, DialogContent, DialogTitle } from "@/components/ui/dialog"
 import { useAppStore } from "@/stores/app-store"
 
-const AccountNav = lazy(() =>
-  import("@/components/account/account-nav").then((module) => ({ default: module.AccountNav })),
-)
 const AccountView = lazy(() =>
   import("@/components/account/account-view").then((module) => ({ default: module.AccountView })),
 )
@@ -60,33 +57,21 @@ function LargeWorkspaceDialog({
 }
 
 export function WorkspaceDialogs() {
-  const accountDialogOpen = useAppStore((state) => state.accountDialogOpen)
   const settingsDialogOpen = useAppStore((state) => state.settingsDialogOpen)
   const settingsSection = useAppStore((state) => state.settingsSection)
-  const setAccountDialogOpen = useAppStore((state) => state.setAccountDialogOpen)
   const setSettingsDialogOpen = useAppStore((state) => state.setSettingsDialogOpen)
 
   return (
-    <>
-      <LargeWorkspaceDialog
-        open={accountDialogOpen}
-        onOpenChange={setAccountDialogOpen}
-        title="账户"
-        nav={<AccountNav />}
-      >
-        <AccountView />
-      </LargeWorkspaceDialog>
-
-      <LargeWorkspaceDialog
-        open={settingsDialogOpen}
-        onOpenChange={setSettingsDialogOpen}
-        title="设置"
-        nav={<SettingsNav />}
-      >
-        {settingsSection === "llm" ? <SettingsView /> : null}
-        {settingsSection === "permissions" ? <PermissionsPanel /> : null}
-        {settingsSection === "about" ? <SettingsAboutView /> : null}
-      </LargeWorkspaceDialog>
-    </>
+    <LargeWorkspaceDialog
+      open={settingsDialogOpen}
+      onOpenChange={setSettingsDialogOpen}
+      title="设置"
+      nav={<SettingsNav />}
+    >
+      {settingsSection === "account" ? <AccountView /> : null}
+      {settingsSection === "llm" ? <SettingsView /> : null}
+      {settingsSection === "permissions" ? <PermissionsPanel /> : null}
+      {settingsSection === "about" ? <SettingsAboutView /> : null}
+    </LargeWorkspaceDialog>
   )
 }
