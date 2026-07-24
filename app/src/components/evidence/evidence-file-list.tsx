@@ -3,6 +3,7 @@ import { Suspense, lazy, useEffect, useState } from "react"
 import { Link2, Loader2, RefreshCw, Unlink2, Upload } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
 import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
+import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { cn } from "@/lib/utils"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
@@ -57,6 +58,11 @@ export function EvidenceFileList({
   onFileSelect,
   className,
 }: EvidenceFileListProps) {
+  const mutateDecision = useWorkflowActionDecision("evidence_book", "mutate")
+  const canMutate = mutateDecision.allowed
+  const mutationDisabledReason = canMutate
+    ? undefined
+    : `${mutateDecision.message} ${mutateDecision.hint}`
   const [files, setFiles] = useState<EvidenceFileEntry[]>([])
   const [loading, setLoading] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
@@ -119,6 +125,12 @@ export function EvidenceFileList({
   }, [casePath])
 
   useEffect(() => {
+    if (!canMutate && bindingTargetEntry) {
+      setBindingTargetEntry(null)
+    }
+  }, [bindingTargetEntry, canMutate, setBindingTargetEntry])
+
+  useEffect(() => {
     if (bindingTargetEntry && !bindingTargetLive) {
       setBindingTargetEntry(null)
     }
@@ -140,6 +152,7 @@ export function EvidenceFileList({
   }, [menu])
 
   async function handleBind(filePath: string) {
+    if (!canMutate) return
     try {
       await bindEvidenceFileToTarget(casePath, filePath)
       showToast("文件已绑定到当前条目", "success")
@@ -149,6 +162,7 @@ export function EvidenceFileList({
   }
 
   async function handleUnbind(filePath: string) {
+    if (!canMutate) return
     try {
       await unbindEvidenceFileFromTarget(casePath, filePath)
       showToast("文件已从当前条目移除", "success")
@@ -245,8 +259,9 @@ export function EvidenceFileList({
                         event.stopPropagation()
                         void handleUnbind(file.path)
                       }}
+                      disabled={!canMutate}
                       className="rounded-full text-destructive hover:bg-destructive/10"
-                      tooltip="从当前条目移除此文件"
+                      tooltip={!canMutate ? mutationDisabledReason : "从当前条目移除此文件"}
                       aria-label="从当前条目移除此文件"
                     >
                       <Unlink2 className="size-3.5" aria-hidden="true" />
@@ -260,8 +275,9 @@ export function EvidenceFileList({
                         event.stopPropagation()
                         void handleBind(file.path)
                       }}
+                      disabled={!canMutate}
                       className="rounded-full text-[var(--skill-muted-foreground)]"
-                      tooltip="绑定到当前条目"
+                      tooltip={!canMutate ? mutationDisabledReason : "绑定到当前条目"}
                       aria-label="绑定到当前条目"
                     >
                       <Link2 className="size-3.5" aria-hidden="true" />

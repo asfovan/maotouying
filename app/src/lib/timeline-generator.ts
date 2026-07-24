@@ -31,6 +31,10 @@ import {
 } from "@/lib/timeline-config"
 import { listTimelineWorkspaceFiles } from "@/lib/timeline-files"
 import { normalizePath } from "@/lib/path-utils"
+import {
+  assertWorkflowRunPermit,
+  type WorkflowRunPermit,
+} from "@/lib/workflow-authorization"
 import type { LlmConfig } from "@/stores/app-store"
 
 export { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-config"
@@ -106,9 +110,12 @@ const SUBMIT_EVENTS_TOOL: ToolDefinition = {
 
 type TimelineFileEntry = Awaited<ReturnType<typeof listTimelineWorkspaceFiles>>[number]
 
-function throwIfAborted(signal?: AbortSignal) {
+function throwIfAborted(signal?: AbortSignal, permit?: WorkflowRunPermit) {
   if (signal?.aborted) {
     throw new DOMException("Timeline generation cancelled", "AbortError")
+  }
+  if (permit) {
+    assertWorkflowRunPermit(permit, "timeline")
   }
 }
 
@@ -288,7 +295,9 @@ async function extractEventsFromChunk(
   relativeFilePath: string,
   config: LlmConfig,
   signal?: AbortSignal,
+  permit?: WorkflowRunPermit,
 ): Promise<ExtractedTimelineEvent[]> {
+  throwIfAborted(signal, permit)
   let toolCalls: ToolCallRequest[] = []
   let streamError: Error | null = null
 
@@ -312,7 +321,7 @@ async function extractEventsFromChunk(
     },
   )
 
-  throwIfAborted(signal)
+  throwIfAborted(signal, permit)
 
   if (streamError) {
     throw streamError
@@ -330,13 +339,14 @@ async function extractEventsFromDocument(
   onChunkStarted: (chunk: TimelineTextChunk, totalChunks: number) => void,
   onChunkSettled: (chunk: TimelineTextChunk, totalChunks: number) => void,
   signal?: AbortSignal,
+  permit?: WorkflowRunPermit,
 ): Promise<ExtractedTimelineEvent[]> {
   const chunks = buildTimelineTextChunks(ocrText)
   onChunksReady(chunks.length)
 
   const chunkTasks = chunks.map((chunk) => chunkQueue.add(
     async (): Promise<ExtractedTimelineEvent[]> => {
-      throwIfAborted(signal)
+      throwIfAborted(signal, permit)
       onChunkStarted(chunk, chunks.length)
       let events: ExtractedTimelineEvent[] = []
       try {
@@ -346,6 +356,7 @@ async function extractEventsFromDocument(
           relativeFilePath,
           config,
           signal,
+          permit,
         )
         return events
       } finally {
@@ -372,8 +383,9 @@ async function getOcrText(
   config: LlmConfig,
   onProgress?: (message: string) => void,
   signal?: AbortSignal,
+  permit?: WorkflowRunPermit,
 ): Promise<string | null> {
-  throwIfAborted(signal)
+  throwIfAborted(signal, permit)
 
   const extension = getTimelineFileExtension(absoluteFilePath)
 
@@ -394,7 +406,7 @@ async function getOcrText(
     ...(signal ? { signal } : {}),
     onProgress: (progress) => onProgress?.(progress.message),
   })
-  throwIfAborted(signal)
+  throwIfAborted(signal, permit)
   return result.text.trim() || null
 }
 
@@ -415,10 +427,12 @@ export async function generateTimeline(params: {
   mode: TimelineGenerationMode
   targetFile?: string
   config: LlmConfig
+  permit: WorkflowRunPermit
   signal?: AbortSignal
   onProgress: (progress: TimelineGenerationProgress) => void
 }): Promise<TimelineGenerationResult> {
-  const { casePath, mode, targetFile, config, signal, onProgress } = params
+  const { casePath, mode, targetFile, config, permit, signal, onProgress } = params
+  assertWorkflowRunPermit(permit, "timeline")
 
   const reportProgress = (progress: TimelineGenerationProgress) => {
     onProgress(progress)
@@ -445,13 +459,13 @@ export async function generateTimeline(params: {
     )))
     for (const sourcePath of persistedSources) {
       if (sourcePath.startsWith("timeline/") && !currentPaths.has(sourcePath)) {
-        await removeGeneratedTimelineSource(casePath, sourcePath)
+        await removeGeneratedTimelineSource(casePath, sourcePath, permit)
       }
     }
 
     for (const record of index.processedFiles) {
       if (!currentPaths.has(record.relativePath)) {
-        await removeGeneratedTimelineSource(casePath, record.relativePath)
+        await removeGeneratedTimelineSource(casePath, record.relativePath, permit)
         await removeTimelineRecord(casePath, record.relativePath)
       }
     }
@@ -482,7 +496,7 @@ export async function generateTimeline(params: {
       status: "extracting",
     })
 
-    throwIfAborted(signal)
+    throwIfAborted(signal, permit)
 
     let processedFiles = 0
     let extractedCount = 0
@@ -520,7 +534,7 @@ export async function generateTimeline(params: {
         let attemptedFingerprint: TimelineFileEntry["fingerprint"] | null = null
 
         try {
-          throwIfAborted(signal)
+          throwIfAborted(signal, permit)
 
           file = files[nextIndex]
           nextIndex += 1
@@ -546,8 +560,9 @@ export async function generateTimeline(params: {
               currentFileChunks: undefined,
             }),
             signal,
+            permit,
           )
-          throwIfAborted(signal)
+          throwIfAborted(signal, permit)
 
           let events: ExtractedTimelineEvent[] = []
           if (ocrText) {
@@ -580,11 +595,12 @@ export async function generateTimeline(params: {
                 })
               },
               signal,
+              permit,
             )
           }
-          throwIfAborted(signal)
+          throwIfAborted(signal, permit)
           const currentFingerprint = await getFileFingerprint(file.absolutePath)
-          throwIfAborted(signal)
+          throwIfAborted(signal, permit)
           if (!timelineFingerprintsEqual(sourceFingerprint, currentFingerprint)) {
             throw createAppError(
               "FILE_IO",
@@ -598,12 +614,13 @@ export async function generateTimeline(params: {
           const capturedFingerprint = currentFingerprint
 
           await enqueueWrite(async () => {
-            throwIfAborted(signal)
+            throwIfAborted(signal, permit)
 
             await replaceGeneratedTimelineEventsForSource(
               casePath,
               capturedRelPath,
               capturedEvents,
+              permit,
             )
 
             const attemptedAt = new Date().toISOString()
@@ -618,7 +635,7 @@ export async function generateTimeline(params: {
             })
           })
 
-          throwIfAborted(signal)
+          throwIfAborted(signal, permit)
 
           if (capturedEvents.length > 0) {
             extractedCount += capturedEvents.length
@@ -641,7 +658,7 @@ export async function generateTimeline(params: {
             const previous = recordsByPath.get(file.relativePath)
             const attemptedAt = new Date().toISOString()
             await enqueueWrite(() => {
-              throwIfAborted(signal)
+              throwIfAborted(signal, permit)
               return upsertTimelineRecord(casePath, {
                 relativePath: file!.relativePath,
                 processedAt: previous?.processedAt ?? attemptedAt,
@@ -682,7 +699,7 @@ export async function generateTimeline(params: {
     }
     await writeChain
 
-    throwIfAborted(signal)
+    throwIfAborted(signal, permit)
 
     reportProgress({
       totalFiles: files.length,

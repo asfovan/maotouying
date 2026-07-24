@@ -1,5 +1,8 @@
+import type { ReactNode } from "react"
 import { RefreshCw } from "lucide-react"
+import { WorkflowAccessNotice } from "@/components/workflows/workflow-access-notice"
 import type { DocumentDesensitizationConfig } from "@/lib/document-desensitization-prompts"
+import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { Button } from "@/components/ui/button"
 import { DocumentDesensitizationConfigView } from "./document-desensitization-config"
@@ -16,6 +19,11 @@ function formatDesensitizationDate(date: Date) {
 }
 
 export function DocumentDesensitizationPanel() {
+  const executeDecision = useWorkflowActionDecision("document_desensitization", "execute")
+  const canExecute = executeDecision.allowed
+  const executeDisabledReason = canExecute
+    ? undefined
+    : `${executeDecision.message} ${executeDecision.hint}`
   const currentCase = useAppStore((state) => state.currentCase)
   const documentDesensitizationFile = useAppStore((state) => state.documentDesensitizationFile)
   const setDocumentDesensitizationFile = useAppStore(
@@ -42,6 +50,15 @@ export function DocumentDesensitizationPanel() {
   } =
     desensitizationStore
   const activeFilePath = documentDesensitizationFile ?? documentFilePath
+
+  function withAccessNotice(content: ReactNode) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <WorkflowAccessNotice decision={executeDecision} />
+        <div className="min-h-0 flex-1">{content}</div>
+      </div>
+    )
+  }
 
   function handleOpenOutput() {
     if (!result?.outputPath) {
@@ -74,18 +91,19 @@ export function DocumentDesensitizationPanel() {
   }
 
   if (!activeFilePath || phase === "configuring") {
-    return (
+    return withAccessNotice(
       <DocumentDesensitizationConfigView
         value={config}
         onChange={(nextConfig: DocumentDesensitizationConfig) =>
           desensitizationStore.setConfig(nextConfig)
         }
-      />
+        disabled={!canExecute}
+      />,
     )
   }
 
   if (isDocumentDesensitizingPhase(phase)) {
-    return (
+    return withAccessNotice(
       <DocumentDesensitizationProgress
         phase={phase}
         fileLabel={
@@ -95,12 +113,12 @@ export function DocumentDesensitizationPanel() {
         message={progressMessage || "正在执行文档脱敏..."}
         startedAt={startedAt}
         onCancel={() => desensitizationStore.cancel()}
-      />
+      />,
     )
   }
 
   if (phase === "done" && result && desensitizedAt) {
-    return (
+    return withAccessNotice(
       <DocumentDesensitizationResults
         fileLabel={
           relativePath(currentCase?.path ?? "", activeFilePath)
@@ -127,11 +145,13 @@ export function DocumentDesensitizationPanel() {
         onOpenOutput={handleOpenOutput}
         onBackToConfig={handleBackToConfig}
         onRunAgain={handleRunAgain}
-      />
+        runAgainDisabled={!canExecute}
+        runAgainDisabledReason={executeDisabledReason}
+      />,
     )
   }
 
-  return (
+  return withAccessNotice(
     <div className="flex h-full items-center justify-center p-8">
       <div className="max-w-xl space-y-4 rounded-2xl border bg-card p-6 text-center shadow-sm">
         <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-destructive/10 text-destructive">
@@ -154,11 +174,16 @@ export function DocumentDesensitizationPanel() {
           >
             关闭
           </Button>
-          <Button type="button" onClick={() => desensitizationStore.retryFromConfig()}>
+          <Button
+            type="button"
+            onClick={() => desensitizationStore.retryFromConfig()}
+            disabled={!canExecute}
+            tooltip={executeDisabledReason}
+          >
             重新脱敏
           </Button>
         </div>
       </div>
-    </div>
+    </div>,
   )
 }

@@ -8,7 +8,7 @@ import { friendlyChatErrorMessage, isRemoteKeyRotatedMessage } from "@/lib/llm-e
 import { getMemoryForPrompt } from "@/lib/memory-store"
 import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
-import { decideTimelineWriteAccess } from "@/lib/timeline-write-access"
+import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import type { ChatMessage as LLMMessage, ThinkingBlock } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
 import type { MessagePart } from "@/lib/message-parts"
@@ -895,7 +895,7 @@ export function useChatSend() {
 
       try {
         setStreamingStatusText("正在整理案件上下文...")
-        const timelineWriteAllowed = decideTimelineWriteAccess().allowed
+        const timelineWriteAllowed = getWorkflowActionDecision("timeline", "execute").allowed
         const history = useChatStore.getState().getActiveMessages().slice(-maxHistoryMessages)
         const systemMessages = await buildSystemMessages({
           currentCase,

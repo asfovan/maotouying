@@ -1,9 +1,7 @@
-import { afterEach, describe, expect, it } from "vitest"
-import {
-  canWriteTimelineEvents,
-  decideTimelineWriteAccess,
-} from "@/lib/timeline-write-access"
+import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { assertTimelineWriteAccess } from "@/lib/timeline-write-access"
 import { isTimelineEventsRelativePath } from "@/lib/timeline-config"
+import { useAuthStore } from "@/stores/auth-store"
 import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 
 function setLease(options: { isVip: boolean; allowed?: boolean; expired?: boolean }) {
@@ -30,24 +28,40 @@ function setLease(options: { isVip: boolean; allowed?: boolean; expired?: boolea
 }
 
 describe("timeline write access", () => {
+  beforeEach(() => {
+    useAuthStore.setState({
+      status: "authenticated",
+      user: {
+        id: 1,
+        email: "user@example.com",
+        username: "user",
+      },
+    })
+  })
+
   afterEach(() => {
+    useAuthStore.setState({ status: "unauthenticated", user: null })
     useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
   it("allows a valid VIP lease explicitly authorized for timeline", () => {
     setLease({ isVip: true })
-    expect(canWriteTimelineEvents()).toBe(true)
+    expect(() => assertTimelineWriteAccess()).not.toThrow()
   })
 
-  it("keeps timeline writes VIP-only even if a non-VIP lease lists the workflow", () => {
+  it("uses the signed allowed workflow list instead of the local isVip snapshot", () => {
     setLease({ isVip: false })
-    expect(canWriteTimelineEvents()).toBe(false)
-    expect(decideTimelineWriteAccess()).toMatchObject({ reason: "vip-required" })
+    expect(() => assertTimelineWriteAccess()).not.toThrow()
+  })
+
+  it("rejects timeline writes when the signed lease does not allow the workflow", () => {
+    setLease({ isVip: true, allowed: false })
+    expect(() => assertTimelineWriteAccess()).toThrow("PERMISSION_DENIED")
   })
 
   it("does not turn an expired free-workflow lease into write access", () => {
     setLease({ isVip: true, expired: true })
-    expect(canWriteTimelineEvents()).toBe(false)
+    expect(() => assertTimelineWriteAccess()).toThrow("PERMISSION_DENIED")
   })
 
   it("recognizes the protected event file independent of path separators and casing", () => {

@@ -7,7 +7,7 @@ import {
   type TimelineExtractionTaskInput,
   type TimelineExtractionTaskResult,
 } from "@/lib/timeline-task"
-import { canWriteTimelineEvents } from "@/lib/timeline-write-access"
+import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import type { TimelineEvent } from "@/types/timeline"
@@ -185,13 +185,15 @@ async function executeRunTimelineExtraction(
   },
 ): Promise<string> {
   try {
-    if (!canWriteTimelineEvents()) {
+    const accessDecision = getWorkflowActionDecision("timeline", "execute")
+    if (!accessDecision.allowed) {
       return JSON.stringify({
         ok: false,
         error: {
           code: "TIMELINE_WRITE_DISABLED",
-          message: "当前请求不能写入案件时间线。",
-          retryable: false,
+          message: accessDecision.message,
+          retryable: accessDecision.reason === "verification-required"
+            || accessDecision.reason === "pending-verification",
           hint: "请直接读取相关材料并在聊天中正常回答，不要再次调用时间线持久化工具。",
         },
       }, null, 2)

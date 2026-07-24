@@ -24,6 +24,8 @@ interface DocumentDesensitizationResultsProps {
   onOpenOutput: () => void
   onBackToConfig: () => void
   onRunAgain: () => void
+  runAgainDisabled?: boolean
+  runAgainDisabledReason?: string
 }
 
 function buildDisplayFields(
@@ -61,6 +63,8 @@ export function DocumentDesensitizationResults({
   onOpenOutput,
   onBackToConfig,
   onRunAgain,
+  runAgainDisabled = false,
+  runAgainDisabledReason,
 }: DocumentDesensitizationResultsProps) {
   const displayFields = buildDisplayFields(config, result.fields)
   const preview = useMemo(() => {
@@ -92,7 +96,13 @@ export function DocumentDesensitizationResults({
                 <SlidersHorizontal className="h-4 w-4" />
                 字段配置
               </Button>
-              <Button type="button" className="w-full justify-start" onClick={onRunAgain}>
+              <Button
+                type="button"
+                className="w-full justify-start"
+                onClick={onRunAgain}
+                disabled={runAgainDisabled}
+                tooltip={runAgainDisabled ? runAgainDisabledReason : undefined}
+              >
                 <RotateCcw className="h-4 w-4" />
                 重新脱敏当前文件
               </Button>

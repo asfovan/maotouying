@@ -27,6 +27,13 @@ import { throwIfAborted } from "@/lib/ai-tools/shared/common"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
+import {
+  assertWorkflowRunPermit,
+  beginWorkflowRun,
+  bindWorkflowRunPermitToAbortSignal,
+  finishWorkflowRun,
+  type WorkflowRunPermit,
+} from "@/lib/workflow-authorization"
 import type { Case } from "@/types/case"
 
 export interface ContractReviewTaskInput {
@@ -506,6 +513,9 @@ function buildRiskList(risks: PromptContractRisk[]): ContractRisk[] {
 }
 
 function classifyTaskError(message: string): string {
+  if (message.includes("PERMISSION_DENIED")) {
+    return "WORKFLOW_NOT_AUTHORIZED"
+  }
   if (message === "aborted") {
     return "ABORTED"
   }
@@ -549,6 +559,8 @@ export async function runContractReviewTask(
   const backgroundStore = useBackgroundTaskStore.getState()
   let filePath = input.path
   let fileLabel = relativePath(currentCase.path, filePath) ?? getFileName(filePath)
+  let permit: WorkflowRunPermit | null = null
+  let releasePermitAbortBinding: (() => void) | null = null
 
   const updateProgress = (progress: TaskProgress) => {
     ctx.onProgress?.(progress)
@@ -558,21 +570,23 @@ export async function runContractReviewTask(
     })
   }
 
-  backgroundStore.addTask({
-    id: taskId,
-    taskType: "contract-review",
-    label: `合同审查：${fileLabel}`,
-    sourceFilePath: filePath,
-    startedAt,
-    abort: () => controller.abort(),
-    open: () => {
-      const appStore = useAppStore.getState()
-      appStore.setContractReviewFile(filePath)
-      appStore.setActiveView("contract-review")
-    },
-  })
-
   try {
+    permit = beginWorkflowRun("contract_review")
+    releasePermitAbortBinding = bindWorkflowRunPermitToAbortSignal(permit, signal)
+    backgroundStore.addTask({
+      id: taskId,
+      taskType: "contract-review",
+      label: `合同审查：${fileLabel}`,
+      sourceFilePath: filePath,
+      startedAt,
+      abort: () => controller.abort(),
+      open: () => {
+        const appStore = useAppStore.getState()
+        appStore.setContractReviewFile(filePath)
+        appStore.setActiveView("contract-review")
+      },
+    })
+
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
       throw createAppError("MISSING_CONFIG", configError)
@@ -612,6 +626,7 @@ export async function runContractReviewTask(
     const chunkRisks: PromptContractRisk[][] = []
     for (const chunk of chunks) {
       throwIfAborted(signal)
+      assertWorkflowRunPermit(permit, "contract_review")
       updateProgress({
         phase: "analyzing_risks",
         message: `正在审查第 ${chunk.index + 1}/${chunks.length} 个文本块...`,
@@ -628,6 +643,7 @@ export async function runContractReviewTask(
         ),
         signal,
       )
+      assertWorkflowRunPermit(permit, "contract_review")
       const payload = parseJsonObject(response)
       const rawElements = (
         payload.elements && typeof payload.elements === "object"
@@ -650,6 +666,7 @@ export async function runContractReviewTask(
       buildSummaryMessages(elements, risks),
       signal,
     )
+    assertWorkflowRunPermit(permit, "contract_review")
     const summary = normalizeSummary(parseJsonObject(summaryResponse))
     const reviewedAt = new Date()
     const reviewResult: ContractReviewResult = { elements, risks, summary }
@@ -668,6 +685,7 @@ export async function runContractReviewTask(
       result: reviewResult,
     }
     const warnings: string[] = []
+    assertWorkflowRunPermit(permit, "contract_review")
     try {
       await appendContractReviewRecord(currentCase.path, record)
     } catch (historyError) {
@@ -675,6 +693,7 @@ export async function runContractReviewTask(
         `审查结果已生成，但历史记录保存失败：${historyError instanceof Error ? historyError.message : String(historyError)}`,
       )
     }
+    assertWorkflowRunPermit(permit, "contract_review")
 
     backgroundStore.updateTask(taskId, {
       status: "done",
@@ -698,11 +717,18 @@ export async function runContractReviewTask(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    backgroundStore.updateTask(taskId, {
-      status: "error",
-      error: message,
-      progress: `合同审查失败：${message}`,
-    })
+    const aborted = signal.aborted
+    backgroundStore.updateTask(taskId, aborted
+      ? {
+          status: "done",
+          error: null,
+          progress: "合同审查已取消",
+        }
+      : {
+          status: "error",
+          error: message,
+          progress: `合同审查失败：${message}`,
+        })
 
     return {
       taskId,
@@ -715,11 +741,15 @@ export async function runContractReviewTask(
       sourceFilePath: filePath,
       fileLabel,
       error: {
-        code: classifyTaskError(message),
+        code: aborted ? "ABORTED" : classifyTaskError(message),
         message,
       },
     }
   } finally {
+    releasePermitAbortBinding?.()
+    if (permit) {
+      finishWorkflowRun(permit)
+    }
     ctx.abortSignal?.removeEventListener("abort", abortFromParent)
   }
 }

@@ -1,5 +1,4 @@
-import { decideWorkflowAccess } from "@/lib/workflow-entitlement"
-import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
+import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 
 type WorkflowAccessDecision =
   | { allowed: true }
@@ -13,10 +12,7 @@ export async function checkWorkflowAccess(
   workflowKey: string,
   workflowTitle: string,
 ): Promise<WorkflowAccessDecision> {
-  const decision = decideWorkflowAccess(
-    useWorkflowEntitlementStore.getState().lease,
-    workflowKey,
-  )
+  const decision = getWorkflowActionDecision(workflowKey, "execute")
   if (decision.allowed) {
     return { allowed: true }
   }
@@ -30,7 +26,7 @@ export async function checkWorkflowAccess(
     allowed: false,
     code,
     message: decision.reason === "vip-required"
-      ? `「${workflowTitle}」是 VIP 工作流，当前账号尚未开通。`
+      ? `「${workflowTitle}」当前需要 VIP 权限，当前账号尚未开通。`
       : decision.message,
   }
 }

@@ -52,6 +52,11 @@ import {
 import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { showToast } from "@/stores/toast-store"
+import {
+  beginWorkflowRun,
+  bindWorkflowRunPermitToAbortSignal,
+  finishWorkflowRun,
+} from "@/lib/workflow-authorization"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, ProofItem } from "@/types/evidence"
 
 export type EvidenceBookPhase =
@@ -854,14 +859,21 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   startMatching: async (casePath, options = {}) => {
-    const currentBook = get().book ?? (await readEvidenceBook(casePath))
+    const permit = beginWorkflowRun("evidence_book")
+    let currentBook = get().book
     const llmConfig = useAppStore.getState().llmConfig
     const validationError = validateChatLlmConfig(llmConfig)
     const controller = new AbortController()
+    const releasePermitAbortBinding = bindWorkflowRunPermitToAbortSignal(
+      permit,
+      controller.signal,
+    )
     const targetGroupId = options.groupId ?? null
     const force = Boolean(options.force)
 
     try {
+      currentBook ??= await readEvidenceBook(casePath)
+      const matchingBook = currentBook
       if (validationError) {
         throw createAppError("MISSING_CONFIG", validationError)
       }
@@ -946,7 +958,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       const matchRunId = crypto.randomUUID()
       const processedItemIds = new Set<string>()
 
-      for (const group of currentBook.groups) {
+      for (const group of matchingBook.groups) {
         const groupItemsToProcess =
           group.id === targetGroupId || !targetGroupId
             ? group.proofItems.filter((item) => shouldMatchProofItem(group, item, group.id === targetGroupId && force))
@@ -997,7 +1009,15 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
           const batchResults = await Promise.allSettled(
             batch.map((proofItem) =>
-              matchProofItem({ llmConfig, proofItem, group, book: currentBook, documents, signal: controller.signal }).then(
+              matchProofItem({
+                llmConfig,
+                proofItem,
+                group,
+                book: matchingBook,
+                documents,
+                signal: controller.signal,
+                permit,
+              }).then(
                 (entries) => {
                   const status = entries.some((e) => !e.isPlaceholder) ? "matched" : "unmatched"
                   const logEntry: MatchLogEntry = {
@@ -1077,6 +1097,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
               complete: processedItemIds.size >= proofItems.length,
               updatedAt: new Date().toISOString(),
             },
+            permit,
           )
 
           // 更新内存状态 + 进度
@@ -1091,7 +1112,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         }
       }
 
-      await applyPageMap(casePath)
+      await applyPageMap(casePath, permit)
       const book = await readEvidenceBook(casePath)
       const matchReport = buildMatchReportOrNull(book)
       useAppStore.getState().bumpDataVersion()
@@ -1127,6 +1148,9 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
           return appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail
         })(),
       })
+    } finally {
+      releasePermitAbortBinding()
+      finishWorkflowRun(permit)
     }
   },
 

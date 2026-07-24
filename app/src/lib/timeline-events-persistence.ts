@@ -3,6 +3,7 @@ import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 import { TIMELINE_EVENTS_RELATIVE_PATH } from "@/lib/timeline-config"
 import { assertTimelineWriteAccess } from "@/lib/timeline-write-access"
+import type { WorkflowRunPermit } from "@/lib/workflow-authorization"
 import type {
   TimelineData,
   TimelineEvent,
@@ -168,8 +169,12 @@ export async function readTimelineEvents(casePath: string): Promise<TimelineEven
     : []
 }
 
-export async function writeTimelineEvents(casePath: string, events: TimelineEvent[]): Promise<void> {
-  assertTimelineWriteAccess()
+export async function writeTimelineEvents(
+  casePath: string,
+  events: TimelineEvent[],
+  permit?: WorkflowRunPermit,
+): Promise<void> {
+  assertTimelineWriteAccess(permit)
   await ensureDir(casePath)
   const normalizedEvents = events.map(normalizeTimelineEvent)
   const data: TimelineData = {
@@ -183,8 +188,9 @@ export async function replaceGeneratedTimelineEventsForSource(
   casePath: string,
   sourcePath: string,
   rawEvents: RawGeneratedTimelineEvent[],
+  permit?: WorkflowRunPermit,
 ): Promise<void> {
-  assertTimelineWriteAccess()
+  assertTimelineWriteAccess(permit)
   const normalizedSource = normalizeReference(sourcePath)
   const existing = removeGeneratedSourceFromEvents(await readTimelineEvents(casePath), normalizedSource)
   const byKey = new Map(existing.map((event) => [eventKey(event), event]))
@@ -227,30 +233,35 @@ export async function replaceGeneratedTimelineEventsForSource(
   }
 
   const next = [...byKey.values()].sort((left, right) => left.date.localeCompare(right.date))
-  await writeTimelineEvents(casePath, next)
+  await writeTimelineEvents(casePath, next, permit)
 }
 
 export async function removeGeneratedTimelineSource(
   casePath: string,
   sourcePath: string,
+  permit?: WorkflowRunPermit,
 ): Promise<void> {
-  assertTimelineWriteAccess()
+  assertTimelineWriteAccess(permit)
   const existing = await readTimelineEvents(casePath)
   const next = removeGeneratedSourceFromEvents(existing, sourcePath)
   if (JSON.stringify(next) === JSON.stringify(existing)) {
     return
   }
-  await writeTimelineEvents(casePath, next)
+  await writeTimelineEvents(casePath, next, permit)
 }
 
-export async function clearTimelineEvents(casePath: string): Promise<void> {
-  await writeTimelineEvents(casePath, [])
+export async function clearTimelineEvents(
+  casePath: string,
+  permit?: WorkflowRunPermit,
+): Promise<void> {
+  await writeTimelineEvents(casePath, [], permit)
 }
 
 /** @deprecated Use replaceGeneratedTimelineEventsForSource for source-safe updates. */
 export async function mergeGeneratedTimelineEvents(
   casePath: string,
   rawEvents: RawGeneratedTimelineEvent[],
+  permit?: WorkflowRunPermit,
 ): Promise<void> {
   const grouped = new Map<string, RawGeneratedTimelineEvent[]>()
   for (const event of rawEvents) {
@@ -258,6 +269,6 @@ export async function mergeGeneratedTimelineEvents(
     grouped.set(source, [...(grouped.get(source) ?? []), event])
   }
   for (const [source, events] of grouped) {
-    await replaceGeneratedTimelineEventsForSource(casePath, source, events)
+    await replaceGeneratedTimelineEventsForSource(casePath, source, events, permit)
   }
 }

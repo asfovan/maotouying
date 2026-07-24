@@ -1,6 +1,5 @@
 import { lazy, Suspense, useState, type ReactNode } from "react"
 import { WorkflowFrame } from "@/components/workflows/workflow-frame"
-import { WorkflowVipGuard } from "@/components/workflows/workflow-vip-guard"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
@@ -204,14 +203,12 @@ export function ContentArea() {
             />
           ) : null}
         >
-          <WorkflowVipGuard workflowKey="evidence_book">
-            {renderLazyView(
-              <EvidenceBookPanel
-                evidenceFilesCollapsed={evidenceFilesCollapsed}
-                onToggleEvidenceFiles={() => setEvidenceFilesCollapsed((collapsed) => !collapsed)}
-              />,
-            )}
-          </WorkflowVipGuard>
+          {renderLazyView(
+            <EvidenceBookPanel
+              evidenceFilesCollapsed={evidenceFilesCollapsed}
+              onToggleEvidenceFiles={() => setEvidenceFilesCollapsed((collapsed) => !collapsed)}
+            />,
+          )}
         </CompatibilityColumns>
       )
     case "timeline":
@@ -238,18 +235,14 @@ export function ContentArea() {
     case "contract-review":
       return (
         <CompatibilityColumns sidebar={<ContractReviewHistorySidebar />}>
-          <WorkflowVipGuard workflowKey="contract_review">
-            {renderLazyView(<ContractReviewPanel />)}
-          </WorkflowVipGuard>
+          {renderLazyView(<ContractReviewPanel />)}
         </CompatibilityColumns>
       )
     case "document-desensitization":
       return (
         <CompatibilityColumns sidebar={<DocumentDesensitizationHistorySidebar />}>
           <WorkflowFrame>
-            <WorkflowVipGuard workflowKey="document_desensitization">
-              {renderLazyView(<DocumentDesensitizationPanel />)}
-            </WorkflowVipGuard>
+            {renderLazyView(<DocumentDesensitizationPanel />)}
           </WorkflowFrame>
         </CompatibilityColumns>
       )

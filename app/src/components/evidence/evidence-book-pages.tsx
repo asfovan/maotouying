@@ -48,6 +48,8 @@ interface EvidenceBookPagesProps {
   book: EvidenceBook
   casePath: string
   actionsPortal: HTMLDivElement | null
+  canMutateOrder: boolean
+  mutationDisabledReason?: string
 }
 
 function formatPageRange(item: EvidencePaginationItem) {
@@ -98,11 +100,20 @@ interface SortablePageItemProps {
   item: EvidencePaginationItem
   status: "ready" | "included" | "skipped" | "unsupported"
   onPreview: (filePath: string) => void
+  canMutateOrder: boolean
+  mutationDisabledReason?: string
 }
 
-function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
+function SortablePageItem({
+  item,
+  status,
+  onPreview,
+  canMutateOrder,
+  mutationDisabledReason,
+}: SortablePageItemProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: item.filePath,
+    disabled: !canMutateOrder,
   })
   const badgeLabel =
     status === "included"
@@ -141,7 +152,8 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
           type="button"
           className="flex shrink-0 touch-none items-start rounded-l-[16px] px-2.5 py-3 text-[var(--skill-muted-foreground)] hover:bg-black/5 hover:text-[var(--skill-foreground)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35"
           aria-label={`拖动排序 ${getFileName(item.filePath)}`}
-          tooltip="拖动调整顺序"
+          tooltip={canMutateOrder ? "拖动调整顺序" : mutationDisabledReason}
+          disabled={!canMutateOrder}
           {...attributes}
           {...listeners}
         >
@@ -186,7 +198,13 @@ function SortablePageItem({ item, status, onPreview }: SortablePageItemProps) {
   )
 }
 
-export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBookPagesProps) {
+export function EvidenceBookPages({
+  book,
+  casePath,
+  actionsPortal,
+  canMutateOrder,
+  mutationDisabledReason,
+}: EvidenceBookPagesProps) {
   const openFileTab = useAppStore((state) => state.openFileTab)
   const computePageNumbers = useEvidenceBookStore((state) => state.computePageNumbers)
   const reorderPages = useEvidenceBookStore((state) => state.reorderPages)
@@ -547,6 +565,9 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
   }
 
   function handleDragEnd(event: DragEndEvent) {
+    if (!canMutateOrder) {
+      return
+    }
     const { active, over } = event
     if (!over || active.id === over.id) {
       return
@@ -574,6 +595,9 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
   }
 
   async function handleResetPageOrder() {
+    if (!canMutateOrder) {
+      return
+    }
     try {
       await resetPageOrder(casePath)
       setReloadKey((current) => current + 1)
@@ -699,6 +723,8 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
                         size="sm"
                         className="h-7 shrink-0 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-[11px] shadow-none"
                         onClick={() => void handleResetPageOrder()}
+                        disabled={!canMutateOrder}
+                        tooltip={!canMutateOrder ? mutationDisabledReason : "恢复默认装册顺序"}
                       >
                         恢复默认顺序
                       </Button>
@@ -725,6 +751,8 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
                                       : "included"
                               }
                               onPreview={previewSourceFile}
+                              canMutateOrder={canMutateOrder}
+                              mutationDisabledReason={mutationDisabledReason}
                             />
                           ))}
                         </div>
@@ -806,7 +834,9 @@ export function EvidenceBookPages({ book, casePath, actionsPortal }: EvidenceBoo
             )}
 
             <footer className="px-1 pb-2 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
-              拖拽顺序会写入现有案件页序配置；证据册数据和历史文件格式保持不变。
+              {canMutateOrder
+                ? "拖拽顺序会写入现有案件页序配置；证据册数据和历史文件格式保持不变。"
+                : "当前为只读顺序；仍可预览、重新生成和导出已有证据内容。"}
             </footer>
           </div>
         </ScrollArea>

@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { WorkflowRunPermit } from "@/lib/workflow-authorization"
 import type { LlmConfig } from "@/stores/app-store"
+
+const TEST_PERMIT = {} as WorkflowRunPermit
 
 const mocks = vi.hoisted(() => ({
   getFileFingerprint: vi.fn(),
@@ -51,6 +54,10 @@ vi.mock("@/lib/timeline-files", () => ({
   listTimelineWorkspaceFiles: mocks.listTimelineWorkspaceFiles,
 }))
 
+vi.mock("@/lib/workflow-authorization", () => ({
+  assertWorkflowRunPermit: vi.fn(),
+}))
+
 import { generateTimeline } from "@/lib/timeline-generator"
 
 describe("timeline generation cancellation", () => {
@@ -86,6 +93,7 @@ describe("timeline generation cancellation", () => {
       casePath: "/cases/demo",
       mode: "generate",
       config: {} as LlmConfig,
+      permit: TEST_PERMIT,
       signal: controller.signal,
       onProgress: progress,
     })
@@ -160,6 +168,7 @@ describe("timeline generation cancellation", () => {
       casePath: "/cases/demo",
       mode: "generate",
       config: {} as LlmConfig,
+      permit: TEST_PERMIT,
       signal: controller.signal,
       onProgress: () => {},
     })

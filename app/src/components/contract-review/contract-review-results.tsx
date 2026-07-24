@@ -34,6 +34,8 @@ interface ContractReviewResultsProps {
   onSaveDraft: () => void
   onExportDocx: () => void
   onRetry: () => void
+  retryDisabled?: boolean
+  retryDisabledReason?: string
   savingNote?: boolean
   savingDraft?: boolean
   exportingDocx?: boolean
@@ -66,6 +68,8 @@ export function ContractReviewResults({
   onSaveDraft,
   onExportDocx,
   onRetry,
+  retryDisabled = false,
+  retryDisabledReason,
   savingNote = false,
   savingDraft = false,
   exportingDocx = false,
@@ -134,6 +138,9 @@ export function ContractReviewResults({
             <Button
               type="button"
               onClick={onRetry}
+              disabled={retryDisabled}
+              tooltip={retryDisabled ? retryDisabledReason : undefined}
+              tooltipSide="bottom"
               className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
             >
               <RotateCcw className="size-3.5" aria-hidden="true" />

@@ -21,6 +21,7 @@ import {
 } from "lucide-react"
 import { TimelineEventEditDialog } from "@/components/timeline/timeline-event-edit-dialog"
 import { TimelineFileDrawer } from "@/components/timeline/timeline-file-drawer"
+import { WorkflowAccessNotice } from "@/components/workflows/workflow-access-notice"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -44,14 +45,13 @@ import {
 import { clearTimelineEvents } from "@/lib/timeline-events-persistence"
 import { clearTimelineIndex } from "@/lib/timeline-index"
 import { getFileName, joinPath, normalizePath } from "@/lib/path-utils"
-import { decideTimelineWriteAccess } from "@/lib/timeline-write-access"
+import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { useTimelineFilesStore } from "@/stores/timeline-files-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
-import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 import type { DateConfidence, TimelineEvent } from "@/types/timeline"
 
 type TimelineFilter = "all" | "exact" | "review"
@@ -426,8 +426,7 @@ export function TimelinePanel({
   const setPreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
   const timelineFiles = useTimelineFilesStore((state) => state.files)
   const refreshTimelineFiles = useTimelineFilesStore((state) => state.refresh)
-  const entitlementLease = useWorkflowEntitlementStore((state) => state.lease)
-  const entitlementStatus = useWorkflowEntitlementStore((state) => state.status)
+  const writeDecision = useWorkflowActionDecision("timeline", "mutate")
 
   const [filter, setFilter] = useState<TimelineFilter>("all")
   const [expandedKeys, setExpandedKeys] = useState<Set<string>>(new Set())
@@ -455,14 +454,10 @@ export function TimelinePanel({
       .filter((year) => year && year !== "unknown"),
   ), [events])
   const generationRunning = abortController !== null
-  const writeDecision = useMemo(
-    () => decideTimelineWriteAccess(),
-    [entitlementLease, entitlementStatus],
-  )
   const canWrite = writeDecision.allowed
   const writeTooltip = canWrite
     ? ""
-    : writeDecision.message
+    : `${writeDecision.message} ${writeDecision.hint}`
   const existingTimelinePaths = useMemo(
     () => new Set(timelineFiles.map((file) => file.relativePath)),
     [timelineFiles],
@@ -774,6 +769,8 @@ export function TimelinePanel({
             </div>
           </div>
         </TooltipProvider>
+
+        <WorkflowAccessNotice decision={writeDecision} />
 
         <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
           <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 px-4 py-3 sm:px-6 lg:px-8">

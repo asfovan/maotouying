@@ -8,6 +8,7 @@ interface EvidenceActionIconButtonProps {
   label: string
   onClick: () => void
   disabled?: boolean
+  disabledReason?: string
   variant?: ComponentProps<typeof Button>["variant"]
   className?: string
   side?: ComponentProps<typeof Button>["tooltipSide"]
@@ -18,6 +19,7 @@ export function EvidenceActionIconButton({
   label,
   onClick,
   disabled = false,
+  disabledReason,
   variant = "outline",
   className,
   side = "top",
@@ -33,7 +35,7 @@ export function EvidenceActionIconButton({
         className,
       )}
       aria-label={label}
-      tooltip={label}
+      tooltip={disabled && disabledReason ? disabledReason : label}
       tooltipSide={side}
       onClick={onClick}
       disabled={disabled}

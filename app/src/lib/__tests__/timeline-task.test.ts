@@ -1,13 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { WorkflowRunPermit } from "@/lib/workflow-authorization"
+
+const TEST_PERMIT = {} as WorkflowRunPermit
 
 const mocks = vi.hoisted(() => ({
   assertWithinCase: vi.fn(),
+  beginWorkflowRun: vi.fn(),
+  bindWorkflowRunPermitToAbortSignal: vi.fn(),
+  finishWorkflowRun: vi.fn(),
   refreshCaseFiles: vi.fn(),
   ensureTimelineWorkspaceFile: vi.fn(),
   generateTimeline: vi.fn(),
   readTimelineEvents: vi.fn(),
   validateChatLlmConfig: vi.fn(),
-  assertTimelineWriteAccess: vi.fn(),
 }))
 
 vi.mock("@/lib/ai-tools/shared/case-paths", () => ({
@@ -32,8 +37,10 @@ vi.mock("@/lib/llm-config", () => ({
   validateChatLlmConfig: mocks.validateChatLlmConfig,
 }))
 
-vi.mock("@/lib/timeline-write-access", () => ({
-  assertTimelineWriteAccess: mocks.assertTimelineWriteAccess,
+vi.mock("@/lib/workflow-authorization", () => ({
+  beginWorkflowRun: mocks.beginWorkflowRun,
+  bindWorkflowRunPermitToAbortSignal: mocks.bindWorkflowRunPermitToAbortSignal,
+  finishWorkflowRun: mocks.finishWorkflowRun,
 }))
 
 import { runTimelineExtractionTask } from "@/lib/timeline-task"
@@ -92,6 +99,8 @@ describe("runTimelineExtractionTask", () => {
       saving: false,
     })
     mocks.assertWithinCase.mockResolvedValue("/cases/demo/materials/笔录.md")
+    mocks.beginWorkflowRun.mockReturnValue(TEST_PERMIT)
+    mocks.bindWorkflowRunPermitToAbortSignal.mockReturnValue(vi.fn())
     mocks.refreshCaseFiles.mockResolvedValue(undefined)
     mocks.ensureTimelineWorkspaceFile.mockResolvedValue({
       absolutePath: "/cases/demo/timeline/笔录.md",
@@ -136,7 +145,9 @@ describe("runTimelineExtractionTask", () => {
       mode: "file",
       targetFile: "/cases/demo/timeline/笔录.md",
       config: LLM_CONFIG,
+      permit: TEST_PERMIT,
     }))
+    expect(mocks.finishWorkflowRun).toHaveBeenCalledWith(TEST_PERMIT)
   })
 
   it.each([

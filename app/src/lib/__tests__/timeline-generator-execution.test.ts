@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { WorkflowRunPermit } from "@/lib/workflow-authorization"
 import type { LlmConfig } from "@/stores/app-store"
+
+const TEST_PERMIT = {} as WorkflowRunPermit
 
 const mocks = vi.hoisted(() => ({
   getFileFingerprint: vi.fn(),
@@ -49,6 +52,10 @@ vi.mock("@/lib/timeline-index", () => ({
 
 vi.mock("@/lib/timeline-files", () => ({
   listTimelineWorkspaceFiles: mocks.listTimelineWorkspaceFiles,
+}))
+
+vi.mock("@/lib/workflow-authorization", () => ({
+  assertWorkflowRunPermit: vi.fn(),
 }))
 
 import { generateTimeline, type TimelineGenerationProgress } from "@/lib/timeline-generator"
@@ -131,6 +138,7 @@ describe("timeline generation execution", () => {
       casePath: "/cases/demo",
       mode: "generate",
       config: CONFIG,
+      permit: TEST_PERMIT,
       onProgress: (next) => progress.push(next),
     })
 
@@ -173,6 +181,7 @@ describe("timeline generation execution", () => {
       casePath: "/cases/demo",
       mode: "generate",
       config: CONFIG,
+      permit: TEST_PERMIT,
       onProgress: () => {},
     })
 
@@ -182,11 +191,13 @@ describe("timeline generation execution", () => {
       "/cases/demo",
       "timeline/failed.md",
       expect.anything(),
+      TEST_PERMIT,
     )
     expect(mocks.replaceGeneratedTimelineEventsForSource).toHaveBeenCalledWith(
       "/cases/demo",
       "timeline/ok.md",
       expect.any(Array),
+      TEST_PERMIT,
     )
     expect(mocks.upsertTimelineRecord).toHaveBeenCalledWith(
       "/cases/demo",
@@ -219,6 +230,7 @@ describe("timeline generation execution", () => {
       casePath: "/cases/demo",
       mode: "generate",
       config: CONFIG,
+      permit: TEST_PERMIT,
       onProgress: (next) => progress.push(next),
     })
 

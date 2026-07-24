@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   acceptEntitlement: vi.fn(),
   clearEntitlement: vi.fn(),
   markRefreshError: vi.fn(),
+  invalidateWorkflowRunPermits: vi.fn(),
 }))
 
 const entitlementState = {
@@ -73,6 +74,10 @@ vi.mock("@/lib/account-key-sync", () => ({
 
 vi.mock("@/lib/project-store", () => ({
   saveLlmConfig: mocks.saveLlmConfig,
+}))
+
+vi.mock("@/lib/workflow-run-permit-registry", () => ({
+  invalidateWorkflowRunPermits: mocks.invalidateWorkflowRunPermits,
 }))
 
 vi.mock("@/stores/app-store", () => ({
@@ -284,5 +289,36 @@ describe("auth store persistence races", () => {
       accessToken: "new-access",
       user: { id: 2 },
     })
+  })
+
+  it("invalidates run permits only when a session switch is committed", async () => {
+    const oldUser = { id: 1, email: "old@example.com", username: "old" }
+    const newUser = { id: 2, email: "new@example.com", username: "new" }
+    const tokens = {
+      accessToken: "new-access",
+      refreshToken: "new-refresh",
+      expiresAt: Date.now() + 60_000,
+    }
+
+    const { useAuthStore } = await import("@/stores/auth-store")
+    useAuthStore.setState({
+      generation: 3,
+      status: "authenticated",
+      user: oldUser,
+      accessToken: "old-access",
+      refreshToken: "old-refresh",
+      expiresAt: Date.now() + 60_000,
+    })
+    mocks.invalidateWorkflowRunPermits.mockClear()
+
+    await expect(useAuthStore.getState().setSession(tokens, newUser, {
+      generation: 2,
+      refreshToken: "stale-refresh",
+    })).resolves.toBe(false)
+    expect(mocks.invalidateWorkflowRunPermits).not.toHaveBeenCalled()
+
+    await expect(useAuthStore.getState().setSession(tokens, newUser)).resolves.toBe(true)
+    expect(mocks.invalidateWorkflowRunPermits).toHaveBeenCalledTimes(1)
+    expect(useAuthStore.getState().user).toEqual(newUser)
   })
 })

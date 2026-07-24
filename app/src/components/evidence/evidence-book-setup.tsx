@@ -37,6 +37,8 @@ import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
 interface EvidenceBookSetupProps {
   book: EvidenceBook
   canStartMatching: boolean
+  canMutate: boolean
+  mutationDisabledReason?: string
   onEditMeta: () => void
   onStartGroupMatching: (group: EvidenceGroup) => void
   onCreateGroup: () => void
@@ -49,6 +51,8 @@ interface EvidenceBookSetupProps {
 
 interface EvidenceBookSetupActionsProps {
   canStartMatching: boolean
+  canMutate: boolean
+  mutationDisabledReason?: string
   totalProofItems: number
   onStartOcr: () => void
   onCreateGroup: () => void
@@ -88,6 +92,8 @@ function getStatusVariant(status: ProofItem["status"]) {
 export function EvidenceBookSetup({
   book,
   canStartMatching,
+  canMutate,
+  mutationDisabledReason,
   onEditMeta,
   onStartGroupMatching,
   onCreateGroup,
@@ -136,6 +142,8 @@ export function EvidenceBookSetup({
                   icon={Pencil}
                   label="编辑页眉"
                   onClick={onEditMeta}
+                  disabled={!canMutate}
+                  disabledReason={mutationDisabledReason}
                   side="bottom"
                   className="-mr-1 -mt-1 hover:bg-[#E7E4DB] dark:hover:bg-[var(--skill-muted-hover)]"
                 />
@@ -244,19 +252,34 @@ export function EvidenceBookSetup({
                       </Button>
 
                       <div className="flex shrink-0 items-center gap-1">
-                        <EvidenceActionIconButton icon={Pencil} label="编辑证据组" onClick={() => onEditGroup(group)} />
+                        <EvidenceActionIconButton
+                          icon={Pencil}
+                          label="编辑证据组"
+                          onClick={() => onEditGroup(group)}
+                          disabled={!canMutate}
+                          disabledReason={mutationDisabledReason}
+                        />
                         <EvidenceActionIconButton
                           icon={hasMatchingResults ? RefreshCw : FileSearch}
                           label={hasMatchingResults ? "重新匹配本组" : "匹配本组"}
                           onClick={() => onStartGroupMatching(group)}
-                          disabled={!canStartMatching || group.proofItems.length === 0}
+                          disabled={!canMutate || !canStartMatching || group.proofItems.length === 0}
+                          disabledReason={!canMutate ? mutationDisabledReason : undefined}
                         />
-                        <EvidenceActionIconButton icon={Plus} label="新增证明条目" onClick={() => onCreateProofItem(group)} />
+                        <EvidenceActionIconButton
+                          icon={Plus}
+                          label="新增证明条目"
+                          onClick={() => onCreateProofItem(group)}
+                          disabled={!canMutate}
+                          disabledReason={mutationDisabledReason}
+                        />
                         <EvidenceActionIconButton
                           icon={Trash2}
                           label="删除证据组"
                           variant="destructive"
                           onClick={() => onDeleteGroup(group)}
+                          disabled={!canMutate}
+                          disabledReason={mutationDisabledReason}
                         />
                       </div>
                     </div>
@@ -289,12 +312,16 @@ export function EvidenceBookSetup({
                                       icon={Pencil}
                                       label="编辑证明条目"
                                       onClick={() => onEditProofItem(group, item)}
+                                      disabled={!canMutate}
+                                      disabledReason={mutationDisabledReason}
                                     />
                                     <EvidenceActionIconButton
                                       icon={Trash2}
                                       label="删除证明条目"
                                       variant="destructive"
                                       onClick={() => onDeleteProofItem(group, item)}
+                                      disabled={!canMutate}
+                                      disabledReason={mutationDisabledReason}
                                     />
                                   </div>
                                 </div>
@@ -310,6 +337,8 @@ export function EvidenceBookSetup({
                               size="sm"
                               className="mt-3 h-7 rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] px-3 text-xs shadow-none"
                               onClick={() => onCreateProofItem(group)}
+                              disabled={!canMutate}
+                              tooltip={!canMutate ? mutationDisabledReason : undefined}
                             >
                               <Plus className="size-3.5" aria-hidden="true" />
                               新增条目
@@ -331,6 +360,8 @@ export function EvidenceBookSetup({
                   size="sm"
                   className="mt-4 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
                   onClick={onCreateGroup}
+                  disabled={!canMutate}
+                  tooltip={!canMutate ? mutationDisabledReason : undefined}
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
                   创建第一个证据组
@@ -350,6 +381,8 @@ export function EvidenceBookSetup({
 
 export function EvidenceBookSetupActions({
   canStartMatching,
+  canMutate,
+  mutationDisabledReason,
   totalProofItems,
   onStartOcr,
   onCreateGroup,
@@ -393,6 +426,9 @@ export function EvidenceBookSetupActions({
           size="sm"
           className="h-8 rounded-full border-[var(--skill-border)] bg-transparent px-3 text-xs shadow-none hover:bg-[var(--skill-muted)]"
           onClick={onCreateGroup}
+          disabled={!canMutate}
+          tooltip={!canMutate ? mutationDisabledReason : undefined}
+          tooltipSide="bottom"
         >
           <Plus className="size-3.5" aria-hidden="true" />
           新增证据组
@@ -402,7 +438,9 @@ export function EvidenceBookSetupActions({
           size="sm"
           className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
           onClick={onStartMatching}
-          disabled={!canStartMatching || totalProofItems === 0}
+          disabled={!canMutate || !canStartMatching || totalProofItems === 0}
+          tooltip={!canMutate ? mutationDisabledReason : undefined}
+          tooltipSide="bottom"
         >
           <FileSearch className="size-3.5" aria-hidden="true" />
           生成证据表

@@ -6,6 +6,7 @@ import {
   runDocumentDesensitizationTask,
   type DesensitizationTaskInput,
 } from "@/lib/document-desensitization-task"
+import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import type {
   CustomDesensitizationField,
   DesensitizationFieldId,
@@ -85,6 +86,28 @@ async function executeRunDocumentDesensitization(
   casePath: string,
   ctx: { signal?: AbortSignal; onProgress?: (message: string) => void; conversationId?: string; messageId?: string },
 ): Promise<string> {
+  const accessDecision = getWorkflowActionDecision("document_desensitization", "execute")
+  if (!accessDecision.allowed) {
+    return JSON.stringify(
+      {
+        ok: false,
+        error: {
+          code: accessDecision.reason === "disabled"
+            ? "WORKFLOW_DISABLED"
+            : accessDecision.reason === "vip-required"
+              ? "VIP_REQUIRED"
+              : "WORKFLOW_ENTITLEMENT_REQUIRED",
+          message: accessDecision.message,
+          retryable: accessDecision.reason === "verification-required"
+            || accessDecision.reason === "pending-verification",
+          hint: accessDecision.hint,
+        },
+      },
+      null,
+      2,
+    )
+  }
+
   const path = await assertWithinCase(input.path, casePath)
   const result = await runDocumentDesensitizationTask(
     { ...input, path },

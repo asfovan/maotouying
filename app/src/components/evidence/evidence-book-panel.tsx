@@ -15,6 +15,7 @@ import { EvidenceGroupDialog } from "@/components/evidence/evidence-group-dialog
 import { EvidenceMetaDialog } from "@/components/evidence/evidence-meta-dialog"
 import { EvidenceProofItemDialog } from "@/components/evidence/evidence-proof-item-dialog"
 import { EvidenceFileDrawer } from "@/components/evidence/evidence-file-drawer"
+import { WorkflowAccessNotice } from "@/components/workflows/workflow-access-notice"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -29,6 +30,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import type { EvidenceCatalogTarget } from "@/lib/evidence-catalog"
 import { isLikelySettingsErrorMessage } from "@/lib/evidence-processing-errors"
+import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { useAppStore } from "@/stores/app-store"
 import { type OcrProcessingMode, useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -66,6 +68,11 @@ export function EvidenceBookPanel({
   evidenceFilesCollapsed,
   onToggleEvidenceFiles,
 }: EvidenceBookPanelProps) {
+  const mutateDecision = useWorkflowActionDecision("evidence_book", "mutate")
+  const canMutate = mutateDecision.allowed
+  const mutationDisabledReason = canMutate
+    ? undefined
+    : `${mutateDecision.message} ${mutateDecision.hint}`
   const currentCase = useAppStore((state) => state.currentCase)
   const setActiveView = useAppStore((state) => state.setActiveView)
   const setSettingsSection = useAppStore((state) => state.setSettingsSection)
@@ -95,11 +102,13 @@ export function EvidenceBookPanel({
   const startOcr = useEvidenceBookStore((state) => state.startOcr)
   const startMatching = useEvidenceBookStore((state) => state.startMatching)
   const retryLastAction = useEvidenceBookStore((state) => state.retryLastAction)
+  const lastProcessing = useEvidenceBookStore((state) => state.lastProcessing)
   const cancelProcessing = useEvidenceBookStore((state) => state.cancelProcessing)
   const refreshOcrStatus = useEvidenceBookStore((state) => state.refreshOcrStatus)
   const exportEvidenceTable = useEvidenceBookStore((state) => state.exportEvidenceTable)
   const resetForNewCase = useEvidenceBookStore((state) => state.resetForNewCase)
   const setActiveTab = useEvidenceBookStore((state) => state.setActiveTab)
+  const setBindingTargetEntry = useEvidenceBookStore((state) => state.setBindingTargetEntry)
 
   const [metaDialogOpen, setMetaDialogOpen] = useState(false)
   const [groupDialogState, setGroupDialogState] = useState<GroupDialogState>({ open: false })
@@ -112,6 +121,17 @@ export function EvidenceBookPanel({
   const [resultsView, setResultsView] = useState<EvidenceBookResultsView>("table")
   const [viewActionsPortal, setViewActionsPortal] = useState<HTMLDivElement | null>(null)
   const [tableFocusTarget, setTableFocusTarget] = useState<EvidenceTableFocusTarget | null>(null)
+
+  useEffect(() => {
+    if (canMutate) {
+      return
+    }
+    setMetaDialogOpen(false)
+    setGroupDialogState({ open: false })
+    setProofItemDialogState({ open: false })
+    setDeleteTarget(null)
+    setBindingTargetEntry(null)
+  }, [canMutate, setBindingTargetEntry])
 
   useEffect(() => {
     setTableFocusTarget(null)
@@ -410,6 +430,8 @@ export function EvidenceBookPanel({
           onToggleEvidenceFiles={onToggleEvidenceFiles}
         />
 
+        <WorkflowAccessNotice decision={mutateDecision} />
+
         {phase === "ocr_processing" ? (
           <div className="min-h-0 flex-1">
             <EvidenceBookProgress
@@ -468,6 +490,10 @@ export function EvidenceBookPanel({
                   size="sm"
                   className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
                   onClick={() => void retryLastAction()}
+                  disabled={lastProcessing === "matching" && !canMutate}
+                  tooltip={lastProcessing === "matching" && !canMutate
+                    ? mutationDisabledReason
+                    : "重试上一次处理"}
                 >
                   重试
                 </Button>
@@ -501,6 +527,8 @@ export function EvidenceBookPanel({
               {activeTab === "book" ? (
                 <EvidenceBookSetupActions
                   canStartMatching={canStartMatching}
+                  canMutate={canMutate}
+                  mutationDisabledReason={mutationDisabledReason}
                   totalProofItems={totalProofItems}
                   onStartOcr={() => void handleOpenOcrModeDialog()}
                   onCreateGroup={() => setGroupDialogState({ open: true })}
@@ -510,6 +538,8 @@ export function EvidenceBookPanel({
               {activeTab === "table" && hasResults ? (
                 <EvidenceBookResultsActions
                   activeView={resultsView}
+                  canMutate={canMutate}
+                  mutationDisabledReason={mutationDisabledReason}
                   onActiveViewChange={setResultsView}
                   onExport={handleExport}
                   onRerunMatching={() => void handleStartMatching(true)}
@@ -525,6 +555,8 @@ export function EvidenceBookPanel({
                 <EvidenceBookSetup
                   book={book}
                   canStartMatching={canStartMatching}
+                  canMutate={canMutate}
+                  mutationDisabledReason={mutationDisabledReason}
                   onEditMeta={() => setMetaDialogOpen(true)}
                   onStartGroupMatching={(group) => void handleStartGroupMatching(group)}
                   onCreateGroup={() => setGroupDialogState({ open: true })}
@@ -538,6 +570,8 @@ export function EvidenceBookPanel({
                 hasResults ? (
                   <EvidenceBookResults
                     book={book}
+                    canMutate={canMutate}
+                    mutationDisabledReason={mutationDisabledReason}
                     matchReport={matchReport}
                     activeView={resultsView}
                     focusTarget={tableFocusTarget}
@@ -579,6 +613,8 @@ export function EvidenceBookPanel({
                     book={book}
                     casePath={activeCasePath}
                     actionsPortal={viewActionsPortal}
+                    canMutateOrder={canMutate}
+                    mutationDisabledReason={mutationDisabledReason}
                   />
                 ) : (
                   <EvidenceUnavailableState
@@ -602,7 +638,7 @@ export function EvidenceBookPanel({
       <EvidenceFileDrawer />
 
       <AlertDialog
-        open={deleteTarget !== null}
+        open={deleteTarget !== null && canMutate}
         onOpenChange={(open) => {
           if (!open && !deleting) setDeleteTarget(null)
         }}
@@ -630,7 +666,7 @@ export function EvidenceBookPanel({
       </AlertDialog>
 
       <EvidenceMetaDialog
-        open={metaDialogOpen}
+        open={metaDialogOpen && canMutate}
         onOpenChange={setMetaDialogOpen}
         initialValue={book}
         onSave={handleSaveMeta}
@@ -645,7 +681,7 @@ export function EvidenceBookPanel({
       />
 
       <EvidenceGroupDialog
-        open={groupDialogState.open}
+        open={groupDialogState.open && canMutate}
         onOpenChange={(open) => setGroupDialogState((current) => ({ ...current, open }))}
         groupNumber={groupDialogState.initialValue?.groupNumber ?? book.groups.length + 1}
         initialValue={groupDialogState.initialValue}
@@ -653,7 +689,7 @@ export function EvidenceBookPanel({
       />
 
       <EvidenceProofItemDialog
-        open={proofItemDialogState.open}
+        open={proofItemDialogState.open && canMutate}
         onOpenChange={(open) => setProofItemDialogState((current) => ({ ...current, open }))}
         groupNumber={proofItemDialogState.group?.groupNumber ?? 1}
         sequence={

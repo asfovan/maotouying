@@ -31,6 +31,7 @@ interface ContractReviewConfigProps {
   onChange: (nextValue: ContractReviewConfig) => void
   onStart: () => void
   disabled?: boolean
+  disabledReason?: string
 }
 
 const REVIEW_STEPS = [
@@ -45,6 +46,7 @@ export function ContractReviewConfig({
   onChange,
   onStart,
   disabled = false,
+  disabledReason,
 }: ContractReviewConfigProps) {
   function toggleFocusArea(focusArea: ContractFocusArea) {
     const nextFocusAreas = value.focusAreas.includes(focusArea)
@@ -79,6 +81,8 @@ export function ContractReviewConfig({
             type="button"
             onClick={onStart}
             disabled={disabled}
+            tooltip={disabled ? disabledReason : undefined}
+            tooltipSide="bottom"
             className="h-8 shrink-0 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
           >
             <FileSearch className="size-3.5" aria-hidden="true" />

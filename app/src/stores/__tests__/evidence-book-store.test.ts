@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { WorkflowRunPermit } from "@/lib/workflow-authorization"
 import type { EvidenceBook } from "@/types/evidence"
+
+const TEST_PERMIT = {} as WorkflowRunPermit
 
 const fsMocks = vi.hoisted(() => ({
   listDirectory: vi.fn(),
@@ -66,6 +69,12 @@ const matchingMocks = vi.hoisted(() => ({
 
 const toastMocks = vi.hoisted(() => ({
   showToast: vi.fn(),
+}))
+
+const authorizationMocks = vi.hoisted(() => ({
+  beginWorkflowRun: vi.fn(),
+  bindWorkflowRunPermitToAbortSignal: vi.fn(),
+  finishWorkflowRun: vi.fn(),
 }))
 
 const appStoreState = vi.hoisted(() => ({
@@ -180,6 +189,12 @@ vi.mock("@/stores/toast-store", () => ({
   showToast: toastMocks.showToast,
 }))
 
+vi.mock("@/lib/workflow-authorization", () => ({
+  beginWorkflowRun: authorizationMocks.beginWorkflowRun,
+  bindWorkflowRunPermitToAbortSignal: authorizationMocks.bindWorkflowRunPermitToAbortSignal,
+  finishWorkflowRun: authorizationMocks.finishWorkflowRun,
+}))
+
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 
 const emptyBook: EvidenceBook = {
@@ -223,6 +238,8 @@ const bookWithBoundFiles: EvidenceBook = {
 describe("evidence-book-store", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    authorizationMocks.beginWorkflowRun.mockReturnValue(TEST_PERMIT)
+    authorizationMocks.bindWorkflowRunPermitToAbortSignal.mockReturnValue(vi.fn())
     useEvidenceBookStore.getState().resetForNewCase("/cases/demo")
 
     ocrMocks.getOcrAvailability.mockReturnValue({

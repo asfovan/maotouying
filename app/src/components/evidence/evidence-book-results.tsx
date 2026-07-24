@@ -70,6 +70,8 @@ interface EntrySavePatch {
 
 interface EvidenceBookResultsProps {
   book: EvidenceBook
+  canMutate: boolean
+  mutationDisabledReason?: string
   matchReport: string | null
   activeView: EvidenceBookResultsView
   focusTarget: (EvidenceCatalogTarget & { requestId: number }) | null
@@ -88,6 +90,8 @@ export type EvidenceBookResultsView = "table" | "report"
 
 interface EvidenceBookResultsActionsProps {
   activeView: EvidenceBookResultsView
+  canMutate: boolean
+  mutationDisabledReason?: string
   onActiveViewChange: (view: EvidenceBookResultsView) => void
   onExport: (target: "drafts" | "notes") => Promise<void>
   onRerunMatching: () => void
@@ -151,6 +155,8 @@ function blurInputOnEnter(event: React.KeyboardEvent<HTMLInputElement>) {
 
 export function EvidenceBookResultsActions({
   activeView,
+  canMutate,
+  mutationDisabledReason,
   onActiveViewChange,
   onExport,
   onRerunMatching,
@@ -204,7 +210,8 @@ export function EvidenceBookResultsActions({
         size="sm"
         className="h-8 rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
         onClick={onRerunMatching}
-        tooltip="重新匹配全部证据组"
+        disabled={!canMutate}
+        tooltip={!canMutate ? mutationDisabledReason : "重新匹配全部证据组"}
         tooltipSide="bottom"
       >
         <RefreshCw className="size-3.5" aria-hidden="true" />
@@ -216,6 +223,8 @@ export function EvidenceBookResultsActions({
 
 export function EvidenceBookResults({
   book,
+  canMutate,
+  mutationDisabledReason,
   matchReport,
   activeView,
   focusTarget,
@@ -242,6 +251,13 @@ export function EvidenceBookResults({
   const [cleaningStale, setCleaningStale] = useState(false)
   const [untrackedFilesDialogOpen, setUntrackedFilesDialogOpen] = useState(false)
   const [stalePathsExpanded, setStalePathsExpanded] = useState(false)
+
+  useEffect(() => {
+    if (!canMutate) {
+      setEditingEntry(null)
+      setBindingTargetEntry(null)
+    }
+  }, [canMutate, setBindingTargetEntry])
 
   useEffect(() => {
     setEntryDrafts(
@@ -316,6 +332,9 @@ export function EvidenceBookResults({
     { label: "待补充", value: stats.placeholder },
   ]
   function updateDraft(entryId: string, updates: Partial<EntryDraft>) {
+    if (!canMutate) {
+      return
+    }
     setEntryDrafts((current) => ({
       ...current,
       [entryId]: { ...(current[entryId] ?? {}), ...updates },
@@ -323,6 +342,7 @@ export function EvidenceBookResults({
   }
 
   async function handleSaveEntry(groupId: string, entry: EvidenceTableEntry) {
+    if (!canMutate) return
     const draft = entryDrafts[entry.id] ?? createEntryDraft(entry)
     const patch = buildEntrySavePatch(entry, draft)
     if (!hasEntrySavePatchChanges(entry, patch)) {
@@ -333,6 +353,7 @@ export function EvidenceBookResults({
   }
 
   async function handleSourceChange(groupId: string, entry: EvidenceTableEntry, value: string) {
+    if (!canMutate) return
     updateDraft(entry.id, { source: value })
     await onUpdateEntry(groupId, entry.id, {
       source: isSourceOption(value) ? value : undefined,
@@ -344,11 +365,14 @@ export function EvidenceBookResults({
     entry: EvidenceTableEntry,
     mode: EvidenceEntryEditMode,
   ) {
+    if (!canMutate) {
+      return
+    }
     setEditingEntry({ groupId, entry, mode })
   }
 
   async function handleSaveDetail(patch: EvidenceEntryEditPatch) {
-    if (!editingEntry) return
+    if (!editingEntry || !canMutate) return
     const { groupId, entry } = editingEntry
     const currentEntry =
       book.groups.find((g) => g.id === groupId)?.tableEntries.find((e) => e.id === entry.id) ?? entry
@@ -372,7 +396,7 @@ export function EvidenceBookResults({
   }
 
   async function handleCleanupStaleReferences() {
-    if (!casePath || cleaningStale) {
+    if (!casePath || !canMutate || cleaningStale) {
       return
     }
 
@@ -424,6 +448,8 @@ export function EvidenceBookResults({
                 icon={hasMatchingResults ? RefreshCw : FileSearch}
                 label={hasMatchingResults ? "重新匹配本组" : "匹配本组"}
                 onClick={() => onRerunGroupMatching(group)}
+                disabled={!canMutate}
+                disabledReason={mutationDisabledReason}
               />
             </div>
           </div>
@@ -483,8 +509,9 @@ export function EvidenceBookResults({
                             unstyled
                             type="button"
                             onClick={() => void onRemoveEntry(group.id, entry.id)}
+                            disabled={!canMutate}
                             className="shrink-0 rounded-full p-1 text-[var(--skill-muted-foreground)] hover:bg-destructive/10 hover:text-destructive"
-                            tooltip="删除此条目"
+                            tooltip={!canMutate ? mutationDisabledReason : "删除此条目"}
                           >
                             <Minus className="size-3.5" aria-hidden="true" />
                           </Button>
@@ -500,13 +527,18 @@ export function EvidenceBookResults({
                               setBindingTargetEntry({ groupId: group.id, entryId: entry.id })
                               onStartFileBinding()
                             }}
+                            disabled={!canMutate}
                             className={cn(
                               "shrink-0 rounded-full p-1 transition-colors",
                               isBindingTarget
                                 ? "bg-[var(--skill-accent)] text-[var(--skill-accent-foreground)]"
                                 : "text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]",
                             )}
-                            tooltip={isBindingTarget ? "取消当前目标条目" : "为当前条目绑定证据文件"}
+                            tooltip={!canMutate
+                              ? mutationDisabledReason
+                              : isBindingTarget
+                                ? "取消当前目标条目"
+                                : "为当前条目绑定证据文件"}
                           >
                             <Crosshair className="size-3.5" aria-hidden="true" />
                           </Button>
@@ -522,6 +554,7 @@ export function EvidenceBookResults({
                                   value={draft.number}
                                   onChange={(e) => updateDraft(entry.id, { number: e.target.value })}
                                   onBlur={() => void handleSaveEntry(group.id, entry)}
+                                  disabled={!canMutate}
                                   className="h-7 w-14 cursor-pointer rounded-lg border-transparent bg-transparent px-1 text-xs font-semibold shadow-none focus:cursor-text focus-visible:border-[var(--skill-border)] focus-visible:bg-[var(--skill-canvas)] md:text-xs"
                                 />
                               }
@@ -538,6 +571,7 @@ export function EvidenceBookResults({
                             onChange={(e) => updateDraft(entry.id, { name: e.target.value })}
                             onBlur={() => void handleSaveEntry(group.id, entry)}
                             onKeyDown={blurInputOnEnter}
+                            disabled={!canMutate}
                             className={INPUT_CLS}
                             placeholder="证据名称"
                           />
@@ -566,6 +600,7 @@ export function EvidenceBookResults({
                             onChange={(e) => updateDraft(entry.id, { datesText: e.target.value })}
                             onBlur={() => void handleSaveEntry(group.id, entry)}
                             onKeyDown={blurInputOnEnter}
+                            disabled={!canMutate}
                             className={cn(INPUT_CLS, "text-[var(--skill-muted-foreground)]")}
                             placeholder="日期（如 2021.9.6，多个顿号分隔）"
                           />
@@ -577,8 +612,9 @@ export function EvidenceBookResults({
                           unstyled
                           type="button"
                           onClick={() => openEntryDialog(group.id, entry, "content")}
+                          disabled={!canMutate}
                           className="min-h-8 w-full rounded-lg border border-transparent px-2 py-1.5 text-left hover:border-[var(--skill-border)] hover:bg-[var(--skill-muted)]"
-                          tooltip="点击编辑内容及证明对象"
+                          tooltip={!canMutate ? mutationDisabledReason : "点击编辑内容及证明对象"}
                         >
                           {entry.content ? (
                             <span className="block whitespace-pre-wrap break-words text-xs leading-5">
@@ -598,6 +634,7 @@ export function EvidenceBookResults({
                           <Select
                             value={draft.source}
                             onValueChange={(value) => void handleSourceChange(group.id, entry, String(value ?? ""))}
+                            disabled={!canMutate}
                           >
                             <SelectTrigger className="w-full">
                               <SelectValue placeholder="—" />
@@ -624,10 +661,13 @@ export function EvidenceBookResults({
                                 unstyled
                                 type="button"
                                 onClick={() => openEntryDialog(group.id, entry, "pageNumbers")}
+                                disabled={!canMutate}
                                 className="flex min-h-7 w-full flex-wrap items-center gap-1 rounded-lg border border-transparent px-1.5 py-1 text-left hover:border-[var(--skill-border)] hover:bg-[var(--skill-muted)]"
-                                tooltip={entry.manualPageNumbers
-                                  ? "当前为手工页码；点击调整或恢复自动页码"
-                                  : "由装册顺序自动生成；点击可手工调整"}
+                                tooltip={!canMutate
+                                  ? mutationDisabledReason
+                                  : entry.manualPageNumbers
+                                    ? "当前为手工页码；点击调整或恢复自动页码"
+                                    : "由装册顺序自动生成；点击可手工调整"}
                               >
                                 {splitPageNumberSegments(effectivePageNumbers).map((segment) => (
                                   <Badge key={segment} variant="primary" size="xs">
@@ -661,8 +701,9 @@ export function EvidenceBookResults({
                           unstyled
                           type="button"
                           onClick={() => void onAddEntry(group.id, entry.id)}
+                          disabled={!canMutate}
                           className="flex h-5 w-full items-center justify-start pl-5 text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-muted)] hover:text-[var(--skill-accent)]"
-                          tooltip="在此处插入新行"
+                          tooltip={!canMutate ? mutationDisabledReason : "在此处插入新行"}
                         >
                           <Plus className="size-3" aria-hidden="true" />
                         </Button>
@@ -680,6 +721,8 @@ export function EvidenceBookResults({
                           unstyled
                           type="button"
                           onClick={() => void onAddEntry(group.id, "")}
+                          disabled={!canMutate}
+                          tooltip={!canMutate ? mutationDisabledReason : "手工添加条目"}
                           className="inline-flex items-center gap-1 rounded-full border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-card)] px-3 py-1.5 text-xs hover:border-[var(--skill-accent)] hover:text-[var(--skill-accent)]"
                         >
                           <Plus className="size-3.5" aria-hidden="true" />
@@ -732,7 +775,8 @@ export function EvidenceBookResults({
                   size="sm"
                   className="h-7 rounded-full px-3 text-[11px] text-amber-800 dark:text-amber-300"
                   onClick={() => void handleCleanupStaleReferences()}
-                  disabled={cleaningStale}
+                  disabled={!canMutate || cleaningStale}
+                  tooltip={!canMutate ? mutationDisabledReason : undefined}
                 >
                   {cleaningStale ? "清理中…" : "一键清理"}
                 </Button>

@@ -41,12 +41,20 @@ import { getFileName, getFileStem, joinPath, relativePath } from "@/lib/path-uti
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { usePendingPatchStore } from "@/stores/pending-patch-store"
+import {
+  assertWorkflowRunPermit,
+  beginWorkflowRun,
+  bindWorkflowRunPermitToAbortSignal,
+  finishWorkflowRun,
+  type WorkflowRunPermit,
+} from "@/lib/workflow-authorization"
 import type { Case } from "@/types/case"
 
 export interface DesensitizationTaskInput {
   path: string
   configOverride?: {
     selectedFieldIds?: DesensitizationFieldId[]
+    fieldOverrides?: DocumentDesensitizationConfig["fieldOverrides"]
     customFields?: CustomDesensitizationField[]
   }
   outputMode?: "new_draft" | "patch_proposal"
@@ -69,6 +77,7 @@ export interface DesensitizationTaskResult {
   reviewNotes: ReviewNote[]
   durationMs: number
   summary?: string
+  result?: DocumentDesensitizationResult
   warnings?: string[]
   error?: { code: string; message: string }
 }
@@ -327,6 +336,7 @@ async function desensitizeDocumentText({
   config,
   signal,
   onProgress,
+  assertRunActive,
 }: {
   llmConfig: LlmConfig
   fileLabel: string
@@ -334,6 +344,7 @@ async function desensitizeDocumentText({
   config: DocumentDesensitizationConfig
   signal: AbortSignal
   onProgress: (progress: TaskProgress) => void
+  assertRunActive: () => void
 }): Promise<{ result: DocumentDesensitizationResult; chunkCount: number }> {
   const fieldStats = createInitialFieldStats(config)
   const regexResult = applyRegexFields(documentText, config)
@@ -351,6 +362,7 @@ async function desensitizeDocumentText({
   const outputChunks: string[] = []
 
   for (const [index, chunk] of chunks.entries()) {
+    assertRunActive()
     const chunkIndex = index + 1
     const chunkTotal = chunks.length
     const chunkLabel = chunks.length === 1 ? "" : `（${index + 1}/${chunks.length}）`
@@ -374,6 +386,7 @@ async function desensitizeDocumentText({
       }),
       signal,
     )
+    assertRunActive()
     const entities = parseEntityResponse(response)
 
     onProgress({
@@ -382,6 +395,7 @@ async function desensitizeDocumentText({
       progressRatio: getTaskProgressRatio("organizing"),
     })
     const localResult = applyLocalEntityReplacements(chunk, entities, registry, config)
+    assertRunActive()
     applyFieldStatUpdates(fieldStats, localResult.fieldStats)
     outputChunks.push(localResult.text)
   }
@@ -405,6 +419,7 @@ function buildConfig(input: DesensitizationTaskInput): DocumentDesensitizationCo
     selectedFieldIds:
       input.configOverride?.selectedFieldIds ??
       DEFAULT_DOCUMENT_DESENSITIZATION_CONFIG.selectedFieldIds,
+    fieldOverrides: input.configOverride?.fieldOverrides,
     customFields: input.configOverride?.customFields ?? [],
   }
 }
@@ -451,6 +466,8 @@ export async function runDocumentDesensitizationTask(
     casePath: string
     llmConfig?: LlmConfig
     abortSignal?: AbortSignal
+    onAbortController?: (controller: AbortController) => void
+    onSourceText?: (text: string) => void
     onProgress?: (progress: TaskProgress) => void
     conversationId?: string
     messageId?: string
@@ -461,12 +478,21 @@ export async function runDocumentDesensitizationTask(
   const currentCase = getCaseForTask(ctx.casePath)
   const llmConfig = ctx.llmConfig ?? useAppStore.getState().llmConfig
   const controller = new AbortController()
-  const signal = ctx.abortSignal ?? controller.signal
+  const abortFromParent = () => controller.abort()
+  if (ctx.abortSignal?.aborted) {
+    controller.abort()
+  } else {
+    ctx.abortSignal?.addEventListener("abort", abortFromParent, { once: true })
+  }
+  ctx.onAbortController?.(controller)
+  const signal = controller.signal
   const config = buildConfig(input)
   const filePath = input.path
   const fileLabel = relativePath(currentCase.path, filePath) ?? getFileName(filePath)
   const outputMode = input.outputMode ?? "new_draft"
   const backgroundStore = useBackgroundTaskStore.getState()
+  let permit: WorkflowRunPermit | null = null
+  let releasePermitAbortBinding: (() => void) | null = null
 
   const updateProgress = (progress: TaskProgress) => {
     ctx.onProgress?.(progress)
@@ -476,17 +502,19 @@ export async function runDocumentDesensitizationTask(
     })
   }
 
-  backgroundStore.addTask({
-    id: taskId,
-    taskType: "document-desensitization",
-    label: `文档脱敏：${fileLabel}`,
-    sourceFilePath: filePath,
-    startedAt,
-    abort: () => controller.abort(),
-    open: () => useAppStore.getState().setActiveView("document-desensitization"),
-  })
-
   try {
+    permit = beginWorkflowRun("document_desensitization")
+    releasePermitAbortBinding = bindWorkflowRunPermitToAbortSignal(permit, signal)
+    backgroundStore.addTask({
+      id: taskId,
+      taskType: "document-desensitization",
+      label: `文档脱敏：${fileLabel}`,
+      sourceFilePath: filePath,
+      startedAt,
+      abort: () => controller.abort(),
+      open: () => useAppStore.getState().setActiveView("document-desensitization"),
+    })
+
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
       throw createAppError("MISSING_CONFIG", configError)
@@ -518,6 +546,8 @@ export async function runDocumentDesensitizationTask(
         })
       },
     })
+    assertWorkflowRunPermit(permit, "document_desensitization")
+    ctx.onSourceText?.(organizedMarkdown)
 
     updateProgress({
       phase: "redacting",
@@ -531,14 +561,18 @@ export async function runDocumentDesensitizationTask(
       config,
       signal,
       onProgress: updateProgress,
+      assertRunActive: () => assertWorkflowRunPermit(permit!, "document_desensitization"),
     })
+    assertWorkflowRunPermit(permit, "document_desensitization")
 
     const completedAt = new Date()
     const durationMs = getDuration(startedAt)
     const reviewNotes = getReviewNotes(result.fields)
 
     if (outputMode === "patch_proposal") {
+      assertWorkflowRunPermit(permit, "document_desensitization")
       const baseSha256 = await sha256Text(organizedMarkdown)
+      assertWorkflowRunPermit(permit, "document_desensitization")
       const replacements: TextReplacement[] = [
         {
           original: organizedMarkdown,
@@ -559,6 +593,7 @@ export async function runDocumentDesensitizationTask(
         reviewNotes,
         diffPreview: diff.diffPreview,
       })
+      assertWorkflowRunPermit(permit, "document_desensitization")
       backgroundStore.updateTask(taskId, {
         status: "done",
         progress: "文档脱敏补丁已生成",
@@ -593,8 +628,11 @@ export async function runDocumentDesensitizationTask(
       outputPath,
       durationMs,
     }
+    assertWorkflowRunPermit(permit, "document_desensitization")
     await writeFile(outputPath, resultWithOutput.redactedMarkdown)
+    assertWorkflowRunPermit(permit, "document_desensitization")
     await refreshCaseFiles(currentCase.path)
+    assertWorkflowRunPermit(permit, "document_desensitization")
 
     const customFieldCount = getActiveCustomDesensitizationFields(config).length
     const record: DocumentDesensitizationHistoryRecord = {
@@ -615,6 +653,7 @@ export async function runDocumentDesensitizationTask(
     }
 
     const warnings: string[] = []
+    assertWorkflowRunPermit(permit, "document_desensitization")
     try {
       await appendDocumentDesensitizationRecord(currentCase.path, record)
     } catch (historyError) {
@@ -622,6 +661,7 @@ export async function runDocumentDesensitizationTask(
         `脱敏草稿已保存，但历史记录保存失败：${historyError instanceof Error ? historyError.message : String(historyError)}`,
       )
     }
+    assertWorkflowRunPermit(permit, "document_desensitization")
     backgroundStore.updateTask(taskId, {
       status: "done",
       progress: "文档脱敏已完成",
@@ -638,15 +678,23 @@ export async function runDocumentDesensitizationTask(
       reviewNotes,
       durationMs,
       summary: resultWithOutput.summary,
+      result: resultWithOutput,
       ...(warnings.length > 0 ? { warnings } : {}),
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    backgroundStore.updateTask(taskId, {
-      status: "error",
-      error: message,
-      progress: `文档脱敏失败：${message}`,
-    })
+    const aborted = controller.signal.aborted
+    backgroundStore.updateTask(taskId, aborted
+      ? {
+          status: "done",
+          error: null,
+          progress: "文档脱敏已取消",
+        }
+      : {
+          status: "error",
+          error: message,
+          progress: `文档脱敏失败：${message}`,
+        })
 
     return {
       taskId,
@@ -656,9 +704,19 @@ export async function runDocumentDesensitizationTask(
       reviewNotes: [],
       durationMs: getDuration(startedAt),
       error: {
-        code: message === "aborted" ? "ABORTED" : "DOCUMENT_DESENSITIZATION_FAILED",
+        code: aborted || message === "aborted"
+          ? "ABORTED"
+          : message.includes("PERMISSION_DENIED")
+            ? "WORKFLOW_NOT_AUTHORIZED"
+            : "DOCUMENT_DESENSITIZATION_FAILED",
         message,
       },
     }
+  } finally {
+    releasePermitAbortBinding?.()
+    if (permit) {
+      finishWorkflowRun(permit)
+    }
+    ctx.abortSignal?.removeEventListener("abort", abortFromParent)
   }
 }

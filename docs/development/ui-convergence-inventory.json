@@ -184,9 +184,9 @@
         "src/components/ui/dialog.tsx",
         "src/components/update/mandatory-update-dialog.tsx",
         "src/components/workflows/vip-required-dialog.tsx",
+        "src/components/workflows/workflow-access-notice.tsx",
         "src/components/workflows/workflow-card.tsx",
         "src/components/workflows/workflow-frame.tsx",
-        "src/components/workflows/workflow-vip-guard.tsx",
         "src/main.tsx"
       ],
       "modifications": "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。"

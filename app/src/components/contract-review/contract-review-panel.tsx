@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react"
+import { useEffect, useState, type ReactNode } from "react"
 import { FileSearch, RefreshCw, TriangleAlert } from "lucide-react"
+import { WorkflowAccessNotice } from "@/components/workflows/workflow-access-notice"
 import { fileExists, listDirectory, writeFile } from "@/commands/fs"
 import { exportToDocx } from "@/lib/draft-export-docx"
 import { markdownToHtml } from "@/lib/draft-markdown-bridge"
@@ -18,6 +19,7 @@ import { useAppStore } from "@/stores/app-store"
 import { useContractReviewStore } from "@/stores/contract-review-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { createAppError, toAppError } from "@/lib/app-error"
+import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { Button } from "@/components/ui/button"
 import { ContractReviewConfig as ContractReviewConfigView } from "./contract-review-config"
 import { ContractReviewProgress } from "./contract-review-progress"
@@ -34,6 +36,11 @@ function buildReviewBaseName(filePath: string, reviewedAt: Date) {
 }
 
 export function ContractReviewPanel() {
+  const executeDecision = useWorkflowActionDecision("contract_review", "execute")
+  const canExecute = executeDecision.allowed
+  const executeDisabledReason = canExecute
+    ? undefined
+    : `${executeDecision.message} ${executeDecision.hint}`
   const currentCase = useAppStore((state) => state.currentCase)
   const llmConfig = useAppStore((state) => state.llmConfig)
   const contractReviewFile = useAppStore((state) => state.contractReviewFile)
@@ -48,6 +55,15 @@ export function ContractReviewPanel() {
   const [savingNote, setSavingNote] = useState(false)
   const [savingDraft, setSavingDraft] = useState(false)
   const [exportingDocx, setExportingDocx] = useState(false)
+
+  function withAccessNotice(content: ReactNode) {
+    return (
+      <div className="flex h-full min-h-0 flex-col">
+        <WorkflowAccessNotice decision={executeDecision} />
+        <div className="min-h-0 flex-1">{content}</div>
+      </div>
+    )
+  }
 
   useEffect(() => {
     if (!contractReviewFile) {
@@ -298,7 +314,7 @@ export function ContractReviewPanel() {
   }
 
   if (!contractReviewFile) {
-    return (
+    return withAccessNotice(
       <div className="skills-reference-surface flex h-full items-center justify-center bg-[var(--skill-canvas)] p-6 text-[var(--skill-foreground)]">
         <div className="flex max-w-md flex-col items-center rounded-[22px] border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-card)] px-8 py-10 text-center">
           <div className="flex size-12 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
@@ -314,34 +330,36 @@ export function ContractReviewPanel() {
             <span className="rounded-full bg-[var(--skill-muted)] px-2 py-1">生成报告</span>
           </div>
         </div>
-      </div>
+      </div>,
     )
   }
 
   if (phase === "configuring") {
-    return (
+    return withAccessNotice(
       <ContractReviewConfigView
         filePath={contractReviewFile}
         value={config}
         onChange={(newConfig: ContractReviewConfig) => reviewStore.setConfig(newConfig)}
         onStart={() => void handleStartReview()}
-      />
+        disabled={!canExecute}
+        disabledReason={executeDisabledReason}
+      />,
     )
   }
 
   if (phase === "analyzing_elements" || phase === "analyzing_risks" || phase === "analyzing_summary") {
-    return (
+    return withAccessNotice(
       <ContractReviewProgress
         phase={phase}
         fileLabel={relativePath(currentCase?.path ?? "", contractReviewFile) ?? getFileName(contractReviewFile)}
         message={progressMessage || "正在执行合同审查..."}
         onCancel={() => reviewStore.cancel()}
-      />
+      />,
     )
   }
 
   if (phase === "done" && result && reviewedAt) {
-    return (
+    return withAccessNotice(
       <ContractReviewResults
         fileLabel={relativePath(currentCase?.path ?? "", contractReviewFile) ?? getFileName(contractReviewFile)}
         config={config}
@@ -351,14 +369,16 @@ export function ContractReviewPanel() {
         onSaveDraft={() => void handleSaveDraft()}
         onExportDocx={() => void handleExportDocx()}
         onRetry={() => reviewStore.retryFromConfig()}
+        retryDisabled={!canExecute}
+        retryDisabledReason={executeDisabledReason}
         savingNote={savingNote}
         savingDraft={savingDraft}
         exportingDocx={exportingDocx}
-      />
+      />,
     )
   }
 
-  return (
+  return withAccessNotice(
     <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
         <header className="flex min-w-0 items-center gap-3 border-b border-[var(--skill-border)] pb-3">
@@ -408,6 +428,8 @@ export function ContractReviewPanel() {
               size="sm"
               className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
               onClick={() => reviewStore.retryFromConfig()}
+              disabled={!canExecute}
+              tooltip={executeDisabledReason}
             >
               调整配置
             </Button>
@@ -416,6 +438,8 @@ export function ContractReviewPanel() {
               size="sm"
               className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
               onClick={() => void handleStartReview()}
+              disabled={!canExecute}
+              tooltip={executeDisabledReason}
             >
               <RefreshCw className="size-3.5" aria-hidden="true" />
               直接重试
@@ -423,6 +447,6 @@ export function ContractReviewPanel() {
           </div>
         </section>
       </div>
-    </div>
+    </div>,
   )
 }

@@ -44,6 +44,7 @@ import {
 } from "@/lib/document-text"
 import { getFileCategory } from "@/lib/file-types"
 import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
+import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import {
   formatPathForClipboard,
   getFileName,
@@ -56,6 +57,7 @@ import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
+import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { openAssistantWindow } from "@/lib/assistant-window"
 import {
@@ -698,7 +700,13 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                       onFocus={closeSkillMenu}
                       onClick={() => {
                         setMenu(null)
-                        setPendingGenerationTarget(menu.node.path)
+                        const decision = getWorkflowActionDecision("timeline", "execute")
+                        if (decision.allowed) {
+                          setPendingGenerationTarget(menu.node.path)
+                        } else {
+                          setPendingGenerationTarget(null)
+                          showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
+                        }
                         setActiveView("timeline")
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
@@ -717,6 +725,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         setMenu(null)
                         setContractReviewFile(menu.node.path)
                         setActiveView("contract-review")
+                        const decision = getWorkflowActionDecision("contract_review", "execute")
+                        if (!decision.allowed) {
+                          showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
+                        }
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                     >
@@ -732,7 +744,17 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                       onFocus={closeSkillMenu}
                       onClick={() => {
                         setMenu(null)
-                        requestDocumentDesensitizationRun(menu.node.path)
+                        const decision = getWorkflowActionDecision(
+                          "document_desensitization",
+                          "execute",
+                        )
+                        if (decision.allowed) {
+                          requestDocumentDesensitizationRun(menu.node.path)
+                        } else {
+                          setDocumentDesensitizationFile(menu.node.path)
+                          useDocumentDesensitizationStore.getState().resetForNewFile(menu.node.path)
+                          showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
+                        }
                         setActiveView("document-desensitization")
                       }}
                       className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"

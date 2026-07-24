@@ -23,14 +23,6 @@ export type WorkflowEntitlementVerification = {
   expiresAtMs: number
 }
 
-export type WorkflowAccessDecision =
-  | { allowed: true; reason: "lease" | "free-after-expiry" }
-  | {
-      allowed: false
-      reason: "disabled" | "vip-required" | "verification-required" | "pending-verification"
-      message: string
-    }
-
 export async function verifyWorkflowEntitlement(
   token: string,
   userId: number,
@@ -82,49 +74,4 @@ export function isWorkflowEntitlementExpiring(
     && lease.status === "valid"
     && lease.expiresAtMs - now <= WORKFLOW_ENTITLEMENT_REFRESH_WINDOW_MS,
   )
-}
-
-export function decideWorkflowAccess(
-  lease: WorkflowEntitlementVerification | null,
-  workflowKey: string,
-  now = Date.now(),
-): WorkflowAccessDecision {
-  if (!lease) {
-    return {
-      allowed: false,
-      reason: "pending-verification",
-      message: "会员状态尚未完成验证，请稍后重试。",
-    }
-  }
-
-  if (!lease.enabledWorkflows.includes(workflowKey)) {
-    return {
-      allowed: false,
-      reason: "disabled",
-      message: "该工作流当前已停用。",
-    }
-  }
-
-  const expired = lease.status === "expired" || lease.expiresAtMs <= now
-  if (!expired && lease.allowedWorkflows.includes(workflowKey)) {
-    return { allowed: true, reason: "lease" }
-  }
-
-  if (expired && lease.freeWorkflows.includes(workflowKey)) {
-    return { allowed: true, reason: "free-after-expiry" }
-  }
-
-  if (expired) {
-    return {
-      allowed: false,
-      reason: "verification-required",
-      message: "会员状态需要联网验证。",
-    }
-  }
-
-  return {
-    allowed: false,
-    reason: "vip-required",
-    message: "当前账号尚未开通该 VIP 工作流。",
-  }
 }

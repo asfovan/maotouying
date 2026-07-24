@@ -5,6 +5,7 @@ import * as userApi from "@/lib/api/user"
 import { syncManagedGatewayKeyFromAccount, type AuthKeyRotatedSource } from "@/lib/account-key-sync"
 import { ApiError, getErrorMessage } from "@/lib/api-client"
 import { saveLlmConfig } from "@/lib/project-store"
+import { invalidateWorkflowRunPermits } from "@/lib/workflow-run-permit-registry"
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import {
@@ -141,6 +142,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   hydrate: async () => {
+    invalidateWorkflowRunPermits()
     const generation = get().generation + 1
     set({ generation, status: "authenticating", error: null })
 
@@ -288,6 +290,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   login: async (email, password, turnstileToken) => {
+    invalidateWorkflowRunPermits()
     const generation = get().generation + 1
     set({ generation, status: "authenticating", profile: null, error: null })
 
@@ -341,6 +344,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   register: async (req) => {
+    invalidateWorkflowRunPermits()
     const generation = get().generation + 1
     set({ generation, status: "authenticating", profile: null, error: null })
 
@@ -438,6 +442,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return false
     }
 
+    if ((get().user?.id ?? null) !== (user?.id ?? null)) {
+      invalidateWorkflowRunPermits()
+    }
     set({
       status: get().status === "authenticating" ? "authenticating" : "authenticated",
       accessToken: tokens.accessToken,
@@ -451,6 +458,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   clearSession: async () => {
+    invalidateWorkflowRunPermits()
     const generation = get().generation + 1
     set({
       ...INITIAL_AUTH_STATE,
@@ -472,12 +480,14 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   reloadSharedSession: async () => {
+    const previousUserId = get().user?.id ?? null
     const generation = get().generation + 1
     const [tokens, user] = await Promise.all([
       accountStore.getAuthTokens(),
       accountStore.getAuthUser(),
     ])
     if (!tokens) {
+      invalidateWorkflowRunPermits()
       set({ ...INITIAL_AUTH_STATE, generation, status: "unauthenticated" })
       useWorkflowEntitlementStore.setState({
         status: "missing",
@@ -486,6 +496,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         refreshError: null,
       })
       return
+    }
+    if (previousUserId !== (user?.id ?? null)) {
+      invalidateWorkflowRunPermits()
     }
     if (user) {
       await useWorkflowEntitlementStore.getState().hydrate(user.id)

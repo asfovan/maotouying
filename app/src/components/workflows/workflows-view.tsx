@@ -2,38 +2,58 @@ import { useState } from "react"
 import { CircleAlert } from "lucide-react"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useWorkflowConfigs } from "@/hooks/use-workflow-configs"
-import { decideWorkflowAccess } from "@/lib/workflow-entitlement"
+import {
+  getWorkflowActionDecision,
+  useWorkflowActionDecision,
+  type WorkflowActionDecision,
+} from "@/lib/workflow-authorization"
 import { enterWorkflow } from "@/lib/workflow-entry"
 import { WORKFLOW_META } from "@/lib/workflow-meta"
 import { showToast } from "@/stores/toast-store"
 import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
-import { VipRequiredDialog } from "./vip-required-dialog"
 import { WorkflowCard, type WorkflowCardState } from "./workflow-card"
 import type { WorkflowConfig } from "@/lib/api/workflows"
 import type { WorkflowMeta } from "@/lib/workflow-meta"
 
 type WorkflowScope = "all" | "vip" | "free"
 
-function cardState(workflowKey: string, now: number): WorkflowCardState {
-  const lease = useWorkflowEntitlementStore.getState().lease
-  if (!lease) return "pending"
-  if (!lease.enabledWorkflows.includes(workflowKey)) return "disabled"
-  const expired = lease.status === "expired" || lease.expiresAtMs <= now
-  if (expired && !lease.freeWorkflows.includes(workflowKey)) return "expired"
-  if (lease.freeWorkflows.includes(workflowKey)) return "free"
-  if (lease.allowedWorkflows.includes(workflowKey)) {
-    return lease.isVip ? "vip" : "available"
+function cardState(
+  config: WorkflowConfig,
+  decision: WorkflowActionDecision,
+): WorkflowCardState {
+  if (!decision.allowed) {
+    if (decision.reason === "disabled") return "disabled"
+    if (decision.reason === "verification-required") return "expired"
+    if (decision.reason === "pending-verification") return "pending"
   }
-  return "vip"
+  if (config.is_free || !config.vip_only) return "free"
+  return config.vip_only ? "vip" : "available"
+}
+
+function WorkflowCatalogCard({
+  config,
+  meta,
+  onEnter,
+}: {
+  config: WorkflowConfig
+  meta: WorkflowMeta
+  onEnter: () => void
+}) {
+  const decision = useWorkflowActionDecision(config.key, "execute")
+  return (
+    <WorkflowCard
+      meta={meta}
+      config={config}
+      state={cardState(config, decision)}
+      onEnter={onEnter}
+    />
+  )
 }
 
 export function WorkflowsView() {
   const { data: configs, error, source } = useWorkflowConfigs()
-  const lease = useWorkflowEntitlementStore((state) => state.lease)
   const refreshError = useWorkflowEntitlementStore((state) => state.refreshError)
   const [scope, setScope] = useState<WorkflowScope>("all")
-  const [dialogOpen, setDialogOpen] = useState(false)
-  const [pendingTitle, setPendingTitle] = useState<string | undefined>(undefined)
 
   const workflowItems = configs.flatMap((config) => {
     const meta = WORKFLOW_META[config.key]
@@ -46,21 +66,11 @@ export function WorkflowsView() {
   })
 
   function handleCardEnter(meta: WorkflowMeta, config: WorkflowConfig) {
-    if (config.key === "timeline") {
-      enterWorkflow(meta.view)
-      return
+    enterWorkflow(meta.view)
+    const decision = getWorkflowActionDecision(config.key, "execute")
+    if (!decision.allowed) {
+      showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
     }
-    const decision = decideWorkflowAccess(lease, config.key)
-    if (decision.allowed) {
-      enterWorkflow(meta.view)
-      return
-    }
-    if (decision.reason === "vip-required") {
-      setPendingTitle(meta.title)
-      setDialogOpen(true)
-      return
-    }
-    showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
   }
 
   return (
@@ -98,7 +108,9 @@ export function WorkflowsView() {
           <div className="my-4 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
             <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             <p className="leading-5">
-              {error ? `目录更新失败，继续显示${source === "builtin" ? "内置目录" : "本地缓存"}：${error}` : refreshError}
+              {error
+                ? `目录更新失败，继续显示${source === "builtin" ? "内置目录" : "本地缓存"}：${error}`
+                : refreshError}
             </p>
           </div>
         ) : (
@@ -108,11 +120,10 @@ export function WorkflowsView() {
         <div className="grid min-w-0 grid-cols-1 items-stretch gap-5 sm:grid-cols-2 lg:grid-cols-3">
           {visibleWorkflowItems.map(({ config, meta }) => {
             return (
-              <WorkflowCard
+              <WorkflowCatalogCard
                 key={config.key}
                 meta={meta}
                 config={config}
-                state={cardState(config.key, Date.now())}
                 onEnter={() => handleCardEnter(meta, config)}
               />
             )
@@ -120,12 +131,6 @@ export function WorkflowsView() {
         </div>
       </div>
 
-      <VipRequiredDialog
-        open={dialogOpen}
-        onOpenChange={setDialogOpen}
-        workflowTitle={pendingTitle}
-        membershipEnabled
-      />
     </div>
   )
 }

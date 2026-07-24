@@ -12,13 +12,18 @@ import {
   type TimelineGenerationProgress,
 } from "@/lib/timeline-generator"
 import { readTimelineEvents } from "@/lib/timeline-events-persistence"
-import { assertTimelineWriteAccess } from "@/lib/timeline-write-access"
 import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import { getFileName, normalizePath } from "@/lib/path-utils"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
+import {
+  beginWorkflowRun,
+  bindWorkflowRunPermitToAbortSignal,
+  finishWorkflowRun,
+  type WorkflowRunPermit,
+} from "@/lib/workflow-authorization"
 import type { TimelineEvent } from "@/types/timeline"
 
 export type TimelineExtractionScope = "file" | "case"
@@ -222,6 +227,8 @@ export async function runTimelineExtractionTask(
   const backgroundStore = useBackgroundTaskStore.getState()
   let sourceFilePath = getTimelineDirectoryPath(casePath)
   let sourceFiles: string[] = []
+  let permit: WorkflowRunPermit | null = null
+  let releasePermitAbortBinding: (() => void) | null = null
 
   const updateProgress = (progress: TimelineGenerationProgress) => {
     ctx.onProgress?.(progress)
@@ -232,7 +239,8 @@ export async function runTimelineExtractionTask(
   }
 
   try {
-    assertTimelineWriteAccess()
+    permit = beginWorkflowRun("timeline")
+    releasePermitAbortBinding = bindWorkflowRunPermitToAbortSignal(permit, controller.signal)
     const configError = validateChatLlmConfig(llmConfig)
     if (configError) {
       throw createAppError("MISSING_CONFIG", configError)
@@ -257,6 +265,7 @@ export async function runTimelineExtractionTask(
       mode: target.mode,
       targetFile: target.targetFile,
       config: llmConfig,
+      permit,
       signal: controller.signal,
       onProgress: updateProgress,
     })
@@ -320,6 +329,10 @@ export async function runTimelineExtractionTask(
       error: { code, message },
     }
   } finally {
+    releasePermitAbortBinding?.()
+    if (permit) {
+      finishWorkflowRun(permit)
+    }
     ctx.abortSignal?.removeEventListener("abort", abortFromParent)
   }
 }

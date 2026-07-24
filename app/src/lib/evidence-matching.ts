@@ -1,5 +1,9 @@
 import { streamChat, type ChatMessage, type ToolCallRequest, type ToolDefinition } from "@/lib/llm-client"
 import { stripEvidenceFileNames } from "@/lib/evidence-display"
+import {
+  assertWorkflowRunPermit,
+  type WorkflowRunPermit,
+} from "@/lib/workflow-authorization"
 import { normalizePath } from "@/lib/path-utils"
 import type { LlmConfig } from "@/stores/app-store"
 import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
@@ -25,6 +29,7 @@ interface MatchProofItemParams {
   book: EvidenceBook
   documents: EvidenceMatchDocument[]
   signal: AbortSignal
+  permit: WorkflowRunPermit
 }
 
 const MATCH_RESULT_TOOL: ToolDefinition = {
@@ -168,7 +173,7 @@ function buildMessages({
   group,
   book,
   documents,
-}: Omit<MatchProofItemParams, "llmConfig" | "signal">): ChatMessage[] {
+}: Omit<MatchProofItemParams, "llmConfig" | "signal" | "permit">): ChatMessage[] {
   const systemPrompt = [
     "你是一名法律助理，负责将证明条目与证据材料一一对应。",
     "你只能基于提供的证据材料清单和 OCR 摘要进行匹配，不得编造不存在的文件。",
@@ -221,7 +226,9 @@ export async function matchProofItem({
   book,
   documents,
   signal,
+  permit,
 }: MatchProofItemParams): Promise<MatchedEvidenceEntry[]> {
+  assertWorkflowRunPermit(permit, "evidence_book")
   if (documents.length === 0) {
     return [createPlaceholderEntry(proofItem)]
   }
@@ -250,6 +257,8 @@ export async function matchProofItem({
       tools: [MATCH_RESULT_TOOL],
     },
   )
+
+  assertWorkflowRunPermit(permit, "evidence_book")
 
   if (streamError) {
     throw streamError

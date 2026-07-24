@@ -13,7 +13,7 @@ import {
 } from "@/lib/timeline-index"
 import { TIMELINE_EXTRACTOR_VERSION } from "@/lib/timeline-config"
 import { removeGeneratedTimelineSource } from "@/lib/timeline-events-persistence"
-import { canWriteTimelineEvents } from "@/lib/timeline-write-access"
+import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { normalizePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
@@ -180,7 +180,7 @@ export const useTimelineFilesStore = create<TimelineFilesState>((set, get) => ({
       const relative = await deleteTimelineWorkspaceFile(casePath, path)
       await removeTimelineRecord(casePath, relative)
 
-      if (canWriteTimelineEvents()) {
+      if (getWorkflowActionDecision("timeline", "mutate").allowed) {
         try {
           await removeGeneratedTimelineSource(casePath, relative)
           const timelineEvents = useTimelineEventsStore.getState()

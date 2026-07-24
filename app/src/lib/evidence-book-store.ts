@@ -7,6 +7,11 @@ import {
 } from "@/lib/evidence-page-numbers"
 import { nextId, readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
+import {
+  assertWorkflowAction,
+  assertWorkflowRunPermit,
+  type WorkflowRunPermit,
+} from "@/lib/workflow-authorization"
 import type { FileNode } from "@/types/case"
 import type { EvidenceBook, EvidenceGroup, EvidenceTableEntry, PageMap, ProofItem } from "@/types/evidence"
 
@@ -19,6 +24,19 @@ const EVIDENCE_BOOK_FILE = ".zhenguo/evidence-book.json"
 const PAGE_MAP_FILE = ".zhenguo/page-map.json"
 const PAGE_COUNT_FILE = ".zhenguo/page-count.json"
 const PAGE_ORDER_FILE = ".zhenguo/page-order.json"
+
+interface EvidenceBookWriteAccess {
+  capability?: "prepare" | "mutate"
+  permit?: WorkflowRunPermit
+}
+
+function assertEvidenceBookWriteAccess(access?: EvidenceBookWriteAccess) {
+  if (access?.permit) {
+    assertWorkflowRunPermit(access.permit, "evidence_book")
+    return
+  }
+  assertWorkflowAction("evidence_book", access?.capability ?? "mutate")
+}
 
 function now() {
   return new Date().toISOString()
@@ -249,7 +267,12 @@ function deriveEntryPlaceholderState(
   return !(nextName && nextName !== "待补充" && nextContent && nextFilePaths.length > 0)
 }
 
-async function writeHydratedEvidenceBook(casePath: string, book: EvidenceBook) {
+async function writeHydratedEvidenceBook(
+  casePath: string,
+  book: EvidenceBook,
+  access?: EvidenceBookWriteAccess,
+) {
+  assertEvidenceBookWriteAccess(access)
   const nextBook = hydrateEvidenceBook({
     ...book,
     updatedAt: now(),
@@ -258,9 +281,13 @@ async function writeHydratedEvidenceBook(casePath: string, book: EvidenceBook) {
   return nextBook
 }
 
-async function updateEvidenceBook(casePath: string, updater: (book: EvidenceBook) => EvidenceBook) {
+async function updateEvidenceBook(
+  casePath: string,
+  updater: (book: EvidenceBook) => EvidenceBook,
+  access?: EvidenceBookWriteAccess,
+) {
   const currentBook = await readEvidenceBook(casePath)
-  return writeHydratedEvidenceBook(casePath, updater(currentBook))
+  return writeHydratedEvidenceBook(casePath, updater(currentBook), access)
 }
 
 function deriveEntryPageNumbers(
@@ -344,8 +371,12 @@ export async function readEvidenceBook(casePath: string): Promise<EvidenceBook> 
   }
 }
 
-export async function writeEvidenceBook(casePath: string, book: EvidenceBook): Promise<void> {
-  await writeHydratedEvidenceBook(casePath, book)
+export async function writeEvidenceBook(
+  casePath: string,
+  book: EvidenceBook,
+  permit?: WorkflowRunPermit,
+): Promise<void> {
+  await writeHydratedEvidenceBook(casePath, book, { permit })
 }
 
 export async function updateEvidenceBookMeta(
@@ -549,6 +580,7 @@ export async function checkpointEvidenceMatchBatch(
   entries: Array<Omit<EvidenceTableEntry, "id"> & { id?: string }>,
   statusUpdates: Array<{ itemId: string; status: ProofItem["status"] }>,
   checkpoint: NonNullable<EvidenceBook["matchCheckpoint"]>,
+  permit: WorkflowRunPermit,
 ): Promise<EvidenceBook> {
   return updateEvidenceBook(casePath, (book) => {
     const existingIds = book.groups.flatMap((group) =>
@@ -582,7 +614,7 @@ export async function checkpointEvidenceMatchBatch(
         }
       }),
     }
-  })
+  }, { permit })
 }
 
 export async function updateTableEntry(
@@ -649,6 +681,7 @@ export async function readPageMap(casePath: string): Promise<PageMap> {
 }
 
 export async function writePageMap(casePath: string, map: PageMap): Promise<void> {
+  assertWorkflowAction("evidence_book", "prepare")
   await writeJsonFile(getPageMapFilePath(casePath), normalizePageMap(map))
 }
 
@@ -661,6 +694,7 @@ export async function writePageCountMap(
   casePath: string,
   map: Record<string, number>,
 ): Promise<void> {
+  assertWorkflowAction("evidence_book", "prepare")
   await writeJsonFile(getPageCountFilePath(casePath), normalizePageCountMap(map))
 }
 
@@ -682,6 +716,7 @@ export async function readPageOrder(casePath: string): Promise<string[] | null> 
 }
 
 export async function writePageOrder(casePath: string, order: string[] | null): Promise<void> {
+  assertWorkflowAction("evidence_book", "mutate")
   const normalized = order
     ? Array.from(new Set(order.map(normalizeEvidenceFilePath).filter(Boolean)))
     : null
@@ -743,7 +778,10 @@ export async function removeTableEntry(casePath: string, groupId: string, entryI
   }))
 }
 
-export async function applyPageMap(casePath: string): Promise<void> {
+export async function applyPageMap(
+  casePath: string,
+  permit?: WorkflowRunPermit,
+): Promise<void> {
   const [book, pageMap, pageCountMap] = await Promise.all([
     readEvidenceBook(casePath),
     readPageMap(casePath),
@@ -769,7 +807,7 @@ export async function applyPageMap(casePath: string): Promise<void> {
         }
       }),
     })),
-  })
+  }, permit ? { permit } : { capability: "prepare" })
 }
 
 const SYNC_CHECK_EXTENSIONS = new Set(["pdf", "jpg", "jpeg", "png", "docx"])

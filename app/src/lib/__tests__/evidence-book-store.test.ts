@@ -1,5 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { WorkflowRunPermit } from "@/lib/workflow-authorization"
 import type { EvidenceBook } from "@/types/evidence"
+
+const TEST_PERMIT = {} as WorkflowRunPermit
 
 const fsMocks = vi.hoisted(() => ({
   listDirectory: vi.fn(),
@@ -11,6 +14,11 @@ const jsonMocks = vi.hoisted(() => ({
   writeJsonFile: vi.fn(),
 }))
 
+const authorizationMocks = vi.hoisted(() => ({
+  assertWorkflowAction: vi.fn(),
+  assertWorkflowRunPermit: vi.fn(),
+}))
+
 vi.mock("@/commands/fs", () => ({
   listDirectory: fsMocks.listDirectory,
 }))
@@ -19,6 +27,11 @@ vi.mock("@/lib/json-file-store", () => ({
   nextId: jsonMocks.nextId,
   readJsonFile: jsonMocks.readJsonFile,
   writeJsonFile: jsonMocks.writeJsonFile,
+}))
+
+vi.mock("@/lib/workflow-authorization", () => ({
+  assertWorkflowAction: authorizationMocks.assertWorkflowAction,
+  assertWorkflowRunPermit: authorizationMocks.assertWorkflowRunPermit,
 }))
 
 import {
@@ -105,6 +118,10 @@ describe("evidence-book-store", () => {
 
     await applyPageMap("/cases/demo")
 
+    expect(authorizationMocks.assertWorkflowAction).toHaveBeenCalledWith(
+      "evidence_book",
+      "prepare",
+    )
     expect(jsonMocks.writeJsonFile).toHaveBeenCalledWith(
       "/cases/demo/.zhenguo/evidence-book.json",
       expect.objectContaining({
@@ -451,6 +468,10 @@ describe("evidence-book-store", () => {
       name: "",
     })
     expect(currentBook.groups[0]!.tableEntries[0]!.isPlaceholder).toBe(true)
+    expect(authorizationMocks.assertWorkflowAction).toHaveBeenCalledWith(
+      "evidence_book",
+      "mutate",
+    )
   })
 
   it("commits match status, table entries, and checkpoint in one JSON write", async () => {
@@ -481,9 +502,14 @@ describe("evidence-book-store", () => {
         complete: true,
         updatedAt: "2026-07-13T00:00:00.000Z",
       },
+      TEST_PERMIT,
     )
 
     expect(result.matchCheckpoint).toMatchObject({ runId: "run-1", complete: true })
+    expect(authorizationMocks.assertWorkflowRunPermit).toHaveBeenCalledWith(
+      TEST_PERMIT,
+      "evidence_book",
+    )
     expect(jsonMocks.writeJsonFile).toHaveBeenCalledTimes(1)
     expect(jsonMocks.writeJsonFile).toHaveBeenCalledWith(
       "/cases/demo/.zhenguo/evidence-book.json",
