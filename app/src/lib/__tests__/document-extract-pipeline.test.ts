@@ -275,9 +275,10 @@ describe("document-extract-pipeline", () => {
     expect(mocks.writeJsonFile).not.toHaveBeenCalled()
   })
 
-  it("rejects organized markdown that is suspiciously short", async () => {
+  it("preserves the complete extracted text when organized markdown is suspiciously short", async () => {
+    const sourceText = "原文".repeat(180)
     mocks.readCaseDocumentText.mockResolvedValue({
-      text: "原文".repeat(180),
+      text: sourceText,
       source: "native",
     })
     mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
@@ -286,15 +287,53 @@ describe("document-extract-pipeline", () => {
       callbacks.onDone()
     })
 
-    await expect(
-      extractAndOrganizeDocument({
-        currentCase,
-        filePath: "/cases/demo/materials/contract.pdf",
-        llmConfig,
-        signal: new AbortController().signal,
-      }),
-    ).rejects.toThrow("整理后的 Markdown 内容明显短于提取正文")
+    const progress: string[] = []
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/contract.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+      onProgress: (message) => progress.push(message),
+    })
 
-    expect(mocks.writeCaseFile).not.toHaveBeenCalled()
+    expect(result).toEqual(expect.objectContaining({
+      organizedMarkdown: sourceText,
+      usedSourceFallback: true,
+    }))
+    expect(progress).toContain("模型整理结果不完整，正在保留完整提取正文...")
+    expect(mocks.writeCaseFile).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/drafts/整理稿/materials/整理 - contract.pdf.md",
+      sourceText,
+      false,
+    )
+    expect(mocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/organized-drafts/materials/contract.pdf.json",
+      expect.objectContaining({ usedSourceFallback: true }),
+    )
+  })
+
+  it("does not count HTML table markup as missing document content", async () => {
+    const visibleText = "原始表格正文".repeat(60)
+    const htmlTable = `<table>${"<tr><td colspan=\"4\">".repeat(80)}${visibleText}${"</td></tr>".repeat(80)}</table>`
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: htmlTable,
+      source: "ocr",
+    })
+    mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+      callbacks.onToken(visibleText)
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+    })
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/table.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+    })
+
+    expect(result.organizedMarkdown).toBe(visibleText)
+    expect(mocks.writeCaseFile).toHaveBeenCalledTimes(1)
   })
 })

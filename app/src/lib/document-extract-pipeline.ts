@@ -46,6 +46,7 @@ interface OrganizedDraftMetadata {
   extractorVersion: string
   sourceRelativePath: string
   sourceFingerprint: FileFingerprint
+  usedSourceFallback?: boolean
   createdAt: string
 }
 
@@ -63,6 +64,7 @@ export interface ExtractAndOrganizeResult {
   organizedMarkdown: string
   organizedFilePath: string
   source: "cache-file" | "ocr-cache" | "fresh"
+  usedSourceFallback?: boolean
 }
 
 function throwIfAborted(signal: AbortSignal): void {
@@ -95,7 +97,18 @@ function canReuseOrganizedDraft(
 }
 
 function getCoverageTextLength(text: string): number {
-  return text.replace(/\s+/g, "").length
+  // OCR/PDF caches may contain verbose HTML tables. The organizer normally
+  // converts those tags into Markdown, so counting markup as source content
+  // makes a complete result look artificially short. Coverage should compare
+  // visible text only, while treating encoded characters as one character.
+  return text
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:nbsp|ensp|emsp|thinsp|zwnj|zwj);/gi, "")
+    .replace(/&(?:amp|lt|gt|quot|apos|#39);/gi, "x")
+    .replace(/&#(?:x[\da-f]+|\d+);/gi, "x")
+    .replace(/\s+/g, "")
+    .length
 }
 
 function getOrganizedMarkdownCoverageError(
@@ -302,6 +315,7 @@ export async function extractAndOrganizeDocument({
         organizedMarkdown,
         organizedFilePath,
         source: "cache-file",
+        ...(metadata?.usedSourceFallback ? { usedSourceFallback: true } : {}),
       }
     }
     onProgress?.("已有整理稿与当前源文件不匹配，正在重新整理...")
@@ -325,7 +339,7 @@ export async function extractAndOrganizeDocument({
   if (draftResult.source === "cache") {
     onProgress?.("已命中正文缓存，准备整理 Markdown 结构...")
   }
-  const organizedMarkdown = await organizeDocumentText(
+  let organizedMarkdown = await organizeDocumentText(
     sourceText,
     fileLabel,
     llmConfig,
@@ -341,13 +355,18 @@ export async function extractAndOrganizeDocument({
   }
 
   const coverageError = getOrganizedMarkdownCoverageError(sourceText, organizedMarkdown)
+  let usedSourceFallback = false
   if (coverageError) {
-    throw createAppError("INPUT_TOO_HEAVY", coverageError, {
-      hint: "建议拆分文件或换用更长上下文的模型后重试。",
-    })
+    onProgress?.("模型整理结果不完整，正在保留完整提取正文...")
+    organizedMarkdown = sourceText
+    usedSourceFallback = true
   }
 
-  onProgress?.("正在保存整理后正文...")
+  onProgress?.(
+    usedSourceFallback
+      ? "正在保存完整提取正文..."
+      : "正在保存整理后正文...",
+  )
   throwIfAborted(signal)
   const currentFingerprint = await getFileFingerprint(filePath)
   if (!fingerprintsEqual(sourceFingerprint, currentFingerprint)) {
@@ -369,6 +388,7 @@ export async function extractAndOrganizeDocument({
     extractorVersion: ORGANIZED_DRAFT_EXTRACTOR_VERSION,
     sourceRelativePath,
     sourceFingerprint: currentFingerprint,
+    ...(usedSourceFallback ? { usedSourceFallback: true } : {}),
     createdAt: new Date().toISOString(),
   } satisfies OrganizedDraftMetadata)
   throwIfAborted(signal)
@@ -377,5 +397,6 @@ export async function extractAndOrganizeDocument({
     organizedMarkdown,
     organizedFilePath,
     source: draftResult.source === "cache" ? "ocr-cache" : "fresh",
+    ...(usedSourceFallback ? { usedSourceFallback: true } : {}),
   }
 }

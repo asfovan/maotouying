@@ -182,7 +182,11 @@ export function FilePreview({
 
       updateTask(taskId, {
         status: "done",
-        progress: result.source === "cache-file" ? "已打开整理稿" : "整理稿已导出到 drafts\\",
+        progress: result.usedSourceFallback
+          ? "正文已提取，已完整保留原文"
+          : result.source === "cache-file"
+            ? "已打开整理稿"
+            : "整理稿已导出到 drafts\\",
         progressRatio: 1,
       })
       const legacySidecarPath = buildLegacyDocumentSidecarPath(filePath)
@@ -193,12 +197,19 @@ export function FilePreview({
       await refreshCaseTree()
       openGeneratedDraft(result.organizedFilePath, result.organizedMarkdown)
 
-      showToast(
-        result.source === "cache-file"
-          ? `已打开整理稿：${getFileName(result.organizedFilePath)}`
-          : `已导出整理稿：${getFileName(result.organizedFilePath)}`,
-        "success",
-      )
+      if (result.usedSourceFallback) {
+        showToast(
+          `正文已完整提取并保存：${getFileName(result.organizedFilePath)}；模型整理不完整，本次已保留原文。`,
+          "warning",
+        )
+      } else {
+        showToast(
+          result.source === "cache-file"
+            ? `已打开整理稿：${getFileName(result.organizedFilePath)}`
+            : `已导出整理稿：${getFileName(result.organizedFilePath)}`,
+          "success",
+        )
+      }
     } catch (error) {
       if (controller.signal.aborted) {
         removeTask(taskId)
