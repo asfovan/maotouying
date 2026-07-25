@@ -30,6 +30,10 @@ describe("LlmModelSelector", () => {
     expect(html).toContain("settings-web-search-enabled")
     expect(html).toContain("深度思考")
     expect(html).toContain("联网搜索")
+    expect(html).toContain("模型能力")
+    expect(html).toContain('data-settings-capability="thinking"')
+    expect(html).toContain('data-settings-capability="web-search"')
+    expect(html.match(/min-h-16 w-full/g)).toHaveLength(2)
   })
 
   it("keeps Anthropic separate and disables unsupported web search", () => {

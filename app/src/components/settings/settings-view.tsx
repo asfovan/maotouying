@@ -611,7 +611,7 @@ export function SettingsView() {
           fadeEdges
           className="min-h-0 flex-1 [--scroll-fade-color:#FAF9F5]"
         >
-          <div className="mx-auto w-full max-w-4xl px-6 py-6 pb-10 sm:px-8">
+          <div className="mx-auto w-full max-w-4xl px-6 pt-2 pb-10 sm:px-8">
             <OcrSection
               apiKeys={apiKeys}
               baiduOcr={baiduOcr}
@@ -680,13 +680,15 @@ function ProviderDetailSection({
   }, [providerGroup.id])
 
   return (
-    <section className="bg-[#FAF9F5] px-1 py-1" data-provider-detail={providerGroup.id}>
-      <Collapsible>
-        <div className="flex min-w-0 items-center gap-4 py-2">
-          <span className="shrink-0 text-xs text-muted-foreground">API Base URL</span>
-          <span className="min-w-0 flex-1 truncate text-xs text-foreground" data-provider-base-url>
-            {providerGroup.baseUrl}
-          </span>
+    <section className="max-w-2xl space-y-7 bg-[#FAF9F5] px-1 py-2" data-provider-detail={providerGroup.id}>
+      <Collapsible className="space-y-3" data-provider-endpoint-section>
+        <div className="flex min-h-8 min-w-0 items-start justify-between gap-4">
+          <div className="min-w-0">
+            <p className="text-xs font-medium text-foreground">API Base URL</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+              当前供应商请求使用的接口地址。
+            </p>
+          </div>
           <CollapsibleTrigger
             render={
               <Button
@@ -701,59 +703,71 @@ function ProviderDetailSection({
             <ChevronDown className="size-3.5 transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />
           </CollapsibleTrigger>
         </div>
-        <CollapsibleContent className="mt-3 rounded-[16px] border border-[#E7E4DD] bg-[#FAF9F5] p-3 text-[11px] leading-5 text-muted-foreground">
+
+        <span
+          className="block truncate text-xs leading-5 text-foreground"
+          data-provider-base-url
+        >
+          {providerGroup.baseUrl}
+        </span>
+
+        <CollapsibleContent className="rounded-[16px] bg-[#EEEEEA] p-4 text-[11px] leading-5 text-muted-foreground">
           {keyRow.help}
         </CollapsibleContent>
       </Collapsible>
 
-      <div className="mt-4 space-y-4">
-        <div className="space-y-1.5">
-          <div className="flex min-w-0 items-center justify-between gap-3">
-            <Label htmlFor={`provider-api-key-${providerGroup.id}`} className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
-              <KeyRound className="size-3.5" aria-hidden="true" />
+      <div className="space-y-4 border-t border-[#E1DED7] pt-6" data-provider-credential-section>
+        <div className="flex min-w-0 items-start justify-between gap-4">
+          <div className="min-w-0">
+            <Label
+              htmlFor={`provider-api-key-${providerGroup.id}`}
+              className="flex items-center gap-1.5 text-xs font-medium text-foreground"
+            >
+              <KeyRound className="size-3.5 text-muted-foreground" aria-hidden="true" />
               API Key
             </Label>
-            {managedByAccount ? (
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={onOpenAccountKeys}
-                className="h-7 rounded-full px-2.5 text-[11px] font-normal text-[#566B5F] hover:bg-[#EEF1ED] hover:text-[#42564B]"
-              >
-                去账户页查看
-              </Button>
-            ) : null}
+            <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+              {managedByAccount
+                ? "由登录账户自动同步，可用于榛果API提供的全部文本模型。"
+                : "密钥仅保存在系统凭据管理器中，输入框失焦后自动保存。"}
+            </p>
           </div>
-          <div className="relative">
-            <Input
-              id={`provider-api-key-${providerGroup.id}`}
-              type={showApiKey ? "text" : "password"}
-              value={apiKey}
-              readOnly={managedByAccount}
-              onBlur={managedByAccount ? undefined : onCommit}
-              onChange={managedByAccount
-                ? undefined
-                : (event) => onApiKeyChange(keyRow.providerIds, event.target.value)}
-              placeholder={managedByAccount ? "由当前登录账户自动管理" : `填写 ${providerGroup.label} API Key`}
-              className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 pr-11 shadow-none"
-            />
+          {managedByAccount ? (
             <Button
-              unstyled
               type="button"
-              aria-label={showApiKey ? "隐藏 API Key" : "显示 API Key"}
-              disabled={!apiKey}
-              onClick={() => setShowApiKey((current) => !current)}
-              className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#9A9A94] hover:bg-[#F2F0EB] hover:text-foreground disabled:opacity-35"
+              variant="ghost"
+              size="sm"
+              onClick={onOpenAccountKeys}
+              className="h-8 shrink-0 rounded-full px-3 text-[11px] font-normal text-[#566B5F] hover:bg-[#EEF1ED] hover:text-[#42564B]"
             >
-              {showApiKey ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+              去账户页查看
             </Button>
-          </div>
-          <p className="text-[11px] leading-4 text-muted-foreground">
-            {managedByAccount
-              ? "榛果API 网关 Key 由登录状态自动同步，可用于平台提供的全部文本模型。"
-              : "输入框失焦后自动保存；密钥仅存储在系统凭据管理器中。"}
-          </p>
+          ) : null}
+        </div>
+
+        <div className="relative">
+          <Input
+            id={`provider-api-key-${providerGroup.id}`}
+            type={showApiKey ? "text" : "password"}
+            value={apiKey}
+            readOnly={managedByAccount}
+            onBlur={managedByAccount ? undefined : onCommit}
+            onChange={managedByAccount
+              ? undefined
+              : (event) => onApiKeyChange(keyRow.providerIds, event.target.value)}
+            placeholder={managedByAccount ? "由当前登录账户自动管理" : `填写 ${providerGroup.label} API Key`}
+            className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 pr-11 shadow-none"
+          />
+          <Button
+            unstyled
+            type="button"
+            aria-label={showApiKey ? "隐藏 API Key" : "显示 API Key"}
+            disabled={!apiKey}
+            onClick={() => setShowApiKey((current) => !current)}
+            className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#9A9A94] hover:bg-[#F2F0EB] hover:text-foreground disabled:opacity-35"
+          >
+            {showApiKey ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+          </Button>
         </div>
       </div>
     </section>
@@ -770,8 +784,8 @@ function DefaultModelSection({
   persistLlmConfig,
 }: DefaultModelSectionProps) {
   return (
-    <section className="bg-[#FAF9F5] px-1 py-1" data-default-model-section>
-      <p className="mb-5 text-xs leading-5 text-muted-foreground">
+    <section className="max-w-2xl space-y-7 bg-[#FAF9F5] px-1 py-2" data-default-model-section>
+      <p className="text-xs leading-5 text-muted-foreground">
         设置助手对话、文书起草和法律分析统一使用的模型。
       </p>
 

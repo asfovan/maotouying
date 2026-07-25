@@ -30,6 +30,8 @@ describe("SettingsView", () => {
     expect(html).toContain("默认模型")
     expect(html).toContain("API Base URL")
     expect(html).toContain("data-provider-base-url")
+    expect(html).toContain("data-provider-endpoint-section")
+    expect(html).toContain("data-provider-credential-section")
     expect(html).toContain('data-provider-detail="zhenguo"')
     expect(html).toContain("配置指南")
     expect(html).toContain("API Key")
