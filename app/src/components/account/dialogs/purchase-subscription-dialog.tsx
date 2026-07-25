@@ -307,7 +307,11 @@ export function PurchaseSubscriptionDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-        <DialogContent size="md">
+        <DialogContent
+          size="md"
+          className="z-[90]"
+          overlayClassName="z-[90]"
+        >
           {stage === "select" && plan ? (
             <SelectStage
               canCreateOrder={canCreateOrder}
@@ -352,17 +356,31 @@ export function PurchaseSubscriptionDialog({
       </Dialog>
 
       <AlertDialog open={cancelConfirmOpen} onOpenChange={canceling ? undefined : setCancelConfirmOpen}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>取消当前订单?</AlertDialogTitle>
-            <AlertDialogDescription>
-              取消后该订单不能继续支付。如果已经完成付款,请点击「我已支付,立即验证」。
+        <AlertDialogContent className="gap-0 bg-[#FAF9F5] p-0">
+          <AlertDialogHeader className="gap-0 px-5 pt-5">
+            <div className="flex items-center gap-2">
+              <div className="flex size-8 items-center justify-center rounded-lg bg-[#FBF4F3] text-destructive">
+                <XCircle className="size-4" />
+              </div>
+              <AlertDialogTitle className="text-sm">取消当前订单？</AlertDialogTitle>
+            </div>
+            <AlertDialogDescription className="mt-3 text-xs leading-5">
+              取消后该订单将不能继续支付。
             </AlertDialogDescription>
+            <div className="mt-4 rounded-lg bg-[#FBF4F3] px-3 py-2.5 text-xs leading-5 text-[#9A4F47]">
+              如果已经完成付款，请返回并点击「我已支付，立即验证」，避免重复创建订单。
+            </div>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={canceling}>返回</AlertDialogCancel>
-            <AlertDialogAction disabled={canceling} onClick={() => void handleCancelOrder()}>
-              {canceling ? <Loader2 className="h-4 w-4 animate-spin" /> : <XCircle className="h-4 w-4" />}
+          <AlertDialogFooter className="mx-0 mb-0 mt-5 border-t-0 bg-transparent px-5 pb-5 pt-0">
+            <AlertDialogCancel className="text-xs font-normal" disabled={canceling}>
+              返回
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-[#FBF4F3] text-xs font-normal text-destructive hover:bg-[#F6E8E6]"
+              disabled={canceling}
+              onClick={() => void handleCancelOrder()}
+            >
+              {canceling ? <Loader2 className="size-4 animate-spin" /> : null}
               确认取消
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -405,7 +423,7 @@ function SelectStage({
       <DialogBody className="space-y-4 px-0.5">
         <div className="rounded-lg border bg-muted/20 p-4">
           <div className="flex items-start gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#F5EEDC] text-[#94651D] ring-1 ring-[#D9BE82]/60">
               <Crown className="h-5 w-5" />
             </div>
             <div className="min-w-0 flex-1">

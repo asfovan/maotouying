@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from "react"
 import {
-  AlertTriangle,
   CalendarDays,
   CheckCircle2,
-  CreditCard,
   Crown,
   Loader2,
   RefreshCw,
-  ShieldCheck,
 } from "lucide-react"
 import { PurchaseSubscriptionDialog } from "@/components/account/dialogs/purchase-subscription-dialog"
 import {
@@ -26,8 +23,18 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { LoadingState } from "@/components/ui/loading-state"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { usePublicSettings } from "@/hooks/use-public-settings"
 import * as paymentApi from "@/lib/api/payment"
+import { isPaidStatus } from "@/lib/api/payment"
 import { getErrorMessage } from "@/lib/api-client"
 import { refreshMembershipEntitlement } from "@/lib/membership-entitlement"
 import { useAuthStore, useIsVip, useVipExpiresAt } from "@/stores/auth-store"
@@ -44,6 +51,7 @@ export function MembershipTab() {
   const [plansError, setPlansError] = useState<string | null>(null)
   const [orders, setOrders] = useState<PaymentOrder[]>([])
   const [ordersLoading, setOrdersLoading] = useState(false)
+  const [activeSection, setActiveSection] = useState<"plans" | "orders">("plans")
   const [selectedPlan, setSelectedPlan] = useState<PaymentPlan | null>(null)
   const [purchaseOpen, setPurchaseOpen] = useState(false)
 
@@ -107,8 +115,7 @@ export function MembershipTab() {
   async function handleRetry() {
     void useAuthStore.getState().refreshUser()
     void useAuthStore.getState().refreshProfile()
-    await loadPlans()
-    await loadOrders()
+    await Promise.all([loadPlans(), loadOrders()])
   }
 
   if (settingsBlocking) {
@@ -119,37 +126,87 @@ export function MembershipTab() {
     return <MembershipDisabledState />
   }
 
-  if (plansLoading && plans.length === 0) {
-    return <LoadingState text="加载会员套餐..." />
-  }
-
-  if (plansError && plans.length === 0) {
-    return <MembershipErrorState message={plansError} onRetry={() => void handleRetry()} />
-  }
-
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-5 px-8 py-8">
-      {isVip ? <VipActiveCard expiresAt={vipExpiresAt} /> : <MembershipIntroCard />}
+    <Tabs
+      value={activeSection}
+      onValueChange={(value) => {
+        if (value === "plans" || value === "orders") {
+          setActiveSection(value)
+        }
+      }}
+      className="mx-auto w-full max-w-5xl gap-6 px-8 pb-10 pt-3"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <TabsList
+          className="relative h-9 rounded-full bg-[#EFEEE9] p-1"
+          aria-label="会员内容"
+        >
+          <TabsIndicator className="rounded-full bg-white shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+          <TabsTrigger
+            value="plans"
+            className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+          >
+            会员套餐
+          </TabsTrigger>
+          <TabsTrigger
+            value="orders"
+            className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+          >
+            最近订单
+          </TabsTrigger>
+        </TabsList>
 
-      {plansError ? (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-          套餐刷新失败:{plansError}
-        </div>
-      ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          size="icon-sm"
+          tooltip={activeSection === "plans" ? "刷新会员套餐" : "刷新最近订单"}
+          className="shrink-0 text-[#969791] hover:bg-[#EFEEE9] hover:text-foreground"
+          onClick={() => {
+            if (activeSection === "plans") {
+              void handleRetry()
+            } else {
+              void loadOrders()
+            }
+          }}
+          disabled={activeSection === "plans" ? plansLoading : ordersLoading}
+        >
+          {(activeSection === "plans" ? plansLoading : ordersLoading) ? (
+            <Loader2 className="size-4 animate-spin" />
+          ) : (
+            <RefreshCw className="size-4" />
+          )}
+        </Button>
+      </div>
 
-      {plans.length === 0 ? (
-        <EmptyPlanState onRetry={() => void handleRetry()} />
-      ) : (
-        <PlanGrid
-          currentExpiresAt={vipExpiresAt}
-          isVip={isVip}
-          plans={plans}
-          refreshing={plansLoading}
-          onSelectPlan={handlePlanClick}
-        />
-      )}
+      <TabsContent value="plans" className="min-w-0">
+        <MembershipStatusSection isVip={isVip} expiresAt={vipExpiresAt} />
 
-      <RecentSubscriptionOrders orders={orders} loading={ordersLoading} />
+        {plansError ? (
+          <div className="pt-5">
+            <div className="rounded-lg border border-amber-200 bg-amber-50/60 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+              套餐刷新失败：{plansError}
+            </div>
+          </div>
+        ) : null}
+
+        {plansLoading && plans.length === 0 ? (
+          <LoadingState text="加载会员套餐..." />
+        ) : plans.length === 0 ? (
+          <EmptyPlanState onRetry={() => void handleRetry()} />
+        ) : (
+          <PlanGrid
+            currentExpiresAt={vipExpiresAt}
+            isVip={isVip}
+            plans={plans}
+            onSelectPlan={handlePlanClick}
+          />
+        )}
+      </TabsContent>
+
+      <TabsContent value="orders" className="min-w-0">
+        <RecentSubscriptionOrders orders={orders} loading={ordersLoading} />
+      </TabsContent>
 
       <PurchaseSubscriptionDialog
         open={purchaseOpen}
@@ -158,53 +215,54 @@ export function MembershipTab() {
         currentExpiresAt={vipExpiresAt}
         onSuccess={handlePurchaseSuccess}
       />
-    </div>
+    </Tabs>
   )
 }
 
-function MembershipIntroCard() {
-  return (
-    <section className="rounded-lg border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-4 p-5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Crown className="h-4 w-4 text-amber-600" />
-            猫头鹰 VIP 律师会员
-          </div>
-          <h3 className="mt-2 text-xl font-semibold tracking-normal">开通后解锁官方工作流</h3>
-          <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
-            合同审查、证据册与时间线等 VIP 工作流将在当前账号下解锁。
-          </p>
-        </div>
-        <div className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-sm text-muted-foreground">
-          <ShieldCheck className="h-4 w-4 text-emphasis" />
-          官方出品
-        </div>
-      </div>
-    </section>
-  )
-}
-
-function VipActiveCard({ expiresAt }: { expiresAt: string | null }) {
+function MembershipStatusSection({
+  isVip,
+  expiresAt,
+}: {
+  isVip: boolean
+  expiresAt: string | null
+}) {
   const remainingDays = getRemainingDays(expiresAt)
 
   return (
-    <section className="rounded-lg border bg-card">
-      <div className="flex flex-wrap items-start justify-between gap-4 p-5">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2 text-sm font-medium text-emerald-700 dark:text-emerald-300">
-            <CheckCircle2 className="h-4 w-4" />
-            VIP 已开通
-          </div>
-          <h3 className="mt-2 text-xl font-semibold tracking-normal">
-            有效期至 {formatVipExpiresAt(expiresAt)}
-          </h3>
-          <p className="mt-2 text-sm leading-6 text-muted-foreground">
-            {remainingDays === null ? "续费后会按套餐有效期累加。" : `剩余 ${remainingDays} 天,续费后有效期继续累加。`}
-          </p>
+    <section className="border-b border-[#E7E5DE] pb-[14px]">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <h3 className="text-sm font-medium">会员状态</h3>
+        <Badge
+          variant={isVip ? undefined : "muted"}
+          size="xs"
+          className={isVip
+            ? "shrink-0 border-[#79AA88] bg-[#EEF5F0] font-normal text-[#287D46]"
+            : "shrink-0 font-normal"}
+        >
+          {isVip ? "已开通" : "未开通"}
+        </Badge>
+      </div>
+
+      <div className="flex min-w-0 items-start gap-3">
+        <div className={isVip
+          ? "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#F5EEDC] text-[#94651D] ring-1 ring-[#D9BE82]/60"
+          : "mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#EFEEE9] text-muted-foreground"}
+        >
+          <Crown className="size-4" />
         </div>
-        <div className="flex size-12 items-center justify-center rounded-lg bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300">
-          <Crown className="h-6 w-6" />
+        <div className="min-w-0">
+          <div className="text-sm font-normal text-muted-foreground">
+            {isVip
+              ? `有效期至 ${formatVipExpiresAt(expiresAt)}`
+              : "暂未开通 VIP 律师会员"}
+          </div>
+          <p className="mt-1.5 text-xs leading-5 text-muted-foreground/70">
+            {isVip
+              ? remainingDays === null
+                ? "续费后会按套餐有效期累加。"
+                : `剩余 ${remainingDays} 天，续费后有效期继续累加。`
+              : "开通后可使用合同审查、证据册与时间线等官方工作流。"}
+          </p>
         </div>
       </div>
     </section>
@@ -215,7 +273,6 @@ interface PlanGridProps {
   plans: PaymentPlan[]
   isVip: boolean
   currentExpiresAt: string | null
-  refreshing: boolean
   onSelectPlan: (plan: PaymentPlan) => void
 }
 
@@ -223,35 +280,27 @@ function PlanGrid({
   plans,
   isVip,
   currentExpiresAt,
-  refreshing,
   onSelectPlan,
 }: PlanGridProps) {
   return (
-    <section className="rounded-lg border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
-        <div>
-          <h3 className="text-base font-semibold">会员套餐</h3>
-          <p className="mt-1 text-xs text-muted-foreground">
-            {isVip ? "选择套餐续费,有效期按当前到期日累加" : "选择套餐开通 VIP 律师会员"}
-          </p>
+    <section className="pt-6">
+      <h3 className="text-sm font-medium">选择套餐</h3>
+      <p className="mt-1.5 text-xs text-muted-foreground/70">
+        {isVip ? "续费有效期会在当前到期日后继续累加" : "选择适合的套餐开通 VIP 律师会员"}
+      </p>
+
+      <div className="mt-4 overflow-x-auto pb-1">
+        <div className="grid min-w-[780px] grid-cols-3 gap-4">
+          {plans.map((plan) => (
+            <PlanCard
+              key={plan.id}
+              currentExpiresAt={currentExpiresAt}
+              isVip={isVip}
+              plan={plan}
+              onSelect={() => onSelectPlan(plan)}
+            />
+          ))}
         </div>
-        {refreshing ? (
-          <div className="flex items-center text-xs text-muted-foreground">
-            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-            刷新中...
-          </div>
-        ) : null}
-      </div>
-      <div className="grid gap-4 p-5 md:grid-cols-3">
-        {plans.map((plan) => (
-          <PlanCard
-            key={plan.id}
-            currentExpiresAt={currentExpiresAt}
-            isVip={isVip}
-            plan={plan}
-            onSelect={() => onSelectPlan(plan)}
-          />
-        ))}
       </div>
     </section>
   )
@@ -272,51 +321,51 @@ function PlanCard({ plan, isVip, currentExpiresAt, onSelect }: PlanCardProps) {
     : null
 
   return (
-    <article className="flex min-h-[300px] flex-col rounded-lg border bg-background p-4">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <div className="text-sm font-semibold">{describePlanCycle(plan)}</div>
-          <div className="mt-1 text-xs text-muted-foreground">{plan.name}</div>
+    <article className="flex min-h-[280px] flex-col rounded-2xl border border-[#E7E5DE] bg-white p-5">
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-center gap-2">
+          <h4 className="text-sm font-medium">{describePlanCycle(plan)}</h4>
+          <Badge
+            size="xs"
+            className="border-[#79AA88] bg-[#EEF5F0] font-normal text-[#287D46]"
+          >
+            {isVip ? "续费" : "VIP"}
+          </Badge>
         </div>
-        <Badge variant={isVip ? "success" : "primary"} size="xs">
-          {isVip ? "续费" : "VIP"}
-        </Badge>
-      </div>
+        <p className="mt-1 text-xs text-muted-foreground/70">{plan.name}</p>
 
-      <div className="mt-5">
-        <div className="text-3xl font-semibold tracking-normal">{formatPlanPrice(plan.price)}</div>
-        {originalPrice ? (
-          <div className="mt-1 text-xs text-muted-foreground line-through">
-            {formatPlanPrice(originalPrice)}
-          </div>
-        ) : null}
-      </div>
+        <div className="mt-5">
+          <div className="text-[28px] font-medium tracking-tight">{formatPlanPrice(plan.price)}</div>
+          {originalPrice ? (
+            <div className="mt-0.5 text-[10px] text-muted-foreground/60 line-through">
+              {formatPlanPrice(originalPrice)}
+            </div>
+          ) : null}
+        </div>
 
-      <div className="mt-4 flex-1 space-y-2">
-        {features.length > 0 ? (
-          features.slice(0, 4).map((item) => (
-            <div key={item} className="flex gap-2 text-sm leading-6 text-muted-foreground">
-              <CheckCircle2 className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-600" />
+        <div className="mt-5 space-y-2">
+          {(features.length > 0 ? features.slice(0, 4) : ["解锁 VIP 官方工作流"]).map((item) => (
+            <div key={item} className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
+              <CheckCircle2 className="size-3.5 shrink-0 text-[#566B5F]" />
               <span>{item}</span>
             </div>
-          ))
-        ) : (
-          <div className="flex gap-2 text-sm leading-6 text-muted-foreground">
-            <CheckCircle2 className="mt-1 h-3.5 w-3.5 shrink-0 text-emerald-600" />
-            <span>解锁 VIP 官方工作流</span>
-          </div>
-        )}
+          ))}
+        </div>
       </div>
 
-      <div className="mt-5 space-y-2">
-        <Button type="button" className="w-full" onClick={onSelect}>
-          <CreditCard className="h-4 w-4" />
+      <div className="mt-auto pt-5">
+        <Button
+          type="button"
+          size="sm"
+          className="w-full bg-[#566B5F] text-xs font-normal text-white hover:bg-[#495C52]"
+          onClick={onSelect}
+        >
           {isVip ? "续费" : "开通"}
         </Button>
-        <p className="text-center text-xs text-muted-foreground">
+        <p className="mt-2 text-center text-[10px] text-muted-foreground/60">
           {isVip
-            ? `续费后到期日:${formatVipExpiresAt(nextExpiresAt)}`
-            : `开通后享 ${plan.validity_days} 天`}
+            ? `续费后至 ${formatVipExpiresAt(nextExpiresAt)}`
+            : `有效期 ${plan.validity_days} 天`}
         </p>
       </div>
     </article>
@@ -331,57 +380,56 @@ function RecentSubscriptionOrders({
   loading: boolean
 }) {
   if (loading && orders.length === 0) {
-    return (
-      <section className="rounded-lg border bg-card p-5">
-        <div className="flex items-center text-sm text-muted-foreground">
-          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-          加载最近订阅订单...
-        </div>
-      </section>
-    )
+    return <LoadingState text="加载最近订阅订单..." />
   }
 
   if (orders.length === 0) {
-    return null
+    return (
+      <div className="border-b border-[#E7E5DE] py-14 text-center text-xs text-muted-foreground">
+        暂无订阅订单
+      </div>
+    )
   }
 
   return (
-    <section className="rounded-lg border bg-card">
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
-        <div>
-          <h3 className="text-base font-semibold">最近订阅订单</h3>
-          <p className="mt-1 text-xs text-muted-foreground">仅展示最近 5 条会员订阅订单</p>
-        </div>
-        {loading ? (
-          <div className="flex items-center text-xs text-muted-foreground">
-            <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-            刷新中...
-          </div>
-        ) : null}
-      </div>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[560px] text-left text-sm">
-          <thead className="border-b bg-muted/30 text-xs text-muted-foreground">
-            <tr>
-              <th className="px-4 py-3 font-medium">创建时间</th>
-              <th className="px-4 py-3 font-medium">金额</th>
-              <th className="px-4 py-3 font-medium">状态</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y">
+    <section className="min-w-0">
+      <p className="mb-5 text-xs text-muted-foreground/70">仅展示最近 5 条会员订阅订单</p>
+      <div>
+        <Table className="min-w-[520px]">
+          <TableHeader className="text-xs text-muted-foreground">
+            <TableRow className="border-[#E7E5DE] hover:bg-transparent">
+              <TableHead className="h-auto px-0 pb-3 text-xs font-medium text-foreground">
+                创建时间
+              </TableHead>
+              <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">
+                金额
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
             {orders.map((order) => (
-              <tr key={order.id} className="hover:bg-surface-hover">
-                <td className="px-4 py-3 text-muted-foreground">{formatDateTime(order.created_at)}</td>
-                <td className="px-4 py-3 font-medium">{formatPlanPrice(order.amount)}</td>
-                <td className="px-4 py-3">
-                  <Badge variant={getOrderBadgeVariant(order.status)}>
-                    {formatOrderStatus(order.status)}
-                  </Badge>
-                </td>
-              </tr>
+              <TableRow key={order.id} className="border-[#E7E5DE] hover:bg-transparent">
+                <TableCell className="px-0 py-5 text-xs text-muted-foreground">
+                  <div className="flex items-center gap-2">
+                    <span>{formatDateTime(order.created_at)}</span>
+                    <Badge
+                      variant={getOrderBadgeVariant(order.status)}
+                      size="xs"
+                      className={isPaidStatus(order.status)
+                        ? "shrink-0 border-[#79AA88] bg-[#EEF5F0] font-normal text-[#287D46]"
+                        : "shrink-0 font-normal"}
+                    >
+                      {formatOrderStatus(order.status)}
+                    </Badge>
+                  </div>
+                </TableCell>
+                <TableCell className="px-4 py-5 text-xs font-normal text-muted-foreground">
+                  {formatPlanPrice(order.amount)}
+                </TableCell>
+              </TableRow>
             ))}
-          </tbody>
-        </table>
+          </TableBody>
+        </Table>
       </div>
     </section>
   )
@@ -389,53 +437,37 @@ function RecentSubscriptionOrders({
 
 function MembershipDisabledState() {
   return (
-    <div className="mx-auto max-w-5xl px-8 py-8">
-      <div className="rounded-lg border bg-muted/20 p-6">
-        <div className="flex items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-            <Crown className="h-5 w-5" />
+    <div className="mx-auto w-full max-w-5xl px-8 pb-10">
+      <section className="border-b border-[#E7E5DE] pb-[14px] pt-6">
+        <h3 className="text-sm font-medium">会员状态</h3>
+        <div className="mt-3 flex items-start gap-3">
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#EFEEE9] text-muted-foreground">
+            <Crown className="size-4" />
           </div>
           <div>
-            <h3 className="text-base font-semibold">会员功能暂未开放</h3>
-            <p className="mt-2 text-sm leading-6 text-muted-foreground">请联系管理员。</p>
+            <p className="text-sm font-normal text-muted-foreground">会员功能暂未开放</p>
+            <p className="mt-1.5 text-xs text-muted-foreground/70">请联系管理员。</p>
           </div>
         </div>
-      </div>
-    </div>
-  )
-}
-
-function MembershipErrorState({
-  message,
-  onRetry,
-}: {
-  message: string
-  onRetry: () => void
-}) {
-  return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-4 px-8 py-8">
-      <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
-        <div className="flex items-start gap-2 text-sm text-destructive">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>{message}</span>
-        </div>
-        <Button type="button" variant="outline" size="sm" className="mt-4" onClick={onRetry}>
-          <RefreshCw className="h-4 w-4" />
-          重试
-        </Button>
-      </div>
+      </section>
     </div>
   )
 }
 
 function EmptyPlanState({ onRetry }: { onRetry: () => void }) {
   return (
-    <section className="rounded-lg border bg-card p-8 text-center">
-      <CalendarDays className="mx-auto h-8 w-8 text-muted-foreground" />
-      <h3 className="mt-3 text-base font-semibold">暂无可购买的会员套餐</h3>
-      <p className="mt-2 text-sm text-muted-foreground">请稍后再试。</p>
-      <Button type="button" variant="outline" size="sm" className="mt-4" onClick={onRetry}>
-        <RefreshCw className="h-4 w-4" />
+    <section className="border-b border-[#E7E5DE] py-10 text-center">
+      <CalendarDays className="mx-auto size-7 text-muted-foreground" />
+      <h3 className="mt-3 text-sm font-medium">暂无可购买的会员套餐</h3>
+      <p className="mt-1.5 text-xs text-muted-foreground/70">请稍后再试。</p>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="mt-4 text-xs"
+        onClick={onRetry}
+      >
+        <RefreshCw className="size-4" />
         重试
       </Button>
     </section>

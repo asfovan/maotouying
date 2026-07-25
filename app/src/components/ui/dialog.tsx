@@ -63,7 +63,7 @@ function DialogContent({
 }) {
   return (
     <DialogPortal>
-      <DialogOverlay className={overlayClassName} />
+      <DialogOverlay className={overlayClassName} forceRender />
       <DialogPrimitive.Popup
         data-slot="dialog-content"
         data-size={size}

@@ -396,7 +396,11 @@ export function WalletTab() {
       ) : null}
 
       <Dialog open={rechargeOpen} onOpenChange={setRechargeOpen}>
-        <DialogContent size="sm" className="bg-[#FAF9F5]">
+        <DialogContent
+          size="sm"
+          className="z-[90] bg-[#FAF9F5]"
+          overlayClassName="z-[90]"
+        >
           <DialogHeader>
             <DialogTitle className="text-sm">充值二维码</DialogTitle>
             <DialogDescription className="text-xs">
