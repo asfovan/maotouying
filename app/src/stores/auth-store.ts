@@ -27,11 +27,24 @@ import type {
 } from "@/lib/api/auth"
 import type { UserProfile } from "@/lib/api/user"
 import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
+import { retryAccountRefresh } from "@/lib/account-profile-refresh"
+import {
+  BALANCE_REVALIDATE_INTERVAL_MS,
+  getCachedBalanceFreshness,
+  isCachedBalance,
+  type AccountBalanceState,
+  type BalanceFreshness,
+} from "@/lib/account-balance"
 
 export type AuthStatus = "idle" | "authenticating" | "authenticated" | "unauthenticated"
 
 export type AuthKeyRotatedEventDetail = {
   source: AuthKeyRotatedSource
+}
+
+export type RefreshProfileOptions = {
+  silent?: boolean
+  force?: boolean
 }
 
 interface AuthState {
@@ -42,13 +55,17 @@ interface AuthState {
   expiresAt: number | null
   user: AuthUser | null
   profile: UserProfile | null
+  balanceFreshness: BalanceFreshness
+  balanceRefreshing: boolean
+  balanceError: string | null
+  balanceVerifiedAt: number | null
   error: string | null
   loginDialogOpen: boolean
   setLoginDialogOpen: (open: boolean) => void
   ensureAuthenticated: (reason?: string) => Promise<boolean>
   hydrate: () => Promise<void>
   refreshUser: (options?: { silent?: boolean }) => Promise<AuthUser | null>
-  refreshProfile: () => Promise<UserProfile | null>
+  refreshProfile: (options?: RefreshProfileOptions) => Promise<UserProfile | null>
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>
   register: (req: RegisterRequest) => Promise<void>
   forgotPassword: (req: ForgotPasswordRequest) => Promise<ForgotPasswordResponse>
@@ -73,6 +90,10 @@ const INITIAL_AUTH_STATE = {
   expiresAt: null,
   user: null,
   profile: null,
+  balanceFreshness: "unknown" as BalanceFreshness,
+  balanceRefreshing: false,
+  balanceError: null,
+  balanceVerifiedAt: null,
   error: null,
 }
 
@@ -87,6 +108,17 @@ export class TwoFactorRequiredError extends Error {
 }
 
 let refreshUserInflight: { generation: number; promise: Promise<AuthUser | null> } | null = null
+let refreshProfileInflight: {
+  generation: number
+  userId: number | null
+  promise: Promise<UserProfile | null>
+} | null = null
+let lastProfileRefreshAttempt: {
+  generation: number
+  userId: number | null
+  at: number
+} | null = null
+const BALANCE_REFRESH_THROTTLE_MS = 15_000
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   ...INITIAL_AUTH_STATE,
@@ -193,6 +225,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       expiresAt: tokens.expiresAt,
       user: cachedUser,
       profile: null,
+      balanceFreshness: getCachedBalanceFreshness(cachedUser?.balance),
+      balanceRefreshing: false,
+      balanceError: null,
+      balanceVerifiedAt: isCachedBalance(cachedUser?.balanceVerifiedAt)
+        ? cachedUser.balanceVerifiedAt
+        : null,
       error: null,
     })
 
@@ -232,6 +270,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return refreshUserInflight.promise
     }
     const expectedUserId = get().user?.id ?? null
+    const startingBalanceVerifiedAt = get().balanceVerifiedAt
     const isCurrent = () => (
       get().generation === generation
       && get().status === "authenticated"
@@ -240,22 +279,30 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     const pending = (async () => {
       try {
-        const snapshot = await authApi.me()
+        const snapshot = await retryAccountRefresh(() => authApi.me())
         if (!isCurrent() || (expectedUserId !== null && snapshot.user.id !== expectedUserId)) {
           return null
         }
+        const balanceVerifiedAt = isCachedBalance(snapshot.user.balance) ? Date.now() : null
+        const nextUser = mergeRemoteUser(snapshot.user, get().user, balanceVerifiedAt)
         const committed = await enqueueAuthPersistence(async () => {
           if (!isCurrent()) return false
-          await persistUser(snapshot.user)
-          await applyRemoteWorkflowEntitlement(snapshot.workflowEntitlement, snapshot.user.id)
+          await persistUser(nextUser)
+          await applyRemoteWorkflowEntitlement(snapshot.workflowEntitlement, nextUser.id)
           return isCurrent()
         })
         if (!committed || !isCurrent()) {
           return null
         }
-        set({ user: snapshot.user, error: null })
+        set({
+          user: nextUser,
+          error: null,
+          ...(balanceVerifiedAt === null
+            ? {}
+            : createFreshBalancePatch(nextUser.balance, balanceVerifiedAt, get().profile)),
+        })
         await notifySharedAuthChanged()
-        return snapshot.user
+        return nextUser
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           if (isCurrent()) {
@@ -265,6 +312,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         }
         if (isCurrent()) {
           useWorkflowEntitlementStore.getState().markRefreshError(getErrorMessage(error))
+          if (get().balanceVerifiedAt === startingBalanceVerifiedAt) {
+            set(createFailedBalancePatch(get(), error))
+          }
         }
         if (isCurrent() && !options?.silent) {
           showToast(getErrorMessage(error), "warning")
@@ -280,25 +330,136 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return pending
   },
 
-  refreshProfile: async () => {
-    if (get().status !== "authenticated") {
+  refreshProfile: async (options) => {
+    const current = get()
+    if (current.status !== "authenticated") {
       return null
     }
 
-    try {
-      const profile = await userApi.getProfile()
-      set({ profile, error: null })
-      return profile
-    } catch (error) {
-      showToast(getErrorMessage(error), "warning")
-      return null
+    const generation = current.generation
+    const expectedUserId = current.user?.id ?? null
+    if (
+      refreshProfileInflight?.generation === generation
+      && refreshProfileInflight.userId === expectedUserId
+    ) {
+      const cachedResult = await refreshProfileInflight.promise
+      const balanceError = get().balanceError
+      if (!options?.silent && balanceError) {
+        showToast(balanceError, "warning")
+      }
+      return cachedResult
     }
+
+    const now = Date.now()
+    if (options?.silent && !options.force) {
+      if (
+        current.balanceFreshness === "fresh"
+        && current.balanceVerifiedAt !== null
+        && now - current.balanceVerifiedAt < BALANCE_REVALIDATE_INTERVAL_MS
+      ) {
+        return current.profile
+      }
+      if (
+        lastProfileRefreshAttempt?.generation === generation
+        && lastProfileRefreshAttempt.userId === expectedUserId
+        && now - lastProfileRefreshAttempt.at < BALANCE_REFRESH_THROTTLE_MS
+      ) {
+        return current.profile
+      }
+    }
+
+    const isCurrent = () => (
+      get().generation === generation
+      && get().status === "authenticated"
+      && (expectedUserId === null || get().user?.id === expectedUserId)
+    )
+    const startingBalanceVerifiedAt = current.balanceVerifiedAt
+    lastProfileRefreshAttempt = { generation, userId: expectedUserId, at: now }
+    set({ balanceRefreshing: true, balanceError: null })
+
+    const pending = (async () => {
+      try {
+        if (isAssistantWindow()) {
+          await requestMainAuthRefresh()
+          await get().reloadSharedSession()
+          return get().profile
+        }
+
+        const profile = await retryAccountRefresh(async () => {
+          const result = await userApi.getProfile()
+          if (!isCachedBalance(result.balance)) {
+            throw new ApiError({
+              status: 500,
+              code: "INVALID_PROFILE_RESPONSE",
+              message: "账户资料返回的余额异常",
+            })
+          }
+          return result
+        })
+        if (!isCurrent() || (expectedUserId !== null && profile.id !== expectedUserId)) {
+          return get().profile
+        }
+
+        const balanceVerifiedAt = Date.now()
+        const nextUser = get().user
+          ? cacheBalanceOnUser(get().user as AuthUser, profile.balance, balanceVerifiedAt)
+          : null
+        const committed = await enqueueAuthPersistence(async () => {
+          if (!isCurrent()) return false
+          if (nextUser) {
+            await persistUser(nextUser)
+          }
+          return isCurrent()
+        })
+        if (!committed || !isCurrent()) {
+          return get().profile
+        }
+
+        set({
+          profile,
+          user: nextUser ?? get().user,
+          balanceFreshness: "fresh",
+          balanceRefreshing: false,
+          balanceError: null,
+          balanceVerifiedAt,
+          error: null,
+        })
+        await notifySharedAuthChanged()
+        return profile
+      } catch (error) {
+        if (isCurrent() && get().balanceVerifiedAt === startingBalanceVerifiedAt) {
+          set(createFailedBalancePatch(get(), error))
+        }
+        if (isCurrent() && !options?.silent) {
+          showToast(getErrorMessage(error), "warning")
+        }
+        return get().profile
+      }
+    })().finally(() => {
+      if (refreshProfileInflight?.promise === pending) {
+        refreshProfileInflight = null
+      }
+      if (isCurrent()) {
+        set({ balanceRefreshing: false })
+      }
+    })
+    refreshProfileInflight = { generation, userId: expectedUserId, promise: pending }
+    return pending
   },
 
   login: async (email, password, turnstileToken) => {
     invalidateWorkflowRunPermits()
     const generation = get().generation + 1
-    set({ generation, status: "authenticating", profile: null, error: null })
+    set({
+      generation,
+      status: "authenticating",
+      profile: null,
+      balanceFreshness: "unknown",
+      balanceRefreshing: false,
+      balanceError: null,
+      balanceVerifiedAt: null,
+      error: null,
+    })
 
     try {
       const response = await authApi.login({
@@ -312,10 +473,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
 
       const tokens = authApi.tokensFromLoginResponse(response)
-      await prepareDocumentDesensitizationAccountChange(response.user.id)
+      const user = mergeRemoteUser(response.user, null, Date.now())
+      await prepareDocumentDesensitizationAccountChange(user.id)
       if (!(await persistLoginSessionIfCurrent(
         tokens,
-        response.user,
+        user,
         response.workflow_entitlement,
         generation,
       ))) {
@@ -326,8 +488,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
-        user: response.user,
+        user,
         profile: null,
+        ...createInitialBalancePatch(user, true),
         error: null,
       })
       await get().syncActiveKey()
@@ -353,15 +516,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   register: async (req) => {
     invalidateWorkflowRunPermits()
     const generation = get().generation + 1
-    set({ generation, status: "authenticating", profile: null, error: null })
+    set({
+      generation,
+      status: "authenticating",
+      profile: null,
+      balanceFreshness: "unknown",
+      balanceRefreshing: false,
+      balanceError: null,
+      balanceVerifiedAt: null,
+      error: null,
+    })
 
     try {
       const response = await authApi.register(req)
       const tokens = authApi.tokensFromLoginResponse(response)
-      await prepareDocumentDesensitizationAccountChange(response.user.id)
+      const user = mergeRemoteUser(response.user, null, Date.now())
+      await prepareDocumentDesensitizationAccountChange(user.id)
       if (!(await persistLoginSessionIfCurrent(
         tokens,
-        response.user,
+        user,
         response.workflow_entitlement,
         generation,
       ))) {
@@ -372,8 +545,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
-        user: response.user,
+        user,
         profile: null,
+        ...createInitialBalancePatch(user, true),
         error: null,
       })
       await get().syncActiveKey()
@@ -433,7 +607,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return false
     }
 
-    await prepareDocumentDesensitizationAccountChange(tokens ? user?.id ?? null : null)
+    const previousUser = get().user
+    const accountChanged = (previousUser?.id ?? null) !== (user?.id ?? null)
+    const remoteBalanceVerifiedAt = isCachedBalance(user?.balance) ? Date.now() : null
+    const nextUser = user ? mergeRemoteUser(user, previousUser, remoteBalanceVerifiedAt) : null
+
+    await prepareDocumentDesensitizationAccountChange(tokens ? nextUser?.id ?? null : null)
     if (!isCurrent()) {
       return false
     }
@@ -442,9 +621,9 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!isCurrent()) {
         return false
       }
-      await persistSession(tokens, user)
-      if (user) {
-        await applyRemoteWorkflowEntitlement(workflowEntitlement, user.id)
+      await persistSession(tokens, nextUser)
+      if (nextUser) {
+        await applyRemoteWorkflowEntitlement(workflowEntitlement, nextUser.id)
       }
       if (!isCurrent()) {
         return false
@@ -455,7 +634,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return false
     }
 
-    if ((get().user?.id ?? null) !== (user?.id ?? null)) {
+    if (accountChanged) {
       invalidateWorkflowRunPermits()
     }
     set({
@@ -463,7 +642,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
       expiresAt: tokens.expiresAt,
-      user,
+      user: nextUser,
+      ...(remoteBalanceVerifiedAt !== null
+        ? createFreshBalancePatch(nextUser?.balance, remoteBalanceVerifiedAt, get().profile)
+        : accountChanged ? createInitialBalancePatch(nextUser, false) : {}),
       error: null,
     })
     await notifySharedAuthChanged()
@@ -533,6 +715,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       expiresAt: tokens.expiresAt,
       user,
       profile: null,
+      ...createSharedBalancePatch(user),
       error: null,
     })
   },
@@ -542,7 +725,142 @@ export const useIsLawyer = () => useAuthStore((state) => state.user?.is_lawyer =
 export const useIsVip = useVerifiedIsVip
 export const useVipExpiresAt = useVerifiedVipExpiresAt
 export const useProfile = () => useAuthStore((state) => state.profile)
-export const useBalance = () => useAuthStore((state) => state.profile?.balance ?? null)
+export const useBalance = () => useAuthStore((state) => getBalanceFromState(state))
+export function useBalanceState(): AccountBalanceState {
+  const balance = useAuthStore((state) => getBalanceFromState(state))
+  const freshness = useAuthStore((state) => state.balanceFreshness)
+  const refreshing = useAuthStore((state) => state.balanceRefreshing)
+  const error = useAuthStore((state) => state.balanceError)
+  const verifiedAt = useAuthStore((state) => state.balanceVerifiedAt)
+  return { balance, freshness, refreshing, error, verifiedAt }
+}
+
+export function getAccountBalanceState(): AccountBalanceState {
+  const state = useAuthStore.getState()
+  return {
+    balance: getBalanceFromState(state),
+    freshness: state.balanceFreshness,
+    refreshing: state.balanceRefreshing,
+    error: state.balanceError,
+    verifiedAt: state.balanceVerifiedAt,
+  }
+}
+
+function getBalanceFromState(state: Pick<AuthState, "profile" | "user">): number | null {
+  if (isCachedBalance(state.profile?.balance)) {
+    return state.profile.balance
+  }
+  return isCachedBalance(state.user?.balance) ? state.user.balance : null
+}
+
+function mergeRemoteUser(
+  incoming: AuthUser,
+  cached: AuthUser | null,
+  verifiedAt: number | null,
+): AuthUser {
+  if (isCachedBalance(incoming.balance)) {
+    return {
+      ...incoming,
+      balanceVerifiedAt: verifiedAt ?? incoming.balanceVerifiedAt ?? Date.now(),
+    }
+  }
+
+  if (cached?.id === incoming.id && isCachedBalance(cached.balance)) {
+    return {
+      ...incoming,
+      balance: cached.balance,
+      ...(isCachedBalance(cached.balanceVerifiedAt)
+        ? { balanceVerifiedAt: cached.balanceVerifiedAt }
+        : {}),
+    }
+  }
+
+  return incoming
+}
+
+function cacheBalanceOnUser(user: AuthUser, balance: number, verifiedAt: number): AuthUser {
+  return {
+    ...user,
+    balance,
+    balanceVerifiedAt: verifiedAt,
+  }
+}
+
+function createFreshBalancePatch(
+  balance: number | undefined,
+  verifiedAt: number,
+  profile: UserProfile | null,
+): Pick<
+  AuthState,
+  "profile" | "balanceFreshness" | "balanceRefreshing" | "balanceError" | "balanceVerifiedAt"
+> {
+  if (!isCachedBalance(balance)) {
+    return {
+      profile,
+      balanceFreshness: "unknown",
+      balanceRefreshing: false,
+      balanceError: null,
+      balanceVerifiedAt: null,
+    }
+  }
+
+  return {
+    profile: profile ? { ...profile, balance } : null,
+    balanceFreshness: "fresh",
+    balanceRefreshing: false,
+    balanceError: null,
+    balanceVerifiedAt: verifiedAt,
+  }
+}
+
+function createInitialBalancePatch(
+  user: AuthUser | null,
+  remoteVerified: boolean,
+): Pick<AuthState, "balanceFreshness" | "balanceRefreshing" | "balanceError" | "balanceVerifiedAt"> {
+  if (!isCachedBalance(user?.balance)) {
+    return {
+      balanceFreshness: "unknown",
+      balanceRefreshing: false,
+      balanceError: null,
+      balanceVerifiedAt: null,
+    }
+  }
+
+  return {
+    balanceFreshness: remoteVerified ? "fresh" : "stale",
+    balanceRefreshing: false,
+    balanceError: null,
+    balanceVerifiedAt: remoteVerified ? user.balanceVerifiedAt ?? Date.now() : null,
+  }
+}
+
+function createSharedBalancePatch(
+  user: AuthUser | null,
+): Pick<AuthState, "balanceFreshness" | "balanceRefreshing" | "balanceError" | "balanceVerifiedAt"> {
+  if (!isCachedBalance(user?.balance)) {
+    return createInitialBalancePatch(user, false)
+  }
+
+  const verifiedAt = isCachedBalance(user.balanceVerifiedAt) ? user.balanceVerifiedAt : null
+  const recent = verifiedAt !== null && Date.now() - verifiedAt < BALANCE_REVALIDATE_INTERVAL_MS
+  return {
+    balanceFreshness: recent ? "fresh" : "stale",
+    balanceRefreshing: false,
+    balanceError: null,
+    balanceVerifiedAt: verifiedAt,
+  }
+}
+
+function createFailedBalancePatch(
+  state: AuthState,
+  error: unknown,
+): Pick<AuthState, "balanceFreshness" | "balanceRefreshing" | "balanceError"> {
+  return {
+    balanceFreshness: getBalanceFromState(state) === null ? "unknown" : "stale",
+    balanceRefreshing: false,
+    balanceError: getErrorMessage(error),
+  }
+}
 
 async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promise<void> {
   await accountStore.setAuthTokens(tokens)

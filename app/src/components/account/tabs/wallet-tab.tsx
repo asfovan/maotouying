@@ -33,7 +33,7 @@ import {
 import * as paymentApi from "@/lib/api/payment"
 import { isPaidStatus } from "@/lib/api/payment"
 import { getErrorMessage } from "@/lib/api-client"
-import { useAuthStore, useProfile } from "@/stores/auth-store"
+import { useAuthStore, useBalanceState, useProfile } from "@/stores/auth-store"
 import { showErrorToast } from "@/stores/toast-store"
 import type { PaymentOrder } from "@/lib/api/payment"
 
@@ -42,6 +42,7 @@ const QUICK_RECHARGE_AMOUNTS = [50, 100, 200, 300] as const
 
 export function WalletTab() {
   const profile = useProfile()
+  const balanceState = useBalanceState()
   const [orders, setOrders] = useState<PaymentOrder[]>([])
   const [ordersTotal, setOrdersTotal] = useState(0)
   const [ordersPage, setOrdersPage] = useState(1)
@@ -231,8 +232,15 @@ export function WalletTab() {
 
               <div className="rounded-[20px] bg-[#EEEEEA] px-5 py-5">
                 <div className="text-[34px] font-medium tracking-tight tabular-nums">
-                  {formatCurrency(profile?.balance ?? 0)}
+                  {balanceState.balance === null ? "待确认" : formatCurrency(balanceState.balance)}
                 </div>
+                {balanceState.freshness !== "fresh" ? (
+                  <p className="mt-2 text-[11px] text-amber-700 dark:text-amber-300">
+                    {balanceState.balance === null
+                      ? "余额待确认，当前尚无可用的本地缓存。"
+                      : "余额待确认，当前保留最近一次有效结果。"}
+                  </p>
+                ) : null}
                 <p className="mt-3 text-xs text-muted-foreground">
                   累计充值：{formatCnyAmount(profile?.total_recharged ?? 0)}
                 </p>

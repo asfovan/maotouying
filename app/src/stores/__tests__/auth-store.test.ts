@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   login: vi.fn(),
   register: vi.fn(),
   logout: vi.fn(),
+  getProfile: vi.fn(),
   syncManagedGatewayKeyFromAccount: vi.fn(),
   saveLlmConfig: vi.fn(),
   setLlmConfig: vi.fn(),
@@ -64,7 +65,7 @@ vi.mock("@/lib/api/auth", () => ({
 }))
 
 vi.mock("@/lib/api/user", () => ({
-  getProfile: vi.fn(),
+  getProfile: mocks.getProfile,
   changePassword: vi.fn(),
 }))
 
@@ -117,6 +118,7 @@ vi.mock("@/lib/api-client", () => {
 
 describe("auth store persistence races", () => {
   beforeEach(() => {
+    vi.useRealTimers()
     vi.clearAllMocks()
     vi.resetModules()
     entitlementState.refreshError = null
@@ -130,6 +132,7 @@ describe("auth store persistence races", () => {
       entitlementState.status = "missing"
       entitlementState.lease = null
     })
+    mocks.getProfile.mockReset()
   })
 
   it("does not let stale hydration clear a newer logout persistence operation", async () => {
@@ -320,5 +323,156 @@ describe("auth store persistence races", () => {
     await expect(useAuthStore.getState().setSession(tokens, newUser)).resolves.toBe(true)
     expect(mocks.invalidateWorkflowRunPermits).toHaveBeenCalledTimes(1)
     expect(useAuthStore.getState().user).toEqual(newUser)
+  })
+
+  it("keeps a cached balance stale when all transient profile retries fail", async () => {
+    vi.useFakeTimers()
+    const { useAuthStore } = await import("@/stores/auth-store")
+    const { ApiError } = await import("@/lib/api-client")
+    mocks.getProfile.mockRejectedValue(new ApiError({
+      status: 0,
+      code: "NETWORK_ERROR",
+      message: "offline",
+    }))
+    useAuthStore.setState({
+      generation: 10,
+      status: "authenticated",
+      user: { id: 1, email: "user@example.com", username: "user", balance: 8.5 },
+      profile: null,
+      balanceFreshness: "stale",
+      balanceVerifiedAt: null,
+    })
+
+    const refresh = useAuthStore.getState().refreshProfile({ silent: true, force: true })
+    await vi.runAllTimersAsync()
+    await expect(refresh).resolves.toBeNull()
+
+    expect(mocks.getProfile).toHaveBeenCalledTimes(3)
+    expect(useAuthStore.getState()).toMatchObject({
+      balanceFreshness: "stale",
+      balanceError: "offline",
+      balanceRefreshing: false,
+      user: { balance: 8.5 },
+    })
+  })
+
+  it("marks a profile balance fresh, persists it, and merges concurrent refreshes", async () => {
+    let releaseProfile: (() => void) | undefined
+    mocks.getProfile.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        releaseProfile = resolve
+      })
+      return {
+        id: 1,
+        email: "user@example.com",
+        username: "user",
+        role: "user",
+        balance: 0,
+        status: "active",
+        total_recharged: 0,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      }
+    })
+    const { useAuthStore } = await import("@/stores/auth-store")
+    useAuthStore.setState({
+      generation: 11,
+      status: "authenticated",
+      user: { id: 1, email: "user@example.com", username: "user", balance: 5 },
+      profile: null,
+      balanceFreshness: "stale",
+      balanceVerifiedAt: null,
+    })
+
+    const first = useAuthStore.getState().refreshProfile({ silent: true, force: true })
+    const second = useAuthStore.getState().refreshProfile({ silent: true, force: true })
+    await vi.waitFor(() => expect(mocks.getProfile).toHaveBeenCalledTimes(1))
+    releaseProfile?.()
+    await expect(Promise.all([first, second])).resolves.toHaveLength(2)
+
+    expect(mocks.getProfile).toHaveBeenCalledTimes(1)
+    expect(mocks.setAuthUser).toHaveBeenCalledWith(expect.objectContaining({
+      id: 1,
+      balance: 0,
+      balanceVerifiedAt: expect.any(Number),
+    }))
+    expect(useAuthStore.getState()).toMatchObject({
+      balanceFreshness: "fresh",
+      balanceError: null,
+      balanceRefreshing: false,
+      user: { balance: 0 },
+      profile: { balance: 0 },
+    })
+  })
+
+  it("does not retry a non-transient 401 profile failure", async () => {
+    const { useAuthStore } = await import("@/stores/auth-store")
+    const { ApiError } = await import("@/lib/api-client")
+    mocks.getProfile.mockRejectedValue(new ApiError({
+      status: 401,
+      code: "TOKEN_EXPIRED",
+      message: "expired",
+    }))
+    useAuthStore.setState({
+      generation: 12,
+      status: "authenticated",
+      user: { id: 1, email: "user@example.com", username: "user" },
+      profile: null,
+      balanceFreshness: "unknown",
+      balanceVerifiedAt: null,
+    })
+
+    await expect(useAuthStore.getState().refreshProfile({ silent: true, force: true })).resolves.toBeNull()
+    expect(mocks.getProfile).toHaveBeenCalledTimes(1)
+    expect(useAuthStore.getState().balanceFreshness).toBe("unknown")
+  })
+
+  it("ignores a profile response from an older account generation", async () => {
+    let releaseProfile: (() => void) | undefined
+    mocks.getProfile.mockImplementationOnce(async () => {
+      await new Promise<void>((resolve) => {
+        releaseProfile = resolve
+      })
+      return {
+        id: 1,
+        email: "old@example.com",
+        username: "old",
+        role: "user",
+        balance: 99,
+        status: "active",
+        total_recharged: 0,
+        created_at: "2026-01-01T00:00:00Z",
+        updated_at: "2026-01-01T00:00:00Z",
+      }
+    })
+    const { useAuthStore } = await import("@/stores/auth-store")
+    useAuthStore.setState({
+      generation: 20,
+      status: "authenticated",
+      user: { id: 1, email: "old@example.com", username: "old", balance: 1 },
+      profile: null,
+      balanceFreshness: "stale",
+      balanceVerifiedAt: null,
+    })
+
+    const staleRefresh = useAuthStore.getState().refreshProfile({ silent: true, force: true })
+    await vi.waitFor(() => expect(mocks.getProfile).toHaveBeenCalledTimes(1))
+    useAuthStore.setState({
+      generation: 21,
+      status: "authenticated",
+      user: { id: 2, email: "new@example.com", username: "new", balance: 3 },
+      profile: null,
+      balanceFreshness: "fresh",
+      balanceVerifiedAt: Date.now(),
+    })
+    releaseProfile?.()
+    await staleRefresh
+
+    expect(mocks.setAuthUser).not.toHaveBeenCalled()
+    expect(useAuthStore.getState()).toMatchObject({
+      generation: 21,
+      user: { id: 2, balance: 3 },
+      balanceFreshness: "fresh",
+    })
   })
 })

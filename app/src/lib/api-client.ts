@@ -11,6 +11,7 @@ export type ApiOptions = {
   skipAuth?: boolean
   signal?: AbortSignal
   retryOn401?: boolean
+  timeoutMs?: number
   timezone?: string
 }
 
@@ -42,6 +43,7 @@ type AccountApiInvokeRequest = {
   query: Record<string, string>
   headers: Record<string, string>
   body?: unknown
+  timeoutMs?: number
 }
 
 type TokenPayload = {
@@ -112,7 +114,8 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
   REDEEM_CODE_INVALID: "兑换码无效",
   REDEEM_CODE_USED: "兑换码已被使用",
   REDEEM_CODE_EXPIRED: "兑换码已过期",
-  INSUFFICIENT_BALANCE: "余额不足",
+  INSUFFICIENT_BALANCE: "榛果API 可用余额不足，请先充值",
+  REQUEST_TIMEOUT: "请求超时，请稍后重试",
   USAGE_DATE_RANGE_INVALID: "日期范围不合法",
   USAGE_RANGE_TOO_LARGE: "查询时间范围过大,请缩小后重试",
   KEY_ROTATED_REMOTE: "API Key 已在其他设备更新,已自动同步",
@@ -122,6 +125,9 @@ export const API_ERROR_MESSAGES: Record<string, string> = {
 }
 
 let refreshing: Promise<AuthTokens> | null = null
+const DEFAULT_REQUEST_TIMEOUT_MS = 60_000
+const MIN_REQUEST_TIMEOUT_MS = 100
+const MAX_REQUEST_TIMEOUT_MS = 120_000
 
 export function getErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
@@ -236,9 +242,12 @@ async function request<T>(
       })
     }
 
-    return readResponse<T>(response)
+    return await readResponse<T>(response)
   } catch (error) {
     if (error instanceof ApiError) {
+      if (error.code === "INSUFFICIENT_BALANCE") {
+        refreshBalanceAfterInsufficientResponse()
+      }
       throw error
     }
 
@@ -262,17 +271,46 @@ async function doFetch(
   query?: Record<string, QueryValue>,
 ): Promise<Response> {
   const headers = buildRequestHeaders(options, body)
+  const timeoutMs = normalizeTimeoutMs(options.timeoutMs)
 
   if (isTauriRuntime()) {
-    return invokeAccountApi(method, path, headers, body, query)
+    return invokeAccountApi(method, path, headers, timeoutMs, body, query)
   }
 
-  return fetch(buildUrl(path, query), {
-    method,
-    headers,
-    signal: options.signal,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
+  const controller = new AbortController()
+  let timedOut = false
+  const timeout = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  const abortFromCaller = () => controller.abort(options.signal?.reason)
+
+  if (options.signal?.aborted) {
+    abortFromCaller()
+  } else {
+    options.signal?.addEventListener("abort", abortFromCaller, { once: true })
+  }
+
+  try {
+    return await fetch(buildUrl(path, query), {
+      method,
+      headers,
+      signal: controller.signal,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+  } catch (error) {
+    if (timedOut) {
+      throw new ApiError({
+        status: 0,
+        code: "REQUEST_TIMEOUT",
+        message: "请求超时，请稍后重试",
+      })
+    }
+    throw error
+  } finally {
+    clearTimeout(timeout)
+    options.signal?.removeEventListener("abort", abortFromCaller)
+  }
 }
 
 function buildRequestHeaders(options: ApiOptions, body?: unknown): Headers {
@@ -296,6 +334,7 @@ async function invokeAccountApi(
   method: string,
   path: string,
   headers: Headers,
+  timeoutMs: number,
   body?: unknown,
   query?: Record<string, QueryValue>,
 ): Promise<Response> {
@@ -304,6 +343,7 @@ async function invokeAccountApi(
     path,
     query: stringifyQuery(query),
     headers: Object.fromEntries(headers.entries()),
+    timeoutMs,
     ...(body === undefined ? {} : { body }),
   }
   const response = await invoke<AccountApiInvokeResponse>("account_api_request", { request })
@@ -320,6 +360,16 @@ function stringifyQuery(query?: Record<string, QueryValue>): Record<string, stri
     result[key] = String(value)
   }
   return result
+}
+
+function normalizeTimeoutMs(timeoutMs: number | undefined): number {
+  if (timeoutMs === undefined) {
+    return DEFAULT_REQUEST_TIMEOUT_MS
+  }
+  if (!Number.isFinite(timeoutMs)) {
+    return DEFAULT_REQUEST_TIMEOUT_MS
+  }
+  return Math.min(MAX_REQUEST_TIMEOUT_MS, Math.max(MIN_REQUEST_TIMEOUT_MS, Math.floor(timeoutMs)))
 }
 
 function isTauriRuntime(): boolean {
@@ -515,4 +565,15 @@ function dispatchLoggedOut(): void {
     return
   }
   window.dispatchEvent(new CustomEvent("auth:logged-out"))
+}
+
+function refreshBalanceAfterInsufficientResponse(): void {
+  void import("@/stores/auth-store")
+    .then(({ useAuthStore }) => useAuthStore.getState().refreshProfile({
+      silent: true,
+      force: true,
+    }))
+    .catch(() => {
+      // The original request error remains the user-facing result.
+    })
 }

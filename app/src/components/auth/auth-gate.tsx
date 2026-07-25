@@ -71,7 +71,7 @@ export function AuthGate({ children }: AuthGateProps) {
   useEffect(() => {
     const refreshProfileIfAuthenticated = () => {
       if (useAuthStore.getState().status === "authenticated") {
-        void useAuthStore.getState().refreshProfile()
+        void useAuthStore.getState().refreshProfile({ silent: true })
       }
     }
 
@@ -80,8 +80,14 @@ export function AuthGate({ children }: AuthGateProps) {
         refreshProfileIfAuthenticated()
       }
     })
+    window.addEventListener("online", refreshProfileIfAuthenticated)
+    window.addEventListener("focus", refreshProfileIfAuthenticated)
     refreshProfileIfAuthenticated()
-    return unsubscribe
+    return () => {
+      unsubscribe()
+      window.removeEventListener("online", refreshProfileIfAuthenticated)
+      window.removeEventListener("focus", refreshProfileIfAuthenticated)
+    }
   }, [])
 
   return <>{children}</>

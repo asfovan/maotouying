@@ -1,3 +1,5 @@
+import type { AccountBalanceState } from "@/lib/account-balance"
+
 export const UNIFIED_ENDPOINT = "https://api.zhenguo.ai"
 export const API_BASE_URL = `${UNIFIED_ENDPOINT}/api/v1`
 
@@ -7,6 +9,11 @@ export const OCR_MODEL = "glm-ocr"
 export type ProviderId = "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
 export type TransportKind = "openai-responses" | "anthropic-messages" | "openai-chat"
 export type ProviderApiKeys = Record<ProviderId, string>
+export type ProviderAccessState =
+  | "available"
+  | "balance-pending"
+  | "insufficient-balance"
+  | "missing-key"
 
 export interface ProviderDef {
   id: ProviderId
@@ -115,24 +122,25 @@ export function createEmptyProviderApiKeys(): ProviderApiKeys {
   return Object.fromEntries(PROVIDERS.map((provider) => [provider.id, ""])) as ProviderApiKeys
 }
 
-export function getAvailableProviders(
+export function getConfiguredProviders(apiKeys: ProviderApiKeys): ProviderDef[] {
+  return PROVIDERS.filter((provider) => (apiKeys[provider.id] ?? "").trim().length > 0)
+}
+
+export function getProviderAccessState(
+  providerId: ProviderId,
   apiKeys: ProviderApiKeys,
-  balance: number | null,
-): ProviderDef[] {
-  const balanceOk = (balance ?? 0) > 0
-
-  return PROVIDERS.filter((provider) => {
-    const hasKey = (apiKeys[provider.id] ?? "").trim().length > 0
-    if (!hasKey) {
-      return false
-    }
-
-    if (GATED_PROVIDER_IDS.includes(provider.id) && !balanceOk) {
-      return false
-    }
-
-    return true
-  })
+  balanceState: AccountBalanceState,
+): ProviderAccessState {
+  if (!(apiKeys[providerId] ?? "").trim()) {
+    return "missing-key"
+  }
+  if (!GATED_PROVIDER_IDS.includes(providerId)) {
+    return "available"
+  }
+  if (balanceState.freshness !== "fresh") {
+    return "balance-pending"
+  }
+  return (balanceState.balance ?? 0) > 0 ? "available" : "insufficient-balance"
 }
 
 export function normalizeProviderApiKeys(raw: unknown): ProviderApiKeys {

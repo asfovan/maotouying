@@ -148,7 +148,10 @@ export async function setupWorkflowEntitlementLifecycle(): Promise<() => void> {
     }
   })
   const unlistenRefreshRequest = await listenForSharedAuthRefreshRequest(async () => {
-    await refreshRemoteLease()
+    await Promise.all([
+      refreshRemoteLease(),
+      useAuthStore.getState().refreshProfile({ silent: true, force: true }),
+    ])
     await notifySharedAuthChanged()
   })
   const unlistenFocus = await getCurrentWindow().onFocusChanged(({ payload: focused }) => {

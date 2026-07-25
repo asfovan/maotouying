@@ -29,7 +29,7 @@ export type ChangePasswordRequest = {
 }
 
 export function getProfile(): Promise<UserProfile> {
-  return apiGet<UserProfile>("/user/profile")
+  return apiGet<UserProfile>("/user/profile", undefined, { timeoutMs: 8_000 })
 }
 
 export function updateProfile(req: UpdateProfileRequest): Promise<UserProfile> {

@@ -75,4 +75,22 @@ describe("account user cache", () => {
     })
     expect(mocks.values.get("authUser")).not.toHaveProperty("subscription")
   })
+
+  it("persists the last verified balance without persisting unrelated account snapshots", async () => {
+    await setAuthUser({
+      id: 7,
+      email: "lawyer@example.com",
+      username: "lawyer",
+      balance: 12.5,
+      balanceVerifiedAt: 1_700_000_000_000,
+    })
+
+    await expect(getAuthUser()).resolves.toEqual({
+      id: 7,
+      email: "lawyer@example.com",
+      username: "lawyer",
+      balance: 12.5,
+      balanceVerifiedAt: 1_700_000_000_000,
+    })
+  })
 })

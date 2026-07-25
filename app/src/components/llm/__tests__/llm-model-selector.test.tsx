@@ -1,13 +1,33 @@
 import { renderToStaticMarkup } from "react-dom/server"
-import { describe, expect, it, vi } from "vitest"
+import { beforeEach, describe, expect, it, vi } from "vitest"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { useAppStore } from "@/stores/app-store"
 
+const mocks = vi.hoisted(() => ({
+  balanceState: {
+    balance: 10 as number | null,
+    freshness: "fresh" as "unknown" | "stale" | "fresh",
+    refreshing: false,
+    error: null as string | null,
+    verifiedAt: Date.now() as number | null,
+  },
+}))
+
 vi.mock("@/stores/auth-store", () => ({
-  useBalance: () => 10,
+  useBalanceState: () => mocks.balanceState,
 }))
 
 describe("LlmModelSelector", () => {
+  beforeEach(() => {
+    Object.assign(mocks.balanceState, {
+      balance: 10,
+      freshness: "fresh",
+      refreshing: false,
+      error: null,
+      verifiedAt: Date.now(),
+    })
+  })
+
   it("shows the original thinking and web-search controls for OpenAI", () => {
     const config = {
       ...useAppStore.getState().llmConfig,
@@ -79,5 +99,30 @@ describe("LlmModelSelector", () => {
     expect(html.match(/aria-pressed="true"/g)).toHaveLength(2)
     expect(html).toContain("aria-pressed:text-[#287D46]")
     expect(html).toContain("hover:bg-[#EEEEEA]")
+  })
+
+  it("keeps the selected gateway model visible when the fresh balance is zero", () => {
+    Object.assign(mocks.balanceState, {
+      balance: 0,
+      freshness: "fresh",
+      verifiedAt: Date.now(),
+    })
+    const config = {
+      ...useAppStore.getState().llmConfig,
+      apiKeys: {
+        ...useAppStore.getState().llmConfig.apiKeys,
+        openai: "shared-key",
+        anthropic: "shared-key",
+      },
+      selectedProvider: "openai" as const,
+      selectedModel: "gpt-5.6-sol",
+    }
+
+    const html = renderToStaticMarkup(
+      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+    )
+
+    expect(html).toContain("OpenAI（余额不足）")
+    expect(html).toContain("gpt-5.6-sol")
   })
 })

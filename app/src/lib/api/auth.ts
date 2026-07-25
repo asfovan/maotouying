@@ -123,7 +123,7 @@ export function logout(refreshToken?: string): Promise<void> {
 }
 
 export async function me(): Promise<AuthSnapshot> {
-  const response = await apiGet<CurrentUserResponse>("/auth/me")
+  const response = await apiGet<CurrentUserResponse>("/auth/me", undefined, { timeoutMs: 8_000 })
   const { workflow_entitlement: workflowEntitlement, ...user } = response
   return {
     user: user as AuthUser,

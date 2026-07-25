@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest"
 import {
   createEmptyProviderApiKeys,
-  getAvailableProviders,
+  getConfiguredProviders,
   getProvider,
+  getProviderAccessState,
   normalizeModel,
   type ProviderApiKeys,
 } from "@/lib/zhenguo-models"
+import type { AccountBalanceState } from "@/lib/account-balance"
 
 function makeKeys(overrides: Partial<ProviderApiKeys> = {}): ProviderApiKeys {
   return {
@@ -14,12 +16,25 @@ function makeKeys(overrides: Partial<ProviderApiKeys> = {}): ProviderApiKeys {
   }
 }
 
-function ids(keys: ProviderApiKeys, balance: number | null): string[] {
-  return getAvailableProviders(keys, balance).map((provider) => provider.id)
+function ids(keys: ProviderApiKeys): string[] {
+  return getConfiguredProviders(keys).map((provider) => provider.id)
+}
+
+function balanceState(
+  balance: number | null,
+  freshness: AccountBalanceState["freshness"],
+): AccountBalanceState {
+  return {
+    balance,
+    freshness,
+    refreshing: false,
+    error: null,
+    verifiedAt: freshness === "fresh" ? Date.now() : null,
+  }
 }
 
 describe("zhenguo model provider gating", () => {
-  it("hides OpenAI and Anthropic when balance is missing or zero", () => {
+  it("keeps configured OpenAI and Anthropic visible for unknown and zero balances", () => {
     const keys = makeKeys({
       openai: "sk-openai",
       anthropic: "sk-anthropic",
@@ -28,18 +43,29 @@ describe("zhenguo model provider gating", () => {
       deepseek: "sk-deepseek",
     })
 
-    expect(ids(keys, null)).toEqual(["glm", "minimax", "deepseek"])
-    expect(ids(keys, 0)).toEqual(["glm", "minimax", "deepseek"])
+    expect(ids(keys)).toEqual(["openai", "anthropic", "glm", "minimax", "deepseek"])
   })
 
-  it("allows gated providers only when the account has positive balance", () => {
+  it("reports balance access independently from provider configuration", () => {
     const keys = makeKeys({
       openai: "sk-openai",
       anthropic: "sk-anthropic",
       glm: "sk-glm",
     })
 
-    expect(ids(keys, 0.01)).toEqual(["openai", "anthropic", "glm"])
+    expect(getProviderAccessState("openai", keys, balanceState(null, "unknown"))).toBe(
+      "balance-pending",
+    )
+    expect(getProviderAccessState("openai", keys, balanceState(5, "stale"))).toBe(
+      "balance-pending",
+    )
+    expect(getProviderAccessState("openai", keys, balanceState(0, "fresh"))).toBe(
+      "insufficient-balance",
+    )
+    expect(getProviderAccessState("openai", keys, balanceState(0.01, "fresh"))).toBe(
+      "available",
+    )
+    expect(getProviderAccessState("glm", keys, balanceState(0, "fresh"))).toBe("available")
   })
 
   it("still requires a configured key for every provider", () => {
@@ -49,7 +75,8 @@ describe("zhenguo model provider gating", () => {
       deepseek: "sk-deepseek",
     })
 
-    expect(ids(keys, 10)).toEqual(["anthropic", "deepseek"])
+    expect(ids(keys)).toEqual(["anthropic", "deepseek"])
+    expect(getProviderAccessState("openai", keys, balanceState(10, "fresh"))).toBe("missing-key")
   })
 
   it("uses the current provider model lists", () => {

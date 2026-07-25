@@ -13,6 +13,7 @@ type MockAuthState = {
   setSession: ReturnType<typeof vi.fn>
   clearSession: ReturnType<typeof vi.fn>
   ensureAuthenticated: ReturnType<typeof vi.fn>
+  refreshProfile: ReturnType<typeof vi.fn>
 }
 
 const mocks = vi.hoisted(() => {
@@ -30,6 +31,7 @@ const mocks = vi.hoisted(() => {
     setSession: vi.fn(),
     clearSession: vi.fn(),
     ensureAuthenticated: vi.fn(),
+    refreshProfile: vi.fn(),
   }
 
   return { authState }
@@ -97,9 +99,11 @@ describe("api-client refresh handling", () => {
       mocks.authState.user = null
     })
     mocks.authState.ensureAuthenticated = vi.fn(async () => false)
+    mocks.authState.refreshProfile = vi.fn(async () => null)
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   })
 
@@ -447,9 +451,76 @@ describe("api-client refresh handling", () => {
     expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
   })
 
+  it("aborts browser requests at the configured timeout", async () => {
+    vi.useFakeTimers()
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => (
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new DOMException("aborted", "AbortError")))
+      })
+    ))
+    vi.stubGlobal("fetch", fetchMock)
+
+    const { apiGet } = await import("@/lib/api-client")
+    const request = apiGet("/user/profile", undefined, { timeoutMs: 100, retryOn401: false })
+    const rejected = expect(request).rejects.toMatchObject({
+      status: 0,
+      code: "REQUEST_TIMEOUT",
+    })
+    await vi.advanceTimersByTimeAsync(100)
+    await rejected
+  })
+
+  it("passes the requested timeout through the Tauri account bridge", async () => {
+    vi.stubGlobal("window", {
+      __TAURI_INTERNALS__: {},
+      location: { search: "" },
+    })
+    const { invoke } = await import("@tauri-apps/api/core")
+    vi.mocked(invoke).mockResolvedValueOnce({
+      status: 200,
+      statusText: "OK",
+      body: JSON.stringify({ code: 0, data: { ok: true } }),
+    })
+
+    const { apiGet } = await import("@/lib/api-client")
+    await expect(apiGet("/auth/me", undefined, { timeoutMs: 8_000 })).resolves.toEqual({ ok: true })
+    expect(invoke).toHaveBeenCalledWith("account_api_request", {
+      request: expect.objectContaining({ timeoutMs: 8_000 }),
+    })
+  })
+
+  it("silently recalibrates the cached balance after an insufficient-balance response", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => jsonResponse(
+      {
+        code: "INSUFFICIENT_BALANCE",
+        message: "insufficient",
+      },
+      402,
+      "Payment Required",
+    )))
+
+    const { apiGet } = await import("@/lib/api-client")
+    await expect(apiGet("/usage/test", undefined, { retryOn401: false })).rejects.toMatchObject({
+      code: "INSUFFICIENT_BALANCE",
+    })
+    await vi.waitFor(() => {
+      expect(mocks.authState.refreshProfile).toHaveBeenCalledWith({
+        silent: true,
+        force: true,
+      })
+    })
+  })
+
   it("maps Phase 6 account and LLM error codes before falling back", async () => {
     const { ApiError, getErrorMessage } = await import("@/lib/api-client")
 
+    expect(
+      getErrorMessage(new ApiError({
+        status: 402,
+        code: "INSUFFICIENT_BALANCE",
+        message: "insufficient",
+      })),
+    ).toBe("榛果API 可用余额不足，请先充值")
     expect(
       getErrorMessage(new ApiError({
         status: 401,

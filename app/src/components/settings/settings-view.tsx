@@ -12,7 +12,6 @@ import { saveLlmConfig } from "@/lib/project-store"
 import { showToast } from "@/stores/toast-store"
 import {
   normalizeProviderApiKeys,
-  getAvailableProviders,
   getProvider,
   OCR_API_URL,
   OCR_MODEL,
@@ -30,7 +29,6 @@ import {
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { cn } from "@/lib/utils"
 import { useRequireAuth } from "@/hooks/use-require-auth"
-import { useBalance } from "@/stores/auth-store"
 import {
   ChevronDown,
   CircleCheck,
@@ -71,7 +69,7 @@ const ZHENGUO_HELP = (
       </li>
     </ol>
     <p className="mt-3 rounded border border-amber-200/60 bg-amber-50/50 p-2 text-xs text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-200">
-      <span className="font-medium">注意:</span>榛果API 模型暂仅向有余额账户开放,请使用兑换码充值或选择 GLM / DeepSeek / MiniMax 等模型。
+      <span className="font-medium">注意:</span>余额只影响任务执行，不会移除或改写已经选择的榛果API 模型；余额不足时充值后即可继续使用。
     </p>
   </>
 )
@@ -325,7 +323,6 @@ export function SettingsView() {
   const setActiveSection = useAppStore((state) => state.setLlmSettingsSection)
   const setSettingsSection = useAppStore((state) => state.setSettingsSection)
   const setAccountTab = useAppStore((state) => state.setAccountTab)
-  const balance = useBalance()
   const requireAuth = useRequireAuth()
 
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
@@ -412,27 +409,6 @@ export function SettingsView() {
     )).length,
     [apiKeys],
   )
-  const availableProviders = useMemo(
-    () => getAvailableProviders(apiKeys, balance),
-    [apiKeys, balance],
-  )
-  useEffect(() => {
-    if (
-      availableProviders.length === 0
-      || availableProviders.some((provider) => provider.id === draftLlmConfig.selectedProvider)
-    ) {
-      return
-    }
-
-    const nextProvider = availableProviders[0]
-    persistLlmConfig({
-      ...draftLlmConfig,
-      selectedProvider: nextProvider.id,
-      selectedModel: nextProvider.defaultModel,
-      thinkingLevel: nextProvider.supportsThinking ? draftLlmConfig.thinkingLevel : "off",
-    }, { silent: true })
-  }, [availableProviders, draftLlmConfig, persistLlmConfig])
-
   function commitDraft() {
     persistLlmConfig(draftLlmConfig)
   }

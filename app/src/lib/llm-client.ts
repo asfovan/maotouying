@@ -55,6 +55,21 @@ function shouldTryRemoteKeyRotation(url: string, message: string): boolean {
   return url.startsWith(ZHENGUO_GATEWAY_URL_PREFIX) && getHttpStatusFromLlmError(message) === 401
 }
 
+function refreshBalanceAfterInsufficientResponse(url: string, message: string): void {
+  if (!url.startsWith(ZHENGUO_GATEWAY_URL_PREFIX) || !/INSUFFICIENT_BALANCE/i.test(message)) {
+    return
+  }
+
+  void import("@/stores/auth-store")
+    .then(({ useAuthStore }) => useAuthStore.getState().refreshProfile({
+      silent: true,
+      force: true,
+    }))
+    .catch(() => {
+      // Keep the original LLM error as the visible result.
+    })
+}
+
 async function tryRotateKeyFromRemote(): Promise<boolean> {
   if (remoteKeyRotation) {
     return remoteKeyRotation
@@ -442,6 +457,7 @@ async function streamChatViaTauri(
     }
     settled = true
     await cleanup()
+    refreshBalanceAfterInsufficientResponse(providerConfig.url, message)
     if (shouldTryRemoteKeyRotation(providerConfig.url, message) && await tryRotateKeyFromRemote()) {
       onError(new KeyRotatedError())
       resolveDone()

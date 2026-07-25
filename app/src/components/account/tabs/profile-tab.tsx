@@ -48,7 +48,10 @@ export function ProfileTab() {
     setError(null)
 
     try {
-      const data = await userApi.getProfile()
+      const data = await useAuthStore.getState().refreshProfile({ silent: true, force: true })
+      if (!data) {
+        throw new Error(useAuthStore.getState().balanceError ?? "个人资料加载失败")
+      }
       setProfile(data)
       setNameDraft(data.username)
     } catch (err) {
@@ -66,7 +69,10 @@ export function ProfileTab() {
       setError(null)
 
       try {
-        const data = await userApi.getProfile()
+        const data = await useAuthStore.getState().refreshProfile({ silent: true })
+        if (!data) {
+          throw new Error(useAuthStore.getState().balanceError ?? "个人资料加载失败")
+        }
         if (!cancelled) {
           setProfile(data)
           setNameDraft(data.username)

@@ -33,4 +33,9 @@ describe("friendlyChatErrorMessage", () => {
       "API Key 已在其他设备更新,已自动同步,请重新发送",
     )
   })
+
+  it("maps gateway balance errors to the unified recharge instruction", () => {
+    const raw = "HTTP 402: Payment Required — {\"code\":\"INSUFFICIENT_BALANCE\"}"
+    expect(friendlyChatErrorMessage(raw)).toBe("榛果API 可用余额不足，请先充值")
+  })
 })

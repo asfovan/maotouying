@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
+import type { AccountBalanceState } from "@/lib/account-balance"
 
 function makeConfig(overrides: Partial<LlmConfig> = {}): LlmConfig {
   return {
@@ -10,6 +11,19 @@ function makeConfig(overrides: Partial<LlmConfig> = {}): LlmConfig {
       openai: "sk-test",
     },
     ...overrides,
+  }
+}
+
+function balanceState(
+  balance: number | null,
+  freshness: AccountBalanceState["freshness"],
+): AccountBalanceState {
+  return {
+    balance,
+    freshness,
+    refreshing: false,
+    error: null,
+    verifiedAt: freshness === "fresh" ? Date.now() : null,
   }
 }
 
@@ -43,5 +57,28 @@ describe("llm config helpers", () => {
 
   it("accepts a configured provider LLM config", () => {
     expect(validateChatLlmConfig(makeConfig())).toBeNull()
+  })
+
+  it("allows requests while a gateway balance is unknown or stale", () => {
+    expect(validateChatLlmConfig(makeConfig(), balanceState(null, "unknown"))).toBeNull()
+    expect(validateChatLlmConfig(makeConfig(), balanceState(10, "stale"))).toBeNull()
+  })
+
+  it("blocks a fresh zero gateway balance without changing the selected model", () => {
+    const config = makeConfig({ selectedModel: "gpt-5.6-sol" })
+    expect(validateChatLlmConfig(config, balanceState(0, "fresh"))).toBe(
+      "榛果API 可用余额不足，请先充值",
+    )
+    expect(config.selectedProvider).toBe("openai")
+    expect(config.selectedModel).toBe("gpt-5.6-sol")
+  })
+
+  it("does not gate direct-provider models on the account balance", () => {
+    const config = makeConfig({
+      apiKeys: { ...DEFAULT_LLM_CONFIG.apiKeys, deepseek: "sk-deepseek" },
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-pro",
+    })
+    expect(validateChatLlmConfig(config, balanceState(0, "fresh"))).toBeNull()
   })
 })

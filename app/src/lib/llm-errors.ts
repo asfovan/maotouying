@@ -4,8 +4,12 @@ const STREAM_INTERRUPTED_PATTERN =
   /(Failed to read streaming response|Failed to send request|timed out|connection.*(closed|reset)|network error|error sending request|request.*aborted)/i
 const LLM_UNAUTHORIZED_PATTERN = /^HTTP\s+(401|403)\b/i
 const LLM_UPSTREAM_PATTERN = /^HTTP\s+5\d\d\b/i
+const INSUFFICIENT_BALANCE_PATTERN = /INSUFFICIENT_BALANCE/i
 
 export function friendlyChatErrorMessage(raw: string): string {
+  if (INSUFFICIENT_BALANCE_PATTERN.test(raw)) {
+    return "榛果API 可用余额不足，请先充值"
+  }
   if (KEY_ROTATED_REMOTE_PATTERN.test(raw)) {
     return "API Key 已在其他设备更新,已自动同步,请重新发送"
   }

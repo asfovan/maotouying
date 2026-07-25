@@ -7,6 +7,10 @@ import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 import type { MessageReference } from "@/stores/chat-store"
 import { saveLlmConfig } from "@/lib/project-store"
+import { useBalanceState } from "@/stores/auth-store"
+import { getProviderAccessState } from "@/lib/zhenguo-models"
+import { INSUFFICIENT_BALANCE_MESSAGE } from "@/lib/llm-config"
+import { showToast } from "@/stores/toast-store"
 
 interface ChatInputProps {
   conversationSidebarVisible?: boolean
@@ -30,10 +34,16 @@ export function ChatInput({
   const [value, setValue] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const llmConfig = useAppStore((state) => state.llmConfig)
+  const balanceState = useBalanceState()
   const setLlmConfig = useAppStore((state) => state.setLlmConfig)
   const pendingChatMentions = useAppStore((state) => state.pendingChatMentions)
   const removePendingChatMention = useAppStore((state) => state.removePendingChatMention)
   const clearPendingChatMentions = useAppStore((state) => state.clearPendingChatMentions)
+  const balanceInsufficient = getProviderAccessState(
+    llmConfig.selectedProvider,
+    llmConfig.apiKeys,
+    balanceState,
+  ) === "insufficient-balance"
 
   const persistLlmConfig = useCallback(
     (nextConfig: LlmConfig) => {
@@ -55,6 +65,10 @@ export function ChatInput({
   const handleSend = useCallback(() => {
     const trimmed = value.trim()
     if (!trimmed || isStreaming) return
+    if (balanceInsufficient) {
+      showToast(INSUFFICIENT_BALANCE_MESSAGE, "warning")
+      return
+    }
 
     const mentionPrefix = pendingChatMentions
       .map((item) => item.kind === "directory" ? `\`@${item.title}/\`` : `\`@${item.title}\``)
@@ -66,7 +80,7 @@ export function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto"
     }
-  }, [isStreaming, onSend, pendingChatMentions, value])
+  }, [balanceInsufficient, isStreaming, onSend, pendingChatMentions, value])
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -148,9 +162,9 @@ export function ChatInput({
         <Button
           size="icon"
           onClick={handleSend}
-          disabled={!value.trim()}
+          disabled={!value.trim() || balanceInsufficient}
           className="shrink-0"
-          tooltip="发送消息"
+          tooltip={balanceInsufficient ? INSUFFICIENT_BALANCE_MESSAGE : "发送消息"}
         >
           <Send className="h-4 w-4" />
         </Button>

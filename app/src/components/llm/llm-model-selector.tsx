@@ -1,5 +1,5 @@
 import { Button } from "@/components/ui/button"
-import { useEffect, useMemo, type ReactNode } from "react"
+import { useMemo, type ReactNode } from "react"
 import { Brain, Globe } from "lucide-react"
 import {
   Select,
@@ -12,14 +12,17 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { Label } from "@/components/ui/label"
 import { Toggle } from "@/components/ui/toggle"
 import { cn } from "@/lib/utils"
-import { useBalance } from "@/stores/auth-store"
+import { useBalanceState } from "@/stores/auth-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { providerSupportsWebSearch } from "@/lib/llm-providers"
 import {
-  getAvailableProviders,
+  getConfiguredProviders,
   getModelLabel,
   getProvider,
+  getProviderAccessState,
   normalizeModel,
+  type ProviderAccessState,
+  type ProviderDef,
   type ProviderId,
 } from "@/lib/zhenguo-models"
 
@@ -44,44 +47,20 @@ export function LlmModelSelector({
   trailingContent,
   variant = "compact",
 }: LlmModelSelectorProps) {
-  const balance = useBalance()
-  const availableProviders = useMemo(
-    () => getAvailableProviders(config.apiKeys, balance),
-    [config.apiKeys, balance],
+  const balanceState = useBalanceState()
+  const configuredProviders = useMemo(
+    () => getConfiguredProviders(config.apiKeys),
+    [config.apiKeys],
   )
-  const hasAvailableProviders = availableProviders.length > 0
-  const selectedProviderAvailable = availableProviders.some((item) => item.id === config.selectedProvider)
-  const provider = selectedProviderAvailable
-    ? getProvider(config.selectedProvider)
-    : availableProviders[0] ?? getProvider(config.selectedProvider)
-  const selectedModel = normalizeModel(
+  const hasConfiguredProviders = configuredProviders.length > 0
+  const provider = getProvider(config.selectedProvider)
+  const providerAccessState = getProviderAccessState(
     provider.id,
-    provider.id === config.selectedProvider ? config.selectedModel : provider.defaultModel,
+    config.apiKeys,
+    balanceState,
   )
-
-  useEffect(() => {
-    if (!hasAvailableProviders) {
-      return
-    }
-
-    if (!selectedProviderAvailable) {
-      const nextProvider = availableProviders[0]
-      onChange({
-        ...config,
-        selectedProvider: nextProvider.id,
-        selectedModel: nextProvider.defaultModel,
-        thinkingLevel: nextProvider.supportsThinking ? config.thinkingLevel : "off",
-      })
-      return
-    }
-
-    if (!provider.supportsThinking && config.thinkingLevel !== "off") {
-      onChange({
-        ...config,
-        thinkingLevel: "off",
-      })
-    }
-  }, [availableProviders, config, hasAvailableProviders, onChange, provider.supportsThinking, selectedProviderAvailable])
+  const selectedModel = normalizeModel(provider.id, config.selectedModel)
+  const providerLabel = getProviderAccessLabel(provider, providerAccessState)
 
   function handleProviderChange(value: string | null) {
     if (!value) return
@@ -136,22 +115,27 @@ export function LlmModelSelector({
               模型供应商
             </Label>
             <Select
-              value={hasAvailableProviders ? provider.id : NO_PROVIDER_VALUE}
+              value={hasConfiguredProviders ? provider.id : NO_PROVIDER_VALUE}
               onValueChange={handleProviderChange}
-              disabled={!hasAvailableProviders}
+              disabled={!hasConfiguredProviders}
             >
               <SelectTrigger
                 id="settings-default-provider"
                 className="h-10 w-full rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
               >
                 <SelectValue>
-                  {() => hasAvailableProviders ? provider.label : "请先配置 API Key"}
+                  {() => providerLabel}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {hasAvailableProviders
-                  ? availableProviders.map((item) => (
-                      <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>
+                {hasConfiguredProviders
+                  ? configuredProviders.map((item) => (
+                      <SelectItem key={item.id} value={item.id}>
+                        {getProviderAccessLabel(
+                          item,
+                          getProviderAccessState(item.id, config.apiKeys, balanceState),
+                        )}
+                      </SelectItem>
                     ))
                   : (
                       <SelectItem disabled value={NO_PROVIDER_VALUE}>请先配置 API Key</SelectItem>
@@ -167,14 +151,13 @@ export function LlmModelSelector({
             <Select
               value={selectedModel}
               onValueChange={handleModelChange}
-              disabled={!hasAvailableProviders}
             >
               <SelectTrigger
                 id="settings-default-model"
                 className="h-10 w-full rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
               >
                 <SelectValue>
-                  {() => hasAvailableProviders ? getModelLabel(provider.id, selectedModel) : "无可用模型"}
+                  {() => getModelLabel(provider.id, selectedModel)}
                 </SelectValue>
               </SelectTrigger>
               <SelectContent>
@@ -205,10 +188,10 @@ export function LlmModelSelector({
                       aria-label={thinkingEnabled ? "关闭深度思考" : "开启深度思考"}
                       pressed={thinkingEnabled}
                       onPressedChange={handleSettingsThinkingToggle}
-                      disabled={!hasAvailableProviders || !provider.supportsThinking}
+                      disabled={!provider.supportsThinking}
                       className={cn(
                         "h-auto min-h-16 w-full justify-between gap-4 rounded-[16px] bg-transparent px-4 py-3 text-left font-normal text-[#8E8980] hover:bg-[#EEEEEA] hover:text-[#8E8980] aria-pressed:bg-transparent aria-pressed:text-[#287D46] aria-pressed:hover:bg-[#EEEEEA] aria-pressed:hover:text-[#287D46]",
-                        (!hasAvailableProviders || !provider.supportsThinking) && "text-muted-foreground/40",
+                        !provider.supportsThinking && "text-muted-foreground/40",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-3">
@@ -223,14 +206,14 @@ export function LlmModelSelector({
                         </span>
                       </span>
                       <span className="shrink-0 text-[11px] font-normal">
-                        {!hasAvailableProviders || !provider.supportsThinking
+                        {!provider.supportsThinking
                           ? "不支持"
                           : thinkingEnabled ? "已开启" : "未开启"}
                       </span>
                     </Toggle>
                   </TooltipTrigger>
                   <TooltipContent>
-                    {!hasAvailableProviders || !provider.supportsThinking
+                    {!provider.supportsThinking
                       ? "当前模型不支持深度思考"
                       : thinkingEnabled ? "关闭深度思考" : "开启深度思考"}
                   </TooltipContent>
@@ -246,10 +229,10 @@ export function LlmModelSelector({
                       aria-label={webSearchEnabled ? "关闭联网搜索" : "开启联网搜索"}
                       pressed={webSearchEnabled}
                       onPressedChange={handleSettingsWebSearchToggle}
-                      disabled={!hasAvailableProviders || !webSearchSupported}
+                      disabled={!webSearchSupported}
                       className={cn(
                         "h-auto min-h-16 w-full justify-between gap-4 rounded-[16px] bg-transparent px-4 py-3 text-left font-normal text-[#8E8980] hover:bg-[#EEEEEA] hover:text-[#8E8980] aria-pressed:bg-transparent aria-pressed:text-[#287D46] aria-pressed:hover:bg-[#EEEEEA] aria-pressed:hover:text-[#287D46]",
-                        (!hasAvailableProviders || !webSearchSupported) && "text-muted-foreground/40",
+                        !webSearchSupported && "text-muted-foreground/40",
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-3">
@@ -264,14 +247,14 @@ export function LlmModelSelector({
                         </span>
                       </span>
                       <span className="shrink-0 text-[11px] font-normal">
-                        {!hasAvailableProviders || !webSearchSupported
+                        {!webSearchSupported
                           ? "不支持"
                           : webSearchEnabled ? "已开启" : "未开启"}
                       </span>
                     </Toggle>
                   </TooltipTrigger>
                   <TooltipContent>
-                    {!hasAvailableProviders || !webSearchSupported
+                    {!webSearchSupported
                       ? `${provider.label} 不支持联网搜索`
                       : webSearchEnabled ? "关闭联网搜索" : "开启联网搜索"}
                   </TooltipContent>
@@ -290,19 +273,22 @@ export function LlmModelSelector({
     <div className={cn("flex flex-wrap items-center gap-2 text-xs", className)}>
       <TechSelect
         ariaLabel="选择模型提供商"
-        disabled={!hasAvailableProviders}
-        value={hasAvailableProviders ? provider.id : NO_PROVIDER_VALUE}
-        valueLabel={hasAvailableProviders ? provider.label : "请先配置 API Key"}
+        disabled={!hasConfiguredProviders}
+        value={hasConfiguredProviders ? provider.id : NO_PROVIDER_VALUE}
+        valueLabel={providerLabel}
         onValueChange={handleProviderChange}
       >
-        {hasAvailableProviders
-          ? availableProviders.map((item) => (
+        {hasConfiguredProviders
+          ? configuredProviders.map((item) => (
               <TechSelectItem
                 key={item.id}
                 value={item.id}
                 selected={item.id === provider.id}
               >
-                {item.label}
+                {getProviderAccessLabel(
+                  item,
+                  getProviderAccessState(item.id, config.apiKeys, balanceState),
+                )}
               </TechSelectItem>
             ))
           : (
@@ -314,9 +300,8 @@ export function LlmModelSelector({
 
       <TechSelect
         ariaLabel="选择模型"
-        disabled={!hasAvailableProviders}
         value={selectedModel}
-        valueLabel={hasAvailableProviders ? getModelLabel(provider.id, selectedModel) : "无可用模型"}
+        valueLabel={getModelLabel(provider.id, selectedModel)}
         onValueChange={handleModelChange}
       >
         {provider.models.map((model) => (
@@ -330,7 +315,7 @@ export function LlmModelSelector({
         ))}
       </TechSelect>
 
-      {hasAvailableProviders && (showThinkingToggle || showWebSearchToggle) && (
+      {(showThinkingToggle || showWebSearchToggle) && (
         <div className="inline-flex items-center gap-1">
           {showThinkingToggle && provider.supportsThinking && (
             <ThinkingToggle config={config} onChange={onChange} />
@@ -344,6 +329,22 @@ export function LlmModelSelector({
       {trailingContent}
     </div>
   )
+}
+
+function getProviderAccessLabel(
+  provider: ProviderDef,
+  accessState: ProviderAccessState,
+): string {
+  if (accessState === "balance-pending") {
+    return `${provider.label}（余额待确认）`
+  }
+  if (accessState === "insufficient-balance") {
+    return `${provider.label}（余额不足）`
+  }
+  if (accessState === "missing-key") {
+    return `${provider.label}（未配置 Key）`
+  }
+  return provider.label
 }
 
 interface TechSelectProps {

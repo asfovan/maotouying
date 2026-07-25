@@ -27,6 +27,8 @@ export type AuthUser = {
   username: string
   displayName?: string
   is_lawyer?: boolean
+  balance?: number
+  balanceVerifiedAt?: number
 }
 
 function toStoredAuthUser(user: AuthUser): AuthUser {
@@ -36,6 +38,12 @@ function toStoredAuthUser(user: AuthUser): AuthUser {
     username: user.username,
     ...(user.displayName ? { displayName: user.displayName } : {}),
     ...(user.is_lawyer === true ? { is_lawyer: true } : {}),
+    ...(typeof user.balance === "number" && Number.isFinite(user.balance)
+      ? { balance: user.balance }
+      : {}),
+    ...(typeof user.balanceVerifiedAt === "number" && Number.isFinite(user.balanceVerifiedAt)
+      ? { balanceVerifiedAt: user.balanceVerifiedAt }
+      : {}),
   }
 }
 
