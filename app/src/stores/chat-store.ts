@@ -1,6 +1,7 @@
 import { create } from "zustand"
 import type { ChatMessage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
 import type { MessagePart } from "@/lib/message-parts"
+import type { ProviderId } from "@/lib/zhenguo-models"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type {
   FolderSkillCoverageReport,
@@ -48,6 +49,11 @@ export interface SkillExecutionMeta {
   folderCoverage?: FolderSkillCoverageReport
 }
 
+export interface MessageModelMeta {
+  providerId: ProviderId
+  modelId: string
+}
+
 export interface DisplayMessage {
   id: string
   role: "user" | "assistant" | "system"
@@ -61,6 +67,7 @@ export interface DisplayMessage {
   thinkingBlocks?: ThinkingBlock[]
   skillMeta?: SkillExecutionMeta
   parts?: MessagePart[]
+  modelMeta?: MessageModelMeta
 }
 
 export interface AddMessageOptions {
@@ -71,6 +78,7 @@ export interface AddMessageOptions {
   thinkingBlocks?: ThinkingBlock[]
   skillMeta?: SkillExecutionMeta
   parts?: MessagePart[]
+  modelMeta?: MessageModelMeta
 }
 
 interface ChatState {
@@ -83,6 +91,7 @@ interface ChatState {
   streamingContent: string
   streamingThinkingBlocks: ThinkingBlock[]
   streamingStatusText: string
+  streamingModelMeta: MessageModelMeta | null
   ocrCachingFile: string | null
   maxHistoryMessages: number
 
@@ -104,7 +113,11 @@ interface ChatState {
   ) => string | null
   setMessages: (messages: DisplayMessage[]) => void
   setConversations: (conversations: Conversation[]) => void
-  setStreaming: (streaming: boolean, conversationId?: string | null) => void
+  setStreaming: (
+    streaming: boolean,
+    conversationId?: string | null,
+    modelMeta?: MessageModelMeta | null,
+  ) => void
   setStreamingStatusText: (status: string) => void
   clearStreamingStatusText: () => void
   setOcrCachingFile: (file: string | null) => void
@@ -142,6 +155,17 @@ function nextId(): string {
   return String(messageCounter)
 }
 
+function syncMessageCounter(messages: DisplayMessage[]) {
+  for (const message of messages) {
+    if (!/^\d+$/.test(message.id)) continue
+
+    const numericId = Number(message.id)
+    if (Number.isSafeInteger(numericId)) {
+      messageCounter = Math.max(messageCounter, numericId)
+    }
+  }
+}
+
 function generateConversationId(): string {
   return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
@@ -165,6 +189,7 @@ function createDisplayMessage(
     thinkingBlocks: options?.thinkingBlocks,
     skillMeta: options?.skillMeta,
     parts: options?.parts,
+    modelMeta: options?.modelMeta,
   }
 }
 
@@ -178,6 +203,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingContent: "",
   streamingThinkingBlocks: [],
   streamingStatusText: "",
+  streamingModelMeta: null,
   ocrCachingFile: null,
   maxHistoryMessages: 10,
 
@@ -271,17 +297,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return get().addMessageToConversation(activeConversationId, role, content, options)
   },
 
-  setMessages: (messages) => set({ messages }),
+  setMessages: (messages) => {
+    syncMessageCounter(messages)
+    set({ messages })
+  },
 
   setConversations: (conversations) => set({ conversations }),
 
-  setStreaming: (isStreaming, conversationId = null) =>
+  setStreaming: (isStreaming, conversationId = null, modelMeta = null) =>
     set({
       isStreaming,
       streamingConversationId: isStreaming ? conversationId : null,
       streamingStartedAt: isStreaming ? Date.now() : null,
       streamingStatusText: isStreaming ? get().streamingStatusText : "",
       streamingThinkingBlocks: isStreaming ? get().streamingThinkingBlocks : [],
+      streamingModelMeta: isStreaming ? modelMeta : null,
       ocrCachingFile: isStreaming ? get().ocrCachingFile : null,
     }),
 
@@ -314,6 +344,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingContent: "",
           streamingThinkingBlocks: [],
           streamingStatusText: "",
+          streamingModelMeta: null,
           ocrCachingFile: null,
         }
       }
@@ -326,11 +357,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingContent: "",
           streamingThinkingBlocks: [],
           streamingStatusText: "",
+          streamingModelMeta: null,
           ocrCachingFile: null,
         }
       }
 
-      const newMessage = createDisplayMessage(targetConversationId, "assistant", content, options)
+      const newMessage = createDisplayMessage(targetConversationId, "assistant", content, {
+        ...options,
+        modelMeta: options?.modelMeta ?? state.streamingModelMeta ?? undefined,
+      })
 
       return {
         isStreaming: false,
@@ -339,6 +374,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         streamingContent: "",
         streamingThinkingBlocks: [],
         streamingStatusText: "",
+        streamingModelMeta: null,
         ocrCachingFile: null,
         messages: [...state.messages, newMessage],
         conversations: conversations.map((conversation) =>
@@ -475,6 +511,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingContent: "",
       streamingThinkingBlocks: [],
       streamingStatusText: "",
+      streamingModelMeta: null,
       ocrCachingFile: null,
     }),
 

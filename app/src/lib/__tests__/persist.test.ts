@@ -155,6 +155,54 @@ describe("chat A/B snapshots", () => {
     }))
   })
 
+  it("persists valid model snapshots and drops invalid legacy metadata", async () => {
+    const modelMessages = [
+      {
+        ...messages[0]!,
+        id: "assistant-with-model",
+        role: "assistant" as const,
+        modelMeta: {
+          providerId: "openai" as const,
+          modelId: "gpt-5.6-terra",
+        },
+      },
+      {
+        ...messages[0]!,
+        id: "assistant-with-invalid-model",
+        role: "assistant" as const,
+        modelMeta: {
+          providerId: "unknown-provider",
+          modelId: "unknown-model",
+        },
+      },
+    ] as unknown as DisplayMessage[]
+
+    mocks.readJsonFile.mockImplementation(async (path: string) => {
+      if (path.endsWith("conversations.json")) {
+        return { schemaVersion: 2, revision: "a", conversations }
+      }
+      return modelMessages
+    })
+
+    const loaded = await loadChatHistory("/cases/demo")
+
+    expect(loaded.messages[0]?.modelMeta).toEqual({
+      providerId: "openai",
+      modelId: "gpt-5.6-terra",
+    })
+    expect(loaded.messages[1]?.modelMeta).toBeUndefined()
+
+    mocks.readJsonFile.mockResolvedValue(null)
+    await saveChatHistory("/cases/demo", conversations, modelMessages)
+
+    const snapshot = mocks.writeJsonFile.mock.calls[0]?.[1] as DisplayMessage[]
+    expect(snapshot[0]?.modelMeta).toEqual({
+      providerId: "openai",
+      modelId: "gpt-5.6-terra",
+    })
+    expect(snapshot[1]?.modelMeta).toBeUndefined()
+  })
+
   it("rejects an incomplete committed snapshot instead of returning empty chat", async () => {
     mocks.readJsonFile.mockImplementation(async (path: string) => {
       if (path.endsWith("conversations.json")) {

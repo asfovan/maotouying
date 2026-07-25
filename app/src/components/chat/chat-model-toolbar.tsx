@@ -8,6 +8,7 @@ import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 
 interface ChatModelToolbarProps {
+  action?: ReactNode
   config: LlmConfig
   onChange: (nextConfig: LlmConfig) => void
   conversationSidebarVisible?: boolean
@@ -57,6 +58,7 @@ function ToolbarIconButton({
 }
 
 export function ChatModelToolbar({
+  action,
   config,
   conversationSidebarVisible,
   onChange,
@@ -68,7 +70,7 @@ export function ChatModelToolbar({
 
   return (
     <LlmModelSelector
-      className="mt-2 border-t pt-2"
+      className="mt-3 min-w-0 flex-nowrap pt-1"
       config={config}
       onChange={onChange}
       trailingContent={
@@ -102,6 +104,8 @@ export function ChatModelToolbar({
               <SquarePlus className="h-3.5 w-3.5" />
             </ToolbarIconButton>
           ) : null}
+
+          {action}
         </div>
       }
     />

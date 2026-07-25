@@ -28,8 +28,8 @@ const LEFT_PANEL_MIN_SIZE = 208
 const LEFT_PANEL_COLLAPSED_SIZE = 52
 const RIGHT_PANEL_MIN_SIZE = 288
 const RIGHT_PANEL_COLLAPSED_SIZE = 0
-const CENTER_PANEL_MIN_SIZE = 320
-const APP_HORIZONTAL_PADDING = 16
+const CENTER_PANEL_MIN_SIZE = 500
+const APP_HORIZONTAL_PADDING = 0
 const PANEL_GAPS = 20
 const PANEL_COLLAPSE_TRANSITION_MS = 180
 const RESPONSIVE_COLLAPSE_WIDTH =
@@ -201,7 +201,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     : undefined
 
   return (
-    <div className="h-screen min-w-0 overflow-hidden bg-app-canvas p-2 text-foreground">
+    <div className="h-screen min-w-0 overflow-hidden bg-[#FAF9F5] text-foreground">
       <DocumentDesensitizationRunner />
       <AnnouncementPoller />
       <AnnouncementPopup />
@@ -223,7 +223,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           minSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : LEFT_PANEL_MIN_SIZE}
           maxSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : 320}
           groupResizeBehavior="preserve-pixel-size"
-          className="min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-left-sidebar"
+          className="min-w-0 overflow-hidden bg-left-sidebar"
         >
           <IconSidebar collapsed={leftCollapsed} />
         </ResizablePanel>
@@ -236,7 +236,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
         <ResizablePanel
           id="center"
           minSize={CENTER_PANEL_MIN_SIZE}
-          className="min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-parent-tab"
+          className="min-w-0 overflow-hidden bg-parent-tab"
         >
           <SearchViewProvider>
             <WorkspaceTabs
@@ -275,7 +275,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           groupResizeBehavior="preserve-pixel-size"
           className={!showRightPanelContent
             ? "min-w-0 overflow-hidden border-0 bg-transparent"
-            : "min-w-0 overflow-hidden rounded-[18px] border border-[#E2DFD6] bg-file-tree"}
+            : "min-w-0 overflow-hidden bg-file-tree"}
         >
           {showRightPanelContent ? <WorkspaceFilesPanel /> : null}
         </ResizablePanel>

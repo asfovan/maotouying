@@ -1,4 +1,5 @@
 import ReactMarkdown from "react-markdown"
+import remarkCjkFriendly from "remark-cjk-friendly/parseOnly"
 import remarkGfm from "remark-gfm"
 import { openExternalUrl } from "@/lib/open-external-url"
 
@@ -14,7 +15,7 @@ export function MarkdownContentRenderer({
   return (
     <div className="max-w-none space-y-4 text-sm leading-7 text-foreground">
       <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
+        remarkPlugins={[remarkGfm, remarkCjkFriendly]}
         components={{
           h1: ({ children, ...props }) => (
             <h1 className="mt-6 border-b pb-2 text-3xl font-semibold tracking-tight first:mt-0" {...props}>

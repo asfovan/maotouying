@@ -270,7 +270,7 @@ export function LlmModelSelector({
   }
 
   return (
-    <div className={cn("flex flex-wrap items-center gap-2 text-xs", className)}>
+    <div className={cn("flex min-w-0 flex-nowrap items-center gap-2 text-xs", className)}>
       <TechSelect
         ariaLabel="选择模型提供商"
         disabled={!hasConfiguredProviders}
@@ -362,10 +362,10 @@ function TechSelect({ ariaLabel, children, disabled, onValueChange, value, value
       <SelectTrigger
         aria-label={ariaLabel}
         disabled={disabled}
-        className="h-8 w-fit min-w-0 justify-start gap-1 border-0 bg-transparent px-1.5 font-mono text-[12px] shadow-none hover:bg-accent focus-visible:ring-ring"
+        className="h-8 w-fit min-w-0 overflow-hidden justify-start gap-1 border-0 bg-transparent px-1.5 font-mono text-[12px] shadow-none hover:bg-accent focus-visible:ring-ring"
       >
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emphasis" aria-hidden="true" />
-        <SelectValue className="text-foreground">{() => valueLabel}</SelectValue>
+        <SelectValue className="min-w-0 truncate text-foreground">{() => valueLabel}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {children}

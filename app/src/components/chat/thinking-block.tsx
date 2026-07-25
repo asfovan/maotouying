@@ -2,6 +2,11 @@ import { Button } from "@/components/ui/button"
 import { useState } from "react"
 import { Brain, ChevronDown, ChevronRight } from "lucide-react"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
+import {
+  Marker,
+  MarkerContent,
+  MarkerIcon,
+} from "@/components/ui/marker"
 import { cn } from "@/lib/utils"
 import type { ThinkingBlock as ThinkingBlockData } from "@/lib/llm-providers"
 
@@ -30,34 +35,42 @@ export function ThinkingBlock({ blocks, defaultExpanded = false, className }: Th
   return (
     <div
       className={cn(
-        "rounded-md border border-border/60 bg-muted/40 text-xs text-muted-foreground",
+        "space-y-2 text-xs text-muted-foreground",
         className,
       )}
     >
       {hasText ? (
-        <Button unstyled
-          variant="ghost"
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left font-mono uppercase tracking-wide hover:text-foreground"
-          aria-expanded={expanded}
+        <Marker
+          render={
+            <Button unstyled
+              variant="ghost"
+              type="button"
+              onClick={() => setExpanded((value) => !value)}
+              aria-expanded={expanded}
+            />
+          }
+          className="w-fit rounded-md px-1.5 py-1 font-mono text-[11px] uppercase tracking-wide transition-colors hover:bg-[#EEEEEA] hover:text-foreground"
         >
+          <MarkerIcon className="size-3">
+            <Brain className="size-3" />
+          </MarkerIcon>
+          <MarkerContent>{label}</MarkerContent>
           {expanded ? (
-            <ChevronDown className="h-3 w-3" aria-hidden="true" />
+            <ChevronDown className="size-3" aria-hidden="true" />
           ) : (
-            <ChevronRight className="h-3 w-3" aria-hidden="true" />
+            <ChevronRight className="size-3" aria-hidden="true" />
           )}
-          <Brain className="h-3 w-3" aria-hidden="true" />
-          <span>{label}</span>
-        </Button>
+        </Marker>
       ) : (
-        <div className="flex w-full items-center gap-1.5 px-2.5 py-1.5 text-left font-mono uppercase tracking-wide">
-          <Brain className="h-3 w-3" aria-hidden="true" />
-          <span>{label}</span>
-        </div>
+        <Marker className="w-fit gap-1.5 font-mono text-[11px] uppercase tracking-wide">
+          <MarkerIcon className="size-3">
+            <Brain className="size-3" />
+          </MarkerIcon>
+          <MarkerContent>{label}</MarkerContent>
+        </Marker>
       )}
       {hasText && expanded && (
-        <div className="border-t border-border/60 px-3 py-2 text-[13px] normal-case leading-6 text-foreground/80">
+        <div className="border-l border-border pl-3 text-[13px] normal-case leading-6 text-foreground/80">
           <MarkdownContent content={text} preserveSoftBreaks />
         </div>
       )}

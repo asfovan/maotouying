@@ -1,5 +1,11 @@
 import { AlertTriangle, Loader2, Wrench } from "lucide-react"
+import {
+  Marker,
+  MarkerContent,
+  MarkerIcon,
+} from "@/components/ui/marker"
 import type { MessagePart } from "@/lib/message-parts"
+import { cn } from "@/lib/utils"
 
 interface ToolStatusBarProps {
   part: Extract<MessagePart, { type: "tool" }>
@@ -39,21 +45,25 @@ export function ToolStatusBar({ part }: ToolStatusBarProps) {
 
   const isError = part.status === "error"
   return (
-    <div
-      className={`flex items-center gap-2 rounded-md border px-3 py-2 text-xs ${
-        isError
-          ? "border-destructive/30 bg-destructive/5 text-destructive"
-          : "bg-background text-muted-foreground"
-      }`}
-    >
-      {isError ? (
-        <AlertTriangle className="h-3.5 w-3.5" />
-      ) : part.status === "running" ? (
-        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-      ) : (
-        <Wrench className="h-3.5 w-3.5" />
+    <Marker
+      variant="border"
+      role={isError ? "alert" : "status"}
+      aria-live={isError ? "assertive" : "polite"}
+      className={cn(
+        "w-fit min-w-56 pb-1.5 text-xs",
+        isError ? "border-destructive/25 text-destructive" : "text-muted-foreground",
       )}
-      <span>{isError ? `${part.name} 调用失败` : getToolLabel(part)}</span>
-    </div>
+    >
+      <MarkerIcon className="size-3.5">
+        {isError ? (
+          <AlertTriangle className="size-3.5" />
+        ) : part.status === "running" ? (
+          <Loader2 className="size-3.5 animate-spin" />
+        ) : (
+          <Wrench className="size-3.5" />
+        )}
+      </MarkerIcon>
+      <MarkerContent>{isError ? `${part.name} 调用失败` : getToolLabel(part)}</MarkerContent>
+    </Marker>
   )
 }

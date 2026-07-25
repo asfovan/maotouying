@@ -288,8 +288,8 @@ export function AssistantWindowApp() {
   return (
     <AuthGate>
       <TooltipProvider delay={300}>
-        <div className="flex h-full min-h-0 flex-col bg-app-canvas p-2">
-          <main className="min-h-0 flex-1 overflow-hidden rounded-xl border bg-[#FAF9F5]">
+        <div className="flex h-full min-h-0 flex-col bg-[#FAF9F5]">
+          <main className="min-h-0 flex-1 overflow-hidden bg-[#FAF9F5]">
             {loading || !windowLayout ? (
               <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
                 <Loader2 className="size-4 animate-spin" aria-hidden="true" />

@@ -390,6 +390,18 @@
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
     {
+      "module": "marker",
+      "upstream": "shadcn@4.13.0 base-nova/marker",
+      "status": "已同步",
+      "consumers": [
+        "src/components/chat/chat-message.tsx",
+        "src/components/chat/chat-model-marker.tsx",
+        "src/components/chat/parts/tool-status-bar.tsx",
+        "src/components/chat/thinking-block.tsx"
+      ],
+      "modifications": "按 shadcn Base Nova 官方源码同步 Marker、MarkerIcon 与 MarkerContent，接入项目路径别名并用于聊天模型及运行状态。"
+    },
+    {
       "module": "progress",
       "upstream": "shadcn@4.1.2 base-nova/progress",
       "status": "已真机验证",
@@ -590,6 +602,7 @@
       "consumers": [
         "src/App.tsx",
         "src/components/assistant/assistant-window-app.tsx",
+        "src/components/chat/chat-message.tsx",
         "src/components/chat/chat-model-toolbar.tsx",
         "src/components/chat/chat-panel.tsx",
         "src/components/editor/markdown-document-actions.tsx",
@@ -1256,6 +1269,10 @@
       "dialog": {
         "phase": "PHASE 10",
         "reason": "钱包快捷充值与会员续费属于设置窗口内的嵌套 Dialog；强制 Backdrop、遮罩层级、关闭行为与支付阶段切换随 PHASE 10 Windows 真机复验。"
+      },
+      "marker": {
+        "phase": "PHASE 10",
+        "reason": "Chat Panel 的模型标识、流式状态、系统提示、工具状态与思考折叠标题随 PHASE 10 Windows 真机验收。"
       }
     },
     "dialogs": {

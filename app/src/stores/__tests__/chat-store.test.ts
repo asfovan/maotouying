@@ -33,6 +33,23 @@ describe("chat-store", () => {
     ])
   })
 
+  it("continues numeric message ids after loading history", () => {
+    const conversationId = useChatStore.getState().createConversation()
+    useChatStore.getState().setMessages([
+      {
+        id: "9000",
+        role: "user",
+        content: "历史消息",
+        timestamp: Date.now(),
+        conversationId,
+      },
+    ])
+
+    const nextMessageId = useChatStore.getState().addMessage("user", "新消息")
+
+    expect(Number(nextMessageId)).toBeGreaterThan(9000)
+  })
+
   it("marks only pending tool calls in the target conversation as aborted", () => {
     const targetConversationId = useChatStore.getState().createConversation()
     const otherConversationId = useChatStore.getState().createConversation()
@@ -167,6 +184,29 @@ describe("chat-store", () => {
     useChatStore.getState().setStreaming(false)
 
     expect(useChatStore.getState().streamingStartedAt).toBeNull()
+  })
+
+  it("carries the locked model snapshot from streaming into the finalized message", () => {
+    const conversationId = useChatStore.getState().createConversation()
+    const modelMeta = {
+      providerId: "openai" as const,
+      modelId: "gpt-5.6-terra",
+    }
+
+    useChatStore.getState().setStreaming(true, conversationId, modelMeta)
+
+    expect(useChatStore.getState().streamingModelMeta).toEqual(modelMeta)
+
+    useChatStore.getState().finalizeStream("这是流式回复。")
+
+    expect(useChatStore.getState().messages).toEqual([
+      expect.objectContaining({
+        role: "assistant",
+        content: "这是流式回复。",
+        modelMeta,
+      }),
+    ])
+    expect(useChatStore.getState().streamingModelMeta).toBeNull()
   })
 
   it("keeps small tool results unchanged in LLM history", () => {

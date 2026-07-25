@@ -4,12 +4,14 @@ import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import type {
   DisplayMessage,
   Conversation,
+  MessageModelMeta,
   MessageReference,
   SkillExecutionMeta,
   ToolCallRecord,
 } from "@/stores/chat-store"
 import type { MessagePart } from "@/lib/message-parts"
 import { normalizePath } from "@/lib/path-utils"
+import { isProviderId } from "@/lib/zhenguo-models"
 import {
   compactToolResultForBudget,
   TOOL_RESULT_PERSIST_MAX_BYTES,
@@ -100,6 +102,25 @@ function normalizeSkillMeta(skillMeta?: SkillExecutionMeta): SkillExecutionMeta 
   }
 }
 
+function normalizeMessageModelMeta(
+  modelMeta?: MessageModelMeta,
+): MessageModelMeta | undefined {
+  if (
+    !modelMeta
+    || typeof modelMeta !== "object"
+    || !isProviderId(modelMeta.providerId)
+    || typeof modelMeta.modelId !== "string"
+    || !modelMeta.modelId.trim()
+  ) {
+    return undefined
+  }
+
+  return {
+    providerId: modelMeta.providerId,
+    modelId: modelMeta.modelId.trim(),
+  }
+}
+
 function normalizeMessageParts(parts?: MessagePart[]): MessagePart[] | undefined {
   if (!parts) {
     return undefined
@@ -133,6 +154,7 @@ function normalizeMessage(message: DisplayMessage): DisplayMessage {
     toolCalls: message.toolCalls?.map(normalizeToolCall),
     skillMeta: normalizeSkillMeta(message.skillMeta),
     parts: normalizeMessageParts(message.parts),
+    modelMeta: normalizeMessageModelMeta(message.modelMeta),
   }
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useState } from "react"
-import { Bot, User, Copy, Check, RefreshCw } from "lucide-react"
+import { Check, Copy, Info, Loader2, RefreshCw } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
 import { ThinkingBlock } from "@/components/chat/thinking-block"
@@ -18,6 +18,18 @@ import {
   MessagePartsRenderer,
 } from "@/components/chat/parts/message-parts-renderer"
 import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
+import { ChatModelMarker } from "@/components/chat/chat-model-marker"
+import {
+  Marker,
+  MarkerContent,
+  MarkerIcon,
+} from "@/components/ui/marker"
+import { cn } from "@/lib/utils"
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import {
+  formatChatMessageFullTime,
+  formatChatMessageTime,
+} from "@/lib/chat-time"
 
 interface ChatMessageProps {
   message: DisplayMessage
@@ -88,22 +100,33 @@ export function ChatMessage({
     return null
   }
 
+  if (message.role === "system") {
+    return (
+      <Marker variant="separator" className="py-1 text-xs text-muted-foreground">
+        <MarkerIcon className="size-3.5">
+          <Info className="size-3.5" />
+        </MarkerIcon>
+        <MarkerContent className="max-w-[80%] whitespace-pre-wrap">
+          {message.content}
+        </MarkerContent>
+      </Marker>
+    )
+  }
+
   return (
     <div
-      className={`flex gap-2 ${isUser ? "flex-row-reverse" : "flex-row"}`}
+      className={cn("flex w-full", isUser ? "justify-end" : "justify-start")}
       onMouseEnter={() => setHovered(true)}
       onMouseLeave={() => setHovered(false)}
     >
       <div
-        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${
-          isUser
-            ? "bg-primary text-primary-foreground"
-            : "bg-muted text-muted-foreground"
-        }`}
+        className={cn(
+          "min-w-0 space-y-2",
+          isUser ? "max-w-[90%] sm:max-w-[75%]" : "w-full",
+        )}
       >
-        {isUser ? <User className="h-4 w-4" /> : <Bot className="h-4 w-4" />}
-      </div>
-      <div className="max-w-[85%] space-y-2">
+        {isAssistant ? <ChatModelMarker modelMeta={message.modelMeta} /> : null}
+
         {isAssistant && message.thinkingBlocks?.length ? (
           <ThinkingBlock blocks={message.thinkingBlocks} />
         ) : null}
@@ -132,11 +155,12 @@ export function ChatMessage({
 
         {!hasParts && (isUser || message.content.trim()) && (
           <div
-            className={`rounded-lg px-3 py-2 text-sm ${
+            className={cn(
+              "text-sm text-foreground",
               isUser
-                ? "bg-primary text-primary-foreground"
-                : "assistant-response-bubble bg-[#F2EEE6] text-foreground"
-            }`}
+                ? "rounded-2xl border border-[#E7E4DB] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgb(37_38_34/4%)]"
+                : "min-w-0 leading-7",
+            )}
           >
             {isUser ? (
               <p className="whitespace-pre-wrap break-words">{displayUserContent}</p>
@@ -168,6 +192,9 @@ export function ChatMessage({
                 ariaHidden={!hovered}
               />
             )}
+            {message.content.trim() || showParts ? (
+              <AssistantMessageTimestamp timestamp={message.timestamp} />
+            ) : null}
           </div>
         )}
       </div>
@@ -189,6 +216,28 @@ export function ChatMessage({
         />
       )}
     </div>
+  )
+}
+
+function AssistantMessageTimestamp({ timestamp }: { timestamp: number }) {
+  const shortTime = formatChatMessageTime(timestamp)
+  const fullTime = formatChatMessageFullTime(timestamp)
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <span
+            tabIndex={0}
+            aria-label={`消息时间 ${fullTime}`}
+            className="ml-1 cursor-default text-[12px] text-muted-foreground/70 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        {shortTime}
+      </TooltipTrigger>
+      <TooltipContent>{fullTime}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -239,20 +288,46 @@ function ToolCallCards({
 export function StreamingMessage({
   content,
   thinkingBlocks,
+  statusText,
+  workingStatusText,
+  modelMeta,
 }: {
   content: string
   thinkingBlocks?: import("@/lib/llm-providers").ThinkingBlock[]
+  statusText?: string
+  workingStatusText?: string | null
+  modelMeta?: import("@/stores/chat-store").MessageModelMeta | null
 }) {
+  const hasContent = Boolean(content.trim())
+
   return (
-    <div className="flex gap-2">
-      <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-muted text-muted-foreground">
-        <Bot className="h-4 w-4" />
-      </div>
-      <div className="max-w-[85%] space-y-2">
+    <div className="flex w-full justify-start">
+      <div className="w-full min-w-0 space-y-2">
+        <ChatModelMarker modelMeta={modelMeta ?? undefined} />
         {thinkingBlocks?.length ? <ThinkingBlock blocks={thinkingBlocks} /> : null}
-        <div className="rounded-lg bg-[#F2EEE6] px-3 py-2 text-sm text-foreground">
-          <p className="whitespace-pre-wrap break-words leading-7">{content || "思考中..."}</p>
-        </div>
+        {hasContent ? (
+          <div className="min-w-0 text-sm leading-7 text-foreground">
+            <MarkdownContent content={content} />
+          </div>
+        ) : (
+          <Marker
+            role="status"
+            aria-live="polite"
+            className="w-fit gap-1.5 text-xs text-muted-foreground"
+          >
+            <MarkerIcon className="size-3.5">
+              <Loader2 className="size-3.5 animate-spin" />
+            </MarkerIcon>
+            <MarkerContent>
+              {statusText || "思考中..."}
+              {workingStatusText ? (
+                <span className="ml-2 font-mono text-[11px] text-muted-foreground/70">
+                  {workingStatusText}
+                </span>
+              ) : null}
+            </MarkerContent>
+          </Marker>
+        )}
       </div>
     </div>
   )

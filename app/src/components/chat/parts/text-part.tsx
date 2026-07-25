@@ -6,7 +6,7 @@ export function TextPart({ text }: { text: string }) {
   }
 
   return (
-    <div className="assistant-response-bubble rounded-lg bg-[#F2EEE6] px-3 py-2 text-sm text-foreground">
+    <div className="min-w-0 text-sm leading-7 text-foreground">
       <MarkdownContent content={text} />
     </div>
   )

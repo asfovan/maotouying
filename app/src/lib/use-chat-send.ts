@@ -33,6 +33,7 @@ import {
 } from "@/stores/chat-store"
 import type { ToolCallRequest } from "@/lib/llm-client"
 import type { FolderSkillCoverageReport } from "@/lib/folder-skill-types"
+import { normalizeModel } from "@/lib/zhenguo-models"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -826,6 +827,7 @@ export function useChatSend() {
           skillMeta: options.skillMeta,
           thinkingBlocks: options.thinkingBlocks,
           parts: displayContent.trim() ? [{ type: "text", text: displayContent }] : undefined,
+          modelMeta: options.modelMeta,
         },
         conversationId,
       )
@@ -870,6 +872,14 @@ export function useChatSend() {
         return
       }
 
+      const requestModelMeta = {
+        providerId: activeLlmConfig.selectedProvider,
+        modelId: normalizeModel(
+          activeLlmConfig.selectedProvider,
+          activeLlmConfig.selectedModel,
+        ),
+      }
+
       const conversationId = useChatStore.getState().activeConversationId ?? createConversation()
 
       addMessage("user", text, {
@@ -881,7 +891,7 @@ export function useChatSend() {
       clearStreamingContent()
       clearStreamingThinkingBlocks()
       clearStreamingStatusText()
-      setStreaming(true, conversationId)
+      setStreaming(true, conversationId, requestModelMeta)
       setStreamingStatusText("思考中...")
       activeAbortController?.abort()
       const controller = new AbortController()
@@ -1100,6 +1110,7 @@ export function useChatSend() {
               thinkingBlocks: filteredThinkingBlocks,
               skillMeta: options.skillMeta,
               parts: buildAssistantParts(content, calls),
+              modelMeta: requestModelMeta,
             })
             if (!messageId) {
               return
@@ -1194,6 +1205,7 @@ export function useChatSend() {
               {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
+                modelMeta: requestModelMeta,
               },
               conversationId,
             )
@@ -1212,6 +1224,7 @@ export function useChatSend() {
             {
               ...options,
               thinkingBlocks: finalThinkingBlocks,
+              modelMeta: requestModelMeta,
             },
             conversationId,
           )
@@ -1236,6 +1249,7 @@ export function useChatSend() {
               {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
+                modelMeta: requestModelMeta,
               },
               conversationId,
             )
@@ -1260,6 +1274,7 @@ export function useChatSend() {
             {
               ...options,
               thinkingBlocks: finalThinkingBlocks,
+              modelMeta: requestModelMeta,
             },
             conversationId,
           )

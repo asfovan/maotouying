@@ -63,7 +63,7 @@
 
 :root {
     color-scheme: light;
-    --app-canvas: #F2EEE6;
+    --app-canvas: #FAF9F5;
     --surface-hover: #EBEAE4;
     --left-sidebar: #F6F4EF;
     --selected-surface: #FAF9F5;
@@ -159,12 +159,7 @@
     --background: #FFFFFF;
   }
 
-  .assistant-response-bubble {
-    --markdown-inline-code-background: #D8D5CC;
-  }
-
   .workspace-card-panel-group > [data-panel] {
-    filter: drop-shadow(0 5px 12px rgb(37 38 34 / 8%));
     transition: flex-grow 180ms ease-out;
   }
 

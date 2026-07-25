@@ -93,10 +93,10 @@ export function ChatInput({
   )
 
   return (
-    <div className="flex items-end gap-2 p-3">
-      <div className="flex-1 rounded-md border bg-transparent px-3 py-2">
+    <div className="w-full px-[clamp(24px,calc(20%_-_96px),200px)] pb-4 pt-2">
+      <div className="rounded-[18px] border border-[#E2DFD8] bg-white px-4 py-3 shadow-[0_4px_16px_rgb(37_38_34/7%)]">
         {pendingChatMentions.length > 0 && (
-          <div className="relative mb-2 rounded-md border bg-muted/20 p-2 pr-9">
+          <div className="relative mb-3 p-2 pr-9">
             <div className="flex flex-wrap gap-2">
               {pendingChatMentions.map((mention) => (
                 <span
@@ -137,10 +137,31 @@ export function ChatInput({
           placeholder={placeholder ?? "输入消息..."}
           disabled={isStreaming}
           rows={1}
-          className="min-h-0 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm placeholder:text-muted-foreground focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
+          className="min-h-6 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm leading-6 placeholder:text-muted-foreground/70 focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
           style={{ maxHeight: "120px", overflowY: "auto" }}
         />
         <ChatModelToolbar
+          action={isStreaming ? (
+            <Button
+              variant="destructive"
+              size="icon"
+              onClick={onStop}
+              className="size-8 shrink-0 rounded-full"
+              tooltip="停止生成"
+            >
+              <Square className="h-3.5 w-3.5" />
+            </Button>
+          ) : (
+            <Button
+              size="icon"
+              onClick={handleSend}
+              disabled={!value.trim() || balanceInsufficient}
+              className="size-8 shrink-0 rounded-full bg-[#566B5F] text-white hover:bg-[#495B51] disabled:bg-[#EEEEEA] disabled:text-muted-foreground"
+              tooltip={balanceInsufficient ? INSUFFICIENT_BALANCE_MESSAGE : "发送消息"}
+            >
+              <Send className="h-3.5 w-3.5" />
+            </Button>
+          )}
           config={llmConfig}
           conversationSidebarVisible={conversationSidebarVisible}
           onChange={persistLlmConfig}
@@ -148,27 +169,6 @@ export function ChatInput({
           onToggleConversationSidebar={onToggleConversationSidebar}
         />
       </div>
-      {isStreaming ? (
-        <Button
-          variant="destructive"
-          size="icon"
-          onClick={onStop}
-          className="shrink-0"
-          tooltip="停止生成"
-        >
-          <Square className="h-4 w-4" />
-        </Button>
-      ) : (
-        <Button
-          size="icon"
-          onClick={handleSend}
-          disabled={!value.trim() || balanceInsufficient}
-          className="shrink-0"
-          tooltip={balanceInsufficient ? INSUFFICIENT_BALANCE_MESSAGE : "发送消息"}
-        >
-          <Send className="h-4 w-4" />
-        </Button>
-      )}
     </div>
   )
 }
