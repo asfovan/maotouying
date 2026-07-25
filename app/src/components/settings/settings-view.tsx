@@ -887,6 +887,7 @@ export function OcrSection({
           help={BAIDU_OCR_HELP}
           helpTitle="如何获取 API Key 与 Secret Key"
           className="rounded-none border-0 bg-transparent p-0 shadow-none hover:border-transparent"
+          guideHelp
         >
           <div className="space-y-5 pt-2">
             <div className="grid gap-4 sm:grid-cols-2">

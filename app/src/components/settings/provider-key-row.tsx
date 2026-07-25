@@ -1,5 +1,5 @@
 import type { ReactNode } from "react"
-import { CircleHelp } from "lucide-react"
+import { ChevronDown, CircleHelp } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
   Collapsible,
@@ -34,6 +34,7 @@ interface CredentialKeyRowProps {
   headerAction?: ReactNode
   helpTitle?: string
   className?: string
+  guideHelp?: boolean
 }
 
 export function CredentialKeyRow({
@@ -45,7 +46,22 @@ export function CredentialKeyRow({
   headerAction,
   helpTitle = "如何获取 API Key",
   className,
+  guideHelp = false,
 }: CredentialKeyRowProps) {
+  const helpContent = (
+    <CollapsibleContent
+      className={cn(
+        "mt-3 text-[11px] leading-5 text-muted-foreground",
+        guideHelp
+          ? "rounded-[16px] bg-[#EEEEEA] p-4"
+          : "rounded-[14px] border border-[#E7E4DD] bg-[#FAF9F5] p-3",
+      )}
+    >
+      <div className="mb-1 font-medium text-foreground">{helpTitle}</div>
+      <div>{help}</div>
+    </CollapsibleContent>
+  )
+
   return (
     <Collapsible
       className={cn(
@@ -68,24 +84,40 @@ export function CredentialKeyRow({
           </div>
         </div>
         {headerAction}
-        <CollapsibleTrigger
-          aria-label={helpTitle}
-          className={cn(
-            "group inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors",
-            "hover:bg-[#F2F0EB] hover:text-foreground",
-            "data-[panel-open]:bg-[#F2F0EB] data-[panel-open]:text-foreground",
-          )}
-        >
-          <CircleHelp className="h-4 w-4" />
-        </CollapsibleTrigger>
+        {guideHelp ? (
+          <CollapsibleTrigger
+            aria-label={helpTitle}
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="group ml-auto h-8 shrink-0 rounded-full px-3 text-[11px] font-normal text-[#566B5F] hover:bg-[#EEF1ED] hover:text-[#42564B]"
+              />
+            }
+          >
+            配置指南
+            <ChevronDown className="size-3.5 transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />
+          </CollapsibleTrigger>
+        ) : (
+          <CollapsibleTrigger
+            aria-label={helpTitle}
+            className={cn(
+              "group inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors",
+              "hover:bg-[#F2F0EB] hover:text-foreground",
+              "data-[panel-open]:bg-[#F2F0EB] data-[panel-open]:text-foreground",
+            )}
+          >
+            <CircleHelp className="h-4 w-4" />
+          </CollapsibleTrigger>
+        )}
       </div>
+
+      {guideHelp ? helpContent : null}
 
       <div className="mt-3">{children}</div>
 
-      <CollapsibleContent className="mt-3 rounded-[14px] border border-[#E7E4DD] bg-[#FAF9F5] p-3 text-[11px] leading-5 text-muted-foreground">
-        <div className="mb-1 font-medium text-foreground">{helpTitle}</div>
-        <div>{help}</div>
-      </CollapsibleContent>
+      {guideHelp ? null : helpContent}
     </Collapsible>
   )
 }

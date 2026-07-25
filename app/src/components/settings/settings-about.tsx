@@ -10,6 +10,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { currentAppVersion, downloadAndInstall, checkForUpdate } from "@/lib/updater"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useUpdateStore, type UpdateState } from "@/stores/update-store"
+import appLogo from "../../../src-tauri/icons/icon.png"
 
 export function SettingsAboutView() {
   const state = useUpdateStore((s) => s.state)
@@ -72,52 +73,54 @@ export function SettingsAboutView() {
   }, [setState, state])
 
   return (
-    <ScrollArea
-      fadeEdges
-      className="h-full [--scroll-fade-color:#FAF9F5]"
-      viewportClassName="p-8"
-    >
-      <div className="mx-auto max-w-2xl space-y-6">
-        <div>
-          <h2 className="mb-2 text-2xl font-bold">关于与更新</h2>
-          <p className="text-sm text-muted-foreground">
-            查看当前版本，检查并安装猫头鹰客户端更新。
-          </p>
-        </div>
+    <div className="flex h-full min-h-0 flex-col bg-[#FAF9F5]">
+      <header className="shrink-0 bg-[#FAF9F5] px-8 pt-8 pb-3">
+        <h2 className="text-lg font-semibold">关于与更新</h2>
+      </header>
 
-        <section className="space-y-3 rounded-lg border bg-card p-4">
-          <div>
-            <h3 className="font-semibold">应用信息</h3>
-            <p className="mt-1 text-xs text-muted-foreground">本地客户端版本信息。</p>
-          </div>
-          <dl className="grid gap-3 text-sm sm:grid-cols-[7rem_1fr]">
-            <dt className="text-muted-foreground">产品</dt>
-            <dd className="font-medium">猫头鹰 · ZhenGuo</dd>
-            <dt className="text-muted-foreground">当前版本</dt>
-            <dd className="font-mono text-sm">{version}</dd>
-          </dl>
-        </section>
-
-        <section className="space-y-4 rounded-lg border bg-card p-4">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div>
-              <h3 className="font-semibold">更新</h3>
-              <p className="mt-1 text-xs text-muted-foreground">手动检查新版本并安装。</p>
+      <ScrollArea
+        fadeEdges
+        className="min-h-0 flex-1 [--scroll-fade-color:#FAF9F5]"
+      >
+        <div className="flex min-h-full px-8 py-8">
+          <div className="mx-auto my-auto w-full max-w-2xl text-center">
+            <div className="flex flex-col items-center">
+              <img
+                src={appLogo}
+                alt="猫头鹰 Logo"
+                className="size-24 object-contain"
+              />
+              <h3 className="mt-5 text-xl font-semibold tracking-tight text-foreground">猫头鹰</h3>
+              <p className="mt-1 text-xs text-muted-foreground">ZhenGuo.ai 法律 AI 工作台</p>
+              <p className="mt-2 text-[11px] text-muted-foreground/75">版本 {version}</p>
             </div>
-            <Button type="button" variant="outline" onClick={runCheck} disabled={busy}>
-              {state.kind === "checking" ? (
-                <LoaderCircle className="animate-spin" />
-              ) : (
-                <RefreshCw />
-              )}
-              {state.kind === "checking" ? "正在检查" : "检查更新"}
-            </Button>
-          </div>
 
-          <UpdateStatus state={state} onCheck={runCheck} onInstall={runInstall} />
-        </section>
-      </div>
-    </ScrollArea>
+            <section className="mx-auto mt-10 w-full max-w-xl space-y-4" aria-label="应用更新">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={runCheck}
+                disabled={busy}
+                className="mx-auto h-10 w-full max-w-[280px] rounded-full border-[#566B5F] bg-transparent text-xs font-normal text-[#566B5F] shadow-none hover:bg-[#EEF1ED] hover:text-[#42564B]"
+              >
+                {state.kind === "checking" ? (
+                  <LoaderCircle className="animate-spin" />
+                ) : (
+                  <RefreshCw />
+                )}
+                {state.kind === "checking" ? "正在检查" : "检查更新"}
+              </Button>
+
+              <UpdateStatus state={state} onCheck={runCheck} onInstall={runInstall} />
+            </section>
+
+            <p className="mt-10 text-[11px] text-muted-foreground/60">
+              © 2026 ZhenGuo.ai · 猫头鹰
+            </p>
+          </div>
+        </div>
+      </ScrollArea>
+    </div>
   )
 }
 
@@ -131,25 +134,25 @@ function UpdateStatus({ state, onCheck, onInstall }: UpdateStatusProps) {
   switch (state.kind) {
     case "idle":
       return (
-        <div className="rounded-md bg-muted/40 px-3 py-4 text-sm text-muted-foreground">
+        <div className="px-3 py-1 text-[11px] text-muted-foreground">
           尚未检查更新。
         </div>
       )
     case "checking":
       return (
-        <div className="flex items-center gap-2 rounded-md border bg-muted/20 px-3 py-4 text-sm text-muted-foreground">
-          <LoaderCircle className="h-4 w-4 animate-spin" />
+        <div className="flex items-center justify-center gap-2 px-3 py-1 text-[11px] text-muted-foreground">
+          <LoaderCircle className="size-3.5 animate-spin" />
           <span>正在连接更新服务器...</span>
         </div>
       )
     case "up_to_date":
       return (
-        <div className="rounded-md border border-emerald-200/70 bg-emerald-50/50 p-3 text-sm text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/20 dark:text-emerald-200">
+        <div className="rounded-[16px] bg-[#EEF5F0] px-4 py-3 text-left text-xs text-[#287D46]">
           <div className="flex items-center gap-2 font-medium">
-            <CheckCircle2 className="h-4 w-4" />
+            <CheckCircle2 className="size-4" />
             <span>已是最新版本</span>
           </div>
-          <p className="mt-1 text-xs text-emerald-800/80 dark:text-emerald-200/75">
+          <p className="mt-1 text-[11px] text-[#287D46]/75">
             上次检查：{formatDateTime(state.checkedAt)}
           </p>
         </div>
@@ -164,30 +167,36 @@ function UpdateStatus({ state, onCheck, onInstall }: UpdateStatusProps) {
       )
     case "installing":
       return (
-        <div className="rounded-md border bg-muted/20 p-3 text-sm">
+        <div className="rounded-[16px] bg-[#EEEEEA] p-4 text-left text-xs">
           <div className="flex items-center gap-2 font-medium">
-            <LoaderCircle className="h-4 w-4 animate-spin text-emphasis" />
+            <LoaderCircle className="size-4 animate-spin text-[#566B5F]" />
             <span>正在安装，请勿关闭应用...</span>
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="mt-1 text-[11px] text-muted-foreground">
             安装完成后应用会自动重启。
           </p>
         </div>
       )
     case "error":
       return (
-        <div className="space-y-3 rounded-md border border-destructive/30 bg-destructive/5 p-3 text-sm">
+        <div className="space-y-3 rounded-[16px] bg-[#FBF4F3] p-4 text-left text-xs">
           <div className="flex items-start gap-2">
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-destructive" />
+            <AlertCircle className="mt-0.5 size-4 shrink-0 text-[#9B514A]" />
             <div className="min-w-0">
-              <p className="font-medium text-destructive">检查失败</p>
+              <p className="font-medium text-[#85433D]">检查失败</p>
               <p className="mt-1 break-words text-muted-foreground">{state.message}</p>
-              <p className="mt-1 text-xs text-muted-foreground">
+              <p className="mt-1 text-[11px] text-muted-foreground">
                 上次检查：{formatDateTime(state.checkedAt)}
               </p>
             </div>
           </div>
-          <Button type="button" variant="outline" size="sm" onClick={onCheck}>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            className="bg-[#FAF9F5] text-[11px] font-normal text-[#85433D] hover:bg-[#F6E9E7] hover:text-[#85433D]"
+            onClick={onCheck}
+          >
             <RefreshCw />
             重试
           </Button>
@@ -205,15 +214,20 @@ function AvailableUpdatePanel({ state, onInstall }: AvailableUpdatePanelProps) {
   const { update } = state.available
 
   return (
-    <div className="space-y-4 rounded-md border bg-background p-4">
+    <div className="space-y-4 rounded-[18px] bg-[#EEEEEA] p-4 text-left">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
-          <p className="text-sm font-semibold">新版本 {update.version} 已发布</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="text-xs font-medium">新版本 {update.version} 已发布</p>
+          <p className="mt-1 text-[11px] text-muted-foreground">
             发布时间：{formatReleaseDate(update.date)}
           </p>
         </div>
-        <Button type="button" onClick={onInstall}>
+        <Button
+          type="button"
+          size="sm"
+          className="shrink-0 bg-[#566B5F] text-[11px] font-normal text-white hover:bg-[#495C52]"
+          onClick={onInstall}
+        >
           <Download />
           立即下载并重启
         </Button>
@@ -233,15 +247,15 @@ function DownloadingPanel({ state }: DownloadingPanelProps) {
   ), [state.downloaded, state.total])
 
   return (
-    <div className="space-y-3 rounded-md border bg-background p-4 text-sm">
+    <div className="space-y-3 rounded-[18px] bg-[#EEEEEA] p-4 text-left text-xs">
       <div className="flex items-center justify-between gap-3">
         <div>
           <p className="font-medium">正在下载更新</p>
-          <p className="mt-1 text-xs text-muted-foreground">
+          <p className="mt-1 text-[11px] text-muted-foreground">
             {formatDownloadSize(state.downloaded, state.total)}
           </p>
         </div>
-        <span className="shrink-0 font-mono text-xs text-muted-foreground">
+        <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
           {Math.round(progress)}%
         </span>
       </div>
@@ -255,15 +269,15 @@ function ReleaseNotes({ body }: { body?: string }) {
 
   if (!content) {
     return (
-      <div className="rounded-md bg-muted/40 px-3 py-4 text-sm text-muted-foreground">
+      <div className="rounded-[14px] bg-[#FAF9F5] px-3 py-4 text-xs text-muted-foreground">
         本次更新未提供 release notes。
       </div>
     )
   }
 
   return (
-    <div className="rounded-md border bg-muted/20 p-3">
-      <div className="max-w-none text-sm leading-7 text-foreground">
+    <div className="rounded-[14px] bg-[#FAF9F5] p-4">
+      <div className="max-w-none text-xs leading-6 text-foreground">
         <ReactMarkdown
           remarkPlugins={[remarkGfm, remarkBreaks]}
           components={{

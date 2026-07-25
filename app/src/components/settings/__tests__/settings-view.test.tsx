@@ -80,6 +80,8 @@ describe("SettingsView", () => {
     expect(html).not.toContain("shared-glm-ocr-key")
     expect(html.match(/role="radio"/g)).toHaveLength(3)
     expect(html).toContain("百度 OCR 识别模式")
+    expect(html).toContain("配置指南")
+    expect(html.indexOf("配置指南")).toBeLessThan(html.indexOf('id="baiduOcrApiKey"'))
     expect(html).toContain("border-0")
   })
 })

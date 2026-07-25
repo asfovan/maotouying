@@ -103,7 +103,7 @@ export function RedeemTab() {
           className="relative h-9 rounded-full bg-[#EFEEE9] p-1"
           aria-label="兑换码内容"
         >
-          <TabsIndicator className="rounded-full bg-white shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+          <TabsIndicator className="rounded-full bg-[#FAF9F5] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
           <TabsTrigger
             value="redeem"
             className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
@@ -138,15 +138,15 @@ export function RedeemTab() {
       </div>
 
       <TabsContent value="redeem">
-        <section className="rounded-2xl border border-[#E7E5DE] bg-white px-6 py-5">
+        <section className="max-w-2xl py-2">
           <div>
             <h3 className="text-sm font-medium">使用兑换码</h3>
-            <p className="mt-1.5 text-xs text-muted-foreground/70">
+            <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
               输入有效兑换码，为当前账户兑换余额或会员权益。
             </p>
           </div>
 
-          <form className="mt-5 flex flex-col gap-2 sm:flex-row" onSubmit={handleRedeem}>
+          <form className="mt-6 flex flex-col gap-3 sm:flex-row" onSubmit={handleRedeem}>
             <Label htmlFor="redeem-code" className="sr-only">
               兑换码
             </Label>
@@ -161,7 +161,7 @@ export function RedeemTab() {
                 autoComplete="off"
                 disabled={redeeming}
                 placeholder="输入兑换码"
-                className="bg-white pl-9 font-mono text-xs"
+                className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] pl-9 font-mono text-xs shadow-none"
                 onChange={(event) => setRedeemCode(event.target.value)}
               />
             </div>
