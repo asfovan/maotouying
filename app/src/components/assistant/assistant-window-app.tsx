@@ -12,6 +12,8 @@ import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   applyAssistantWindowContextState,
+  applyAssistantChatSnapshot,
+  dockAssistantWindowToMain,
   hideAssistantWindowOnClose,
   listenForAssistantSkillRun,
   listenForAssistantWindowContext,
@@ -138,6 +140,9 @@ export function AssistantWindowApp() {
     const { caseChanged } = applyAssistantWindowContextState(context)
 
     if (!caseChanged) {
+      if (context.chatSnapshot && !useChatStore.getState().isStreaming) {
+        applyAssistantChatSnapshot(context.chatSnapshot)
+      }
       if (!context.currentCase) {
         updateLoading(false)
       }
@@ -160,7 +165,9 @@ export function AssistantWindowApp() {
       await ensureCaseSubdirs(context.currentCase.path)
       const [tree, savedChat, llmConfig] = await Promise.all([
         listDirectory(context.currentCase.path),
-        loadChatHistory(context.currentCase.path),
+        context.chatSnapshot
+          ? Promise.resolve(context.chatSnapshot)
+          : loadChatHistory(context.currentCase.path),
         loadLlmConfig(),
       ])
       if (contextGeneration.current !== generation) {
@@ -171,12 +178,16 @@ export function AssistantWindowApp() {
       if (llmConfig) {
         useAppStore.getState().setLlmConfig(llmConfig)
       }
-      useChatStore.getState().setConversations(savedChat.conversations)
-      useChatStore.getState().setMessages(savedChat.messages)
-      const latestConversation = [...savedChat.conversations]
-        .sort((left, right) => right.updatedAt - left.updatedAt)[0]
-      if (latestConversation) {
-        useChatStore.getState().setActiveConversation(latestConversation.id)
+      if (context.chatSnapshot) {
+        applyAssistantChatSnapshot(context.chatSnapshot)
+      } else {
+        useChatStore.getState().setConversations(savedChat.conversations)
+        useChatStore.getState().setMessages(savedChat.messages)
+        const latestConversation = [...savedChat.conversations]
+          .sort((left, right) => right.updatedAt - left.updatedAt)[0]
+        if (latestConversation) {
+          useChatStore.getState().setActiveConversation(latestConversation.id)
+        }
       }
     } catch (loadError) {
       if (contextGeneration.current !== generation) {
@@ -301,6 +312,8 @@ export function AssistantWindowApp() {
               </div>
             ) : currentCase ? (
               <ChatPanel
+                assistantWindowMode="standalone"
+                onToggleAssistantWindowMode={dockAssistantWindowToMain}
                 conversationSidebarLayout={{
                   width: windowLayout.historySidebarWidth,
                   collapsed: windowLayout.historySidebarCollapsed,

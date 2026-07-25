@@ -1,5 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ChevronDown, History, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
+import {
+  ChevronDown,
+  History,
+  Maximize2,
+  MessageSquare,
+  MessageSquarePlus,
+  Minimize2,
+  Trash2,
+} from "lucide-react"
 import { normalizePath } from "@/lib/path-utils"
 import { deleteFile } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
@@ -118,6 +126,8 @@ function ConversationSidebar({
 interface ChatPanelProps {
   compact?: boolean
   conversationSidebarLayout?: ConversationSidebarLayout
+  assistantWindowMode?: "standalone" | "docked"
+  onToggleAssistantWindowMode?: () => unknown
   onToggleConversationSidebar?: () => void
   showConversationSidebar?: boolean
 }
@@ -134,6 +144,8 @@ export interface ConversationSidebarLayout extends ConversationSidebarLayoutStat
 export function ChatPanel({
   compact = false,
   conversationSidebarLayout,
+  assistantWindowMode,
+  onToggleAssistantWindowMode,
   onToggleConversationSidebar,
   showConversationSidebar,
 }: ChatPanelProps) {
@@ -456,6 +468,16 @@ export function ChatPanel({
   const toggleLabel = conversationSidebarLayout.collapsed
     ? "展开历史对话"
     : "隐藏历史对话"
+  const assistantWindowActionLabel = isStreaming
+    ? assistantWindowMode === "standalone"
+      ? "输出完成后可缩小至主窗口"
+      : "输出完成后可在浮动窗口打开"
+    : assistantWindowMode === "standalone"
+      ? "缩小至主窗口"
+      : "浮动窗口打开"
+  const AssistantWindowActionIcon = assistantWindowMode === "standalone"
+    ? Minimize2
+    : Maximize2
 
   return (
     <div className="assistant-history-layout relative h-full min-h-0 overflow-hidden bg-[#FAF9F5]">
@@ -505,6 +527,25 @@ export function ChatPanel({
             : conversationSidebarPixelWidth + 4,
         }}
       >
+        {assistantWindowMode && onToggleAssistantWindowMode ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button unstyled
+                  variant="ghost"
+                  type="button"
+                  onClick={() => void onToggleAssistantWindowMode()}
+                  className="flex size-7 items-center justify-center rounded-md border bg-[#FAF9F5] text-muted-foreground shadow-sm hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
+                  aria-label={assistantWindowActionLabel}
+                />
+              }
+            >
+              <AssistantWindowActionIcon className="size-3.5" aria-hidden="true" />
+            </TooltipTrigger>
+            <TooltipContent side="right">{assistantWindowActionLabel}</TooltipContent>
+          </Tooltip>
+        ) : null}
+
         <Tooltip>
           <TooltipTrigger
             render={

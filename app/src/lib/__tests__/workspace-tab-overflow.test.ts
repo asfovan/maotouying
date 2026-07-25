@@ -6,14 +6,14 @@ import {
 } from "@/lib/workspace-tab-overflow"
 
 const tabs = [
-  { id: "view:overview" },
+  { id: "view:assistant" },
   { id: "view:search" },
   { id: "file:a" },
   { id: "file:b" },
 ]
 
 const naturalWidths = {
-  "view:overview": 160,
+  "view:assistant": 160,
   "view:search": 140,
   "file:a": 180,
   "file:b": 220,
@@ -25,7 +25,7 @@ describe("workspace tab overflow", () => {
       + (tabs.length - 1) * WORKSPACE_TAB_GAP
     const layout = calculateWorkspaceTabOverflow({
       tabs,
-      activeTabId: "view:overview",
+      activeTabId: "view:assistant",
       availableWidth: exactMinimumWidth,
       naturalWidths,
     })
@@ -41,12 +41,12 @@ describe("workspace tab overflow", () => {
   it("reports the actual badge count after capacity is exceeded", () => {
     const layout = calculateWorkspaceTabOverflow({
       tabs,
-      activeTabId: "view:overview",
+      activeTabId: "view:assistant",
       availableWidth: 236,
       naturalWidths,
     })
 
-    expect(layout.visibleIds).toEqual(["view:overview", "view:search"])
+    expect(layout.visibleIds).toEqual(["view:assistant", "view:search"])
     expect(layout.overflowIds).toEqual(["file:a", "file:b"])
     expect(layout.overflowIds).toHaveLength(2)
   })
@@ -59,11 +59,11 @@ describe("workspace tab overflow", () => {
       naturalWidths,
     })
 
-    expect(layout.visibleIds).toEqual(["view:overview", "file:b"])
+    expect(layout.visibleIds).toEqual(["view:assistant", "file:b"])
     expect(layout.overflowIds).toEqual(["view:search", "file:a"])
   })
 
-  it("keeps overview visible even when it is not first in a malformed input", () => {
+  it("keeps the pinned assistant visible even when it is not first in a malformed input", () => {
     const reorderedTabs = [tabs[1], tabs[2], tabs[0], tabs[3]]
     const layout = calculateWorkspaceTabOverflow({
       tabs: reorderedTabs,
@@ -72,7 +72,7 @@ describe("workspace tab overflow", () => {
       naturalWidths,
     })
 
-    expect(layout.visibleIds).toContain("view:overview")
+    expect(layout.visibleIds).toContain("view:assistant")
     expect(layout.visibleIds).toContain("file:b")
   })
 

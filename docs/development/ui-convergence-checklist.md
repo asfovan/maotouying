@@ -24,7 +24,7 @@
 | alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 14 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性；遮罩复用全局 ui-modal-overlay 视觉；嵌套确认框强制渲染 Backdrop 并提升至 z-90，确保覆盖父级 Dialog。 |
 | avatar | shadcn@4.1.2 base-nova/avatar | 已同步 | PHASE 10：主左侧栏底部账户头像、真实图片加载、fallback 首字、折叠态提示与统一设置入口随 PHASE 10 Windows 真机验收。 | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 24 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
-| button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 96 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
+| button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 97 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
 | carousel | shadcn@4.14.0 base-nova/carousel + embla-carousel-react@8.6.0 | 已同步 | PHASE 7：共享 PDF 预览的按钮、拖拽/触控翻页、页码跳转、边界禁用及放大后滚动等待 PHASE 7 Windows 真机验收。 | 1 | 通过 shadcn CLI 同步上游结构，使用项目 Button、路径别名与 Lucide 图标，并将无障碍标签本地化为中文；PDF 消费者采用上一页/当前页/下一页三页窗口，避免整本 PDF 同时渲染。 |
 | checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | PHASE 6：合同审查重点关注项 Checkbox 随 PHASE 6 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |

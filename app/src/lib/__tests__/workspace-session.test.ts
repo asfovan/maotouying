@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  ASSISTANT_TAB_ID,
   OVERVIEW_TAB_ID,
   createWorkspaceFileTab,
   normalizePanelLayoutState,
@@ -23,14 +24,14 @@ describe("workspace session", () => {
     }, async () => true)
 
     expect(session.tabs.map((tab) => tab.id)).toEqual([
-      OVERVIEW_TAB_ID,
+      ASSISTANT_TAB_ID,
       "view:search",
       "file:c:/cases/demo/drafts/memo.md",
     ])
     expect(session.activeTabId).toBe("file:c:/cases/demo/drafts/memo.md")
   })
 
-  it("removes missing and invalid files and falls back to overview", async () => {
+  it("removes missing and invalid files and falls back to the pinned assistant", async () => {
     const session = await normalizeWorkspaceSession({
       version: 1,
       activeTabId: "missing",
@@ -46,20 +47,37 @@ describe("workspace session", () => {
       type: "file",
       path: "/cases/demo/drafts/present.md",
     })
-    expect(session.activeTabId).toBe(OVERVIEW_TAB_ID)
+    expect(session.activeTabId).toBe(ASSISTANT_TAB_ID)
   })
 
   it("selects the right neighbor first, then the left neighbor", () => {
     const fileA = createWorkspaceFileTab("/cases/demo/a.md")!
     const fileB = createWorkspaceFileTab("/cases/demo/b.md")!
     const tabs: WorkspaceTab[] = [
-      { id: OVERVIEW_TAB_ID, type: "view", view: "overview", title: "案件总览", closable: false },
+      { id: ASSISTANT_TAB_ID, type: "view", view: "assistant", title: "AI 助手", closable: false },
       fileA,
       fileB,
     ]
 
     expect(selectAdjacentWorkspaceTabId(tabs, fileA.id)).toBe(fileB.id)
     expect(selectAdjacentWorkspaceTabId(tabs, fileB.id)).toBe(fileA.id)
+  })
+
+  it("keeps a user-opened overview as a closable tab", async () => {
+    const session = await normalizeWorkspaceSession({
+      version: 1,
+      activeTabId: OVERVIEW_TAB_ID,
+      tabs: [
+        { id: OVERVIEW_TAB_ID, type: "view", view: "overview", closable: true },
+      ],
+    }, async () => true)
+
+    expect(session.tabs.map((tab) => tab.id)).toEqual([
+      ASSISTANT_TAB_ID,
+      OVERVIEW_TAB_ID,
+    ])
+    expect(session.activeTabId).toBe(OVERVIEW_TAB_ID)
+    expect(session.tabs[1]).toMatchObject({ closable: true })
   })
 
   it("normalizes panel percentages and rejects invalid layouts", () => {

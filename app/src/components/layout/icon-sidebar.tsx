@@ -21,6 +21,7 @@ const NAV_ITEMS: readonly {
   icon: typeof LayoutDashboard
   label: string
 }[] = [
+  { view: "overview", icon: WORKSPACE_VIEW_ICONS.overview, label: "案件总览" },
   { view: "search", icon: WORKSPACE_VIEW_ICONS.search, label: "搜索" },
   { view: "assistant", icon: WORKSPACE_VIEW_ICONS.assistant, label: "AI 助手" },
   { view: "commands", icon: WORKSPACE_VIEW_ICONS.commands, label: "技能中心" },
@@ -141,7 +142,7 @@ export function IconSidebar({
               key: view,
               label,
               icon,
-              active: view !== "assistant" && activeWorkspaceView === view,
+              active: activeWorkspaceView === view,
               onClick: view === "assistant"
                 ? () => void openAssistantWindow()
                 : () => openWorkspaceView(view),

@@ -1,4 +1,4 @@
-import { OVERVIEW_TAB_ID } from "@/lib/workspace-session"
+import { PINNED_WORKSPACE_TAB_ID } from "@/lib/workspace-session"
 
 export const WORKSPACE_TAB_MIN_WIDTH = 96
 export const WORKSPACE_TAB_MAX_WIDTH = 224
@@ -18,7 +18,7 @@ interface CalculateWorkspaceTabOverflowOptions<T extends WorkspaceTabOverflowIte
   maxTabWidth?: number
   gap?: number
   overflowBadgeWidth?: number
-  overviewTabId?: string
+  pinnedTabId?: string
 }
 
 export interface WorkspaceTabOverflowLayout {
@@ -88,7 +88,7 @@ export function calculateWorkspaceTabOverflow<T extends WorkspaceTabOverflowItem
   maxTabWidth = WORKSPACE_TAB_MAX_WIDTH,
   gap = WORKSPACE_TAB_GAP,
   overflowBadgeWidth = WORKSPACE_TAB_OVERFLOW_BADGE_WIDTH,
-  overviewTabId = OVERVIEW_TAB_ID,
+  pinnedTabId = PINNED_WORKSPACE_TAB_ID,
 }: CalculateWorkspaceTabOverflowOptions<T>): WorkspaceTabOverflowLayout {
   if (tabs.length === 0) {
     return { visibleIds: [], overflowIds: [], widths: {} }
@@ -121,17 +121,17 @@ export function calculateWorkspaceTabOverflow<T extends WorkspaceTabOverflowItem
     visibleIndexes.add(index)
   }
 
-  const overviewIndex = tabs.findIndex((tab) => tab.id === overviewTabId)
-  if (overviewIndex >= 0 && !visibleIndexes.has(overviewIndex)) {
+  const pinnedIndex = tabs.findIndex((tab) => tab.id === pinnedTabId)
+  if (pinnedIndex >= 0 && !visibleIndexes.has(pinnedIndex)) {
     const lastVisibleIndex = Math.max(...visibleIndexes)
     visibleIndexes.delete(lastVisibleIndex)
-    visibleIndexes.add(overviewIndex)
+    visibleIndexes.add(pinnedIndex)
   }
 
   const activeIndex = tabs.findIndex((tab) => tab.id === activeTabId)
   if (activeIndex >= 0 && !visibleIndexes.has(activeIndex) && visibleIndexes.size > 1) {
     const replaceableIndexes = [...visibleIndexes]
-      .filter((index) => index !== overviewIndex)
+      .filter((index) => index !== pinnedIndex)
       .sort((a, b) => b - a)
     const lastReplaceableIndex = replaceableIndexes[0]
     if (lastReplaceableIndex !== undefined) {

@@ -8,7 +8,7 @@ import {
   createWorkspaceFileTab,
   createWorkspaceViewTab,
   normalizeWorkspaceCasePath,
-  OVERVIEW_TAB_ID,
+  ASSISTANT_TAB_ID,
   selectAdjacentWorkspaceTabId,
 } from "@/lib/workspace-session"
 import {
@@ -72,6 +72,7 @@ interface AppState {
   documentDesensitizationFile: string | null
   documentDesensitizationRunToken: number
   documentDesensitizationRunPending: boolean
+  assistantWindowFloating: boolean
   llmConfig: LlmConfig
   dataVersion: number
 
@@ -104,6 +105,7 @@ interface AppState {
   setDocumentDesensitizationFile: (path: string | null) => void
   requestDocumentDesensitizationRun: (path: string) => void
   consumeDocumentDesensitizationRun: (token: number) => void
+  setAssistantWindowFloating: (floating: boolean) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
 }
@@ -163,7 +165,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   fileContent: "",
   pendingChatMentions: [],
   chatMentionMultiSelect: false,
-  activeView: "overview",
+  activeView: "assistant",
   workspaceTabs: DEFAULT_WORKSPACE_SESSION.tabs,
   activeWorkspaceTabId: DEFAULT_WORKSPACE_SESSION.activeTabId,
   workspaceSessionCasePath: null,
@@ -182,6 +184,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   documentDesensitizationFile: null,
   documentDesensitizationRunToken: 0,
   documentDesensitizationRunPending: false,
+  assistantWindowFloating: false,
   llmConfig: DEFAULT_LLM_CONFIG,
 
   dataVersion: 0,
@@ -318,7 +321,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextTabId = selectAdjacentWorkspaceTabId(state.workspaceTabs, tabId)
     const nextTab = nextTabs.find((tab) => tab.id === nextTabId) ?? nextTabs[0]
     if (!nextTab) {
-      const fallback = createWorkspaceViewTab("overview")
+      const fallback = createWorkspaceViewTab("assistant")
       set({ workspaceTabs: [fallback], ...activeTabState(fallback) })
       return true
     }
@@ -347,13 +350,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const remainingTabs = state.workspaceTabs.filter((tab) => !tab.closable)
-    const overviewTab = remainingTabs.find((tab) => tab.id === OVERVIEW_TAB_ID)
-      ?? createWorkspaceViewTab("overview")
+    const assistantTab = remainingTabs.find((tab) => tab.id === ASSISTANT_TAB_ID)
+      ?? createWorkspaceViewTab("assistant")
     set({
-      workspaceTabs: remainingTabs.some((tab) => tab.id === OVERVIEW_TAB_ID)
+      workspaceTabs: remainingTabs.some((tab) => tab.id === ASSISTANT_TAB_ID)
         ? remainingTabs
-        : [overviewTab, ...remainingTabs],
-      ...activeTabState(overviewTab),
+        : [assistantTab, ...remainingTabs],
+      ...activeTabState(assistantTab),
     })
     return true
   },
@@ -376,7 +379,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const nextTabId = selectAdjacentWorkspaceTabId(state.workspaceTabs, activeTab.id)
     const nextTab = nextTabs.find((tab) => tab.id === nextTabId)
       ?? nextTabs[0]
-      ?? createWorkspaceViewTab("overview")
+      ?? createWorkspaceViewTab("assistant")
     set({
       workspaceTabs: nextTabs.length > 0 ? nextTabs : [nextTab],
       ...activeTabState(nextTab),
@@ -385,7 +388,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   restoreWorkspaceSession: (casePath, session) => {
     const activeTab = session.tabs.find((tab) => tab.id === session.activeTabId)
       ?? session.tabs[0]
-      ?? createWorkspaceViewTab("overview")
+      ?? createWorkspaceViewTab("assistant")
     set({
       workspaceTabs: session.tabs.length > 0 ? session.tabs : [activeTab],
       workspaceSessionCasePath: normalizeWorkspaceCasePath(casePath),
@@ -400,7 +403,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       workspaceSessionCasePath: casePath
         ? normalizeWorkspaceCasePath(casePath)
         : null,
-      activeView: "overview",
+      activeView: "assistant",
     })
   },
   setPanelLayoutState: (panelLayoutState) => set({ panelLayoutState }),
@@ -429,6 +432,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { documentDesensitizationRunPending: false }
         : {}
     )),
+  setAssistantWindowFloating: (assistantWindowFloating) => set({ assistantWindowFloating }),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
 }))

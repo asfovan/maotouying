@@ -2,7 +2,12 @@ import { emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event"
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow"
 import { getCurrentWindow } from "@tauri-apps/api/window"
 import type { Case } from "@/types/case"
-import type { MessageReference } from "@/stores/chat-store"
+import {
+  useChatStore,
+  type Conversation,
+  type DisplayMessage,
+  type MessageReference,
+} from "@/stores/chat-store"
 import type { RenderedSkillExecution } from "@/lib/skill-runner"
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -14,6 +19,14 @@ export const ASSISTANT_WINDOW_CONTEXT_EVENT = "assistant-window:context"
 export const ASSISTANT_WINDOW_MENTION_STATE_EVENT = "assistant-window:mention-state"
 export const ASSISTANT_WINDOW_RUN_SKILL_EVENT = "assistant-window:run-skill"
 export const ASSISTANT_WINDOW_RUN_SKILL_RESULT_EVENT = "assistant-window:run-skill-result"
+export const ASSISTANT_WINDOW_DOCK_EVENT = "assistant-window:dock-to-main"
+
+export interface AssistantChatSnapshot {
+  casePath: string | null
+  conversations: Conversation[]
+  messages: DisplayMessage[]
+  activeConversationId: string | null
+}
 
 export interface AssistantMentionState {
   chatMentionMultiSelect: boolean
@@ -22,6 +35,7 @@ export interface AssistantMentionState {
 
 export interface AssistantWindowContext extends AssistantMentionState {
   currentCase: Case | null
+  chatSnapshot?: AssistantChatSnapshot
 }
 
 export interface AssistantSkillRunRequest {
@@ -40,13 +54,49 @@ let assistantWindowCreation: Promise<WebviewWindow> | null = null
 let assistantWindowReady = false
 let pendingSkillRunRequest: AssistantSkillRunRequest | null = null
 
-function currentAssistantContext(): AssistantWindowContext {
+function currentAssistantChatSnapshot(): AssistantChatSnapshot {
+  const appState = useAppStore.getState()
+  const chatState = useChatStore.getState()
+  return {
+    casePath: appState.currentCase?.path ?? null,
+    conversations: chatState.conversations,
+    messages: chatState.messages,
+    activeConversationId: chatState.activeConversationId,
+  }
+}
+
+function currentAssistantContext(includeChatSnapshot: boolean): AssistantWindowContext {
   const state = useAppStore.getState()
   return {
     currentCase: state.currentCase,
     chatMentionMultiSelect: state.chatMentionMultiSelect,
     pendingChatMentions: state.pendingChatMentions.map((mention) => ({ ...mention })),
+    ...(includeChatSnapshot ? { chatSnapshot: currentAssistantChatSnapshot() } : {}),
   }
+}
+
+export function applyAssistantChatSnapshot(snapshot: AssistantChatSnapshot): boolean {
+  const currentCase = useAppStore.getState().currentCase
+  const currentCasePath = currentCase
+    ? normalizeWorkspaceCasePath(currentCase.path)
+    : null
+  const snapshotCasePath = snapshot.casePath
+    ? normalizeWorkspaceCasePath(snapshot.casePath)
+    : null
+  if (currentCasePath !== snapshotCasePath) {
+    return false
+  }
+
+  const chatState = useChatStore.getState()
+  chatState.reset()
+  chatState.setConversations(snapshot.conversations)
+  chatState.setMessages(snapshot.messages)
+  const activeConversationId = snapshot.activeConversationId
+    && snapshot.conversations.some((conversation) => conversation.id === snapshot.activeConversationId)
+    ? snapshot.activeConversationId
+    : [...snapshot.conversations].sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? null
+  chatState.setActiveConversation(activeConversationId)
+  return true
 }
 
 function areMentionListsEqual(
@@ -139,7 +189,7 @@ async function getOrCreateAssistantWindow(): Promise<WebviewWindow> {
   return assistantWindowCreation
 }
 
-export async function syncAssistantWindowContext(): Promise<void> {
+export async function syncAssistantWindowContext(includeChatSnapshot = false): Promise<void> {
   const existing = await WebviewWindow.getByLabel(ASSISTANT_WINDOW_LABEL)
   if (!existing) {
     return
@@ -147,20 +197,48 @@ export async function syncAssistantWindowContext(): Promise<void> {
   await emitTo(
     ASSISTANT_WINDOW_LABEL,
     ASSISTANT_WINDOW_CONTEXT_EVENT,
-    currentAssistantContext(),
+    currentAssistantContext(includeChatSnapshot),
   )
 }
 
 export async function openAssistantWindow(): Promise<boolean> {
   try {
+    const alreadyFloating = useAppStore.getState().assistantWindowFloating
     const window = await getOrCreateAssistantWindow()
     await focusAssistantWindow(window)
-    await syncAssistantWindowContext()
+    if (!alreadyFloating) {
+      await syncAssistantWindowContext(true)
+    }
+    useAppStore.getState().setAssistantWindowFloating(true)
     return true
   } catch (error) {
     showErrorToast(error, { operation: "打开 AI 助手" })
     return false
   }
+}
+
+export async function dockAssistantWindowToMain(): Promise<boolean> {
+  if (useChatStore.getState().isStreaming) {
+    showToast("请等待当前回复完成后再缩小助手窗口。", "warning")
+    return false
+  }
+
+  try {
+    await emitTo("main", ASSISTANT_WINDOW_DOCK_EVENT, currentAssistantChatSnapshot())
+    await getCurrentWindow().hide()
+    return true
+  } catch (error) {
+    showErrorToast(error, { operation: "缩小 AI 助手" })
+    return false
+  }
+}
+
+export async function restoreAssistantWindowFromMain(): Promise<boolean> {
+  if (useChatStore.getState().isStreaming) {
+    showToast("请等待当前回复完成后再还原独立助手窗口。", "warning")
+    return false
+  }
+  return openAssistantWindow()
 }
 
 export function createAssistantSkillRequestId(): string {
@@ -210,7 +288,7 @@ export async function runSkillInAssistantWindow(
 export async function setupMainAssistantWindowBridge(): Promise<() => void> {
   const unlistenReady = await listen(ASSISTANT_WINDOW_READY_EVENT, () => {
     assistantWindowReady = true
-    void syncAssistantWindowContext()
+    void syncAssistantWindowContext(true)
       .then(emitPendingSkillRunRequest)
       .catch((error) => showErrorToast(error, { operation: "同步 AI 助手" }))
   })
@@ -242,6 +320,28 @@ export async function setupMainAssistantWindowBridge(): Promise<() => void> {
       }
     },
   )
+  const unlistenDock = await listen<AssistantChatSnapshot>(
+    ASSISTANT_WINDOW_DOCK_EVENT,
+    (event) => {
+      if (!applyAssistantChatSnapshot(event.payload)) {
+        showToast("助手窗口与当前案件不一致，未切换对话。", "warning")
+        return
+      }
+
+      useAppStore.getState().setAssistantWindowFloating(false)
+      useAppStore.getState().openWorkspaceView("assistant")
+      const mainWindow = getCurrentWindow()
+      void (async () => {
+        if (await mainWindow.isMinimized()) {
+          await mainWindow.unminimize()
+        }
+        await mainWindow.show()
+        await mainWindow.setFocus()
+      })().catch((error) => {
+        showErrorToast(error, { operation: "还原主窗口" })
+      })
+    },
+  )
   const unsubscribeStore = useAppStore.subscribe((state, previous) => {
     if (
       state.currentCase !== previous.currentCase
@@ -256,6 +356,7 @@ export async function setupMainAssistantWindowBridge(): Promise<() => void> {
     unlistenReady()
     unlistenMentionState()
     unlistenSkillResult()
+    unlistenDock()
     unsubscribeStore()
   }
 }
@@ -299,6 +400,6 @@ export function hideAssistantWindowOnClose(): Promise<UnlistenFn> {
   const window = getCurrentWindow()
   return window.onCloseRequested(async (event) => {
     event.preventDefault()
-    await window.hide()
+    await dockAssistantWindowToMain()
   })
 }

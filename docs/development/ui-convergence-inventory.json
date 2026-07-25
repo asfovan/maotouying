@@ -173,6 +173,7 @@
         "src/components/evidence/evidence-workflow-bar.tsx",
         "src/components/layout/account-footer.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
+        "src/components/layout/content-area.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/layout/workspace-files-panel.tsx",
         "src/components/layout/workspace-tabs.tsx",

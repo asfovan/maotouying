@@ -363,7 +363,7 @@ export function WorkspaceTabs({
                       </DropdownMenuItem>
                       <DropdownMenuSeparator />
                       <DropdownMenuItem disabled className="text-xs text-muted-foreground">
-                        案件总览始终保留
+                        AI 助手始终保留
                       </DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>

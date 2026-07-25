@@ -13,6 +13,13 @@ const mocks = vi.hoisted(() => ({
   }),
   showErrorToast: vi.fn(),
   showToast: vi.fn(),
+  currentWindow: {
+    isMinimized: vi.fn(async () => false),
+    unminimize: vi.fn(async () => {}),
+    show: vi.fn(async () => {}),
+    setFocus: vi.fn(async () => {}),
+    hide: vi.fn(async () => {}),
+  },
 }))
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -27,7 +34,7 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
 }))
 
 vi.mock("@tauri-apps/api/window", () => ({
-  getCurrentWindow: vi.fn(),
+  getCurrentWindow: () => mocks.currentWindow,
 }))
 
 vi.mock("@/stores/toast-store", () => ({
@@ -36,12 +43,15 @@ vi.mock("@/stores/toast-store", () => ({
 }))
 
 import {
+  dockAssistantWindowToMain,
   applyAssistantWindowContextState,
   openAssistantWindow,
+  restoreAssistantWindowFromMain,
   runSkillInAssistantWindow,
   setupMainAssistantWindowBridge,
 } from "@/lib/assistant-window"
 import { useAppStore } from "@/stores/app-store"
+import { useChatStore } from "@/stores/chat-store"
 
 describe("assistant window lifecycle", () => {
   beforeEach(() => {
@@ -49,6 +59,7 @@ describe("assistant window lifecycle", () => {
     mocks.listeners.clear()
     mocks.getByLabel.mockReset()
     mocks.getByLabel.mockResolvedValue(null)
+    useChatStore.getState().reset()
     useAppStore.setState({
       currentCase: {
         name: "合同纠纷",
@@ -63,7 +74,9 @@ describe("assistant window lifecycle", () => {
         },
       ],
       chatMentionMultiSelect: true,
+      assistantWindowFloating: false,
     })
+    useAppStore.getState().resetWorkspaceSession("E:/cases/demo")
   })
 
   it("restores and focuses the existing singleton before syncing context", async () => {
@@ -80,16 +93,67 @@ describe("assistant window lifecycle", () => {
     expect(existingWindow.unminimize).toHaveBeenCalledOnce()
     expect(existingWindow.show).toHaveBeenCalledOnce()
     expect(existingWindow.setFocus).toHaveBeenCalledOnce()
+    expect(useAppStore.getState().assistantWindowFloating).toBe(true)
     expect(mocks.emitTo).toHaveBeenCalledWith(
       "assistant",
       "assistant-window:context",
-      {
+      expect.objectContaining({
         currentCase: expect.objectContaining({ path: "E:/cases/demo" }),
         chatMentionMultiSelect: true,
         pendingChatMentions: [
           expect.objectContaining({ path: "E:/cases/demo/materials/合同.pdf" }),
         ],
-      },
+        chatSnapshot: expect.objectContaining({ casePath: "E:/cases/demo" }),
+      }),
+    )
+  })
+
+  it("docks a completed conversation into the main window", async () => {
+    const chatState = useChatStore.getState()
+    const conversationId = chatState.createConversation()
+    chatState.addMessageToConversation(conversationId, "user", "请总结合同")
+
+    await expect(dockAssistantWindowToMain()).resolves.toBe(true)
+
+    expect(mocks.emitTo).toHaveBeenCalledWith(
+      "main",
+      "assistant-window:dock-to-main",
+      expect.objectContaining({
+        casePath: "E:/cases/demo",
+        activeConversationId: conversationId,
+        conversations: [expect.objectContaining({ id: conversationId })],
+        messages: [expect.objectContaining({ content: "请总结合同" })],
+      }),
+    )
+    expect(mocks.currentWindow.hide).toHaveBeenCalledOnce()
+  })
+
+  it("keeps the assistant window open while a reply is streaming", async () => {
+    useChatStore.getState().setStreaming(true, "conversation-1")
+
+    await expect(dockAssistantWindowToMain()).resolves.toBe(false)
+
+    expect(mocks.emitTo).not.toHaveBeenCalledWith(
+      "main",
+      "assistant-window:dock-to-main",
+      expect.anything(),
+    )
+    expect(mocks.currentWindow.hide).not.toHaveBeenCalled()
+    expect(mocks.showToast).toHaveBeenCalledWith(
+      "请等待当前回复完成后再缩小助手窗口。",
+      "warning",
+    )
+  })
+
+  it("keeps the docked tab active while a reply is streaming", async () => {
+    useChatStore.getState().setStreaming(true, "conversation-1")
+
+    await expect(restoreAssistantWindowFromMain()).resolves.toBe(false)
+
+    expect(mocks.getByLabel).not.toHaveBeenCalled()
+    expect(mocks.showToast).toHaveBeenCalledWith(
+      "请等待当前回复完成后再还原独立助手窗口。",
+      "warning",
     )
   })
 
@@ -101,6 +165,26 @@ describe("assistant window lifecycle", () => {
     expect(mocks.showErrorToast).toHaveBeenCalledWith(failure, {
       operation: "打开 AI 助手",
     })
+  })
+
+  it("focuses an existing floating window without overwriting its chat", async () => {
+    const existingWindow = {
+      isMinimized: vi.fn(async () => false),
+      unminimize: vi.fn(async () => {}),
+      show: vi.fn(async () => {}),
+      setFocus: vi.fn(async () => {}),
+    }
+    mocks.getByLabel.mockResolvedValue(existingWindow)
+    useAppStore.getState().setAssistantWindowFloating(true)
+
+    await expect(openAssistantWindow()).resolves.toBe(true)
+
+    expect(existingWindow.setFocus).toHaveBeenCalledOnce()
+    expect(mocks.emitTo).not.toHaveBeenCalledWith(
+      "assistant",
+      "assistant-window:context",
+      expect.anything(),
+    )
   })
 
   it("syncs multi-reference state from the assistant back to the main window", async () => {
@@ -132,6 +216,47 @@ describe("assistant window lifecycle", () => {
         expect.objectContaining({ path: "E:/cases/demo/materials/合同.pdf" }),
         expect.objectContaining({ path: "E:/cases/demo/materials/付款记录.xlsx" }),
       ],
+    })
+
+    stop()
+  })
+
+  it("activates the pinned assistant tab and restores chat when docking", async () => {
+    useAppStore.getState().openWorkspaceView("overview")
+    const stop = await setupMainAssistantWindowBridge()
+    const listener = mocks.listeners.get("assistant-window:dock-to-main")
+    const conversation = {
+      id: "conversation-1",
+      title: "合同总结",
+      createdAt: 1,
+      updatedAt: 2,
+    }
+
+    listener?.({
+      payload: {
+        casePath: "e:/cases/demo",
+        conversations: [conversation],
+        messages: [{
+          id: "1",
+          role: "assistant",
+          content: "合同总结内容",
+          timestamp: 2,
+          conversationId: conversation.id,
+        }],
+        activeConversationId: conversation.id,
+      },
+    })
+
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:assistant")
+    expect(useAppStore.getState().assistantWindowFloating).toBe(false)
+    expect(useChatStore.getState()).toMatchObject({
+      activeConversationId: conversation.id,
+      conversations: [conversation],
+      messages: [expect.objectContaining({ content: "合同总结内容" })],
+    })
+    await vi.waitFor(() => {
+      expect(mocks.currentWindow.show).toHaveBeenCalled()
+      expect(mocks.currentWindow.setFocus).toHaveBeenCalled()
     })
 
     stop()

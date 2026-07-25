@@ -32,13 +32,13 @@ describe("workspace project store", () => {
   it("stores and restores sessions independently for each case", async () => {
     const sessionA: WorkspaceSessionV1 = {
       version: 1,
-      tabs: [{ id: "view:overview", type: "view", view: "overview", title: "案件总览", closable: false }],
-      activeTabId: "view:overview",
+      tabs: [{ id: "view:assistant", type: "view", view: "assistant", title: "AI 助手", closable: false }],
+      activeTabId: "view:assistant",
     }
     const sessionB: WorkspaceSessionV1 = {
       version: 1,
       tabs: [
-        { id: "view:overview", type: "view", view: "overview", title: "案件总览", closable: false },
+        { id: "view:assistant", type: "view", view: "assistant", title: "AI 助手", closable: false },
         { id: "view:search", type: "view", view: "search", title: "搜索", closable: true },
       ],
       activeTabId: "view:search",

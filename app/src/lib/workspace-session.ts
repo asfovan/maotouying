@@ -10,6 +10,8 @@ import type {
 } from "@/types/workspace"
 
 export const OVERVIEW_TAB_ID = "view:overview"
+export const ASSISTANT_TAB_ID = "view:assistant"
+export const PINNED_WORKSPACE_TAB_ID = ASSISTANT_TAB_ID
 
 export const WORKSPACE_VIEW_TITLES: Record<WorkspaceView, string> = {
   overview: "案件总览",
@@ -42,7 +44,7 @@ export function createWorkspaceViewTab(view: WorkspaceView): WorkspaceViewTab {
     type: "view",
     view,
     title: WORKSPACE_VIEW_TITLES[view],
-    closable: view !== "overview",
+    closable: view !== "assistant",
   }
 }
 
@@ -90,8 +92,8 @@ export function createWorkspaceFileTab(path: string): WorkspaceFileTab | null {
 export function createDefaultWorkspaceSession(): WorkspaceSessionV1 {
   return {
     version: 1,
-    tabs: [createWorkspaceViewTab("overview")],
-    activeTabId: OVERVIEW_TAB_ID,
+    tabs: [createWorkspaceViewTab("assistant")],
+    activeTabId: ASSISTANT_TAB_ID,
   }
 }
 
@@ -101,12 +103,12 @@ export function selectAdjacentWorkspaceTabId(
 ): string {
   const closingIndex = tabs.findIndex((tab) => tab.id === closingTabId)
   if (closingIndex < 0) {
-    return OVERVIEW_TAB_ID
+    return ASSISTANT_TAB_ID
   }
 
   return tabs[closingIndex + 1]?.id
     ?? tabs[closingIndex - 1]?.id
-    ?? OVERVIEW_TAB_ID
+    ?? ASSISTANT_TAB_ID
 }
 
 function isWorkspaceView(value: unknown): value is WorkspaceView {
@@ -123,9 +125,9 @@ export async function normalizeWorkspaceSession(
 
   const candidate = raw as Record<string, unknown>
   const rawTabs = Array.isArray(candidate.tabs) ? candidate.tabs : []
-  const tabs: WorkspaceTab[] = [createWorkspaceViewTab("overview")]
-  const seen = new Set<string>([OVERVIEW_TAB_ID])
-  const restoredIds = new Map<string, string>([[OVERVIEW_TAB_ID, OVERVIEW_TAB_ID]])
+  const tabs: WorkspaceTab[] = [createWorkspaceViewTab("assistant")]
+  const seen = new Set<string>([ASSISTANT_TAB_ID])
+  const restoredIds = new Map<string, string>([[ASSISTANT_TAB_ID, ASSISTANT_TAB_ID]])
 
   for (const rawTab of rawTabs) {
     if (!rawTab || typeof rawTab !== "object") {
@@ -134,6 +136,14 @@ export async function normalizeWorkspaceSession(
 
     const tab = rawTab as Record<string, unknown>
     if (tab.type === "view" && isWorkspaceView(tab.view)) {
+      const legacyPinnedOverview = tab.view === "overview" && tab.closable !== true
+      if (legacyPinnedOverview) {
+        if (typeof tab.id === "string") {
+          restoredIds.set(tab.id, ASSISTANT_TAB_ID)
+        }
+        continue
+      }
+
       const normalizedTab = createWorkspaceViewTab(tab.view)
       if (!seen.has(normalizedTab.id)) {
         tabs.push(normalizedTab)
@@ -172,13 +182,13 @@ export async function normalizeWorkspaceSession(
 
   const savedActiveId = typeof candidate.activeTabId === "string"
     ? candidate.activeTabId
-    : OVERVIEW_TAB_ID
+    : ASSISTANT_TAB_ID
   const activeTabId = restoredIds.get(savedActiveId) ?? savedActiveId
 
   return {
     version: 1,
     tabs,
-    activeTabId: seen.has(activeTabId) ? activeTabId : OVERVIEW_TAB_ID,
+    activeTabId: seen.has(activeTabId) ? activeTabId : ASSISTANT_TAB_ID,
   }
 }
 

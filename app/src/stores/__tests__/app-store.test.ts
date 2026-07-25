@@ -99,7 +99,7 @@ describe("app-store workspace tabs", () => {
     expect(useAppStore.getState().openFileTab(fileB.path)).toBe(false)
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
-      "view:overview",
+      "view:assistant",
       "file:/cases/demo/materials/材料A.pdf",
     ])
     expect(useAppStore.getState().activeWorkspaceTabId).toBe(
@@ -118,7 +118,7 @@ describe("app-store workspace tabs", () => {
     expect(useAppStore.getState().selectedFile).toBe(fileA.path)
   })
 
-  it("closes every closable tab and activates the fixed overview", () => {
+  it("closes every closable tab and activates the fixed assistant", () => {
     expect(useAppStore.getState().openWorkspaceView("search")).toBe(true)
     expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
     expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
@@ -126,10 +126,10 @@ describe("app-store workspace tabs", () => {
     expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(true)
 
     expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
-      "view:overview",
+      "view:assistant",
     ])
-    expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:overview")
-    expect(useAppStore.getState().activeView).toBe("overview")
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:assistant")
+    expect(useAppStore.getState().activeView).toBe("assistant")
   })
 
   it("does nothing when there are no closable tabs", () => {
@@ -171,9 +171,9 @@ describe("app-store workspace tabs", () => {
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(useEditorSessionStore.getState().dirtyDocuments).toEqual({})
     expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
-      "view:overview",
+      "view:assistant",
     ])
-    expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:overview")
+    expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:assistant")
   })
 })
 
