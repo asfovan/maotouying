@@ -2,6 +2,7 @@ import { useCallback, useEffect } from "react"
 import { Bell, CalendarDays, LoaderCircle, RefreshCw } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { MarkdownContentRenderer } from "@/components/markdown/markdown-content-renderer"
 import { useAnnouncementStore } from "@/stores/announcement-store"
 
@@ -75,7 +76,10 @@ export function AnnouncementsView() {
         </Button>
       </header>
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <ScrollArea
+        fadeEdges
+        className="min-h-0 flex-1 [--scroll-fade-color:var(--skill-canvas)]"
+      >
         <div className="mx-auto w-full max-w-[980px] px-4 py-4 sm:px-6 lg:px-8">
           {isLoading && items.length === 0 ? (
             <div className="flex min-h-64 items-center justify-center">
@@ -119,7 +123,7 @@ export function AnnouncementsView() {
             </ol>
           )}
         </div>
-      </div>
+      </ScrollArea>
     </div>
   )
 }

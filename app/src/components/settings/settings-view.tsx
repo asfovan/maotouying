@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig, LlmSettingsSection } from "@/stores/app-store"
@@ -377,7 +378,10 @@ export function SettingsView() {
         </nav>
       </aside>
 
-      <div className="flex-1 overflow-auto">
+      <ScrollArea
+        fadeEdges
+        className="min-h-0 flex-1 [--scroll-fade-color:#FAF9F5]"
+      >
         <div className="mx-auto max-w-2xl px-8 py-8">
           {activeSection === "chat-model" && (
             <ChatModelSection
@@ -416,7 +420,7 @@ export function SettingsView() {
             />
           )}
         </div>
-      </div>
+      </ScrollArea>
     </div>
   )
 }

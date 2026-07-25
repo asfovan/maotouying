@@ -38,7 +38,7 @@
 | progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 9 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
 | radio-group | shadcn@4.1.2 base-nova/radio-group | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| scroll-area | shadcn@4.1.2 base-nova/scroll-area | 已真机验证 | — | 7 | 保留 hideScrollbar 兼容属性。 |
+| scroll-area | shadcn@4.1.2 base-nova/scroll-area | 已真机验证 | — | 32 | 保留 hideScrollbar 兼容属性；增加 fadeEdges、viewportClassName 与 viewportRef 接口，基于 Base UI overflow 边界状态为主要纵向滚动区提供动态上下淡出；滚动条统一为 6px 主题色滑块且不显示箭头。 |
 | select | shadcn@4.1.2 base-nova/select | 已真机验证 | — | 9 | 同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API；Select List 增加 p-1 四边留白，与 Dropdown Menu 的选项面板边距保持一致。 |
 | separator | shadcn@4.1.2 base-nova/separator | 已同步 | PHASE 11：当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | sheet | shadcn@4.1.2 base-nova/sheet | 已同步 | PHASE 9：文档脱敏字段编辑使用底部 Sheet；打开、关闭、遮罩、Esc、长规则滚动与最小窗口布局随 PHASE 9 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API；遮罩复用全局 ui-modal-overlay 视觉。 |

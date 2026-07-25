@@ -2,6 +2,7 @@ import { FileSearch, ListChecks } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
   SelectContent,
@@ -56,7 +57,10 @@ export function ContractReviewConfig({
   }
 
   return (
-    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <div className="mx-auto flex w-full max-w-[1120px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
         <header className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
@@ -218,7 +222,7 @@ export function ContractReviewConfig({
           </aside>
         </div>
       </div>
-    </div>
+    </ScrollArea>
   )
 }
 

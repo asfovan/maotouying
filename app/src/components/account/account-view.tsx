@@ -6,6 +6,7 @@ import { ProfileTab } from "@/components/account/tabs/profile-tab"
 import { RedeemTab } from "@/components/account/tabs/redeem-tab"
 import { WalletTab } from "@/components/account/tabs/wallet-tab"
 import { LoadingState } from "@/components/ui/loading-state"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
 import { useAuthStore } from "@/stores/auth-store"
 
@@ -35,24 +36,29 @@ export function AccountView() {
         ) : null}
       </header>
 
-      <main className="min-h-0 flex-1 overflow-auto">
-        {authenticated ? (
-          <>
-            {tab === "profile" ? <ProfileTab /> : null}
-            {tab === "keys" ? <KeysTab /> : null}
-            {tab === "wallet" ? <WalletTab /> : null}
-            {tab === "membership" ? <MembershipTab /> : null}
-            {tab === "redeem" ? <RedeemTab /> : null}
-            {tab === "usage" ? (
-              <Suspense fallback={<LoadingState text="加载用量..." />}>
-                <UsageTab />
-              </Suspense>
-            ) : null}
-          </>
-        ) : (
-          <AccountAuthEmpty />
-        )}
-      </main>
+      <ScrollArea
+        fadeEdges
+        className="min-h-0 flex-1 [--scroll-fade-color:#FAF9F5]"
+      >
+        <main>
+          {authenticated ? (
+            <>
+              {tab === "profile" ? <ProfileTab /> : null}
+              {tab === "keys" ? <KeysTab /> : null}
+              {tab === "wallet" ? <WalletTab /> : null}
+              {tab === "membership" ? <MembershipTab /> : null}
+              {tab === "redeem" ? <RedeemTab /> : null}
+              {tab === "usage" ? (
+                <Suspense fallback={<LoadingState text="加载用量..." />}>
+                  <UsageTab />
+                </Suspense>
+              ) : null}
+            </>
+          ) : (
+            <AccountAuthEmpty />
+          )}
+        </main>
+      </ScrollArea>
     </div>
   )
 }

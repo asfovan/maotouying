@@ -3,6 +3,7 @@ import { History, MessageSquare, Plus, Trash2 } from "lucide-react"
 import { normalizePath } from "@/lib/path-utils"
 import { deleteFile } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   ResizableHandle,
   ResizablePanel,
@@ -314,10 +315,12 @@ export function ChatPanel({
 
   const chatContent = (
     <div className="flex h-full min-w-0 flex-1 flex-col">
-      <div
-        ref={scrollContainerRef}
-        className={cn(
-          "min-h-0 flex-1 space-y-4 overflow-y-auto p-4",
+      <ScrollArea
+        fadeEdges
+        viewportRef={scrollContainerRef}
+        className="min-h-0 flex-1 [--scroll-fade-color:var(--workspace)]"
+        viewportClassName={cn(
+          "space-y-4 p-4",
           conversationSidebarLayout?.collapsed && "pl-12",
         )}
       >
@@ -355,7 +358,7 @@ export function ChatPanel({
               <PermissionInlinePrompt />
             </>
           )}
-      </div>
+      </ScrollArea>
 
       <div
         className={cn(

@@ -15,6 +15,7 @@ import { fileExists, readFile, writeFile } from "@/commands/fs"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -442,7 +443,10 @@ export function EvidenceBookCatalog({
         actionsPortal,
       ) : null}
 
-      <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <ScrollArea
+        fadeEdges
+        className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+      >
         <div className="mx-auto flex w-full max-w-[1320px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <section className="grid grid-cols-2 gap-2 sm:grid-cols-4" aria-label="证据目录概览">
             <CatalogStat label="证据组" value={book.groups.length} />
@@ -532,7 +536,7 @@ export function EvidenceBookCatalog({
             装册页码会根据已绑定的可装册文件自动计算，无需预先填写；已有手工覆盖值仍会保留。
           </footer>
         </div>
-      </div>
+      </ScrollArea>
     </>
   )
 }

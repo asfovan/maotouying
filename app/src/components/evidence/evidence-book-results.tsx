@@ -22,6 +22,7 @@ import {
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Dialog,
   DialogBody,
@@ -749,7 +750,10 @@ export function EvidenceBookResults({
 
   return (
     <TooltipProvider delay={250}>
-      <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <ScrollArea
+        fadeEdges
+        className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+      >
         <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="匹配结果概览">
             {summaryStats.map((item) => <ResultStat key={item.label} label={item.label} value={item.value} />)}
@@ -798,7 +802,7 @@ export function EvidenceBookResults({
             </section>
           )}
         </div>
-      </div>
+      </ScrollArea>
 
       <Dialog open={untrackedFilesDialogOpen} onOpenChange={setUntrackedFilesDialogOpen}>
         <DialogContent size="lg" className="skills-reference-surface gap-0 bg-[#FAF9F5] p-0 text-[var(--skill-foreground)] dark:bg-[var(--skill-card)]">

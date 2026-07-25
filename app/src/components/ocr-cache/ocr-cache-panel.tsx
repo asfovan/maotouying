@@ -445,7 +445,10 @@ export function OcrCachePanel() {
   }
 
   return (
-    <div className="skills-reference-surface h-full min-h-0 min-w-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 min-w-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <AlertDialog open={clearConfirmOpen} onOpenChange={setClearConfirmOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
@@ -784,6 +787,6 @@ export function OcrCachePanel() {
           </div>
         </footer>
       </div>
-    </div>
+    </ScrollArea>
   )
 }

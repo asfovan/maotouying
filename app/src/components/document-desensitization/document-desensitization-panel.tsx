@@ -8,6 +8,7 @@ import {
 import { useWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   DocumentDesensitizationConfigView,
   type DocumentDesensitizationConfigScope,
@@ -327,7 +328,10 @@ export function DocumentDesensitizationPanel() {
   }
 
   return withAccessNotice(
-    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <div className="mx-auto flex w-full max-w-[760px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
         <header className="flex min-w-0 items-center gap-3 border-b border-[var(--skill-border)] pb-3">
           <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
@@ -395,6 +399,6 @@ export function DocumentDesensitizationPanel() {
           </div>
         </section>
       </div>
-    </div>,
+    </ScrollArea>,
   )
 }

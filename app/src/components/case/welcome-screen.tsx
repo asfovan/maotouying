@@ -14,6 +14,7 @@ import {
   Trash2,
 } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { getRecentCases, removeFromRecentCases } from "@/lib/project-store"
 import type { Case } from "@/types/case"
 import mainLogoUrl from "../../../logo.png"
@@ -106,8 +107,12 @@ export function WelcomeScreen({
   }
 
   return (
-    <main className="relative h-full min-h-0 overflow-y-auto bg-app-canvas">
-      <div className="relative mx-auto flex min-h-full w-full max-w-7xl flex-col px-5 py-5 sm:px-8 sm:py-7 lg:px-12">
+    <ScrollArea
+      fadeEdges
+      className="h-full min-h-0 bg-app-canvas [--scroll-fade-color:var(--app-canvas)]"
+    >
+      <main className="relative min-h-full">
+        <div className="relative mx-auto flex min-h-full w-full max-w-7xl flex-col px-5 py-5 sm:px-8 sm:py-7 lg:px-12">
         <header className="flex items-center justify-between gap-4">
           <div className="flex min-w-0 items-center gap-3">
             <img
@@ -306,7 +311,8 @@ export function WelcomeScreen({
           <p>一个案件就是一个本地文件夹，你始终掌握原始文件。</p>
           <p>猫头鹰 · ZhenGuo.ai</p>
         </footer>
-      </div>
-    </main>
+        </div>
+      </main>
+    </ScrollArea>
   )
 }

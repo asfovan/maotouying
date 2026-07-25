@@ -9,6 +9,7 @@ import {
 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -81,7 +82,10 @@ export function ContractReviewResults({
   const actionPending = savingNote || savingDraft || exportingDocx
 
   return (
-    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
         <header className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-center gap-3">
@@ -279,7 +283,7 @@ export function ContractReviewResults({
           AI 审查结果用于辅助定位问题，不替代律师对合同原文、交易背景和证据材料的最终判断。
         </footer>
       </div>
-    </div>
+    </ScrollArea>
   )
 }
 

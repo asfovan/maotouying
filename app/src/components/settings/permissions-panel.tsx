@@ -1,6 +1,7 @@
 import { useEffect } from "react"
 import { RotateCcw, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import type { PermissionTag } from "@/lib/permissions"
 import { usePermissionStore } from "@/stores/permission-store"
 
@@ -37,7 +38,11 @@ export function PermissionsPanel() {
   }, [loadPersisted])
 
   return (
-    <div className="h-full overflow-auto p-8">
+    <ScrollArea
+      fadeEdges
+      className="h-full [--scroll-fade-color:#FAF9F5]"
+      viewportClassName="p-8"
+    >
       <div className="mx-auto max-w-xl space-y-6">
         <div>
           <h2 className="mb-2 text-2xl font-bold">权限管理</h2>
@@ -99,6 +104,6 @@ export function PermissionsPanel() {
           </p>
         </div>
       </div>
-    </div>
+    </ScrollArea>
   )
 }

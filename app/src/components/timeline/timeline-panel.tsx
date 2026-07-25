@@ -35,6 +35,7 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   Tooltip,
@@ -772,7 +773,10 @@ export function TimelinePanel({
 
         <WorkflowAccessNotice decision={writeDecision} />
 
-        <div className="min-h-0 min-w-0 flex-1 overflow-y-auto">
+        <ScrollArea
+          fadeEdges
+          className="min-h-0 min-w-0 flex-1 [--scroll-fade-color:var(--skill-canvas)]"
+        >
           <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-3 px-4 py-3 sm:px-6 lg:px-8">
             <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
               <TimelineStatCard label="事件" value={events.length} />
@@ -935,7 +939,7 @@ export function TimelinePanel({
               </div>
             )}
           </div>
-        </div>
+        </ScrollArea>
       </div>
 
       <TimelineFileDrawer />

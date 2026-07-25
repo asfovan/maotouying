@@ -5,6 +5,7 @@ import { MemoryPanel } from "@/components/memory/memory-panel"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { readEvidenceBook } from "@/lib/evidence-book-store"
 import { saveLastCase } from "@/lib/project-store"
 import { readTimelineEvents } from "@/lib/timeline-events-persistence"
@@ -199,7 +200,11 @@ export function CaseOverview() {
   }
 
   return (
-    <div className="flex h-full overflow-y-auto p-3 sm:p-4">
+    <ScrollArea
+      fadeEdges
+      className="h-full [--scroll-fade-color:var(--workspace)]"
+      viewportClassName="flex p-3 sm:p-4"
+    >
       <div className="mx-auto flex w-full max-w-4xl flex-col gap-3">
         <MemoryPanel />
 
@@ -291,6 +296,6 @@ export function CaseOverview() {
           </Button>
         </div>
       </div>
-    </div>
+    </ScrollArea>
   )
 }

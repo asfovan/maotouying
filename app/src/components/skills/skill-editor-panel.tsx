@@ -37,6 +37,7 @@ import {
 import { LazyMilkdownEditor } from "@/components/editor/lazy-milkdown-editor"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Select,
   SelectContent,
@@ -234,9 +235,12 @@ export function SkillEditorPanel() {
         </div>
       </div>
 
-      <div
-        ref={contentAreaRef}
-        className={`relative min-h-0 min-w-0 flex-1 ${workflowExpanded ? "overflow-hidden" : "overflow-y-auto px-4 py-5 sm:px-6 lg:px-8"}`}
+      <ScrollArea
+        fadeEdges={!workflowExpanded}
+        hideScrollbar={workflowExpanded}
+        viewportRef={contentAreaRef}
+        className="min-h-0 min-w-0 flex-1 [--scroll-fade-color:var(--skill-canvas)]"
+        viewportClassName={`relative ${workflowExpanded ? "!overflow-hidden" : "px-4 py-5 sm:px-6 lg:px-8"}`}
       >
         <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-8">
           <section className="grid min-w-0 gap-4 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] min-[600px]:grid-cols-2">
@@ -420,7 +424,7 @@ export function SkillEditorPanel() {
             </CollapsibleContent>
           </Collapsible>
         </div>
-      </div>
+      </ScrollArea>
 
       <Dialog
         open={helpTopic !== null}

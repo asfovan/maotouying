@@ -1,5 +1,6 @@
 import { useState } from "react"
 import { CircleAlert } from "lucide-react"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useWorkflowConfigs } from "@/hooks/use-workflow-configs"
 import {
@@ -74,7 +75,10 @@ export function WorkflowsView() {
   }
 
   return (
-    <div className="skills-reference-surface h-full min-h-0 min-w-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 min-w-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <div className="mx-auto flex w-full max-w-[2040px] flex-col px-4 pb-6 pt-2.5 sm:px-6 lg:px-8">
         <div className="flex min-w-0 items-center border-b border-[var(--skill-border)] pb-1.5">
           <Tabs
@@ -131,7 +135,7 @@ export function WorkflowsView() {
         </div>
       </div>
 
-    </div>
+    </ScrollArea>
   )
 }
 

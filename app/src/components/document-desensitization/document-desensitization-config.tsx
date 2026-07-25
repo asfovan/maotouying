@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/sheet"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Textarea } from "@/components/ui/textarea"
 import {
   DESENSITIZATION_FIELD_DEFINITIONS,
@@ -417,7 +418,10 @@ export function DocumentDesensitizationConfigView({
   }
 
   return (
-    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <div className="mx-auto w-full max-w-[1180px] px-4 py-4 sm:px-6 lg:px-8">
         <section className="min-w-0">
           {showBuiltinFields ? (
@@ -516,7 +520,7 @@ export function DocumentDesensitizationConfigView({
           ) : null}
         </section>
       </div>
-    </div>
+    </ScrollArea>
   )
 }
 

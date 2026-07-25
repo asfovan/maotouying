@@ -35,7 +35,10 @@ describe("AnnouncementsView", () => {
     expect(html).toContain("暂无公告")
     expect(html).toContain("刷新")
     expect(html).toContain("skills-reference-surface flex h-full min-h-0 min-w-0 flex-col overflow-hidden")
-    expect(html).toContain("min-h-0 flex-1 overflow-y-auto")
+    expect(html).toContain('data-slot="scroll-area"')
+    expect(html).toContain("min-h-0 flex-1 [--scroll-fade-color:var(--skill-canvas)]")
+    expect(html).toContain('data-slot="scroll-area-fade-start"')
+    expect(html).toContain('data-slot="scroll-area-fade-end"')
   })
 
   it("renders a compact loading state without replacing the fixed header", () => {

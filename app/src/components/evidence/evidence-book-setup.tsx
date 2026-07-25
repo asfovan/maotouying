@@ -16,6 +16,7 @@ import {
 import { EvidenceActionIconButton } from "@/components/evidence/evidence-action-icon-button"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import {
   Collapsible,
   CollapsibleContent,
@@ -129,7 +130,10 @@ export function EvidenceBookSetup({
 
   return (
     <TooltipProvider delay={250}>
-      <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+      <ScrollArea
+        fadeEdges
+        className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+      >
         <div className="mx-auto flex w-full max-w-[1180px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
           <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="证据册概览">
             <div className="min-w-0 rounded-[18px] border border-[var(--skill-border)] bg-[#EEEEEA] px-4 py-3 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] dark:bg-[var(--skill-muted)]">
@@ -374,7 +378,7 @@ export function EvidenceBookSetup({
             文件从左侧 evidence/ 目录导入；证据组、证明条目和已生成证据表仍保存为原有案件数据格式。
           </footer>
         </div>
-      </div>
+      </ScrollArea>
     </TooltipProvider>
   )
 }

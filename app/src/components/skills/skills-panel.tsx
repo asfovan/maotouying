@@ -10,6 +10,7 @@ import { SkillCard } from "@/components/skills/skill-card"
 import { SkillEditorPanel } from "@/components/skills/skill-editor-panel"
 import { SkillMaterialDialog } from "@/components/skills/skill-material-dialog"
 import { Button } from "@/components/ui/button"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useRunSkill } from "@/hooks/use-run-skill"
 import { filterSkills } from "@/lib/skills-registry"
@@ -62,7 +63,10 @@ export function SkillsPanel() {
   }
 
   return (
-    <div className="skills-reference-surface h-full min-h-0 min-w-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 min-w-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <div className="mx-auto flex w-full max-w-[2040px] flex-col px-4 pt-2.5 pb-5 sm:px-6 lg:px-8">
         <div className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-1.5 md:flex-row md:items-center md:justify-between">
           <Tabs
@@ -254,6 +258,6 @@ export function SkillsPanel() {
           }
         }}
       />
-    </div>
+    </ScrollArea>
   )
 }

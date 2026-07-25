@@ -3,6 +3,7 @@ import { Check, Loader2, ShieldOff, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { cn } from "@/lib/utils"
 
@@ -84,7 +85,10 @@ export function DocumentDesensitizationProgress({
   }, [startedAt])
 
   return (
-    <div className="skills-reference-surface h-full min-h-0 overflow-y-auto bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
+    <ScrollArea
+      fadeEdges
+      className="skills-reference-surface h-full min-h-0 bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [--scroll-fade-color:var(--skill-canvas)]"
+    >
       <div className="mx-auto flex w-full max-w-[1040px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
         <header className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-3 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-center gap-3">
@@ -179,6 +183,6 @@ export function DocumentDesensitizationProgress({
           停止后会保留已经建立的共享 OCR 或正文缓存，但不会生成不完整的脱敏草稿和历史记录。
         </p>
       </div>
-    </div>
+    </ScrollArea>
   )
 }

@@ -77,6 +77,11 @@
     --action-foreground: #252622;
     --emphasis: #454641;
     --modal-overlay: rgb(75 76 71 / 16%);
+    --scrollbar-thumb: #DAD7D2;
+    --scrollbar-thumb-hover: #C9C6C0;
+    --scrollbar-size: 6px;
+    --scroll-fade-color: var(--background);
+    --scroll-fade-size: 20px;
     --background: #F2EEE6;
     --foreground: #252622;
     --card: #FAF9F5;
@@ -221,29 +226,32 @@
     box-shadow: -7px 7px 0 7px var(--workspace);
   }
 
-  .workspace-scrollbars,
-  .workspace-scrollbars * {
-    scrollbar-width: thin;
-    scrollbar-color: var(--border) transparent;
+  [data-slot="scroll-area-fade-start"],
+  [data-slot="scroll-area-fade-end"] {
+    position: absolute;
+    right: 0;
+    left: 0;
+    z-index: 10;
+    height: var(--scroll-fade-size);
+    pointer-events: none;
+    opacity: 0;
+    content: "";
+    transition: opacity 160ms ease-out;
   }
 
-  .workspace-scrollbars::-webkit-scrollbar,
-  .workspace-scrollbars *::-webkit-scrollbar {
-    width: 10px;
-    height: 10px;
+  [data-slot="scroll-area-fade-start"] {
+    top: 0;
+    background: linear-gradient(to bottom, var(--scroll-fade-color), transparent);
   }
 
-  .workspace-scrollbars::-webkit-scrollbar-track,
-  .workspace-scrollbars *::-webkit-scrollbar-track {
-    background: transparent;
+  [data-slot="scroll-area-fade-end"] {
+    bottom: 0;
+    background: linear-gradient(to top, var(--scroll-fade-color), transparent);
   }
 
-  .workspace-scrollbars::-webkit-scrollbar-thumb,
-  .workspace-scrollbars *::-webkit-scrollbar-thumb {
-    border: 1px solid transparent;
-    border-radius: 999px;
-    background: var(--border);
-    background-clip: padding-box;
+  [data-slot="scroll-area"][data-overflow-y-start] > [data-slot="scroll-area-fade-start"],
+  [data-slot="scroll-area"][data-overflow-y-end] > [data-slot="scroll-area-fade-end"] {
+    opacity: 1;
   }
 
 }
@@ -282,6 +290,8 @@
     --action-foreground: var(--primary-foreground);
     --emphasis: var(--foreground);
     --modal-overlay: rgb(0 0 0 / 42%);
+    --scrollbar-thumb: rgb(218 215 210 / 45%);
+    --scrollbar-thumb-hover: rgb(218 215 210 / 65%);
     --background: oklch(0.145 0 0);
     --foreground: oklch(0.985 0 0);
     --card: oklch(0.205 0 0);
@@ -325,6 +335,34 @@
 
   * {
     @apply border-border outline-ring/50;
+    scrollbar-width: thin;
+    scrollbar-color: var(--scrollbar-thumb) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: var(--scrollbar-size);
+    height: var(--scrollbar-size);
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background-color: var(--scrollbar-thumb);
+  }
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--scrollbar-thumb-hover);
+  }
+  *::-webkit-scrollbar-button {
+    -webkit-appearance: none;
+    appearance: none;
+    display: none;
+    width: 0;
+    height: 0;
+    border: 0;
+    background: transparent;
+  }
+  *::-webkit-scrollbar-corner {
+    background: transparent;
   }
   body {
     @apply bg-background text-foreground;
@@ -351,7 +389,9 @@
 @media (prefers-reduced-motion: reduce) {
   .workspace-card-panel-group > [data-panel],
   .assistant-history-panel-group > [data-panel],
-  .assistant-history-toggle {
+  .assistant-history-toggle,
+  [data-slot="scroll-area-fade-start"],
+  [data-slot="scroll-area-fade-end"] {
     transition: none;
   }
 }

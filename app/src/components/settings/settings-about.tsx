@@ -6,6 +6,7 @@ import remarkGfm from "remark-gfm"
 import { openExternalUrl } from "@/lib/open-external-url"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
+import { ScrollArea } from "@/components/ui/scroll-area"
 import { currentAppVersion, downloadAndInstall, checkForUpdate } from "@/lib/updater"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useUpdateStore, type UpdateState } from "@/stores/update-store"
@@ -71,7 +72,11 @@ export function SettingsAboutView() {
   }, [setState, state])
 
   return (
-    <div className="h-full overflow-auto p-8">
+    <ScrollArea
+      fadeEdges
+      className="h-full [--scroll-fade-color:#FAF9F5]"
+      viewportClassName="p-8"
+    >
       <div className="mx-auto max-w-2xl space-y-6">
         <div>
           <h2 className="mb-2 text-2xl font-bold">关于与更新</h2>
@@ -112,7 +117,7 @@ export function SettingsAboutView() {
           <UpdateStatus state={state} onCheck={runCheck} onInstall={runInstall} />
         </section>
       </div>
-    </div>
+    </ScrollArea>
   )
 }
 
