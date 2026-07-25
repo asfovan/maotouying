@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   AlertTriangle,
   BarChart3,
-  CalendarDays,
-  Clock3,
   DollarSign,
   FileText,
   Loader2,
@@ -21,8 +19,6 @@ import {
   YAxis,
 } from "recharts"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
 import { LoadingState } from "@/components/ui/loading-state"
 import {
   Select,
@@ -31,6 +27,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { formatCurrency, formatDateTime, formatPercent } from "@/components/account/format"
 import * as usageApi from "@/lib/api/usage"
 import { USER_TIMEZONE } from "@/lib/api/usage"
@@ -45,7 +50,7 @@ import type {
   UserDashboardStats,
 } from "@/lib/api/usage"
 
-type RangePreset = "today" | "week" | "month" | "30d" | "custom"
+type RangePreset = "24h" | "7d" | "30d" | "all"
 
 type DateRange = {
   start_date: string
@@ -53,17 +58,18 @@ type DateRange = {
 }
 
 const USAGE_PAGE_SIZE = 20
+const ALL_USAGE_START_DATE = "1970-01-01"
 const RANGE_LABELS: Record<RangePreset, string> = {
-  today: "当日",
-  week: "本周",
-  month: "本月",
+  "24h": "24h",
+  "7d": "近 7 天",
   "30d": "近 30 天",
-  custom: "自定义",
+  all: "全部",
 }
 
 export function UsageTab() {
-  const [rangePreset, setRangePreset] = useState<RangePreset>("today")
-  const [dateRange, setDateRange] = useState<DateRange>(() => getPresetRange("today"))
+  const [activeSection, setActiveSection] = useState<"overview" | "details">("overview")
+  const [rangePreset, setRangePreset] = useState<RangePreset>("24h")
+  const [dateRange, setDateRange] = useState<DateRange>(() => getPresetRange("24h"))
   const [modelFilter, setModelFilter] = useState("")
   const [stats, setStats] = useState<UserDashboardStats | null>(null)
   const [trend, setTrend] = useState<DashboardTrendResponse | null>(null)
@@ -130,7 +136,7 @@ export function UsageTab() {
             start_date: dateRange.start_date,
             end_date: dateRange.end_date,
             timezone: USER_TIMEZONE,
-            granularity: "day",
+            granularity: rangePreset === "24h" ? "hour" : "day",
           }),
           usageApi.getDashboardModels({
             start_date: dateRange.start_date,
@@ -170,7 +176,7 @@ export function UsageTab() {
         }
       }
     },
-    [dateRange.end_date, dateRange.start_date, modelFilter],
+    [dateRange.end_date, dateRange.start_date, modelFilter, rangePreset],
   )
 
   const reloadUsagePage = useCallback(
@@ -230,301 +236,326 @@ export function UsageTab() {
     }
     const preset = value as RangePreset
     setRangePreset(preset)
-    if (preset !== "custom") {
-      setDateRange(getPresetRange(preset))
-      setModelFilter("")
-    }
+    setDateRange(getPresetRange(preset))
   }
 
-  function handleStartDateChange(value: string) {
-    if (!value) {
-      return
-    }
-    setRangePreset("custom")
-    setDateRange((current) => ({
-      start_date: value,
-      end_date: current.end_date < value ? value : current.end_date,
-    }))
-  }
+  return (
+    <Tabs
+      value={activeSection}
+      onValueChange={(value) => {
+        if (value === "overview" || value === "details") {
+          setActiveSection(value)
+        }
+      }}
+      className="mx-auto w-full max-w-5xl gap-6 px-8 pb-10 pt-3"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <TabsList
+          className="relative h-9 rounded-full bg-[#EFEEE9] p-1"
+          aria-label="用量内容"
+        >
+          <TabsIndicator className="rounded-full bg-white shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+          <TabsTrigger
+            value="overview"
+            className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+          >
+            总览
+          </TabsTrigger>
+          <TabsTrigger
+            value="details"
+            className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+          >
+            明细
+          </TabsTrigger>
+        </TabsList>
 
-  function handleEndDateChange(value: string) {
-    if (!value) {
-      return
-    }
-    setRangePreset("custom")
-    setDateRange((current) => ({
-      start_date: current.start_date > value ? value : current.start_date,
-      end_date: value,
-    }))
-  }
+        <div className="flex min-w-0 items-center justify-end gap-2">
+          <Tabs
+            value={rangePreset}
+            onValueChange={handlePresetChange}
+            className="w-auto gap-0"
+          >
+            <TabsList
+              className="relative h-8 rounded-full bg-[#EFEEE9] p-1"
+              aria-label="用量时间范围"
+            >
+              <TabsIndicator className="rounded-full bg-white shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+              {(Object.keys(RANGE_LABELS) as RangePreset[]).map((preset) => (
+                <TabsTrigger
+                  key={preset}
+                  value={preset}
+                  className="z-10 h-6 flex-none rounded-full px-3 text-[11px] font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+                >
+                  {RANGE_LABELS[preset]}
+                </TabsTrigger>
+              ))}
+            </TabsList>
+          </Tabs>
 
-  if (loading) {
-    return <LoadingState text="加载用量..." />
-  }
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            tooltip={activeSection === "overview" ? "刷新用量总览" : "刷新调用明细"}
+            className="shrink-0 text-[#969791] hover:bg-[#EFEEE9] hover:text-foreground"
+            onClick={() => void reloadAll({ silent: true, page: usagePage?.page ?? 1 })}
+            disabled={loading || refreshing || logsLoading}
+          >
+            {refreshing ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
+          </Button>
+        </div>
+      </div>
 
-  if (error) {
-    return (
-      <div className="mx-auto flex max-w-6xl flex-col gap-4 px-8 py-8">
-        <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
-          <div className="flex items-start gap-2 text-sm text-destructive">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+      {loading ? <LoadingState text="加载用量..." /> : null}
+
+      {!loading && error ? (
+        <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-4">
+          <div className="flex items-start gap-2 text-xs text-destructive">
+            <AlertTriangle className="mt-0.5 size-4 shrink-0" />
             <span>{error}</span>
           </div>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="mt-4"
+            className="mt-4 text-xs"
             onClick={() => void reloadAll({ page: 1 })}
           >
-            <RefreshCw className="h-4 w-4" />
+            <RefreshCw className="size-4" />
             重试
           </Button>
         </div>
-      </div>
-    )
-  }
+      ) : null}
 
-  return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-5 px-8 py-8">
-      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-card p-4">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2">
-            <Label className="text-xs text-muted-foreground">时间范围</Label>
-            <Select value={rangePreset} onValueChange={handlePresetChange}>
-              <SelectTrigger className="w-32">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="today">{RANGE_LABELS.today}</SelectItem>
-                <SelectItem value="week">{RANGE_LABELS.week}</SelectItem>
-                <SelectItem value="month">{RANGE_LABELS.month}</SelectItem>
-                <SelectItem value="30d">{RANGE_LABELS["30d"]}</SelectItem>
-                <SelectItem value="custom">{RANGE_LABELS.custom}</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-          {rangePreset === "custom" ? (
-            <DateRangeInputs
-              idPrefix="usage-top"
-              range={dateRange}
-              onStartChange={handleStartDateChange}
-              onEndChange={handleEndDateChange}
-            />
-          ) : null}
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <CalendarDays className="h-3.5 w-3.5" />
-            {dateRange.start_date} 至 {dateRange.end_date}
-          </div>
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <Clock3 className="h-3.5 w-3.5" />
-            时区:{USER_TIMEZONE}
-          </div>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void reloadAll({ silent: true, page: usagePage?.page ?? 1 })}
-          disabled={refreshing}
-        >
-          {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-          刷新
-        </Button>
-      </section>
+      {!loading && !error ? (
+        <>
+          <TabsContent value="overview" className="flex min-w-0 flex-col gap-6">
+            <StatsCards stats={stats} />
 
-      <StatsCards stats={stats} />
-
-      <section className="rounded-lg border bg-card">
-        <SectionHeader
-          icon={BarChart3}
-          title="趋势"
-          subtitle={`${RANGE_LABELS[rangePreset]} · 请求数与实际费用`}
-        />
-        <div className="p-5">
-          {trend?.trend.length ? (
-            <div className="h-64 min-w-0">
-              <ResponsiveContainer width="100%" height="100%">
-                <LineChart
-                  data={trend.trend}
-                  margin={{ top: 8, right: 16, bottom: 8, left: 0 }}
+            <Tabs defaultValue="cost" className="min-w-0 gap-5">
+              <TabsList variant="line" className="h-8 gap-5 p-0">
+                <TabsTrigger
+                  value="cost"
+                  className="h-8 flex-none px-0 text-xs font-normal data-active:text-foreground group-data-horizontal/tabs:after:bottom-0"
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis
-                    dataKey="date"
-                    tickFormatter={formatAxisDate}
-                    tick={{ fontSize: 12 }}
-                    minTickGap={24}
-                  />
-                  <YAxis
-                    yAxisId="left"
-                    width={44}
-                    tick={{ fontSize: 12 }}
-                    allowDecimals={false}
-                  />
-                  <YAxis
-                    yAxisId="right"
-                    orientation="right"
-                    width={56}
-                    tick={{ fontSize: 12 }}
-                    tickFormatter={(value) => formatCurrency(Number(value)).replace("$", "")}
-                  />
-                  <ChartTooltip
-                    formatter={formatTrendTooltip}
-                    labelFormatter={(label) => `日期:${String(label)}`}
-                  />
-                  <Legend />
-                  <Line
-                    yAxisId="left"
-                    type="monotone"
-                    dataKey="requests"
-                    name="请求数"
-                    stroke="#2563eb"
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                  />
-                  <Line
-                    yAxisId="right"
-                    type="monotone"
-                    dataKey="actual_cost"
-                    name="实际费用"
-                    stroke="#059669"
-                    strokeWidth={2}
-                    dot={false}
-                    activeDot={{ r: 4 }}
-                  />
-                </LineChart>
-              </ResponsiveContainer>
-            </div>
-          ) : (
-            <EmptyState text="所选时间段内无趋势数据" />
-          )}
-        </div>
-      </section>
+                  费用趋势
+                </TabsTrigger>
+                <TabsTrigger
+                  value="models"
+                  className="h-8 flex-none px-0 text-xs font-normal data-active:text-foreground group-data-horizontal/tabs:after:bottom-0"
+                >
+                  模型分布
+                </TabsTrigger>
+              </TabsList>
 
-      <section className="rounded-lg border bg-card">
-        <SectionHeader
-          icon={BarChart3}
-          title="模型分布"
-          subtitle="按实际费用与请求数排序的 Top 10"
-        />
-        <div className="space-y-3 p-5">
-          {topModels.length ? (
-            topModels.map((item) => (
-              <ModelBar
-                key={item.model}
-                item={item}
-                maxRequests={maxModelRequests}
-                totalRequests={totalModelRequests}
-              />
-            ))
-          ) : (
-            <EmptyState text="所选时间段内无模型用量" />
-          )}
-        </div>
-      </section>
+              <TabsContent value="cost" className="min-w-0">
+                <section className="min-w-0 py-1">
+                  <div>
+                    <p className="text-xs text-muted-foreground/70">
+                      {RANGE_LABELS[rangePreset]} · 请求数与实际费用
+                    </p>
+                  </div>
+                  <div className="mt-6">
+                    {trend?.trend.length ? (
+                      <div className="h-64 min-w-0">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <LineChart
+                            data={trend.trend}
+                            margin={{ top: 8, right: 16, bottom: 8, left: 0 }}
+                          >
+                            <CartesianGrid
+                              vertical={false}
+                              strokeDasharray="4 4"
+                              stroke="#D8D6CF"
+                            />
+                            <XAxis
+                              dataKey="date"
+                              tickFormatter={formatAxisDate}
+                              tick={{ fontSize: 10, fill: "#6F726D" }}
+                              tickLine={false}
+                              axisLine={{ stroke: "#C9C7C0" }}
+                              minTickGap={24}
+                            />
+                            <YAxis
+                              yAxisId="left"
+                              width={44}
+                              tick={{ fontSize: 10, fill: "#6F726D" }}
+                              tickLine={false}
+                              axisLine={false}
+                              allowDecimals={false}
+                            />
+                            <YAxis
+                              yAxisId="right"
+                              orientation="right"
+                              width={56}
+                              tick={{ fontSize: 10, fill: "#6F726D" }}
+                              tickLine={false}
+                              axisLine={false}
+                              tickFormatter={(value) => formatCurrency(Number(value)).replace("$", "")}
+                            />
+                            <ChartTooltip
+                              formatter={formatTrendTooltip}
+                              labelFormatter={(label) => `日期：${String(label)}`}
+                            />
+                            <Legend wrapperStyle={{ fontSize: 11 }} />
+                            <Line
+                              yAxisId="left"
+                              type="monotone"
+                              dataKey="requests"
+                              name="请求数"
+                              stroke="#566B5F"
+                              strokeWidth={2.25}
+                              dot={false}
+                              activeDot={{ r: 4 }}
+                            />
+                            <Line
+                              yAxisId="right"
+                              type="monotone"
+                              dataKey="actual_cost"
+                              name="实际费用"
+                              stroke="#A8723F"
+                              strokeWidth={2.25}
+                              dot={false}
+                              activeDot={{ r: 4 }}
+                            />
+                          </LineChart>
+                        </ResponsiveContainer>
+                      </div>
+                    ) : (
+                      <EmptyState text="所选时间段内无趋势数据" />
+                    )}
+                  </div>
+                </section>
+              </TabsContent>
 
-      <section className="rounded-lg border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
-          <div>
-            <h3 className="text-base font-semibold">调用明细</h3>
-            <p className="mt-1 text-xs text-muted-foreground">按创建时间倒序展示最近调用</p>
-          </div>
-          {logsLoading ? (
-            <div className="flex items-center text-xs text-muted-foreground">
-              <Loader2 className="mr-2 h-3.5 w-3.5 animate-spin" />
-              加载中...
-            </div>
-          ) : null}
-        </div>
+              <TabsContent value="models" className="min-w-0">
+                <section className="min-w-0 py-1">
+                  <div>
+                    <p className="text-xs text-muted-foreground/70">
+                      按实际费用与请求数排序的 Top 10
+                    </p>
+                  </div>
+                  <div className="mt-6 space-y-4">
+                    {topModels.length ? (
+                      topModels.map((item) => (
+                        <ModelBar
+                          key={item.model}
+                          item={item}
+                          maxRequests={maxModelRequests}
+                          totalRequests={totalModelRequests}
+                        />
+                      ))
+                    ) : (
+                      <EmptyState text="所选时间段内无模型用量" />
+                    )}
+                  </div>
+                </section>
+              </TabsContent>
+            </Tabs>
+          </TabsContent>
 
-        <div className="flex flex-wrap items-end gap-3 border-b bg-muted/20 p-4">
-          <div className="min-w-48 space-y-1.5">
-            <Label className="text-xs text-muted-foreground">模型</Label>
-            <Select
-              value={modelFilter}
-              onValueChange={(value) => setModelFilter(value ?? "")}
-              disabled={modelOptions.length === 0}
-            >
-              <SelectTrigger>
-                <SelectValue placeholder="全部模型">
-                  {() => modelFilter || "全部模型"}
-                </SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="">全部模型</SelectItem>
-                {modelOptions.map((model) => (
-                  <SelectItem key={model} value={model}>
-                    {model}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <DateRangeInputs
-            idPrefix="usage-filter"
-            range={dateRange}
-            onStartChange={handleStartDateChange}
-            onEndChange={handleEndDateChange}
-          />
-        </div>
-
-        {logsError ? (
-          <div className="p-5">
-            <div className="rounded-lg border border-destructive/20 bg-destructive/5 p-4">
-              <div className="flex items-start gap-2 text-sm text-destructive">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
-                <span>{logsError}</span>
+          <TabsContent value="details" className="flex min-w-0 flex-col gap-6">
+            <section className="min-w-0">
+              <div className="mb-5 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-sm font-medium">调用明细</h3>
+                  <p className="mt-1.5 text-xs text-muted-foreground/70">
+                    按创建时间倒序展示最近调用
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  {logsLoading ? (
+                    <div className="flex items-center text-xs text-muted-foreground">
+                      <Loader2 className="mr-2 size-3.5 animate-spin" />
+                      加载中...
+                    </div>
+                  ) : null}
+                  <Select
+                    value={modelFilter}
+                    onValueChange={(value) => setModelFilter(value ?? "")}
+                    disabled={modelOptions.length === 0}
+                  >
+                    <SelectTrigger className="w-52 bg-white text-xs" aria-label="筛选模型">
+                      <SelectValue placeholder="全部模型">
+                        {() => modelFilter || "全部模型"}
+                      </SelectValue>
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="">全部模型</SelectItem>
+                      {modelOptions.map((model) => (
+                        <SelectItem key={model} value={model}>
+                          {model}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                className="mt-4"
-                onClick={() => void reloadUsagePage(usagePage?.page ?? 1)}
-              >
-                <RefreshCw className="h-4 w-4" />
-                重试
-              </Button>
-            </div>
-          </div>
-        ) : usagePage?.items.length ? (
-          <UsageTable logs={usagePage.items} />
-        ) : (
-          <EmptyState text="所选条件下无调用记录" />
-        )}
 
-        {usagePage && usagePage.total > USAGE_PAGE_SIZE ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3 text-sm">
-            <span className="text-muted-foreground">共 {usagePage.total.toLocaleString()} 条</span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={usagePage.page <= 1 || logsLoading || refreshing}
-                onClick={() => void reloadUsagePage(usagePage.page - 1)}
-              >
-                上一页
-              </Button>
-              <span className="min-w-16 text-center text-xs text-muted-foreground">
-                {usagePage.page} / {pageCount}
-              </span>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={usagePage.page >= pageCount || logsLoading || refreshing}
-                onClick={() => void reloadUsagePage(usagePage.page + 1)}
-              >
-                下一页
-              </Button>
-            </div>
-          </div>
-        ) : null}
-      </section>
-    </div>
+              {logsError ? (
+                <div className="rounded-xl border border-destructive/20 bg-destructive/5 p-4">
+                  <div className="flex items-start gap-2 text-xs text-destructive">
+                    <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+                    <span>{logsError}</span>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="mt-4 text-xs"
+                    onClick={() => void reloadUsagePage(usagePage?.page ?? 1)}
+                  >
+                    <RefreshCw className="size-4" />
+                    重试
+                  </Button>
+                </div>
+              ) : usagePage?.items.length ? (
+                <UsageTable logs={usagePage.items} />
+              ) : (
+                <EmptyState text="所选条件下无调用记录" />
+              )}
+
+              {usagePage && usagePage.total > USAGE_PAGE_SIZE ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E5DE] py-4 text-xs">
+                  <span className="text-muted-foreground">
+                    共 {usagePage.total.toLocaleString()} 条
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="text-xs font-normal"
+                      disabled={usagePage.page <= 1 || logsLoading || refreshing}
+                      onClick={() => void reloadUsagePage(usagePage.page - 1)}
+                    >
+                      上一页
+                    </Button>
+                    <span className="min-w-16 text-center text-muted-foreground">
+                      {usagePage.page} / {pageCount}
+                    </span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="text-xs font-normal"
+                      disabled={usagePage.page >= pageCount || logsLoading || refreshing}
+                      onClick={() => void reloadUsagePage(usagePage.page + 1)}
+                    >
+                      下一页
+                    </Button>
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          </TabsContent>
+        </>
+      ) : null}
+    </Tabs>
   )
 }
 
@@ -557,83 +588,20 @@ function StatsCards({ stats }: { stats: UserDashboardStats | null }) {
   ]
 
   return (
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid grid-cols-4 gap-3">
       {cards.map(({ title, value, subtitle, icon: Icon }) => (
-        <section key={title} className="rounded-lg border bg-card p-4">
+        <section
+          key={title}
+          className="min-w-0 rounded-2xl bg-[#EEEEEA] px-5 py-4"
+        >
           <div className="flex items-center justify-between gap-3">
-            <span className="text-sm text-muted-foreground">{title}</span>
-            <Icon className="h-4 w-4 text-muted-foreground" />
+            <span className="text-xs text-muted-foreground">{title}</span>
+            <Icon className="size-4 text-[#7D8E84]" />
           </div>
-          <div className="mt-3 text-2xl font-semibold tracking-normal">{value}</div>
-          <p className="mt-2 text-xs text-muted-foreground">{subtitle}</p>
+          <div className="mt-4 text-[26px] font-medium tracking-tight tabular-nums">{value}</div>
+          <p className="mt-2 text-xs text-muted-foreground/70">{subtitle}</p>
         </section>
       ))}
-    </div>
-  )
-}
-
-function SectionHeader({
-  icon: Icon,
-  title,
-  subtitle,
-}: {
-  icon: typeof BarChart3
-  title: string
-  subtitle: string
-}) {
-  return (
-    <div className="flex items-center gap-2 border-b p-5">
-      <Icon className="h-4 w-4 text-muted-foreground" />
-      <div>
-        <h3 className="text-base font-semibold">{title}</h3>
-        <p className="mt-1 text-xs text-muted-foreground">{subtitle}</p>
-      </div>
-    </div>
-  )
-}
-
-function DateRangeInputs({
-  idPrefix,
-  range,
-  onStartChange,
-  onEndChange,
-}: {
-  idPrefix: string
-  range: DateRange
-  onStartChange: (value: string) => void
-  onEndChange: (value: string) => void
-}) {
-  const startId = `${idPrefix}-start-date`
-  const endId = `${idPrefix}-end-date`
-
-  return (
-    <div className="flex flex-wrap items-end gap-2">
-      <div className="space-y-1.5">
-        <Label htmlFor={startId} className="text-xs text-muted-foreground">
-          起始日期
-        </Label>
-        <Input
-          id={startId}
-          type="date"
-          value={range.start_date}
-          max={range.end_date}
-          className="w-36"
-          onChange={(event) => onStartChange(event.target.value)}
-        />
-      </div>
-      <div className="space-y-1.5">
-        <Label htmlFor={endId} className="text-xs text-muted-foreground">
-          结束日期
-        </Label>
-        <Input
-          id={endId}
-          type="date"
-          value={range.end_date}
-          min={range.start_date}
-          className="w-36"
-          onChange={(event) => onEndChange(event.target.value)}
-        />
-      </div>
     </div>
   )
 }
@@ -652,87 +620,90 @@ function ModelBar({
   const share = totalRequests > 0 ? requests / totalRequests : 0
 
   return (
-    <div className="grid items-center gap-2 text-sm md:grid-cols-[minmax(12rem,1.4fr)_minmax(8rem,2fr)_7rem_7rem]">
-      <div className="min-w-0 truncate font-medium" title={item.model}>
+    <div className="grid items-center gap-3 text-xs md:grid-cols-[minmax(12rem,1.4fr)_minmax(8rem,2fr)_7rem_7rem]">
+      <div className="min-w-0 truncate text-foreground" title={item.model}>
         {item.model || "-"}
       </div>
-      <div className="h-2 overflow-hidden rounded bg-muted">
-        <div className="h-full rounded bg-primary" style={{ width: `${width}%` }} />
+      <div className="h-1.5 overflow-hidden rounded-full bg-[#EFEEE9]">
+        <div className="h-full rounded-full bg-[#566B5F]" style={{ width: `${width}%` }} />
       </div>
-      <div className="text-right text-muted-foreground">
+      <div className="text-right text-muted-foreground tabular-nums">
         {requests.toLocaleString()} 次
-        <span className="ml-1 text-xs">({formatPercent(share)})</span>
+        <span className="ml-1 text-[11px]">({formatPercent(share)})</span>
       </div>
-      <div className="text-right font-medium">{formatCurrency(safeNumber(item.actual_cost))}</div>
+      <div className="text-right text-foreground tabular-nums">
+        {formatCurrency(safeNumber(item.actual_cost))}
+      </div>
     </div>
   )
 }
 
 function UsageTable({ logs }: { logs: UsageLog[] }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[860px] text-left text-sm">
-        <thead className="border-b bg-muted/30 text-xs text-muted-foreground">
-          <tr>
-            <th className="px-4 py-3 font-medium">时间</th>
-            <th className="px-4 py-3 font-medium">模型</th>
-            <th className="px-4 py-3 font-medium">输入</th>
-            <th className="px-4 py-3 font-medium">输出</th>
-            <th className="px-4 py-3 font-medium">Tokens</th>
-            <th className="px-4 py-3 font-medium">费用</th>
-            <th className="px-4 py-3 font-medium">耗时</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y">
-          {logs.map((log) => (
-            <tr key={log.id} className="hover:bg-surface-hover">
-              <td className="px-4 py-3 text-muted-foreground">{formatDateTime(log.created_at)}</td>
-              <td className="max-w-80 truncate px-4 py-3 font-medium" title={log.model}>
-                {log.model || "-"}
-              </td>
-              <td className="px-4 py-3">{formatOptionalNumber(tokenValue(log, "prompt"))}</td>
-              <td className="px-4 py-3">{formatOptionalNumber(tokenValue(log, "completion"))}</td>
-              <td className="px-4 py-3">{formatOptionalNumber(log.total_tokens)}</td>
-              <td className="px-4 py-3 font-medium">{formatCurrency(safeNumber(log.actual_cost))}</td>
-              <td className="px-4 py-3 text-muted-foreground">{formatDuration(log.duration_ms)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+    <Table className="min-w-[860px]">
+      <TableHeader className="text-xs text-muted-foreground">
+        <TableRow className="border-[#E7E5DE] hover:bg-transparent">
+          <TableHead className="h-auto px-0 pb-3 text-xs font-medium text-foreground">时间</TableHead>
+          <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">模型</TableHead>
+          <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">输入</TableHead>
+          <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">输出</TableHead>
+          <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">Tokens</TableHead>
+          <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">费用</TableHead>
+          <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">耗时</TableHead>
+        </TableRow>
+      </TableHeader>
+      <TableBody>
+        {logs.map((log) => (
+          <TableRow key={log.id} className="border-[#E7E5DE] hover:bg-transparent">
+            <TableCell className="px-0 py-5 text-xs text-muted-foreground">
+              {formatDateTime(log.created_at)}
+            </TableCell>
+            <TableCell className="max-w-80 truncate px-4 py-5 text-xs" title={log.model}>
+              {log.model || "-"}
+            </TableCell>
+            <TableCell className="px-4 py-5 text-xs tabular-nums">
+              {formatOptionalNumber(tokenValue(log, "prompt"))}
+            </TableCell>
+            <TableCell className="px-4 py-5 text-xs tabular-nums">
+              {formatOptionalNumber(tokenValue(log, "completion"))}
+            </TableCell>
+            <TableCell className="px-4 py-5 text-xs tabular-nums">
+              {formatOptionalNumber(log.total_tokens)}
+            </TableCell>
+            <TableCell className="px-4 py-5 text-xs tabular-nums">
+              {formatCurrency(safeNumber(log.actual_cost))}
+            </TableCell>
+            <TableCell className="px-4 py-5 text-xs text-muted-foreground tabular-nums">
+              {formatDuration(log.duration_ms)}
+            </TableCell>
+          </TableRow>
+        ))}
+      </TableBody>
+    </Table>
   )
 }
 
 function EmptyState({ text }: { text: string }) {
-  return <div className="p-8 text-center text-sm text-muted-foreground">{text}</div>
+  return <div className="py-14 text-center text-xs text-muted-foreground">{text}</div>
 }
 
-function getPresetRange(preset: Exclude<RangePreset, "custom">): DateRange {
+function getPresetRange(preset: RangePreset): DateRange {
   const today = new Date()
   const end = toLocalDateString(today)
 
-  if (preset === "today") {
+  if (preset === "24h") {
     return { start_date: end, end_date: end }
   }
 
-  if (preset === "month") {
+  if (preset === "all") {
     return {
-      start_date: toLocalDateString(new Date(today.getFullYear(), today.getMonth(), 1)),
+      start_date: ALL_USAGE_START_DATE,
       end_date: end,
     }
   }
 
-  if (preset === "30d") {
-    return {
-      start_date: toLocalDateString(addDays(today, -29)),
-      end_date: end,
-    }
-  }
-
-  const day = today.getDay()
-  const mondayOffset = day === 0 ? -6 : 1 - day
   return {
-    start_date: toLocalDateString(addDays(today, mondayOffset)),
+    start_date: toLocalDateString(addDays(today, preset === "7d" ? -6 : -29)),
     end_date: end,
   }
 }
@@ -751,6 +722,10 @@ function toLocalDateString(date: Date): string {
 }
 
 function formatAxisDate(value: string): string {
+  const hourlyMatch = value.match(/^\d{4}-\d{2}-\d{2}[T ](\d{2}:\d{2})/)
+  if (hourlyMatch) {
+    return hourlyMatch[1]
+  }
   if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     return value.slice(5)
   }

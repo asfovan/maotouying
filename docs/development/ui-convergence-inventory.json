@@ -322,7 +322,6 @@
         "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/account/tabs/redeem-tab.tsx",
-        "src/components/account/tabs/usage-tab.tsx",
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/auth/forgot-password-view.tsx",
         "src/components/auth/login-view.tsx",
@@ -353,7 +352,6 @@
         "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/account/tabs/redeem-tab.tsx",
-        "src/components/account/tabs/usage-tab.tsx",
         "src/components/auth/forgot-password-view.tsx",
         "src/components/auth/login-view.tsx",
         "src/components/auth/register-view.tsx",
@@ -502,6 +500,7 @@
       "consumers": [
         "src/components/account/tabs/membership-tab.tsx",
         "src/components/account/tabs/redeem-tab.tsx",
+        "src/components/account/tabs/usage-tab.tsx",
         "src/components/account/tabs/wallet-tab.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
@@ -513,6 +512,7 @@
       "consumers": [
         "src/components/account/tabs/membership-tab.tsx",
         "src/components/account/tabs/redeem-tab.tsx",
+        "src/components/account/tabs/usage-tab.tsx",
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/contract-review/contract-review-results.tsx",
         "src/components/document-desensitization/document-desensitization-panel.tsx",

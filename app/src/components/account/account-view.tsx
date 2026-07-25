@@ -17,7 +17,7 @@ const TAB_HEADERS: Record<AccountTab, { title: string; subtitle?: string }> = {
   wallet: { title: "钱包" },
   membership: { title: "会员" },
   redeem: { title: "兑换码" },
-  usage: { title: "用量", subtitle: "请求、费用、模型分布与调用明细" },
+  usage: { title: "用量" },
 }
 
 export function AccountView() {
