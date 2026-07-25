@@ -146,7 +146,7 @@ export function WalletTab() {
           className="relative h-9 rounded-full bg-[#EFEEE9] p-1"
           aria-label="钱包内容"
         >
-          <TabsIndicator className="rounded-full bg-white shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+          <TabsIndicator className="rounded-full bg-[#FAF9F5] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
           <TabsTrigger
             value="balance"
             className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
@@ -203,16 +203,13 @@ export function WalletTab() {
 
       {!loading && !error ? (
         <>
-          <TabsContent value="balance" className="flex flex-col gap-6">
-            <section className="rounded-2xl border border-[#E7E5DE] bg-white px-6 py-[14px]">
-              <div className="flex items-start justify-between gap-4">
-                <div className="min-w-0">
+          <TabsContent value="balance" className="flex max-w-4xl flex-col gap-10 pt-2">
+            <section className="space-y-4">
+              <div className="flex min-w-0 items-start justify-between gap-4">
+                <div>
                   <h3 className="text-sm font-medium">可用余额</h3>
-                  <div className="mt-4 text-[34px] font-medium tracking-tight tabular-nums">
-                    {formatCurrency(profile?.balance ?? 0)}
-                  </div>
-                  <p className="mt-3 text-xs text-muted-foreground">
-                    累计充值：{formatCnyAmount(profile?.total_recharged ?? 0)}
+                  <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+                    用于榛果API 模型调用及相关服务消费。
                   </p>
                 </div>
                 <Button
@@ -231,77 +228,88 @@ export function WalletTab() {
                   )}
                 </Button>
               </div>
+
+              <div className="rounded-[20px] bg-[#EEEEEA] px-5 py-5">
+                <div className="text-[34px] font-medium tracking-tight tabular-nums">
+                  {formatCurrency(profile?.balance ?? 0)}
+                </div>
+                <p className="mt-3 text-xs text-muted-foreground">
+                  累计充值：{formatCnyAmount(profile?.total_recharged ?? 0)}
+                </p>
+              </div>
             </section>
 
-            <section className="rounded-2xl border border-[#E7E5DE] bg-white px-6 py-[14px]">
+            <section className="space-y-5 pb-2">
               <div>
                 <h3 className="text-sm font-medium">充值</h3>
-                <p className="mt-1.5 text-xs text-muted-foreground">
+                <p className="mt-1 text-xs leading-5 text-muted-foreground">
                   ￥1 = $1 可用余额，到帐后不可提现、不可转让
                 </p>
               </div>
 
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                {QUICK_RECHARGE_AMOUNTS.map((amount) => {
-                  const selected = selectedRechargeAmount === amount && customAmountDraft === ""
-
-                  return (
-                    <Button
-                      key={amount}
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className={selected
-                        ? "rounded-full bg-[#566B5F] px-4 text-xs font-normal text-white hover:bg-[#495C52] hover:text-white"
-                        : "rounded-full bg-[#F3F2EE] px-4 text-xs font-normal text-[#566B5F] hover:bg-[#E9E7E1] hover:text-[#566B5F]"
-                      }
-                      onClick={() => handleQuickRechargeAmount(amount)}
-                    >
-                      ￥{amount}
-                    </Button>
-                  )
-                })}
-
-                <div className="relative w-[170px]">
-                  <span
-                    aria-hidden="true"
-                    className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-xs text-muted-foreground"
-                  >
-                    ￥
-                  </span>
-                  <Input
-                    type="text"
-                    inputMode="decimal"
-                    value={customAmountDraft}
-                    placeholder="自定义金额"
-                    aria-label="自定义充值金额"
-                    className="rounded-full bg-white pl-8 text-xs"
-                    onChange={(event) => {
-                      setCustomAmountDraft(event.target.value)
-                      setSelectedRechargeAmount(null)
-                    }}
-                    onBlur={commitCustomRechargeAmount}
-                    onKeyDown={(event) => {
-                      if (event.key === "Enter") {
-                        event.preventDefault()
-                        event.currentTarget.blur()
-                      }
-                    }}
-                  />
+              <div className="space-y-6">
+                <div className="space-y-3">
+                  <p className="text-[11px] text-muted-foreground">快捷金额</p>
+                  <div className="grid max-w-2xl grid-cols-2 gap-3 sm:grid-cols-4">
+                    {QUICK_RECHARGE_AMOUNTS.map((amount) => (
+                      <Button
+                        key={amount}
+                        type="button"
+                        variant="ghost"
+                        className="h-10 w-full rounded-[14px] bg-[#EEEEEA] px-4 text-xs font-normal text-[#566B5F] hover:bg-[#E5E3DD] hover:text-[#566B5F]"
+                        onClick={() => handleQuickRechargeAmount(amount)}
+                      >
+                        ￥{amount}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
 
-                {selectedRechargeAmount !== null ? (
-                  <Button
-                    type="button"
-                    className="bg-[#566B5F] text-xs font-normal text-white hover:bg-[#495C52]"
-                    onClick={() => setRechargeOpen(true)}
-                  >
-                    <CreditCard className="h-4 w-4" />
-                    充值
-                  </Button>
-                ) : null}
+                <div className="space-y-3">
+                  <p className="text-[11px] text-muted-foreground">自定义金额</p>
+                  <div className="flex max-w-xl flex-col gap-3 sm:flex-row sm:items-center">
+                    <div className="relative w-full sm:max-w-[260px]">
+                      <span
+                        aria-hidden="true"
+                        className="pointer-events-none absolute left-3 top-1/2 z-10 -translate-y-1/2 text-xs text-muted-foreground"
+                      >
+                        ￥
+                      </span>
+                      <Input
+                        type="text"
+                        inputMode="decimal"
+                        value={customAmountDraft}
+                        placeholder="输入充值金额"
+                        aria-label="自定义充值金额"
+                        className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] pl-8 text-xs shadow-none"
+                        onChange={(event) => {
+                          setCustomAmountDraft(event.target.value)
+                          setSelectedRechargeAmount(null)
+                        }}
+                        onBlur={commitCustomRechargeAmount}
+                        onKeyDown={(event) => {
+                          if (event.key === "Enter") {
+                            event.preventDefault()
+                            event.currentTarget.blur()
+                          }
+                        }}
+                      />
+                    </div>
+
+                    {selectedRechargeAmount !== null && customAmountDraft.trim() !== "" ? (
+                      <Button
+                        type="button"
+                        className="h-10 shrink-0 bg-[#566B5F] px-5 text-xs font-normal text-white hover:bg-[#495C52]"
+                        onClick={() => setRechargeOpen(true)}
+                      >
+                        <CreditCard className="h-4 w-4" />
+                        充值
+                      </Button>
+                    ) : null}
+                  </div>
+                  <p className="text-[10px] text-muted-foreground">单笔最低 xx 元</p>
+                </div>
               </div>
-              <p className="mt-2 text-[10px] text-muted-foreground">单笔最低 xx 元</p>
             </section>
           </TabsContent>
 

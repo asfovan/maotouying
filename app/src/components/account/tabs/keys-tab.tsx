@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react"
-import { AlertTriangle, KeyRound, Loader2, RefreshCw } from "lucide-react"
+import { AlertTriangle, Check, Copy, KeyRound, Loader2, RefreshCw } from "lucide-react"
 import { RegenerateKeyDialog } from "@/components/account/dialogs/regenerate-key-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { LoadingState } from "@/components/ui/loading-state"
 import * as keysApi from "@/lib/api/keys"
 import { getErrorMessage } from "@/lib/api-client"
+import { showErrorToast, showToast } from "@/stores/toast-store"
 import type { ApiKey } from "@/lib/api/keys"
 
 type KeyListItem = Omit<ApiKey, "key"> & {
   keyMasked: string
+  keyValue: string
 }
 
 export function KeysTab() {
@@ -17,6 +19,7 @@ export function KeysTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
+  const [copiedKeyId, setCopiedKeyId] = useState<number | null>(null)
 
   const reload = useCallback(async () => {
     setLoading(true)
@@ -40,6 +43,19 @@ export function KeysTab() {
   useEffect(() => {
     void reload()
   }, [reload])
+
+  const copyApiKey = useCallback(async (item: KeyListItem) => {
+    try {
+      await navigator.clipboard.writeText(item.keyValue)
+      setCopiedKeyId(item.id)
+      showToast("API Key 已复制", "success")
+      window.setTimeout(() => {
+        setCopiedKeyId((current) => current === item.id ? null : current)
+      }, 1500)
+    } catch (err) {
+      showErrorToast(err, { operation: "复制 API Key" })
+    }
+  }, [])
 
   return (
     <div className="px-8 pb-10">
@@ -104,6 +120,20 @@ export function KeysTab() {
                     <span className="block truncate font-mono text-xs text-muted-foreground">
                       {item.keyMasked}
                     </span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      tooltip={copiedKeyId === item.id ? "已复制" : "复制 API Key"}
+                      className="shrink-0 text-[#969791] hover:bg-[#EFEEE9] hover:text-foreground"
+                      onClick={() => void copyApiKey(item)}
+                    >
+                      {copiedKeyId === item.id ? (
+                        <Check className="size-3.5 text-[#287D46]" aria-hidden="true" />
+                      ) : (
+                        <Copy className="size-3.5" aria-hidden="true" />
+                      )}
+                    </Button>
                     <Badge
                       variant={item.status === "active" ? undefined : "muted"}
                       size="xs"
@@ -163,6 +193,7 @@ function toKeyListItem(apiKey: ApiKey): KeyListItem {
   return {
     ...rest,
     keyMasked: maskKey(key),
+    keyValue: key,
   }
 }
 
