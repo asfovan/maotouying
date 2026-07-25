@@ -618,19 +618,12 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
 
       <ScrollArea
         hideScrollbar
-        className="h-full min-w-0 overflow-hidden rounded-xl bg-app-canvas"
+        className="h-full min-w-0 overflow-hidden rounded-xl bg-[#F2EEE6]"
         onContextMenu={openBlankMenu}
       >
         <div
           className="relative min-h-full p-2"
         >
-          <TruncatedTextTooltip
-            text={currentCase.name}
-            className="mb-2 px-2 text-xs font-semibold uppercase text-muted-foreground"
-            tooltipClassName="max-w-md"
-            side="right"
-            align="start"
-          />
           {fileTree.map((node) => (
             <TreeNode
               key={node.path}

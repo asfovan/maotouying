@@ -1,7 +1,8 @@
 import { lazy, Suspense, useState } from "react"
-import { FolderTree, RefreshCw, Upload } from "lucide-react"
+import { RefreshCw, Upload } from "lucide-react"
 import { listDirectory } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
+import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import {
   Tooltip,
   TooltipContent,
@@ -54,10 +55,14 @@ export function WorkspaceFilesPanel() {
       ) : null}
 
       <div className="flex h-full min-w-0 flex-col bg-file-tree">
-        <div className="flex h-11 shrink-0 items-center justify-between border-b border-[#E7E4DB] px-2.5">
-          <div className="flex min-w-0 items-center gap-2">
-            <FolderTree className="size-4 shrink-0 text-muted-foreground" />
-            <span className="truncate text-sm font-medium">案件文件</span>
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-[#E7E4DB] px-3">
+          <div className="mr-2 min-w-0 flex-1 space-y-0.5">
+            <div className="truncate text-xs font-medium text-muted-foreground">案件文件</div>
+            <TruncatedTextTooltip
+              text={currentCase?.name ?? "未打开案件"}
+              className="text-xs text-muted-foreground"
+              side="left"
+            />
           </div>
           <TooltipProvider delay={300}>
             <div className="flex items-center gap-0.5">
@@ -71,7 +76,9 @@ export function WorkspaceFilesPanel() {
                     disabled={refreshing || !currentCase}
                     aria-label="刷新文件树"
                   >
-                    <RefreshCw className={refreshing ? "animate-spin" : ""} />
+                    <RefreshCw
+                      className={`size-3.5 text-muted-foreground ${refreshing ? "animate-spin" : ""}`}
+                    />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">刷新文件树</TooltipContent>
@@ -86,7 +93,7 @@ export function WorkspaceFilesPanel() {
                     disabled={!currentCase}
                     aria-label="导入材料"
                   >
-                    <Upload />
+                    <Upload className="size-3.5 text-muted-foreground" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">导入材料</TooltipContent>

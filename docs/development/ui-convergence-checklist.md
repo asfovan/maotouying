@@ -50,7 +50,7 @@
 | textarea | shadcn@4.1.2 base-nova/textarea | 已真机验证 | — | 12 | 保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
 | toggle | shadcn@4.1.2 base-nova/toggle | 已同步 | PHASE 10：LLM 默认模型的深度思考与联网搜索 Toggle，其启用色、禁用态、Tooltip 和窄窗口同行布局随 PHASE 10 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 20 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示；提示浮层禁用 pointer events，避免碰撞位移后遮挡触发按钮。 |
-| truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 14 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 15 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 
 ## Dialog / AlertDialog
 

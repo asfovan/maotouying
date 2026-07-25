@@ -29,8 +29,8 @@ const LEFT_PANEL_COLLAPSED_SIZE = 52
 const RIGHT_PANEL_MIN_SIZE = 288
 const RIGHT_PANEL_COLLAPSED_SIZE = 0
 const CENTER_PANEL_MIN_SIZE = 500
-const APP_HORIZONTAL_PADDING = 0
-const PANEL_GAPS = 20
+const APP_HORIZONTAL_PADDING = 20
+const PANEL_GAPS = 16
 const PANEL_COLLAPSE_TRANSITION_MS = 180
 const RESPONSIVE_COLLAPSE_WIDTH =
   LEFT_PANEL_MIN_SIZE
@@ -201,7 +201,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     : undefined
 
   return (
-    <div className="h-screen min-w-0 overflow-hidden bg-[#FAF9F5] text-foreground">
+    <div className="h-screen min-w-0 overflow-hidden bg-[#F2EEE6] p-[10px] text-foreground">
       <DocumentDesensitizationRunner />
       <AnnouncementPoller />
       <AnnouncementPopup />
@@ -223,20 +223,20 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           minSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : LEFT_PANEL_MIN_SIZE}
           maxSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : 320}
           groupResizeBehavior="preserve-pixel-size"
-          className="min-w-0 overflow-hidden bg-left-sidebar"
+          className="min-w-0 overflow-hidden rounded-[18px] border border-[#D3CFC6] bg-left-sidebar"
         >
           <IconSidebar collapsed={leftCollapsed} />
         </ResizablePanel>
 
         <ResizableHandle
           aria-label="调整左侧菜单宽度"
-          className="w-2.5 shrink-0 bg-transparent after:w-full"
+          className="w-2 shrink-0 bg-transparent after:w-full"
         />
 
         <ResizablePanel
           id="center"
           minSize={CENTER_PANEL_MIN_SIZE}
-          className="min-w-0 overflow-hidden bg-parent-tab"
+          className="min-w-0 overflow-hidden rounded-[18px] border border-[#D3CFC6] bg-parent-tab"
         >
           <SearchViewProvider>
             <WorkspaceTabs
@@ -263,7 +263,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           className={`shrink-0 bg-transparent transition-[width,opacity] duration-200 ease-out motion-reduce:transition-none ${
             rightCollapsed
               ? "w-0 opacity-0 after:hidden"
-              : "w-2.5 opacity-100 after:w-full"
+              : "w-2 opacity-100 after:w-full"
           }`}
         />
 
@@ -274,8 +274,8 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           maxSize={rightCollapsed ? RIGHT_PANEL_COLLAPSED_SIZE : 420}
           groupResizeBehavior="preserve-pixel-size"
           className={!showRightPanelContent
-            ? "min-w-0 overflow-hidden border-0 bg-transparent"
-            : "min-w-0 overflow-hidden bg-file-tree"}
+            ? "min-w-0 overflow-hidden rounded-[18px] border-0 bg-transparent"
+            : "min-w-0 overflow-hidden rounded-[18px] border border-[#D3CFC6] bg-file-tree"}
         >
           {showRightPanelContent ? <WorkspaceFilesPanel /> : null}
         </ResizablePanel>

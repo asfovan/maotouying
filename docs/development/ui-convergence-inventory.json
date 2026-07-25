@@ -639,6 +639,7 @@
         "src/components/evidence/evidence-book-progress.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/layout/file-tree.tsx",
+        "src/components/layout/workspace-files-panel.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/search/search-panel.tsx",
