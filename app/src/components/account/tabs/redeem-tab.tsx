@@ -6,6 +6,15 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { LoadingState } from "@/components/ui/loading-state"
 import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table"
+import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import {
   formatCurrency,
   formatDateTime,
   formatRedeemStatus,
@@ -20,6 +29,7 @@ import type { RedeemCode } from "@/lib/api/redeem"
 const REDEEM_HISTORY_LIMIT = 25
 
 export function RedeemTab() {
+  const [activeSection, setActiveSection] = useState<"redeem" | "history">("redeem")
   const [history, setHistory] = useState<RedeemCode[]>([])
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -79,85 +89,160 @@ export function RedeemTab() {
   }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-5 px-8 py-8">
-      <section className="rounded-lg border bg-card p-5">
-        <div className="flex items-center gap-2">
-          <Ticket className="h-4 w-4 text-muted-foreground" />
-          <h3 className="text-base font-semibold">使用兑换码</h3>
-        </div>
-        <form className="mt-4 flex flex-col gap-2 sm:flex-row" onSubmit={handleRedeem}>
-          <Label htmlFor="redeem-code" className="sr-only">
-            兑换码
-          </Label>
-          <Input
-            id="redeem-code"
-            value={redeemCode}
-            autoComplete="off"
-            disabled={redeeming}
-            placeholder="输入兑换码"
-            onChange={(event) => setRedeemCode(event.target.value)}
-          />
-          <Button type="submit" disabled={redeeming}>
-            {redeeming ? <Loader2 className="h-4 w-4 animate-spin" /> : <Ticket className="h-4 w-4" />}
+    <Tabs
+      value={activeSection}
+      onValueChange={(value) => {
+        if (value === "redeem" || value === "history") {
+          setActiveSection(value)
+        }
+      }}
+      className="mx-auto w-full max-w-5xl gap-6 px-8 pb-10 pt-3"
+    >
+      <div className="flex min-w-0 items-center justify-between gap-3">
+        <TabsList
+          className="relative h-9 rounded-full bg-[#EFEEE9] p-1"
+          aria-label="兑换码内容"
+        >
+          <TabsIndicator className="rounded-full bg-white shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+          <TabsTrigger
+            value="redeem"
+            className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+          >
             兑换
-          </Button>
-        </form>
-      </section>
+          </TabsTrigger>
+          <TabsTrigger
+            value="history"
+            className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+          >
+            兑换历史
+          </TabsTrigger>
+        </TabsList>
 
-      <section className="rounded-lg border bg-card">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b p-5">
-          <div>
-            <h3 className="text-base font-semibold">兑换历史</h3>
-            <p className="mt-1 text-xs text-muted-foreground">最近 {REDEEM_HISTORY_LIMIT} 条记录</p>
-          </div>
+        {activeSection === "history" ? (
           <Button
             type="button"
-            variant="outline"
-            size="sm"
+            variant="ghost"
+            size="icon-sm"
+            tooltip="刷新兑换历史"
+            className="shrink-0 text-[#969791] hover:bg-[#EFEEE9] hover:text-foreground"
             onClick={() => void reloadHistory(true)}
             disabled={loading || refreshing}
           >
-            {refreshing ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
-            刷新
+            {refreshing ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <RefreshCw className="size-4" />
+            )}
           </Button>
-        </div>
+        ) : null}
+      </div>
 
+      <TabsContent value="redeem">
+        <section className="rounded-2xl border border-[#E7E5DE] bg-white px-6 py-5">
+          <div>
+            <h3 className="text-sm font-medium">使用兑换码</h3>
+            <p className="mt-1.5 text-xs text-muted-foreground/70">
+              输入有效兑换码，为当前账户兑换余额或会员权益。
+            </p>
+          </div>
+
+          <form className="mt-5 flex flex-col gap-2 sm:flex-row" onSubmit={handleRedeem}>
+            <Label htmlFor="redeem-code" className="sr-only">
+              兑换码
+            </Label>
+            <div className="relative min-w-0 flex-1">
+              <Ticket
+                aria-hidden="true"
+                className="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-muted-foreground"
+              />
+              <Input
+                id="redeem-code"
+                value={redeemCode}
+                autoComplete="off"
+                disabled={redeeming}
+                placeholder="输入兑换码"
+                className="bg-white pl-9 font-mono text-xs"
+                onChange={(event) => setRedeemCode(event.target.value)}
+              />
+            </div>
+            <Button
+              type="submit"
+              disabled={redeeming}
+              className="bg-[#566B5F] px-5 text-xs font-normal text-white hover:bg-[#495C52]"
+            >
+              {redeeming ? <Loader2 className="size-4 animate-spin" /> : null}
+              {redeeming ? "兑换中..." : "兑换"}
+            </Button>
+          </form>
+        </section>
+      </TabsContent>
+
+      <TabsContent value="history" className="min-w-0">
         {loading ? (
           <LoadingState text="加载兑换历史..." />
         ) : history.length === 0 ? (
-          <div className="p-8 text-center text-sm text-muted-foreground">暂无兑换记录</div>
+          <div className="border-b border-[#E7E5DE] py-14 text-center text-xs text-muted-foreground">
+            暂无兑换记录
+          </div>
         ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[680px] text-left text-sm">
-              <thead className="border-b bg-muted/30 text-xs text-muted-foreground">
-                <tr>
-                  <th className="px-4 py-3 font-medium">兑换码</th>
-                  <th className="px-4 py-3 font-medium">类型</th>
-                  <th className="px-4 py-3 font-medium">金额</th>
-                  <th className="px-4 py-3 font-medium">状态</th>
-                  <th className="px-4 py-3 font-medium">使用时间</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
+          <div className="min-w-0">
+            <p className="mb-5 text-xs text-muted-foreground/70">
+              最近 {REDEEM_HISTORY_LIMIT} 条兑换记录
+            </p>
+            <Table className="min-w-[680px]">
+              <TableHeader className="text-xs text-muted-foreground">
+                <TableRow className="border-[#E7E5DE] hover:bg-transparent">
+                  <TableHead className="h-auto px-0 pb-3 text-xs font-medium text-foreground">
+                    兑换码
+                  </TableHead>
+                  <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">
+                    类型
+                  </TableHead>
+                  <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">
+                    金额
+                  </TableHead>
+                  <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">
+                    状态
+                  </TableHead>
+                  <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">
+                    使用时间
+                  </TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {history.map((item) => (
-                  <tr key={item.id} className="hover:bg-surface-hover">
-                    <td className="px-4 py-3 font-mono text-xs">{item.code}</td>
-                    <td className="px-4 py-3">{formatRedeemType(item.type)}</td>
-                    <td className="px-4 py-3">{formatCurrency(item.value)}</td>
-                    <td className="px-4 py-3">
-                      <Badge variant={item.status === "used" ? "success" : "muted"}>
+                  <TableRow key={item.id} className="border-[#E7E5DE] hover:bg-transparent">
+                    <TableCell className="px-0 py-5 font-mono text-xs text-muted-foreground">
+                      {item.code}
+                    </TableCell>
+                    <TableCell className="px-4 py-5 text-xs text-muted-foreground">
+                      {formatRedeemType(item.type)}
+                    </TableCell>
+                    <TableCell className="px-4 py-5 text-xs text-muted-foreground">
+                      {formatCurrency(item.value)}
+                    </TableCell>
+                    <TableCell className="px-4 py-5">
+                      <Badge
+                        variant={item.status === "used" ? undefined : "muted"}
+                        size="xs"
+                        className={item.status === "used"
+                          ? "shrink-0 border-[#79AA88] bg-[#EEF5F0] font-normal text-[#287D46]"
+                          : "shrink-0 font-normal"}
+                      >
                         {formatRedeemStatus(item.status)}
                       </Badge>
-                    </td>
-                    <td className="px-4 py-3 text-muted-foreground">{formatDateTime(item.used_at)}</td>
-                  </tr>
+                    </TableCell>
+                    <TableCell className="px-4 py-5 text-xs text-muted-foreground">
+                      {formatDateTime(item.used_at)}
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
         )}
-      </section>
-    </div>
+      </TabsContent>
+    </Tabs>
   )
 }
 

@@ -16,7 +16,7 @@ const TAB_HEADERS: Record<AccountTab, { title: string; subtitle?: string }> = {
   keys: { title: "API Key", subtitle: "猫头鹰网关 Key 管理" },
   wallet: { title: "钱包" },
   membership: { title: "会员" },
-  redeem: { title: "兑换码", subtitle: "兑换码及历史记录" },
+  redeem: { title: "兑换码" },
   usage: { title: "用量", subtitle: "请求、费用、模型分布与调用明细" },
 }
 
