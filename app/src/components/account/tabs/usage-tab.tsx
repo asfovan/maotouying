@@ -640,14 +640,13 @@ function ModelBar({
 
 function UsageTable({ logs }: { logs: UsageLog[] }) {
   return (
-    <Table className="min-w-[860px]">
+    <Table className="min-w-[760px]">
       <TableHeader className="text-xs text-muted-foreground">
         <TableRow className="border-[#E7E5DE] hover:bg-transparent">
           <TableHead className="h-auto px-0 pb-3 text-xs font-medium text-foreground">时间</TableHead>
           <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">模型</TableHead>
           <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">输入</TableHead>
           <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">输出</TableHead>
-          <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">Tokens</TableHead>
           <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">费用</TableHead>
           <TableHead className="h-auto px-4 pb-3 text-xs font-medium text-foreground">耗时</TableHead>
         </TableRow>
@@ -666,9 +665,6 @@ function UsageTable({ logs }: { logs: UsageLog[] }) {
             </TableCell>
             <TableCell className="px-4 py-5 text-xs tabular-nums">
               {formatOptionalNumber(tokenValue(log, "completion"))}
-            </TableCell>
-            <TableCell className="px-4 py-5 text-xs tabular-nums">
-              {formatOptionalNumber(log.total_tokens)}
             </TableCell>
             <TableCell className="px-4 py-5 text-xs tabular-nums">
               {formatCurrency(safeNumber(log.actual_cost))}
