@@ -1,0 +1,79 @@
+import { renderToStaticMarkup } from "react-dom/server"
+import { describe, expect, it, vi } from "vitest"
+import { LlmModelSelector } from "@/components/llm/llm-model-selector"
+import { useAppStore } from "@/stores/app-store"
+
+vi.mock("@/stores/auth-store", () => ({
+  useBalance: () => 10,
+}))
+
+describe("LlmModelSelector", () => {
+  it("shows the original thinking and web-search controls for OpenAI", () => {
+    const config = {
+      ...useAppStore.getState().llmConfig,
+      apiKeys: {
+        ...useAppStore.getState().llmConfig.apiKeys,
+        openai: "shared-key",
+        anthropic: "shared-key",
+      },
+      selectedProvider: "openai" as const,
+      selectedModel: "gpt-5.6-luna",
+    }
+
+    const html = renderToStaticMarkup(
+      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+    )
+
+    expect(html).toContain("OpenAI")
+    expect(html).toContain("settings-default-provider")
+    expect(html).toContain("settings-thinking-enabled")
+    expect(html).toContain("settings-web-search-enabled")
+    expect(html).toContain("深度思考")
+    expect(html).toContain("联网搜索")
+  })
+
+  it("keeps Anthropic separate and disables unsupported web search", () => {
+    const config = {
+      ...useAppStore.getState().llmConfig,
+      apiKeys: {
+        ...useAppStore.getState().llmConfig.apiKeys,
+        openai: "shared-key",
+        anthropic: "shared-key",
+      },
+      selectedProvider: "anthropic" as const,
+      selectedModel: "claude-opus-4-8",
+    }
+
+    const html = renderToStaticMarkup(
+      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+    )
+
+    expect(html).toContain("Anthropic")
+    expect(html).toContain("settings-thinking-enabled")
+    expect(html).toContain("settings-web-search-enabled")
+    expect(html).toContain("disabled")
+  })
+
+  it("marks enabled capabilities as pressed for the green active state", () => {
+    const config = {
+      ...useAppStore.getState().llmConfig,
+      apiKeys: {
+        ...useAppStore.getState().llmConfig.apiKeys,
+        openai: "shared-key",
+        anthropic: "shared-key",
+      },
+      selectedProvider: "openai" as const,
+      selectedModel: "gpt-5.6-luna",
+      thinkingLevel: "xhigh" as const,
+      webSearchEnabled: true,
+    }
+
+    const html = renderToStaticMarkup(
+      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+    )
+
+    expect(html.match(/aria-pressed="true"/g)).toHaveLength(2)
+    expect(html).toContain("aria-pressed:text-[#287D46]")
+    expect(html).toContain("hover:bg-[#EEEEEA]")
+  })
+})

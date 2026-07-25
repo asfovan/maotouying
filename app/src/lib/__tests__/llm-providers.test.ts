@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { getProviderConfig, parseToolCallsFromResponse, type ToolDefinition } from "@/lib/llm-providers"
+import {
+  getProviderConfig,
+  parseToolCallsFromResponse,
+  providerSupportsWebSearch,
+  type ToolDefinition,
+} from "@/lib/llm-providers"
 import { DEFAULT_LLM_CONFIG } from "@/stores/app-store"
 
 const makeConfig = () => ({
@@ -28,6 +33,14 @@ const testTool: ToolDefinition = {
 }
 
 describe("OpenAI-compatible chat provider", () => {
+  it("exposes web search only for providers with an implemented integration", () => {
+    expect(providerSupportsWebSearch("openai")).toBe(true)
+    expect(providerSupportsWebSearch("glm")).toBe(true)
+    expect(providerSupportsWebSearch("anthropic")).toBe(false)
+    expect(providerSupportsWebSearch("minimax")).toBe(false)
+    expect(providerSupportsWebSearch("deepseek")).toBe(false)
+  })
+
   it("uses the provider chat URL and bearer auth headers", () => {
     const cfg = getProviderConfig(makeConfig())
     expect(cfg.url).toBe("https://api.minimax.chat/v1/text/chatcompletion_v2")

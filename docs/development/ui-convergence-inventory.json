@@ -234,6 +234,7 @@
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/layout/customer-service-contact-indicator.tsx",
         "src/components/settings/provider-key-row.tsx",
+        "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
@@ -364,6 +365,7 @@
         "src/components/evidence/evidence-group-dialog.tsx",
         "src/components/evidence/evidence-meta-dialog.tsx",
         "src/components/evidence/evidence-proof-item-dialog.tsx",
+        "src/components/llm/llm-model-selector.tsx",
         "src/components/memory/memory-kind-field.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
@@ -410,7 +412,8 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/case/import-materials-dialog.tsx",
-        "src/components/memory/memory-kind-field.tsx"
+        "src/components/memory/memory-kind-field.tsx",
+        "src/components/settings/settings-view.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
@@ -476,7 +479,6 @@
         "src/components/llm/llm-model-selector.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/search/search-panel.tsx",
-        "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx"
       ],
@@ -513,8 +515,7 @@
       "upstream": "shadcn@4.1.2 base-nova/switch",
       "status": "已真机验证",
       "consumers": [
-        "src/components/editor/markdown-editor-toolbar.tsx",
-        "src/components/settings/settings-view.tsx"
+        "src/components/editor/markdown-editor-toolbar.tsx"
       ],
       "modifications": "同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。"
     },
@@ -546,6 +547,7 @@
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/memory/memory-panel.tsx",
+        "src/components/settings/settings-view.tsx",
         "src/components/skills/skills-panel.tsx",
         "src/components/timeline/timeline-panel.tsx",
         "src/components/workflows/workflows-view.tsx"
@@ -571,6 +573,15 @@
         "src/components/ui/__tests__/textarea.test.tsx"
       ],
       "modifications": "保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。"
+    },
+    {
+      "module": "toggle",
+      "upstream": "shadcn@4.1.2 base-nova/toggle",
+      "status": "已同步",
+      "consumers": [
+        "src/components/llm/llm-model-selector.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
     {
       "module": "tooltip",
@@ -1229,6 +1240,10 @@
       "table": {
         "phase": "PHASE 10",
         "reason": "钱包订单列表的表头、横向滚动、空状态、订单操作与分页布局随 PHASE 10 Windows 真机验收。"
+      },
+      "toggle": {
+        "phase": "PHASE 10",
+        "reason": "LLM 默认模型的深度思考与联网搜索 Toggle，其启用色、禁用态、Tooltip 和窄窗口同行布局随 PHASE 10 Windows 真机验收。"
       },
       "separator": {
         "phase": "PHASE 11",

@@ -33,6 +33,7 @@ interface CredentialKeyRowProps {
   children: ReactNode
   headerAction?: ReactNode
   helpTitle?: string
+  className?: string
 }
 
 export function CredentialKeyRow({
@@ -43,9 +44,15 @@ export function CredentialKeyRow({
   children,
   headerAction,
   helpTitle = "如何获取 API Key",
+  className,
 }: CredentialKeyRowProps) {
   return (
-    <Collapsible className="rounded-lg border bg-card p-4 transition-colors hover:border-foreground/20">
+    <Collapsible
+      className={cn(
+        "rounded-[22px] border border-[#E7E5DE] bg-[#FAF9F5] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] transition-colors hover:border-[#D7D3CC]",
+        className,
+      )}
+    >
       <div className="flex items-center gap-2">
         <span
           className={cn(
@@ -56,17 +63,17 @@ export function CredentialKeyRow({
         />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-baseline gap-x-2">
-            <span className="text-sm font-medium">{label}</span>
-            <span className="text-xs text-muted-foreground">{endpointHint}</span>
+            <span className="text-xs font-medium">{label}</span>
+            <span className="text-[11px] text-muted-foreground">{endpointHint}</span>
           </div>
         </div>
         {headerAction}
         <CollapsibleTrigger
           aria-label={helpTitle}
           className={cn(
-            "group inline-flex h-7 w-7 items-center justify-center rounded-md text-muted-foreground transition-colors",
-            "hover:bg-accent hover:text-foreground",
-            "data-[panel-open]:bg-accent data-[panel-open]:text-foreground",
+            "group inline-flex h-7 w-7 items-center justify-center rounded-full text-muted-foreground transition-colors",
+            "hover:bg-[#F2F0EB] hover:text-foreground",
+            "data-[panel-open]:bg-[#F2F0EB] data-[panel-open]:text-foreground",
           )}
         >
           <CircleHelp className="h-4 w-4" />
@@ -75,7 +82,7 @@ export function CredentialKeyRow({
 
       <div className="mt-3">{children}</div>
 
-      <CollapsibleContent className="mt-3 rounded-md border bg-muted/30 p-3 text-xs leading-5 text-muted-foreground">
+      <CollapsibleContent className="mt-3 rounded-[14px] border border-[#E7E4DD] bg-[#FAF9F5] p-3 text-[11px] leading-5 text-muted-foreground">
         <div className="mb-1 font-medium text-foreground">{helpTitle}</div>
         <div>{help}</div>
       </CollapsibleContent>
@@ -157,6 +164,7 @@ export function ProviderKeyRow({
           }
           placeholder={readOnly ? "已由账户自动管理" : hasKey ? "" : `填写 ${row.label} API Key`}
           className={cn(
+            "h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none",
             showRequiredWarning &&
               "border-red-500 focus-visible:ring-red-500 dark:border-red-400 dark:focus-visible:ring-red-400",
           )}

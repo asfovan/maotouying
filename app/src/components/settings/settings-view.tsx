@@ -1,33 +1,51 @@
 import { Button } from "@/components/ui/button"
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig, LlmSettingsSection } from "@/stores/app-store"
 import { saveLlmConfig } from "@/lib/project-store"
-import { providerSupportsWebSearch } from "@/lib/llm-providers"
 import { showToast } from "@/stores/toast-store"
 import {
   normalizeProviderApiKeys,
+  getAvailableProviders,
+  getProvider,
   OCR_API_URL,
   OCR_MODEL,
-  PROVIDERS,
   type ProviderApiKeys,
   type ProviderId,
 } from "@/lib/zhenguo-models"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { LlmModelSelector } from "@/components/llm/llm-model-selector"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import {
   CredentialKeyRow,
-  ProviderKeyRow,
   type ProviderKeyRowData,
 } from "@/components/settings/provider-key-row"
+import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { cn } from "@/lib/utils"
+import { useRequireAuth } from "@/hooks/use-require-auth"
+import { useBalance } from "@/stores/auth-store"
+import {
+  ChevronDown,
+  CircleCheck,
+  Eye,
+  EyeOff,
+  KeyRound,
+  Settings2,
+  Sparkles,
+} from "lucide-react"
+import deepseekLogo from "@/assets/provider-logos/deepseek.svg?no-inline"
+import minimaxLogo from "@/assets/provider-logos/minimax.svg?no-inline"
+import zhipuLogo from "@/assets/provider-logos/zhipu.svg?no-inline"
+import zhenguoApiLogo from "@/assets/provider-logos/zhenguo-api.png"
 import {
   BAIDU_OCR_MODES,
-  getBaiduOcrModeLabel,
   type BaiduOcrMode,
   type BaiduOcrSettings,
 } from "@/lib/ocr-providers"
@@ -35,7 +53,7 @@ import {
 const ZHENGUO_HELP = (
   <>
     <p className="mb-2">
-      OpenAI / Anthropic 模型统一走猫头鹰官方网关中转，同一把 Key 通用所有模型。
+      榛果API 统一提供平台文本模型调用，同一把 Key 通用所有模型。
       Key 由当前登录账户自动注入与更新。
     </p>
     <ol className="space-y-1.5 pl-1">
@@ -53,7 +71,7 @@ const ZHENGUO_HELP = (
       </li>
     </ol>
     <p className="mt-3 rounded border border-amber-200/60 bg-amber-50/50 p-2 text-xs text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/20 dark:text-amber-200">
-      <span className="font-medium">注意:</span>OpenAI / Anthropic 模型暂仅向有余额账户开放,请使用兑换码充值或选择 GLM / DeepSeek / MiniMax 等模型。
+      <span className="font-medium">注意:</span>榛果API 模型暂仅向有余额账户开放,请使用兑换码充值或选择 GLM / DeepSeek / MiniMax 等模型。
     </p>
   </>
 )
@@ -201,7 +219,7 @@ const BAIDU_OCR_HELP = (
 const API_KEY_ROWS: readonly ProviderKeyRowData[] = [
   {
     id: "zhenguo",
-    label: "OpenAI / Anthropic",
+    label: "榛果API",
     endpointHint: "api.zhenguo.ai",
     providerIds: ["openai", "anthropic"],
     help: ZHENGUO_HELP,
@@ -230,29 +248,92 @@ const GLM_OCR_ROW: ProviderKeyRowData = {
   help: GLM_HELP,
 }
 
-type SectionId = LlmSettingsSection
+type SettingsTab = "models" | "ocr"
+type ProviderGroupId = "zhenguo" | "glm" | "minimax" | "deepseek"
+type ModelPaneId = ProviderGroupId | "default-model" | "advanced-settings"
 
-interface SectionDef {
-  id: SectionId
+interface ProviderGroupDef {
+  id: ProviderGroupId
   label: string
+  providerIds: readonly ProviderId[]
+  logo: string
+  baseUrl: string
 }
 
-const SECTIONS: readonly SectionDef[] = [
-  { id: "chat-model", label: "默认模型" },
-  { id: "api-keys", label: "API Keys" },
-  { id: "ocr", label: "文档 OCR" },
-  { id: "advanced", label: "高级" },
+const PROVIDER_GROUPS: readonly ProviderGroupDef[] = [
+  {
+    id: "zhenguo",
+    label: "榛果API",
+    providerIds: ["openai", "anthropic"],
+    logo: zhenguoApiLogo,
+    baseUrl: getProvider("openai").baseUrl,
+  },
+  {
+    id: "glm",
+    label: "GLM",
+    providerIds: ["glm"],
+    logo: zhipuLogo,
+    baseUrl: getProvider("glm").baseUrl,
+  },
+  {
+    id: "minimax",
+    label: "MiniMax",
+    providerIds: ["minimax"],
+    logo: minimaxLogo,
+    baseUrl: getProvider("minimax").baseUrl,
+  },
+  {
+    id: "deepseek",
+    label: "DeepSeek",
+    providerIds: ["deepseek"],
+    logo: deepseekLogo,
+    baseUrl: getProvider("deepseek").baseUrl,
+  },
 ]
+
+function getProviderGroup(groupId: ProviderGroupId): ProviderGroupDef {
+  return PROVIDER_GROUPS.find((group) => group.id === groupId) ?? PROVIDER_GROUPS[0]
+}
+
+function getProviderGroupId(providerId: ProviderId): ProviderGroupId {
+  if (providerId === "openai" || providerId === "anthropic") return "zhenguo"
+  return providerId
+}
+
+function getSettingsTab(section: LlmSettingsSection): SettingsTab {
+  if (section === "ocr") return "ocr"
+  return "models"
+}
+
+function getProviderKeyRow(groupId: ProviderGroupId): ProviderKeyRowData {
+  if (groupId === "zhenguo") {
+    return API_KEY_ROWS[0]
+  }
+  if (groupId === "minimax") {
+    return API_KEY_ROWS[1]
+  }
+  if (groupId === "deepseek") {
+    return API_KEY_ROWS[2]
+  }
+  return GLM_OCR_ROW
+}
 
 export function SettingsView() {
   const llmConfig = useAppStore((state) => state.llmConfig)
   const setLlmConfig = useAppStore((state) => state.setLlmConfig)
   const activeSection = useAppStore((state) => state.llmSettingsSection)
   const setActiveSection = useAppStore((state) => state.setLlmSettingsSection)
+  const setSettingsSection = useAppStore((state) => state.setSettingsSection)
+  const setAccountTab = useAppStore((state) => state.setAccountTab)
+  const balance = useBalance()
+  const requireAuth = useRequireAuth()
 
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
   const [baiduOcr, setBaiduOcr] = useState<BaiduOcrSettings>(() => ({ ...llmConfig.baiduOcr }))
   const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
+  const [selectedModelPane, setSelectedModelPane] = useState<ModelPaneId>(() => (
+    getProviderGroupId(llmConfig.selectedProvider)
+  ))
   const lastSavedSnapshot = useRef<string>("")
 
   useEffect(() => {
@@ -260,6 +341,12 @@ export function SettingsView() {
     setBaiduOcr({ ...llmConfig.baiduOcr })
     setMaxContextSize(llmConfig.maxContextSize ?? 204800)
   }, [llmConfig])
+
+  useEffect(() => {
+    if (activeSection === "advanced") {
+      setActiveSection("chat-model")
+    }
+  }, [activeSection, setActiveSection])
 
   const draftLlmConfig = useMemo<LlmConfig>(
     () => ({
@@ -319,108 +406,223 @@ export function SettingsView() {
     })
   }
 
-  const configuredCount = useMemo(
-    () => API_KEY_ROWS.filter((row) => (apiKeys[row.providerIds[0]] ?? "").trim().length > 0).length,
+  const configuredProviderCount = useMemo(
+    () => PROVIDER_GROUPS.filter((group) => (
+      group.providerIds.some((providerId) => (apiKeys[providerId] ?? "").trim().length > 0)
+    )).length,
     [apiKeys],
   )
-  const ocrConfiguredCount = useMemo(() => {
-    const glmConfigured = Boolean((apiKeys.glm ?? "").trim())
-    const baiduConfigured = Boolean(baiduOcr.apiKey.trim() && baiduOcr.secretKey.trim())
-    return Number(glmConfigured) + Number(baiduConfigured)
-  }, [apiKeys.glm, baiduOcr.apiKey, baiduOcr.secretKey])
+  const availableProviders = useMemo(
+    () => getAvailableProviders(apiKeys, balance),
+    [apiKeys, balance],
+  )
+  useEffect(() => {
+    if (
+      availableProviders.length === 0
+      || availableProviders.some((provider) => provider.id === draftLlmConfig.selectedProvider)
+    ) {
+      return
+    }
+
+    const nextProvider = availableProviders[0]
+    persistLlmConfig({
+      ...draftLlmConfig,
+      selectedProvider: nextProvider.id,
+      selectedModel: nextProvider.defaultModel,
+      thinkingLevel: nextProvider.supportsThinking ? draftLlmConfig.thinkingLevel : "off",
+    }, { silent: true })
+  }, [availableProviders, draftLlmConfig, persistLlmConfig])
 
   function commitDraft() {
     persistLlmConfig(draftLlmConfig)
   }
 
+  function handleTabChange(value: string | null) {
+    if (value === "models") {
+      setActiveSection("chat-model")
+    } else if (value === "ocr") {
+      setActiveSection("ocr")
+    }
+  }
+
+  async function handleOpenAccountKeys() {
+    const authenticated = await requireAuth("访问账户 API Key 页面需先登录")
+    if (!authenticated) return
+    setAccountTab("keys")
+    setSettingsSection("account")
+  }
+
+  const activeTab = getSettingsTab(activeSection)
+  const selectedProviderGroup = selectedModelPane === "default-model" || selectedModelPane === "advanced-settings"
+    ? null
+    : getProviderGroup(selectedModelPane)
+
   return (
-    <div className="flex h-full overflow-hidden">
-      <aside className="flex w-48 shrink-0 flex-col border-r bg-left-sidebar px-3 py-6">
-        <div className="px-2 pb-4">
-          <h2 className="text-base font-semibold">LLM 设置</h2>
-          <p className="mt-1 text-xs text-muted-foreground">配置模型接入</p>
+    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-[#FAF9F5]">
+      <header className="shrink-0 py-3 pr-11 pl-6 sm:pt-6 sm:pb-3 sm:pl-8">
+        <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h2 className="text-xl font-semibold tracking-tight">模型</h2>
+            <p className="mt-1 text-xs text-muted-foreground">管理模型接入、文档识别与高级能力</p>
+          </div>
+          <span className="inline-flex items-center gap-1.5 pt-1 text-[11px] text-muted-foreground">
+            <CircleCheck className="size-3.5 text-[#566B5F]" aria-hidden="true" />
+            配置自动保存
+          </span>
         </div>
-        <nav className="space-y-0.5">
-          {SECTIONS.map((section) => {
-            const active = section.id === activeSection
-            const trailing = section.id === "api-keys"
-              ? `${configuredCount}/${API_KEY_ROWS.length}`
-              : section.id === "ocr"
-                ? `${ocrConfiguredCount}/2`
-                : null
-            return (
-              <Button unstyled
-                variant="ghost"
-                key={section.id}
+
+        <Tabs value={activeTab} onValueChange={handleTabChange} className="mt-4 w-fit gap-0">
+          <TabsList className="relative h-9 rounded-full bg-[#EFEEE9] p-1">
+            <TabsIndicator className="rounded-full bg-[#FAF9F5] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
+            <TabsTrigger
+              value="models"
+              className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+            >
+              文本模型
+            </TabsTrigger>
+            <TabsTrigger
+              value="ocr"
+              className="z-10 h-7 flex-none rounded-full px-4 text-xs font-normal data-active:bg-transparent data-active:text-foreground data-active:shadow-none"
+            >
+              文档 OCR
+            </TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </header>
+
+      {activeTab === "models" ? (
+        <div className="flex min-h-0 flex-1 overflow-hidden px-3 pb-3 sm:px-4 sm:pb-4">
+          <aside className="flex w-[218px] shrink-0 flex-col border-r border-[#E1DED7] bg-[#FAF9F5] px-3 py-2">
+            <div className="flex items-center justify-between gap-2 px-2 py-1.5">
+              <h3 className="text-xs font-medium text-foreground">模型供应商</h3>
+              <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                {configuredProviderCount}/{PROVIDER_GROUPS.length}
+              </span>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+              <div className="space-y-0.5">
+                {PROVIDER_GROUPS.map((group) => {
+                  const active = group.id === selectedModelPane
+                  const configured = group.providerIds.some(
+                    (providerId) => Boolean((apiKeys[providerId] ?? "").trim()),
+                  )
+
+                  return (
+                    <Button
+                      unstyled
+                      key={group.id}
+                      type="button"
+                      onClick={() => {
+                        setSelectedModelPane(group.id)
+                        setActiveSection("chat-model")
+                      }}
+                      className={cn(
+                        "flex w-full items-center gap-2.5 rounded-[14px] px-2.5 py-1.5 text-left transition-colors hover:bg-[#EEEEEA] focus-visible:bg-[#EEEEEA]",
+                        active
+                          ? "bg-[#EEEEEA]"
+                          : "bg-transparent",
+                      )}
+                    >
+                      <ProviderMark providerGroup={group} />
+                      <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">{group.label}</span>
+                      <span
+                        className={cn(
+                          "size-1.5 shrink-0 rounded-full",
+                          configured ? "bg-[#5D8B6C]" : "bg-[#C8C5BE]",
+                        )}
+                        aria-label={configured ? "已配置" : "未配置"}
+                      />
+                    </Button>
+                  )
+                })}
+              </div>
+
+              <div className="mt-[18px] mb-2 border-t border-[#E1DED7]" />
+
+              <Button
+                unstyled
                 type="button"
-                onClick={() => setActiveSection(section.id)}
+                onClick={() => {
+                  setSelectedModelPane("default-model")
+                  setActiveSection("chat-model")
+                }}
                 className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-sm transition-[background-color,color,transform,box-shadow]",
-                  active
-                    ? "-translate-y-px bg-selected-surface font-medium text-foreground shadow-[0_1px_2px_rgb(37_38_34_/_10%)]"
-                    : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
+                  "flex w-full items-center gap-2.5 rounded-[14px] px-2.5 py-1.5 text-left text-xs font-medium transition-colors hover:bg-[#EEEEEA] focus-visible:bg-[#EEEEEA]",
+                  selectedModelPane === "default-model" ? "bg-[#EEEEEA]" : "bg-transparent",
                 )}
               >
-                <span className="truncate">{section.label}</span>
-                {trailing && (
-                  <span
-                    className={cn(
-                      "shrink-0 text-xs tabular-nums",
-                      active ? "text-emphasis/80" : "text-muted-foreground/70",
-                    )}
-                  >
-                    {trailing}
-                  </span>
-                )}
+                <span className="flex size-8 shrink-0 items-center justify-center" aria-hidden="true">
+                  <Sparkles className="size-4 text-[#8B7455]" />
+                </span>
+                默认模型
               </Button>
-            )
-          })}
-        </nav>
-      </aside>
 
-      <ScrollArea
-        fadeEdges
-        className="min-h-0 flex-1 [--scroll-fade-color:#FAF9F5]"
-      >
-        <div className="mx-auto max-w-2xl px-8 py-8">
-          {activeSection === "chat-model" && (
-            <ChatModelSection
-              draftLlmConfig={draftLlmConfig}
-              persistLlmConfig={persistLlmConfig}
-            />
-          )}
+              <Button
+                unstyled
+                type="button"
+                onClick={() => {
+                  setSelectedModelPane("advanced-settings")
+                  setActiveSection("advanced")
+                }}
+                className={cn(
+                  "mt-0.5 hidden w-full items-center gap-2.5 rounded-[14px] px-2.5 py-1.5 text-left text-xs font-medium transition-colors hover:bg-[#EEEEEA] focus-visible:bg-[#EEEEEA]",
+                  selectedModelPane === "advanced-settings" ? "bg-[#EEEEEA]" : "bg-transparent",
+                )}
+              >
+                <span className="flex size-8 shrink-0 items-center justify-center" aria-hidden="true">
+                  <Settings2 className="size-4 text-[#766B5C]" />
+                </span>
+                高级设置
+              </Button>
+            </div>
+          </aside>
 
-          {activeSection === "api-keys" && (
-            <ApiKeysSection
-              apiKeys={apiKeys}
-              onChange={handleApiKeyChange}
-              onCommit={commitDraft}
-            />
-          )}
-
-          {activeSection === "ocr" && (
+          <ScrollArea
+            fadeEdges
+            className="min-h-0 min-w-0 flex-1 bg-[#FAF9F5] [--scroll-fade-color:#FAF9F5]"
+          >
+            <div className="mx-auto w-full max-w-3xl p-4 sm:p-5">
+              {selectedProviderGroup ? (
+                <ProviderDetailSection
+                  providerGroup={selectedProviderGroup}
+                  apiKeys={apiKeys}
+                  onApiKeyChange={handleApiKeyChange}
+                  onCommit={commitDraft}
+                  onOpenAccountKeys={() => void handleOpenAccountKeys()}
+                />
+              ) : selectedModelPane === "default-model" ? (
+                <DefaultModelSection
+                  draftLlmConfig={draftLlmConfig}
+                  persistLlmConfig={persistLlmConfig}
+                />
+              ) : (
+                <AdvancedSection
+                  maxContextSize={maxContextSize}
+                  onMaxContextSizeChange={setMaxContextSize}
+                  onCommit={commitDraft}
+                />
+              )}
+            </div>
+          </ScrollArea>
+        </div>
+      ) : (
+        <ScrollArea
+          fadeEdges
+          className="min-h-0 flex-1 [--scroll-fade-color:#FAF9F5]"
+        >
+          <div className="mx-auto w-full max-w-4xl px-6 py-6 pb-10 sm:px-8">
             <OcrSection
               apiKeys={apiKeys}
-              onApiKeyChange={handleApiKeyChange}
               baiduOcr={baiduOcr}
               onBaiduOcrChange={setBaiduOcr}
               onCommit={commitDraft}
               draftLlmConfig={draftLlmConfig}
               persistLlmConfig={persistLlmConfig}
             />
-          )}
-
-          {activeSection === "advanced" && (
-            <AdvancedSection
-              maxContextSize={maxContextSize}
-              onMaxContextSizeChange={setMaxContextSize}
-              onCommit={commitDraft}
-              draftLlmConfig={draftLlmConfig}
-              persistLlmConfig={persistLlmConfig}
-            />
-          )}
-        </div>
-      </ScrollArea>
+          </div>
+        </ScrollArea>
+      )}
     </div>
   )
 }
@@ -432,81 +634,161 @@ interface SectionHeaderProps {
 
 function SectionHeader({ title, description }: SectionHeaderProps) {
   return (
-    <div className="mb-6">
-      <h3 className="text-lg font-semibold">{title}</h3>
-      <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+    <div className="mb-5">
+      <h3 className="text-base font-semibold tracking-tight">{title}</h3>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p>
     </div>
   )
 }
 
-interface ChatModelSectionProps {
-  draftLlmConfig: LlmConfig
-  persistLlmConfig: (next: LlmConfig) => void
+function ProviderMark({ providerGroup, className }: { providerGroup: ProviderGroupDef; className?: string }) {
+  return (
+    <span
+      className={cn(
+        "flex size-8 shrink-0 items-center justify-center",
+        className,
+      )}
+      aria-hidden="true"
+    >
+      <img src={providerGroup.logo} alt="" className="size-5 object-contain" />
+    </span>
+  )
 }
 
-function ChatModelSection({ draftLlmConfig, persistLlmConfig }: ChatModelSectionProps) {
-  const hasAnyKey = useMemo(
-    () => PROVIDERS.some((p) => (draftLlmConfig.apiKeys[p.id] ?? "").trim().length > 0),
-    [draftLlmConfig.apiKeys],
-  )
+interface ProviderDetailSectionProps {
+  providerGroup: ProviderGroupDef
+  apiKeys: ProviderApiKeys
+  onApiKeyChange: (providerIds: readonly ProviderId[], value: string) => void
+  onCommit: () => void
+  onOpenAccountKeys: () => void
+}
+
+function ProviderDetailSection({
+  providerGroup,
+  apiKeys,
+  onApiKeyChange,
+  onCommit,
+  onOpenAccountKeys,
+}: ProviderDetailSectionProps) {
+  const [showApiKey, setShowApiKey] = useState(false)
+  const keyRow = getProviderKeyRow(providerGroup.id)
+  const managedByAccount = keyRow.id === "zhenguo"
+  const apiKey = apiKeys[providerGroup.providerIds[0]] ?? ""
+
+  useEffect(() => {
+    setShowApiKey(false)
+  }, [providerGroup.id])
 
   return (
-    <section>
-      <SectionHeader
-        title="默认模型"
-        description="设置助手对话、文书起草和法律分析使用的模型；与右侧 chat 面板保持同步。"
-      />
-      <div className="rounded-lg border bg-card p-4">
-        <Label className="text-xs text-muted-foreground">当前模型</Label>
-        <div className="mt-2">
-          <LlmModelSelector
-            className="rounded-md border bg-muted/20 px-2 py-2"
-            config={draftLlmConfig}
-            onChange={persistLlmConfig}
-          />
+    <section className="bg-[#FAF9F5] px-1 py-1" data-provider-detail={providerGroup.id}>
+      <Collapsible>
+        <div className="flex min-w-0 items-center gap-4 py-2">
+          <span className="shrink-0 text-xs text-muted-foreground">API Base URL</span>
+          <span className="min-w-0 flex-1 truncate text-xs text-foreground" data-provider-base-url>
+            {providerGroup.baseUrl}
+          </span>
+          <CollapsibleTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="group ml-auto h-8 shrink-0 rounded-full px-3 text-[11px] font-normal text-[#566B5F] hover:bg-[#EEF1ED] hover:text-[#42564B]"
+              />
+            }
+          >
+            配置指南
+            <ChevronDown className="size-3.5 transition-transform group-data-[panel-open]:rotate-180" aria-hidden="true" />
+          </CollapsibleTrigger>
         </div>
-        {!hasAnyKey && (
-          <p className="mt-3 text-xs text-muted-foreground">
-            尚未配置任何 API Key。请先到「API Keys」分区添加至少一个 provider 的 Key。
+        <CollapsibleContent className="mt-3 rounded-[16px] border border-[#E7E4DD] bg-[#FAF9F5] p-3 text-[11px] leading-5 text-muted-foreground">
+          {keyRow.help}
+        </CollapsibleContent>
+      </Collapsible>
+
+      <div className="mt-4 space-y-4">
+        <div className="space-y-1.5">
+          <div className="flex min-w-0 items-center justify-between gap-3">
+            <Label htmlFor={`provider-api-key-${providerGroup.id}`} className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
+              <KeyRound className="size-3.5" aria-hidden="true" />
+              API Key
+            </Label>
+            {managedByAccount ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={onOpenAccountKeys}
+                className="h-7 rounded-full px-2.5 text-[11px] font-normal text-[#566B5F] hover:bg-[#EEF1ED] hover:text-[#42564B]"
+              >
+                去账户页查看
+              </Button>
+            ) : null}
+          </div>
+          <div className="relative">
+            <Input
+              id={`provider-api-key-${providerGroup.id}`}
+              type={showApiKey ? "text" : "password"}
+              value={apiKey}
+              readOnly={managedByAccount}
+              onBlur={managedByAccount ? undefined : onCommit}
+              onChange={managedByAccount
+                ? undefined
+                : (event) => onApiKeyChange(keyRow.providerIds, event.target.value)}
+              placeholder={managedByAccount ? "由当前登录账户自动管理" : `填写 ${providerGroup.label} API Key`}
+              className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 pr-11 shadow-none"
+            />
+            <Button
+              unstyled
+              type="button"
+              aria-label={showApiKey ? "隐藏 API Key" : "显示 API Key"}
+              disabled={!apiKey}
+              onClick={() => setShowApiKey((current) => !current)}
+              className="absolute top-1/2 right-1 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-[#9A9A94] hover:bg-[#F2F0EB] hover:text-foreground disabled:opacity-35"
+            >
+              {showApiKey ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
+            </Button>
+          </div>
+          <p className="text-[11px] leading-4 text-muted-foreground">
+            {managedByAccount
+              ? "榛果API 网关 Key 由登录状态自动同步，可用于平台提供的全部文本模型。"
+              : "输入框失焦后自动保存；密钥仅存储在系统凭据管理器中。"}
           </p>
-        )}
+        </div>
       </div>
     </section>
   )
 }
 
-interface ApiKeysSectionProps {
-  apiKeys: ProviderApiKeys
-  onChange: (providerIds: readonly ProviderId[], value: string) => void
-  onCommit: () => void
+interface DefaultModelSectionProps {
+  draftLlmConfig: LlmConfig
+  persistLlmConfig: (nextConfig: LlmConfig) => void
 }
 
-function ApiKeysSection({ apiKeys, onChange, onCommit }: ApiKeysSectionProps) {
+function DefaultModelSection({
+  draftLlmConfig,
+  persistLlmConfig,
+}: DefaultModelSectionProps) {
   return (
-    <section>
-      <SectionHeader
-        title="API Keys"
-        description="用于授权猫头鹰调用各家大模型服务，未配置的 provider 不会出现在模型选择列表中。"
+    <section className="bg-[#FAF9F5] px-1 py-1" data-default-model-section>
+      <p className="mb-5 text-xs leading-5 text-muted-foreground">
+        设置助手对话、文书起草和法律分析统一使用的模型。
+      </p>
+
+      <LlmModelSelector
+        className="w-full"
+        config={draftLlmConfig}
+        onChange={persistLlmConfig}
+        showThinkingToggle
+        showWebSearchToggle
+        variant="settings"
       />
-      <div className="space-y-3">
-        {API_KEY_ROWS.map((row) => (
-          <ProviderKeyRow
-            key={row.id}
-            row={row}
-            value={apiKeys[row.providerIds[0]] ?? ""}
-            onChange={onChange}
-            onCommit={onCommit}
-            readOnly={row.id === "zhenguo"}
-          />
-        ))}
-      </div>
     </section>
   )
 }
 
 interface OcrSectionProps {
   apiKeys: ProviderApiKeys
-  onApiKeyChange: (providerIds: readonly ProviderId[], value: string) => void
   baiduOcr: BaiduOcrSettings
   onBaiduOcrChange: (value: BaiduOcrSettings) => void
   onCommit: () => void
@@ -514,15 +796,15 @@ interface OcrSectionProps {
   persistLlmConfig: (nextConfig: LlmConfig) => void
 }
 
-function OcrSection({
+export function OcrSection({
   apiKeys,
-  onApiKeyChange,
   baiduOcr,
   onBaiduOcrChange,
   onCommit,
   draftLlmConfig,
   persistLlmConfig,
 }: OcrSectionProps) {
+  const hasGlm = Boolean(apiKeys.glm.trim())
   const hasBaiduApiKey = Boolean(baiduOcr.apiKey.trim())
   const hasBaiduSecretKey = Boolean(baiduOcr.secretKey.trim())
   const hasBaidu = hasBaiduApiKey && hasBaiduSecretKey
@@ -540,18 +822,49 @@ function OcrSection({
 
   return (
     <section>
-      <SectionHeader
-        title="文档 OCR"
-        description="GLM-OCR 默认优先；遇到限流或瞬时故障时自动切换百度。未配置 GLM 时，百度也可独立使用。"
-      />
+      <div className="space-y-8 py-2">
+        <div className="space-y-4">
+          <div className="flex min-h-8 min-w-0 items-center gap-2">
+            <span
+              className={cn("size-2 shrink-0 rounded-full", hasGlm ? "bg-emerald-500" : "bg-muted-foreground/30")}
+              aria-hidden="true"
+            />
+            <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+              <h4 className="text-xs font-medium text-foreground">GLM OCR</h4>
+              <span className="text-[11px] text-muted-foreground">open.bigmodel.cn · glm-ocr</span>
+            </div>
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground">
+              {hasGlm ? "已配置" : "未配置"}
+            </span>
+          </div>
 
-      <div className="space-y-3">
-        <ProviderKeyRow
-          row={GLM_OCR_ROW}
-          value={apiKeys.glm ?? ""}
-          onChange={onApiKeyChange}
-          onCommit={onCommit}
-        />
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div className="rounded-[16px] bg-[#EEEEEA] px-4 py-3.5">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#566B5F]" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-medium text-foreground">共享模型配置</p>
+                  <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+                    与“模型供应商”中的 GLM 共用 API Key，无需在此重复填写。
+                  </p>
+                </div>
+              </div>
+            </div>
+            <div className="rounded-[16px] bg-[#EEEEEA] px-4 py-3.5">
+              <div className="flex items-start gap-2.5">
+                <span className="mt-1.5 size-1.5 shrink-0 rounded-full bg-[#9A7955]" aria-hidden="true" />
+                <div>
+                  <p className="text-xs font-medium text-foreground">自动选择识别服务</p>
+                  <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+                    默认优先使用 GLM-OCR；遇到限流或瞬时故障时自动切换百度，未配置 GLM 时也可独立使用百度 OCR。
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="border-t border-[#E1DED7]" />
 
         <CredentialKeyRow
           label="百度 OCR"
@@ -559,29 +872,38 @@ function OcrSection({
           configured={hasBaidu}
           help={BAIDU_OCR_HELP}
           helpTitle="如何获取 API Key 与 Secret Key"
+          className="rounded-none border-0 bg-transparent p-0 shadow-none hover:border-transparent"
         >
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="baiduOcrApiKey" className="sr-only">百度 OCR API Key</Label>
-              <Input
-                id="baiduOcrApiKey"
-                type="password"
-                value={baiduOcr.apiKey}
-                onBlur={onCommit}
-                onChange={(event) => updateBaidu({ ...baiduOcr, apiKey: event.target.value })}
-                placeholder="填写百度 OCR API Key"
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="baiduOcrSecretKey" className="sr-only">百度 OCR Secret Key</Label>
-              <Input
-                id="baiduOcrSecretKey"
-                type="password"
-                value={baiduOcr.secretKey}
-                onBlur={onCommit}
-                onChange={(event) => updateBaidu({ ...baiduOcr, secretKey: event.target.value })}
-                placeholder="填写百度 OCR Secret Key"
-              />
+          <div className="space-y-5 pt-2">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-2">
+                <Label htmlFor="baiduOcrApiKey" className="text-xs font-normal text-muted-foreground">
+                  API Key
+                </Label>
+                <Input
+                  id="baiduOcrApiKey"
+                  type="password"
+                  value={baiduOcr.apiKey}
+                  onBlur={onCommit}
+                  onChange={(event) => updateBaidu({ ...baiduOcr, apiKey: event.target.value })}
+                  placeholder="填写百度 OCR API Key"
+                  className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="baiduOcrSecretKey" className="text-xs font-normal text-muted-foreground">
+                  Secret Key
+                </Label>
+                <Input
+                  id="baiduOcrSecretKey"
+                  type="password"
+                  value={baiduOcr.secretKey}
+                  onBlur={onCommit}
+                  onChange={(event) => updateBaidu({ ...baiduOcr, secretKey: event.target.value })}
+                  placeholder="填写百度 OCR Secret Key"
+                  className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
+                />
+              </div>
             </div>
             {hasPartialBaidu && (
               <p className="text-xs text-red-600 dark:text-red-400">
@@ -589,25 +911,46 @@ function OcrSection({
               </p>
             )}
 
-            <div className="space-y-1.5 border-t pt-3">
-              <Label htmlFor="baiduOcrMode" className="text-xs text-muted-foreground">
-                识别模式
-              </Label>
-              <Select value={baiduOcr.mode} onValueChange={(value) => handleModeChange(value as BaiduOcrMode)}>
-                <SelectTrigger id="baiduOcrMode">
-                  <SelectValue>{() => getBaiduOcrModeLabel(baiduOcr.mode)}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {BAIDU_OCR_MODES.map((mode) => (
-                    <SelectItem key={mode.id} value={mode.id}>{mode.label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <p className="text-xs text-muted-foreground">
-                {BAIDU_OCR_MODES.find((mode) => mode.id === baiduOcr.mode)?.description}
-                {baiduOcr.mode !== "document_parse" && " 遇到 DOCX 等不兼容格式时会自动使用文档解析。"}
-              </p>
-            </div>
+            <fieldset className="space-y-3 border-t pt-5">
+              <legend className="text-xs text-muted-foreground">识别模式</legend>
+              <RadioGroup
+                value={baiduOcr.mode}
+                onValueChange={(value) => {
+                  if (value) handleModeChange(value as BaiduOcrMode)
+                }}
+                className="grid gap-3 sm:grid-cols-3"
+                aria-label="百度 OCR 识别模式"
+              >
+                {BAIDU_OCR_MODES.map((mode) => {
+                  const selected = mode.id === baiduOcr.mode
+                  return (
+                    <Label
+                      key={mode.id}
+                      htmlFor={`baiduOcrMode-${mode.id}`}
+                      className={cn(
+                        "cursor-pointer items-start rounded-xl border px-3.5 py-3 transition-colors",
+                        selected
+                          ? "border-[#D8D5CE] bg-[#EEEEEA]"
+                          : "border-[#E7E4DD] bg-[#FAF9F5] hover:bg-[#F2F0EB]",
+                      )}
+                    >
+                      <RadioGroupItem
+                        id={`baiduOcrMode-${mode.id}`}
+                        value={mode.id}
+                        className="mt-0.5"
+                      />
+                      <span className="min-w-0">
+                        <span className="block text-xs font-medium text-foreground">{mode.label}</span>
+                        <span className="mt-1.5 block text-[11px] font-normal leading-4 text-muted-foreground">
+                          {mode.description}
+                          {mode.id !== "document_parse" && " 遇到不兼容格式时自动使用文档解析。"}
+                        </span>
+                      </span>
+                    </Label>
+                  )
+                })}
+              </RadioGroup>
+            </fieldset>
           </div>
         </CredentialKeyRow>
       </div>
@@ -619,77 +962,36 @@ interface AdvancedSectionProps {
   maxContextSize: number
   onMaxContextSizeChange: (value: number) => void
   onCommit: () => void
-  draftLlmConfig: LlmConfig
-  persistLlmConfig: (next: LlmConfig, options?: { silent?: boolean }) => void
 }
 
 function AdvancedSection({
   maxContextSize,
   onMaxContextSizeChange,
   onCommit,
-  draftLlmConfig,
-  persistLlmConfig,
 }: AdvancedSectionProps) {
-  function handleWebSearchToggle(checked: boolean) {
-    persistLlmConfig({ ...draftLlmConfig, webSearchEnabled: checked })
-  }
-
-  // 当前 provider 是否能用联网搜索:OpenAI 走 Responses 原生 server tool,
-  // GLM 走独立 Tool API 适配。Anthropic / MiniMax / DeepSeek 暂未适配,开关禁用。
-  const webSearchSupported = providerSupportsWebSearch(draftLlmConfig.selectedProvider)
-
   return (
-    <section>
+    <section className="bg-[#FAF9F5] px-1 py-1">
       <SectionHeader
-        title="高级"
-        description="进阶配置项；通常无需修改默认值。"
+        title="高级设置"
+        description="配置模型调用时的上下文预算。"
       />
-      <div className="space-y-4 rounded-lg border bg-card p-4">
-        <div className="space-y-2">
-          <Label htmlFor="maxContextSize">上下文字符预算</Label>
-          <Input
-            id="maxContextSize"
-            type="number"
-            min={1024}
-            step={1024}
-            value={String(maxContextSize)}
-            onBlur={onCommit}
-            onChange={(event) => onMaxContextSizeChange(Number(event.target.value) || 204800)}
-          />
-          <p className="text-xs text-muted-foreground">
-            控制单次发送给模型的最大上下文字符数。
-          </p>
-        </div>
-
-        <div className="space-y-2 border-t pt-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="space-y-1">
-              <Label
-                htmlFor="webSearchEnabled"
-                className={cn("cursor-pointer", !webSearchSupported && "cursor-not-allowed opacity-60")}
-              >
-                允许联网搜索
-              </Label>
-              <p className="text-xs text-muted-foreground">
-                开启后，AI 可调用模型自带的联网搜索能力查最新法规、司法解释、新闻等公开信息（由各家模型自行计费，无需额外配置）。
-                注意：检索关键词会发送至搜索服务，请勿在含敏感案件信息的会话中开启。
-              </p>
-            </div>
-            <Switch
-              id="webSearchEnabled"
-              checked={draftLlmConfig.webSearchEnabled && webSearchSupported}
-              onCheckedChange={handleWebSearchToggle}
-              disabled={!webSearchSupported}
-            />
-          </div>
-          {!webSearchSupported && (
-            <p className="text-xs text-amber-700 dark:text-amber-400">
-              当前模型（{draftLlmConfig.selectedProvider}）暂不支持联网搜索。
-              请在「默认模型」切换到 OpenAI 或 GLM 后再启用。
-              （Anthropic / MiniMax 的联网接入仍在适配中。）
-            </p>
-          )}
-        </div>
+      <div className="max-w-sm space-y-2">
+        <Label htmlFor="maxContextSize" className="text-xs font-normal text-muted-foreground">
+          上下文字符预算
+        </Label>
+        <Input
+          id="maxContextSize"
+          type="number"
+          min={1024}
+          step={1024}
+          value={String(maxContextSize)}
+          onBlur={onCommit}
+          onChange={(event) => onMaxContextSizeChange(Number(event.target.value) || 204800)}
+          className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          控制单次发送给模型的最大上下文字符数。
+        </p>
       </div>
     </section>
   )

@@ -9,6 +9,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { Label } from "@/components/ui/label"
+import { Toggle } from "@/components/ui/toggle"
 import { cn } from "@/lib/utils"
 import { useBalance } from "@/stores/auth-store"
 import type { LlmConfig } from "@/stores/app-store"
@@ -30,6 +32,7 @@ interface LlmModelSelectorProps {
   showThinkingToggle?: boolean
   showWebSearchToggle?: boolean
   trailingContent?: ReactNode
+  variant?: "compact" | "settings"
 }
 
 export function LlmModelSelector({
@@ -39,6 +42,7 @@ export function LlmModelSelector({
   showThinkingToggle = true,
   showWebSearchToggle = true,
   trailingContent,
+  variant = "compact",
 }: LlmModelSelectorProps) {
   const balance = useBalance()
   const availableProviders = useMemo(
@@ -99,6 +103,142 @@ export function LlmModelSelector({
       selectedProvider: provider.id,
       selectedModel: value,
     })
+  }
+
+  function handleSettingsThinkingToggle(checked: boolean) {
+    if (!provider.supportsThinking) return
+    onChange({
+      ...config,
+      thinkingLevel: checked ? (provider.id === "openai" ? "xhigh" : "high") : "off",
+    })
+  }
+
+  const webSearchSupported = providerSupportsWebSearch(provider.id)
+
+  function handleSettingsWebSearchToggle(checked: boolean) {
+    if (!webSearchSupported) return
+    onChange({ ...config, webSearchEnabled: checked })
+  }
+
+  if (variant === "settings") {
+    return (
+      <div
+        className={cn(
+          "flex flex-wrap items-end gap-4",
+          className,
+        )}
+      >
+        <div className="w-full space-y-1.5 sm:w-[calc(25%-12px)]">
+          <Label htmlFor="settings-default-provider" className="text-xs font-normal text-muted-foreground">
+            模型供应商
+          </Label>
+          <Select
+            value={hasAvailableProviders ? provider.id : NO_PROVIDER_VALUE}
+            onValueChange={handleProviderChange}
+            disabled={!hasAvailableProviders}
+          >
+            <SelectTrigger
+              id="settings-default-provider"
+              className="h-10 w-full rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
+            >
+              <SelectValue>
+                {() => hasAvailableProviders ? provider.label : "请先配置 API Key"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {hasAvailableProviders
+                ? availableProviders.map((item) => (
+                    <SelectItem key={item.id} value={item.id}>{item.label}</SelectItem>
+                  ))
+                : (
+                    <SelectItem disabled value={NO_PROVIDER_VALUE}>请先配置 API Key</SelectItem>
+                  )}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="w-full space-y-1.5 sm:w-[calc(30%-12px)]">
+          <Label htmlFor="settings-default-model" className="text-xs font-normal text-muted-foreground">
+            模型
+          </Label>
+          <Select
+            value={selectedModel}
+            onValueChange={handleModelChange}
+            disabled={!hasAvailableProviders}
+          >
+            <SelectTrigger
+              id="settings-default-model"
+              className="h-10 w-full rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
+            >
+              <SelectValue>
+                {() => hasAvailableProviders ? getModelLabel(provider.id, selectedModel) : "无可用模型"}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent>
+              {provider.models.map((model) => (
+                <SelectItem key={model.id} value={model.id}>{model.label}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        {showThinkingToggle ? (
+          <Tooltip>
+            <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+              <Toggle
+                id="settings-thinking-enabled"
+                aria-label={config.thinkingLevel !== "off" ? "关闭深度思考" : "开启深度思考"}
+                pressed={provider.supportsThinking && config.thinkingLevel !== "off"}
+                onPressedChange={handleSettingsThinkingToggle}
+                disabled={!hasAvailableProviders || !provider.supportsThinking}
+                className={cn(
+                  "h-10 min-w-10 rounded-xl bg-transparent p-0 text-[#8E8980] hover:bg-[#EEEEEA] hover:text-[#8E8980] aria-pressed:bg-transparent aria-pressed:text-[#287D46] aria-pressed:hover:bg-[#EEEEEA] aria-pressed:hover:text-[#287D46]",
+                  (!hasAvailableProviders || !provider.supportsThinking) && "text-muted-foreground/40",
+                )}
+              >
+                <Brain className="size-4" aria-hidden="true" />
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipContent>
+              {!hasAvailableProviders || !provider.supportsThinking
+                ? "当前模型不支持深度思考"
+                : config.thinkingLevel !== "off"
+                  ? "关闭深度思考"
+                  : "开启深度思考"}
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
+
+        {showWebSearchToggle ? (
+          <Tooltip>
+            <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
+              <Toggle
+                id="settings-web-search-enabled"
+                aria-label={webSearchSupported && config.webSearchEnabled ? "关闭联网搜索" : "开启联网搜索"}
+                pressed={webSearchSupported && config.webSearchEnabled}
+                onPressedChange={handleSettingsWebSearchToggle}
+                disabled={!hasAvailableProviders || !webSearchSupported}
+                className={cn(
+                  "h-10 min-w-10 rounded-xl bg-transparent p-0 text-[#8E8980] hover:bg-[#EEEEEA] hover:text-[#8E8980] aria-pressed:bg-transparent aria-pressed:text-[#287D46] aria-pressed:hover:bg-[#EEEEEA] aria-pressed:hover:text-[#287D46]",
+                  (!hasAvailableProviders || !webSearchSupported) && "text-muted-foreground/40",
+                )}
+              >
+                <Globe className="size-4" aria-hidden="true" />
+              </Toggle>
+            </TooltipTrigger>
+            <TooltipContent>
+              {!hasAvailableProviders || !webSearchSupported
+                ? `${provider.label} 不支持联网搜索`
+                : config.webSearchEnabled
+                  ? "关闭联网搜索"
+                  : "开启联网搜索"}
+            </TooltipContent>
+          </Tooltip>
+        ) : null}
+
+        {trailingContent}
+      </div>
+    )
   }
 
   return (
