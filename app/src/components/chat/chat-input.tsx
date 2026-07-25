@@ -1,5 +1,5 @@
 import { Textarea } from "@/components/ui/textarea"
-import { useCallback, useRef, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import { Send, Square, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ChatModelToolbar } from "@/components/chat/chat-model-toolbar"
@@ -44,6 +44,16 @@ export function ChatInput({
     llmConfig.apiKeys,
     balanceState,
   ) === "insufficient-balance"
+  const resolvedPlaceholder = placeholder ?? "请输入案件问题"
+
+  useEffect(() => {
+    if (!isStreaming) return
+
+    setValue("")
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto"
+    }
+  }, [isStreaming])
 
   const persistLlmConfig = useCallback(
     (nextConfig: LlmConfig) => {
@@ -129,17 +139,30 @@ export function ChatInput({
             </Button>
           </div>
         )}
-        <Textarea
-          ref={textareaRef}
-          value={value}
-          onChange={handleInput}
-          onKeyDown={handleKeyDown}
-          placeholder={placeholder ?? "输入消息..."}
-          disabled={isStreaming}
-          rows={1}
-          className="min-h-6 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm leading-6 placeholder:text-muted-foreground/70 focus-visible:ring-0 disabled:cursor-not-allowed disabled:opacity-50"
-          style={{ maxHeight: "120px", overflowY: "auto" }}
-        />
+        <div className="relative">
+          {!value.trim() ? (
+            <span
+              data-slot="chat-input-placeholder"
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 top-0 z-10 text-sm leading-6 text-muted-foreground/70"
+            >
+              {resolvedPlaceholder}
+            </span>
+          ) : null}
+          <Textarea
+            ref={textareaRef}
+            value={value}
+            onChange={handleInput}
+            onKeyDown={handleKeyDown}
+            placeholder={resolvedPlaceholder}
+            aria-label={resolvedPlaceholder}
+            readOnly={isStreaming}
+            aria-disabled={isStreaming}
+            rows={1}
+            className="relative z-20 min-h-6 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm leading-6 placeholder:text-transparent focus-visible:ring-0 read-only:cursor-not-allowed"
+            style={{ maxHeight: "120px", overflowY: "auto" }}
+          />
+        </div>
         <ChatModelToolbar
           action={isStreaming ? (
             <Button

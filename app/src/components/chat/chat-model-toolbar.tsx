@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button"
 import type { ReactNode } from "react"
-import { History, List, SquarePlus } from "lucide-react"
+import { History, List, MessageSquarePlus } from "lucide-react"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -101,7 +101,7 @@ export function ChatModelToolbar({
               onClick={onCreateConversation}
               tooltip="新对话"
             >
-              <SquarePlus className="h-3.5 w-3.5" />
+              <MessageSquarePlus className="h-3.5 w-3.5" />
             </ToolbarIconButton>
           ) : null}
 

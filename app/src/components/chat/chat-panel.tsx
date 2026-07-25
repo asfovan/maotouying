@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { ChevronDown, History, MessageSquare, Plus, Trash2 } from "lucide-react"
+import { ChevronDown, History, MessageSquare, MessageSquarePlus, Trash2 } from "lucide-react"
 import { normalizePath } from "@/lib/path-utils"
 import { deleteFile } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
@@ -42,7 +42,6 @@ function ConversationSidebar({
 }) {
   const conversations = useChatStore((state) => state.conversations)
   const activeConversationId = useChatStore((state) => state.activeConversationId)
-  const createConversation = useChatStore((state) => state.createConversation)
   const deleteConversation = useChatStore((state) => state.deleteConversation)
   const setActiveConversation = useChatStore((state) => state.setActiveConversation)
   const currentCase = useAppStore((state) => state.currentCase)
@@ -67,18 +66,6 @@ function ConversationSidebar({
         resizable ? "w-full" : "w-52 shrink-0 border-r border-[#E7E4DB]",
       )}
     >
-      <div className={cn("border-b p-2", resizable && "pr-5")}>
-        <Button
-          variant="outline"
-          size="sm"
-          className="w-full gap-2"
-          onClick={() => createConversation()}
-        >
-          <Plus className="h-3.5 w-3.5" />
-          新对话
-        </Button>
-      </div>
-
       <div className="flex-1 overflow-y-auto py-1">
         {sorted.length === 0 ? (
           <p className="px-3 py-4 text-center text-xs text-muted-foreground">
@@ -94,8 +81,8 @@ function ConversationSidebar({
                 onClick={() => setActiveConversation(conversation.id)}
                 className={`group mx-1 my-0.5 flex w-[calc(100%-0.5rem)] items-start justify-between rounded-md px-2 py-2 text-left text-xs transition-colors ${
                   isActive
-                    ? "bg-[#EEEEEA] text-emphasis"
-                    : "text-foreground hover:bg-accent"
+                    ? "bg-[#EAEAE7] text-emphasis"
+                    : "text-foreground hover:bg-[#EAEAE7]"
                 }`}
               >
                 <span className="line-clamp-2 flex-1 leading-snug">
@@ -370,7 +357,7 @@ export function ChatPanel({
         <div
           className={cn(
             "mx-auto flex min-h-full w-full max-w-6xl flex-col py-6",
-            conversationSidebarLayout?.collapsed
+            conversationSidebarLayout
               ? "pl-12 pr-4 sm:pr-6"
               : "px-4 sm:px-6",
           )}
@@ -446,12 +433,12 @@ export function ChatPanel({
             void sendMessage(text, { mentionedFiles })
           }}
           onStop={stopMessage}
-          onCreateConversation={handleCreateConversation}
+          onCreateConversation={conversationSidebarLayout ? undefined : handleCreateConversation}
           onToggleConversationSidebar={conversationSidebarLayout
             ? undefined
             : handleToggleConversationSidebar}
           isStreaming={isStreaming}
-          placeholder="输入案件问题..."
+          placeholder="请输入案件问题"
         />
       </div>
     </div>
@@ -510,32 +497,50 @@ export function ChatPanel({
         </ResizablePanel>
       </ResizablePanelGroup>
 
-      <Tooltip>
-        <TooltipTrigger
-          render={
-            <Button unstyled
-              variant="ghost"
-              type="button"
-              onClick={handleToggleResizableConversationSidebar}
-              className={cn(
-                "assistant-history-toggle absolute top-2.5 z-20 flex size-7 items-center justify-center rounded-md border bg-[#FAF9F5] text-muted-foreground shadow-sm hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60",
-                !conversationSidebarLayout.collapsed && "-translate-x-1/2",
-              )}
-              style={{
-                left: conversationSidebarLayout.collapsed
-                  ? 8
-                  : conversationSidebarPixelWidth,
-              }}
-              aria-label={toggleLabel}
-              aria-expanded={!conversationSidebarLayout.collapsed}
-              aria-controls="chat-conversation-sidebar"
-            />
-          }
-        >
-          <History className="size-3.5" aria-hidden="true" />
-        </TooltipTrigger>
-        <TooltipContent side="right">{toggleLabel}</TooltipContent>
-      </Tooltip>
+      <div
+        className="assistant-history-toggle absolute top-2.5 z-20 flex flex-col items-center gap-1"
+        style={{
+          left: conversationSidebarLayout.collapsed
+            ? 8
+            : conversationSidebarPixelWidth + 4,
+        }}
+      >
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button unstyled
+                variant="ghost"
+                type="button"
+                onClick={handleToggleResizableConversationSidebar}
+                className="flex size-7 items-center justify-center rounded-md border bg-[#FAF9F5] text-muted-foreground shadow-sm hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
+                aria-label={toggleLabel}
+                aria-expanded={!conversationSidebarLayout.collapsed}
+                aria-controls="chat-conversation-sidebar"
+              />
+            }
+          >
+            <History className="size-3.5" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="right">{toggleLabel}</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button unstyled
+                variant="ghost"
+                type="button"
+                onClick={handleCreateConversation}
+                className="flex size-7 items-center justify-center rounded-md border bg-[#FAF9F5] text-muted-foreground shadow-sm hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
+                aria-label="新对话"
+              />
+            }
+          >
+            <MessageSquarePlus className="size-3.5" aria-hidden="true" />
+          </TooltipTrigger>
+          <TooltipContent side="right">新对话</TooltipContent>
+        </Tooltip>
+      </div>
     </div>
   )
 }
