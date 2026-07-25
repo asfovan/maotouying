@@ -19,6 +19,7 @@ import { DocxPreview } from "@/components/editor/docx-preview"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { WorkspaceFilePreviewHeader } from "@/components/editor/workspace-file-preview-header"
 import { getFileName } from "@/lib/path-utils"
+import { cn } from "@/lib/utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
@@ -37,6 +38,7 @@ interface FilePreviewProps {
   filePath: string
   textContent: string
   hideContentHeader?: boolean
+  flatWorkspaceSurface?: boolean
   workspaceHeader?: {
     onClose: () => void
     onOpenInTab?: () => void
@@ -76,6 +78,7 @@ export function FilePreview({
   filePath,
   textContent,
   hideContentHeader = false,
+  flatWorkspaceSurface = false,
   workspaceHeader,
 }: FilePreviewProps) {
   const category = getFileCategory(filePath)
@@ -279,6 +282,7 @@ export function FilePreview({
   const workspaceHeaderProps = workspaceHeader ? {
     action: workspaceAction,
     status: workspaceStatus,
+    surfaceClassName: flatWorkspaceSurface ? "bg-[#FAF9F5]" : undefined,
     statusVariant: activeTask?.status === "running"
       ? "default" as const
       : extractionError || activeTask?.status === "error"
@@ -310,6 +314,7 @@ export function FilePreview({
           filePath={filePath}
           fileName={fileName}
           title={fileName}
+          flatWorkspaceSurface={flatWorkspaceSurface}
           workspaceHeader={workspaceHeaderProps}
         />
       )
@@ -356,7 +361,7 @@ export function FilePreview({
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className={cn("flex h-full flex-col", flatWorkspaceSurface && "bg-[#FAF9F5]")}>
       {workspaceHeader && category !== "pdf" ? (
         <WorkspaceFilePreviewHeader
           fileName={fileName}

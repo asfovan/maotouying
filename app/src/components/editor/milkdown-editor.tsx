@@ -11,12 +11,14 @@ import { topBar } from "@milkdown/crepe/feature/top-bar"
 import "@milkdown/crepe/theme/common/style.css"
 import "@milkdown/crepe/theme/frame.css"
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react"
+import { cn } from "@/lib/utils"
 import "./milkdown-editor.css"
 
 export interface MilkdownEditorProps {
   editorKey: string
   initialValue: string
   disabled?: boolean
+  flatWorkspaceSurface?: boolean
   onChange: (next: string) => void
   onError?: (message: string) => void
   onReady?: (handle: MilkdownEditorHandle | null) => void
@@ -45,6 +47,7 @@ function MilkdownEditorInner({
   editorKey,
   initialValue,
   disabled = false,
+  flatWorkspaceSurface = false,
   onChange,
   onError,
   onReady,
@@ -244,9 +247,20 @@ function MilkdownEditorInner({
   }, [editorKey, loading])
 
   return (
-    <div ref={containerRef} className="zhenguo-milkdown-editor relative rounded-xl border bg-background">
+    <div
+      ref={containerRef}
+      className={cn(
+        "zhenguo-milkdown-editor relative",
+        flatWorkspaceSurface
+          ? "workspace-flat-surface rounded-none border-0 bg-[#FAF9F5]"
+          : "rounded-xl border bg-background",
+      )}
+    >
       {loading ? (
-        <div className="absolute inset-0 z-10 flex items-center justify-center gap-2 bg-background/85 text-sm text-muted-foreground backdrop-blur-[1px]">
+        <div className={cn(
+          "absolute inset-0 z-10 flex items-center justify-center gap-2 text-sm text-muted-foreground backdrop-blur-[1px]",
+          flatWorkspaceSurface ? "bg-[#FAF9F5]/85" : "bg-background/85",
+        )}>
           <Loader2 className="h-4 w-4 animate-spin" />
           <span>正在初始化编辑器...</span>
         </div>

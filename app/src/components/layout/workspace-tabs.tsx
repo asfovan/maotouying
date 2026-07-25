@@ -10,10 +10,6 @@ import {
 import {
   ArrowLeftRight,
   Ellipsis,
-  PanelLeftClose,
-  PanelLeftOpen,
-  PanelRightClose,
-  PanelRightOpen,
   X,
 } from "lucide-react"
 import {
@@ -61,6 +57,22 @@ function WorkspaceTabIcon({ tab }: { tab: WorkspaceTab }) {
 
   const Icon = WORKSPACE_VIEW_ICONS[tab.view]
   return <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+}
+
+function SidebarToggleIcon({ side }: { side: "left" | "right" }) {
+  return (
+    <span
+      className="relative block h-[15px] w-[17px] rounded-[5px] border border-current"
+      aria-hidden="true"
+    >
+      <span
+        className={cn(
+          "absolute top-[3px] h-[7px] w-px rounded-full bg-current",
+          side === "left" ? "left-[4px]" : "right-[4px]",
+        )}
+      />
+    </span>
+  )
 }
 
 function WorkspaceTabButton({
@@ -213,10 +225,13 @@ export function WorkspaceTabs({
               type="button"
               disabled={leftToggleDisabled}
               onClick={onToggleLeft}
-              className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+              className={cn(
+                "flex h-7 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-[#DEDCD3] disabled:cursor-not-allowed disabled:opacity-45",
+                !leftCollapsed && "bg-[#DEDCD3] text-[#495C52]",
+              )}
               aria-label={leftToggleTitle}
             >
-              {leftCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+              <SidebarToggleIcon side="left" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">{leftToggleTitle}</TooltipContent>
@@ -249,10 +264,13 @@ export function WorkspaceTabs({
               type="button"
               disabled={rightToggleDisabled}
               onClick={onToggleRight}
-              className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground disabled:cursor-not-allowed disabled:opacity-45"
+              className={cn(
+                "flex h-7 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-[#DEDCD3] disabled:cursor-not-allowed disabled:opacity-45",
+                !rightCollapsed && "bg-[#DEDCD3] text-[#495C52]",
+              )}
               aria-label={rightToggleTitle}
             >
-              {rightCollapsed ? <PanelRightOpen className="size-4" /> : <PanelRightClose className="size-4" />}
+              <SidebarToggleIcon side="right" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">{rightToggleTitle}</TooltipContent>

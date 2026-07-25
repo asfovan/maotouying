@@ -85,6 +85,7 @@ export function PdfCanvasPreview({
   title,
   version,
   className,
+  flatWorkspaceSurface = false,
   workspaceHeader,
 }: SafePdfPreviewProps) {
   const viewportRef = useRef<HTMLDivElement>(null)
@@ -289,7 +290,13 @@ export function PdfCanvasPreview({
   )
 
   return (
-    <div className={cn("flex h-full min-h-0 flex-col overflow-hidden bg-muted/20", className)}>
+    <div
+      className={cn(
+        "flex h-full min-h-0 flex-col overflow-hidden",
+        flatWorkspaceSurface ? "bg-[#FAF9F5]" : "bg-muted/20",
+        className,
+      )}
+    >
       {workspaceHeader
         ? (
             <WorkspaceFilePreviewHeader

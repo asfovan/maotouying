@@ -4,6 +4,9 @@ import { cn } from "@/lib/utils"
 export interface WorkspaceFilePreviewHeaderProps {
   fileName: string
   filePath?: string
+  hideFileName?: boolean
+  surfaceClassName?: string
+  controlsClassName?: string
   controls?: ReactNode
   action?: ReactNode
   status?: ReactNode
@@ -12,6 +15,9 @@ export interface WorkspaceFilePreviewHeaderProps {
 
 export function WorkspaceFilePreviewHeader({
   fileName,
+  hideFileName = false,
+  surfaceClassName,
+  controlsClassName,
   controls,
   action,
   status,
@@ -19,12 +25,17 @@ export function WorkspaceFilePreviewHeader({
 }: WorkspaceFilePreviewHeaderProps) {
   return (
     <>
-      <div className="relative z-10 flex min-h-10 shrink-0 items-center border-b bg-background py-1.5 pr-3 pl-5">
-        <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
-          {fileName}
-        </span>
+      <div className={cn(
+        "relative z-10 flex min-h-10 shrink-0 items-center border-b bg-background py-1.5 pr-3 pl-5",
+        surfaceClassName,
+      )}>
+        {!hideFileName ? (
+          <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
+            {fileName}
+          </span>
+        ) : null}
         {controls ? (
-          <div className="mx-1 flex shrink-0 items-center">
+          <div className={cn("mx-1 flex items-center", controlsClassName ?? "shrink-0")}>
             {controls}
           </div>
         ) : null}
@@ -34,6 +45,7 @@ export function WorkspaceFilePreviewHeader({
         <div
           className={cn(
             "relative z-10 shrink-0 border-b bg-background py-1.5 pr-3 pl-5 text-xs",
+            surfaceClassName,
             statusVariant === "error" ? "text-destructive" : "text-muted-foreground",
           )}
         >

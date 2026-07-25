@@ -14,9 +14,11 @@ export interface SafePdfPreviewProps {
   title: string
   version?: number
   className?: string
+  flatWorkspaceSurface?: boolean
   workspaceHeader?: {
     action?: ReactNode
     status?: ReactNode
+    surfaceClassName?: string
     statusVariant?: "default" | "error"
   }
 }

@@ -556,6 +556,7 @@
         "src/components/contract-review/contract-review-results.tsx",
         "src/components/document-desensitization/document-desensitization-panel.tsx",
         "src/components/document-desensitization/document-desensitization-results.tsx",
+        "src/components/editor/markdown-editor-toolbar.tsx",
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/layout/workspace-tabs.tsx",

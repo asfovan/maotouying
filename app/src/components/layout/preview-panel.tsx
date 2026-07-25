@@ -44,12 +44,13 @@ export function PreviewPanel({ filePath }: { filePath: string }) {
   }, [filePath, setFileContent])
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-[#FAF9F5]">
       <div className="flex-1 min-w-0 overflow-auto">
         <FilePreview
           key={filePath}
           filePath={filePath}
           textContent={fileContent}
+          flatWorkspaceSurface
           workspaceHeader={{
             onClose: () => closeWorkspaceTab(activeWorkspaceTabId),
           }}

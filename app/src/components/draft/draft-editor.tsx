@@ -10,6 +10,7 @@ import { PlainTextEditor } from "@/components/editor/plain-text-editor"
 import {
   MarkdownEditorToolbar,
   type MarkdownEditMode,
+  type MarkdownViewMode,
 } from "@/components/editor/markdown-editor-toolbar"
 import { MarkdownDocumentActions } from "@/components/editor/markdown-document-actions"
 import { MarkdownVersionPanel } from "@/components/editor/markdown-version-panel"
@@ -31,6 +32,7 @@ interface DraftEditorProps {
 interface MilkdownEditorProps {
   editorKey: string
   initialValue: string
+  flatWorkspaceSurface?: boolean
   onChange: (next: string) => void
   onReady?: (handle: MilkdownEditorHandle | null) => void
 }
@@ -212,25 +214,24 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     return latestMarkdown ?? content
   }
 
-  function handleMarkdownModeChange(nextMode: MarkdownEditMode) {
-    if (nextMode === markdownEditMode) {
+  function handleViewModeChange(nextMode: MarkdownViewMode) {
+    const currentMode: MarkdownViewMode = isEditing ? markdownEditMode : "preview"
+    if (nextMode === currentMode) {
       return
     }
 
-    if (markdownEditMode === "rich" && isMarkdownFile) {
-      getLatestRichMarkdown()
-    }
-
-    setMarkdownEditMode(nextMode)
-  }
-
-  function handleEditingToggle() {
     if (isEditing && markdownEditMode === "rich" && isMarkdownFile) {
       getLatestRichMarkdown()
     }
 
     setMilkdownRuntimeError("")
-    setIsEditing((value) => !value)
+    if (nextMode === "preview") {
+      setIsEditing(false)
+      return
+    }
+
+    setMarkdownEditMode(nextMode)
+    setIsEditing(true)
   }
 
   async function persistMarkdown(markdown: string) {
@@ -318,16 +319,16 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
   }
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col bg-[#FAF9F5]">
       <MarkdownEditorToolbar
         fileName={getFileName(activeFilePath)}
         statusText={statusText}
+        statusVariant={saved ? "saved" : dirty && !saving ? "unsaved" : "default"}
         isEditing={isEditing}
         markdownEditMode={markdownEditMode}
         showMarkdownModeToggle={isMarkdownFile}
         editToggleAriaLabel="切换草稿编辑模式"
-        onMarkdownModeChange={handleMarkdownModeChange}
-        onToggleEditing={handleEditingToggle}
+        onViewModeChange={handleViewModeChange}
         onSave={handleSaveNow}
         saveDisabled={saving || !dirty || loading}
         extraActions={
@@ -346,20 +347,21 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 flex-1 flex-col p-4">
+        <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
           {loading ? (
-            <div className="flex min-h-0 flex-1 items-center justify-center gap-2 rounded-xl border bg-background text-sm text-muted-foreground">
+            <div className="flex min-h-0 flex-1 items-center justify-center gap-2 bg-[#FAF9F5] text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />
               <span>加载中...</span>
             </div>
           ) : isEditing ? (
             isMarkdownFile && markdownEditMode === "rich" && !hasMilkdownError ? (
               MilkdownEditorComponent ? (
-                <div className="draft-print-target min-h-0 flex-1 overflow-auto rounded-xl border bg-background p-4">
+                <div className="draft-print-target min-h-0 flex-1 overflow-auto bg-[#FAF9F5]">
                   <MilkdownEditorComponent
                     key={activeFilePath}
                     editorKey={activeFilePath}
                     initialValue={content}
+                    flatWorkspaceSurface
                     onChange={handleChange}
                     onReady={(handle) => {
                       milkdownHandleRef.current = handle
@@ -367,17 +369,27 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
                   />
                 </div>
               ) : (
-                <div className="flex min-h-0 flex-1 items-center justify-center gap-2 rounded-xl border bg-background text-sm text-muted-foreground">
+                <div className="flex min-h-0 flex-1 items-center justify-center gap-2 bg-[#FAF9F5] text-sm text-muted-foreground">
                   <Loader2 className="h-4 w-4 animate-spin" />
                   <span>正在初始化编辑器...</span>
                 </div>
               )
             ) : (
-              <PlainTextEditor value={content} onChange={handleChange} onSave={handleSaveNow} />
+              <PlainTextEditor
+                value={content}
+                flatWorkspaceSurface
+                onChange={handleChange}
+                onSave={handleSaveNow}
+              />
             )
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-background">
-              <FilePreview filePath={activeFilePath} textContent={content} hideContentHeader />
+            <div className="min-h-0 flex-1 overflow-auto bg-[#FAF9F5]">
+              <FilePreview
+                filePath={activeFilePath}
+                textContent={content}
+                hideContentHeader
+                flatWorkspaceSurface
+              />
             </div>
           )}
 

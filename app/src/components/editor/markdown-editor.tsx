@@ -10,6 +10,7 @@ import { PlainTextEditor } from "@/components/editor/plain-text-editor"
 import {
   MarkdownEditorToolbar,
   type MarkdownEditMode,
+  type MarkdownViewMode,
 } from "@/components/editor/markdown-editor-toolbar"
 import { MarkdownDocumentActions } from "@/components/editor/markdown-document-actions"
 import { MarkdownVersionPanel } from "@/components/editor/markdown-version-panel"
@@ -27,6 +28,7 @@ import { showErrorToast, showToast } from "@/stores/toast-store"
 interface MilkdownEditorProps {
   editorKey: string
   initialValue: string
+  flatWorkspaceSurface?: boolean
   onChange: (next: string) => void
   onError?: (message: string) => void
   onReady?: (handle: MilkdownEditorHandle | null) => void
@@ -212,25 +214,24 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     return nextContent ?? content
   }
 
-  function handleEditingToggle() {
+  function handleViewModeChange(nextMode: MarkdownViewMode) {
+    const currentMode: MarkdownViewMode = isEditing ? markdownEditMode : "preview"
+    if (nextMode === currentMode) {
+      return
+    }
+
     if (isEditing && isMarkdownFile && markdownEditMode === "rich") {
       getLatestRichMarkdown()
     }
 
     setMilkdownRuntimeError("")
-    setIsEditing((value) => !value)
-  }
-
-  function handleMarkdownModeChange(nextMode: MarkdownEditMode) {
-    if (nextMode === markdownEditMode) {
+    if (nextMode === "preview") {
+      setIsEditing(false)
       return
     }
 
-    if (markdownEditMode === "rich") {
-      getLatestRichMarkdown()
-    }
-
     setMarkdownEditMode(nextMode)
+    setIsEditing(true)
   }
 
   async function handleSave() {
@@ -337,16 +338,16 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    <div className="flex h-full min-h-0 flex-col bg-[#FAF9F5]">
       <MarkdownEditorToolbar
         fileName={getFileName(activeFilePath)}
         statusText={statusText}
+        statusVariant={saved ? "saved" : dirty && !saving ? "unsaved" : "default"}
         isEditing={isEditing}
         markdownEditMode={markdownEditMode}
         showMarkdownModeToggle={isMarkdownFile}
         editToggleAriaLabel="切换编辑模式"
-        onMarkdownModeChange={handleMarkdownModeChange}
-        onToggleEditing={handleEditingToggle}
+        onViewModeChange={handleViewModeChange}
         onSave={handleSave}
         saveDisabled={saving || !dirty || isLoadingContent}
         extraActions={
@@ -365,9 +366,9 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 flex-1 flex-col p-4">
+        <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
           {isLoadingContent ? (
-            <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border bg-background text-sm text-muted-foreground">
+            <div className="flex min-h-0 flex-1 items-center justify-center bg-[#FAF9F5] text-sm text-muted-foreground">
               <div className="flex items-center gap-2">
                 <Loader2 className="h-4 w-4 animate-spin" />
                 <span>正在加载文件...</span>
@@ -380,6 +381,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
                   key={activeFilePath}
                   editorKey={activeFilePath}
                   initialValue={content}
+                  flatWorkspaceSurface
                   onChange={handleContentChange}
                   onError={setMilkdownRuntimeError}
                   onReady={(handle) => {
@@ -387,7 +389,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
                   }}
                 />
               ) : (
-                <div className="flex min-h-0 flex-1 items-center justify-center rounded-xl border bg-background text-sm text-muted-foreground">
+                <div className="flex min-h-0 flex-1 items-center justify-center bg-[#FAF9F5] text-sm text-muted-foreground">
                   <div className="flex items-center gap-2">
                     <Loader2 className="h-4 w-4 animate-spin" />
                     <span>正在加载编辑器...</span>
@@ -395,11 +397,20 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
                 </div>
               )
             ) : (
-              <PlainTextEditor value={content} onChange={handleContentChange} onSave={handleSave} />
+              <PlainTextEditor
+                value={content}
+                flatWorkspaceSurface
+                onChange={handleContentChange}
+                onSave={handleSave}
+              />
             )
           ) : (
-            <div className="min-h-0 flex-1 overflow-auto rounded-xl border bg-background">
-              <FilePreview filePath={activeFilePath} textContent={content} />
+            <div className="min-h-0 flex-1 overflow-auto bg-[#FAF9F5]">
+              <FilePreview
+                filePath={activeFilePath}
+                textContent={content}
+                flatWorkspaceSurface
+              />
             </div>
           )}
           {error ? <p className="mt-3 text-sm text-destructive">{error}</p> : null}

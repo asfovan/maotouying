@@ -38,6 +38,16 @@
   --crepe-shadow-2: none;
 }
 
+.zhenguo-milkdown-editor.workspace-flat-surface .milkdown {
+  background: #FAF9F5;
+  --crepe-color-background: #FAF9F5;
+  --crepe-color-on-inverse: #FAF9F5;
+}
+
+.zhenguo-milkdown-editor.workspace-flat-surface .milkdown .milkdown-top-bar {
+  background: #FAF9F5;
+}
+
 .zhenguo-milkdown-editor .milkdown .ProseMirror {
   min-height: 100%;
   padding: 24px 28px 160px;
