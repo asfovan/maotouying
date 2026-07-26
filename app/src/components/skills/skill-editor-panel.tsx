@@ -8,6 +8,7 @@ import {
   Minimize2,
   Save,
   Settings2,
+  TriangleAlert,
 } from "lucide-react"
 import { getUserHome } from "@/commands/system"
 import {
@@ -197,27 +198,33 @@ export function SkillEditorPanel() {
 
   return (
     <div className="skills-reference-surface flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
-      <div className="flex min-h-16 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-3 sm:px-6">
+      <div className="flex min-h-14 shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-2.5 sm:px-6">
         <div className="flex min-w-0 items-center gap-3">
           <Button
             type="button"
             unstyled
-            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)] transition-colors hover:bg-[var(--skill-muted-hover)] hover:text-[var(--skill-foreground)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35"
+            className="flex size-8 shrink-0 items-center justify-center rounded-full bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)] transition-colors hover:bg-[var(--skill-muted-hover)] hover:text-[var(--skill-foreground)] focus-visible:ring-2 focus-visible:ring-[var(--skill-accent)]/35"
             aria-label="返回技能列表"
             onClick={requestCancel}
           >
-            <ArrowLeft className="size-4.5" aria-hidden="true" />
+            <ArrowLeft className="size-4" aria-hidden="true" />
           </Button>
-          <h2 className="truncate text-lg font-semibold tracking-tight">
-            {mode === "edit" ? "编辑我的技能" : "创建技能"}
-          </h2>
+          <div className="min-w-0">
+            <h2 className="truncate text-sm font-semibold tracking-tight">
+              {mode === "edit" ? "编辑我的技能" : "创建技能"}
+            </h2>
+            <p className="mt-0.5 truncate text-[11px] text-[var(--skill-muted-foreground)]">
+              {mode === "edit" ? "调整技能信息、工作流程与运行约束" : "配置一个可在所有案件中复用的个人技能"}
+            </p>
+          </div>
         </div>
 
         <div className="flex items-center gap-2">
           <Button
             type="button"
             variant="outline"
-            className="h-10 rounded-full border-transparent bg-transparent px-4 text-[var(--skill-muted-foreground)] shadow-none hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]"
+            size="sm"
+            className="rounded-full border-transparent bg-transparent px-4 text-xs text-[var(--skill-muted-foreground)] shadow-none hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]"
             onClick={requestCancel}
             disabled={saving}
           >
@@ -225,7 +232,8 @@ export function SkillEditorPanel() {
           </Button>
           <Button
             type="button"
-            className="h-10 rounded-full bg-[var(--skill-accent)] px-5 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
+            size="sm"
+            className="rounded-full bg-[var(--skill-accent)] px-4 text-xs text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
             onClick={() => void handleSave()}
             disabled={saveDisabled}
           >
@@ -242,10 +250,14 @@ export function SkillEditorPanel() {
         className="min-h-0 min-w-0 flex-1 [--scroll-fade-color:var(--skill-canvas)]"
         viewportClassName={`relative ${workflowExpanded ? "!overflow-hidden" : "px-4 py-5 sm:px-6 lg:px-8"}`}
       >
-        <div className="mx-auto flex w-full max-w-5xl flex-col gap-6 pb-8">
+        <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 pb-8">
           <section className="grid min-w-0 gap-4 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] min-[600px]:grid-cols-2">
+            <div className="min-w-0 border-b border-[var(--skill-border)] pb-3 min-[600px]:col-span-2">
+              <h3 className="text-sm font-semibold">基础信息</h3>
+              <p className="mt-1 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">用于技能中心展示，并决定运行前需要选择哪类案件材料。</p>
+            </div>
             <div className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-3">
-              <span className="whitespace-nowrap text-sm leading-none font-medium select-none">技能名称</span>
+              <span className="whitespace-nowrap text-xs leading-none font-medium select-none">技能名称</span>
               <Input
                 id="skill-name"
                 aria-label="技能名称"
@@ -258,7 +270,7 @@ export function SkillEditorPanel() {
 
             <div className="grid min-w-0 grid-cols-[100px_minmax(0,1fr)] items-center gap-3">
               <div className="flex items-center gap-1">
-                <span className="whitespace-nowrap text-sm leading-none font-medium select-none">上下文类型</span>
+                <span className="whitespace-nowrap text-xs leading-none font-medium select-none">上下文类型</span>
                 <SkillHelpButton
                   label="查看上下文类型说明"
                   onClick={() => setHelpTopic("context")}
@@ -284,7 +296,7 @@ export function SkillEditorPanel() {
             </div>
 
             <div className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-3 min-[600px]:col-span-2">
-              <span className="whitespace-nowrap text-sm leading-none font-medium select-none">技能说明</span>
+              <span className="whitespace-nowrap text-xs leading-none font-medium select-none">技能说明</span>
               <Input
                 id="skill-description"
                 aria-label="技能说明"
@@ -301,8 +313,11 @@ export function SkillEditorPanel() {
               ? "absolute inset-0 z-30 flex min-h-0 min-w-0 flex-col gap-2 overflow-hidden bg-[var(--skill-canvas)] p-4 sm:p-6"
               : "min-w-0 space-y-2"}
           >
-            <div className="flex shrink-0 items-center justify-between gap-3">
-              <Label>工作流程</Label>
+            <div className="flex shrink-0 items-end justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold">工作流程</h3>
+                <p className="mt-1 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">描述技能应执行的步骤、分析方式和输出格式。</p>
+              </div>
               <Button
                 type="button"
                 unstyled
@@ -334,13 +349,16 @@ export function SkillEditorPanel() {
                 <Button
                   type="button"
                   variant="outline"
-                  className="h-11 w-full justify-between rounded-full border border-[var(--skill-border)] bg-[var(--skill-card)] px-5 text-[var(--skill-foreground)] shadow-none hover:border-[var(--skill-border)] hover:bg-[var(--skill-muted)]"
+                  className="h-auto min-h-12 w-full justify-between rounded-[18px] border border-[var(--skill-border)] bg-[var(--skill-card)] px-5 py-2.5 text-[var(--skill-foreground)] shadow-none hover:border-[var(--skill-border)] hover:bg-[var(--skill-muted)]"
                 />
               }
             >
-              <span className="inline-flex items-center gap-2">
+              <span className="inline-flex items-center gap-3 text-left">
                 <Settings2 className="size-4" aria-hidden="true" />
-                高级设置
+                <span>
+                  <span className="block text-sm font-semibold">高级设置</span>
+                  <span className="mt-0.5 block text-[11px] font-normal text-[var(--skill-muted-foreground)]">分组、图标、会话标题与系统级约束</span>
+                </span>
               </span>
               <ChevronDown
                 className={`size-4 transition-transform ${advancedOpen ? "rotate-180" : ""}`}
@@ -350,7 +368,7 @@ export function SkillEditorPanel() {
             <CollapsibleContent className="pt-3">
               <section className="grid min-w-0 gap-5 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="skill-group">分组</Label>
+                  <Label htmlFor="skill-group" className="text-xs">分组</Label>
                   <Select value={draft.group} onValueChange={(value) => value && updateDraft({ group: value })}>
                     <SelectTrigger id="skill-group" className="w-full bg-[var(--skill-card)]">
                       <SelectValue />
@@ -364,7 +382,7 @@ export function SkillEditorPanel() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="skill-icon">技能图标</Label>
+                  <Label htmlFor="skill-icon" className="text-xs">技能图标</Label>
                   <Select value={draft.icon} onValueChange={(value) => value && updateDraft({ icon: value })}>
                     <SelectTrigger id="skill-icon" className="w-full bg-[var(--skill-card)]">
                       <SelectValue>
@@ -389,7 +407,7 @@ export function SkillEditorPanel() {
 
                 <div className="space-y-2 md:col-span-2">
                   <div className="flex items-center gap-1">
-                    <Label htmlFor="skill-conversation-title">运行后会话标题</Label>
+                    <Label htmlFor="skill-conversation-title" className="text-xs">运行后会话标题</Label>
                     <SkillHelpButton
                       label="查看运行后会话标题说明"
                       onClick={() => setHelpTopic("conversation-title")}
@@ -406,7 +424,7 @@ export function SkillEditorPanel() {
 
                 <div className="space-y-2 md:col-span-2">
                   <div className="flex items-center gap-1">
-                    <Label htmlFor="skill-system-addon">系统约束（高级）</Label>
+                    <Label htmlFor="skill-system-addon" className="text-xs">系统约束（高级）</Label>
                     <SkillHelpButton
                       label="查看系统约束说明"
                       onClick={() => setHelpTopic("system-addon")}
@@ -471,16 +489,28 @@ export function SkillEditorPanel() {
       </Dialog>
 
       <AlertDialog open={discardOpen} onOpenChange={setDiscardOpen}>
-        <AlertDialogContent size="sm">
-          <AlertDialogHeader>
-            <AlertDialogTitle>放弃当前编辑？</AlertDialogTitle>
-            <AlertDialogDescription>
-              尚未保存的技能草稿会被丢弃，此操作无法撤销。
-            </AlertDialogDescription>
+        <AlertDialogContent
+          size="sm"
+          className="skills-reference-surface gap-0 overflow-hidden rounded-[22px] bg-[var(--skill-canvas)] p-0 text-[var(--skill-foreground)] shadow-[0_24px_70px_rgb(37_38_34/18%)] ring-1 ring-[var(--skill-border)]"
+        >
+          <AlertDialogHeader className="px-5 py-5">
+            <div className="flex items-start gap-3.5">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">
+                <TriangleAlert className="size-4.5" aria-hidden="true" />
+              </span>
+              <div className="min-w-0">
+                <AlertDialogTitle className="text-base leading-6 font-semibold">放弃当前编辑？</AlertDialogTitle>
+                <AlertDialogDescription className="mt-1.5 text-xs leading-5 text-[var(--skill-muted-foreground)]">
+                  「{draft.name.trim() || "未命名技能"}」中尚未保存的内容会被永久丢弃，且无法恢复。
+                </AlertDialogDescription>
+              </div>
+            </div>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>继续编辑</AlertDialogCancel>
+          <AlertDialogFooter className="mx-0 mb-0 rounded-none border-[var(--skill-border)] bg-[#FAF9F5] px-5 py-3.5 dark:bg-[var(--skill-canvas)]">
+            <AlertDialogCancel size="sm" className="rounded-full border-[var(--skill-border)] bg-transparent px-4 shadow-none">继续编辑</AlertDialogCancel>
             <AlertDialogAction
+              size="sm"
+              className="rounded-full px-4"
               onClick={() => {
                 setDiscardOpen(false)
                 closeEditor()

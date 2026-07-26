@@ -228,6 +228,17 @@ export function useWorkflowConfigs(): WorkflowConfigsState {
     }
   }, [])
 
+  useEffect(() => {
+    function handleOnline() {
+      if (runtimeState.error) {
+        void warmWorkflowConfigs(true)
+      }
+    }
+
+    window.addEventListener("online", handleOnline)
+    return () => window.removeEventListener("online", handleOnline)
+  }, [])
+
   return {
     ...state,
     refresh: () => warmWorkflowConfigs(true),

@@ -100,6 +100,8 @@
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/search/search-panel.tsx",
+        "src/components/skills/skill-material-dialog.tsx",
         "src/components/timeline/timeline-file-list.tsx",
         "src/components/timeline/timeline-panel.tsx"
       ],
@@ -206,6 +208,7 @@
         "src/components/workflows/vip-required-dialog.tsx",
         "src/components/workflows/workflow-access-notice.tsx",
         "src/components/workflows/workflow-card.tsx",
+        "src/components/workflows/workflows-view.tsx",
         "src/main.tsx"
       ],
       "modifications": "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。"
@@ -472,6 +475,7 @@
         "src/components/settings/settings-about.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
+        "src/components/skills/skill-material-dialog.tsx",
         "src/components/skills/skills-panel.tsx",
         "src/components/timeline/timeline-file-drawer.tsx",
         "src/components/timeline/timeline-file-list.tsx",

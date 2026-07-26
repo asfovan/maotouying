@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react"
-import { FileClock, Trash2 } from "lucide-react"
+import { FileClock, PanelLeftClose, Trash2 } from "lucide-react"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -51,7 +51,11 @@ function formatReviewedAt(value: string) {
   })
 }
 
-export function ContractReviewHistorySidebar() {
+export function ContractReviewHistorySidebar({
+  onToggleCollapsed,
+}: {
+  onToggleCollapsed?: () => void
+}) {
   const currentCase = useAppStore((state) => state.currentCase)
   const setContractReviewFile = useAppStore((state) => state.setContractReviewFile)
   const contractReviewFile = useAppStore((state) => state.contractReviewFile)
@@ -104,8 +108,30 @@ export function ContractReviewHistorySidebar() {
 
   if (!currentCase) {
     return (
-      <div className="skills-reference-surface flex h-full items-center justify-center bg-[var(--skill-canvas)] px-4 text-center text-sm text-[var(--skill-muted-foreground)]">
-        未打开案件
+      <div className="skills-reference-surface flex h-full flex-col bg-[var(--skill-canvas)] text-[var(--skill-muted-foreground)]">
+        <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-[var(--skill-border)] px-3">
+          <div className="flex min-w-0 items-center gap-2">
+            <FileClock className="size-4 shrink-0 text-[var(--skill-icon)]" aria-hidden="true" />
+            <h2 className="truncate text-xs font-semibold">审查历史</h2>
+          </div>
+          {onToggleCollapsed ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="rounded-full text-[var(--skill-muted-foreground)]"
+              onClick={onToggleCollapsed}
+              aria-controls="contract-review-history-sidebar"
+              aria-expanded="true"
+              aria-label="折叠审查历史"
+              tooltip="折叠审查历史"
+              tooltipSide="right"
+            >
+              <PanelLeftClose className="size-4" aria-hidden="true" />
+            </Button>
+          ) : null}
+        </header>
+        <div className="flex flex-1 items-center justify-center px-4 text-center text-sm">未打开案件</div>
       </div>
     )
   }
@@ -117,7 +143,24 @@ export function ContractReviewHistorySidebar() {
           <FileClock className="size-4 shrink-0 text-[var(--skill-icon)]" aria-hidden="true" />
           <h2 className="truncate text-xs font-semibold">审查历史</h2>
         </div>
-        <Badge variant="muted" size="xs">{records.length}</Badge>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <Badge variant="muted" size="xs">{records.length}</Badge>
+          {onToggleCollapsed ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              className="rounded-full text-[var(--skill-muted-foreground)]"
+              onClick={onToggleCollapsed}
+              aria-controls="contract-review-history-sidebar"
+              aria-expanded="true"
+              tooltip="折叠审查历史"
+              tooltipSide="right"
+            >
+              <PanelLeftClose className="size-4" aria-hidden="true" />
+            </Button>
+          ) : null}
+        </div>
       </header>
 
       {records.length === 0 ? (
@@ -144,10 +187,10 @@ export function ContractReviewHistorySidebar() {
                     type="button"
                     onClick={() => handleSelect(record)}
                     className={cn(
-                      "w-full min-w-0 rounded-[16px] border border-transparent px-3 py-2.5 pr-9 text-left transition-[border-color,background-color,box-shadow] hover:border-[var(--skill-border)] hover:shadow-[0_4px_14px_rgb(31_38_33_/_5%)]",
+                      "w-full min-w-0 rounded-[16px] border border-dashed px-3 py-2.5 pr-9 text-left transition-[border-color,background-color]",
                       isSelected
-                        ? "border-[var(--skill-accent)]/25 bg-[var(--skill-accent-soft)] shadow-[0_1px_2px_rgb(31_38_33_/_4%)]"
-                        : "bg-[#F2EEE6] hover:bg-[#E7E4DB] dark:bg-[var(--skill-card)] dark:hover:bg-[var(--skill-muted)]",
+                        ? "border-[var(--skill-border-strong)] bg-[#EEEEEA] dark:bg-[var(--skill-muted)]"
+                        : "border-[var(--skill-border)] bg-transparent hover:border-[var(--skill-border-strong)] hover:bg-[#F4F3EF] dark:hover:bg-[var(--skill-muted)]",
                     )}
                   >
                     <TruncatedTextTooltip

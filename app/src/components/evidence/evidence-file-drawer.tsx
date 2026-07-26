@@ -141,11 +141,13 @@ export function EvidenceFileDrawer() {
               filePath={previewFile}
               textContent={currentTextState.content}
               hideContentHeader
+              hideExtractionAction
               workspaceHeader={{
                 onClose: () => setPreviewFile(null),
                 onOpenInTab: handleOpenInTab,
                 status: previewStatus,
                 statusVariant: currentTextState.error ? "error" : "default",
+                surfaceClassName: "bg-[#F2EEE6]",
               }}
             />
           </div>

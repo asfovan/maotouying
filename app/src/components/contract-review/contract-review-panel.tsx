@@ -366,6 +366,7 @@ export function ContractReviewPanel() {
         config={config}
         result={result}
         reviewedAtLabel={formatReviewDate(reviewedAt)}
+        onBack={() => setContractReviewFile(null)}
         onSaveNote={() => void handleSaveNote()}
         onSaveDraft={() => void handleSaveDraft()}
         onExportDocx={() => void handleExportDocx()}

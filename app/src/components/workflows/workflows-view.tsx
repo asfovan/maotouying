@@ -1,5 +1,6 @@
 import { useState } from "react"
-import { CircleAlert } from "lucide-react"
+import { CircleAlert, Loader2, RefreshCw } from "lucide-react"
+import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useWorkflowConfigs } from "@/hooks/use-workflow-configs"
@@ -52,7 +53,7 @@ function WorkflowCatalogCard({
 }
 
 export function WorkflowsView() {
-  const { data: configs, error, source } = useWorkflowConfigs()
+  const { data: configs, error, source, isRefreshing, refresh } = useWorkflowConfigs()
   const refreshError = useWorkflowEntitlementStore((state) => state.refreshError)
   const [scope, setScope] = useState<WorkflowScope>("all")
 
@@ -109,13 +110,26 @@ export function WorkflowsView() {
         </div>
 
         {error || refreshError ? (
-          <div className="my-4 flex items-start gap-2 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
-            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <p className="leading-5">
+          <div className="my-4 flex items-start gap-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-950 dark:border-amber-900/60 dark:bg-amber-950/30 dark:text-amber-100">
+            <CircleAlert className="mt-1 size-4 shrink-0" aria-hidden="true" />
+            <p className="min-w-0 flex-1 leading-5">
               {error
                 ? `目录更新失败，继续显示${source === "builtin" ? "内置目录" : "本地缓存"}：${error}`
                 : refreshError}
             </p>
+            {error ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-7 shrink-0 rounded-full border-amber-300 bg-transparent px-3 text-[11px] text-amber-950 shadow-none hover:bg-amber-100 hover:text-amber-950 dark:border-amber-800 dark:text-amber-100 dark:hover:bg-amber-950/50 dark:hover:text-amber-100"
+                onClick={() => void refresh()}
+                disabled={isRefreshing}
+              >
+                {isRefreshing ? <Loader2 className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
+                {isRefreshing ? "重试中" : "重试"}
+              </Button>
+            ) : null}
           </div>
         ) : (
           <div className="h-4" />

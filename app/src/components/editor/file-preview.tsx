@@ -39,11 +39,13 @@ interface FilePreviewProps {
   textContent: string
   hideContentHeader?: boolean
   flatWorkspaceSurface?: boolean
+  hideExtractionAction?: boolean
   workspaceHeader?: {
     onClose: () => void
     onOpenInTab?: () => void
     status?: ReactNode
     statusVariant?: "default" | "error"
+    surfaceClassName?: string
   }
 }
 
@@ -79,6 +81,7 @@ export function FilePreview({
   textContent,
   hideContentHeader = false,
   flatWorkspaceSurface = false,
+  hideExtractionAction = false,
   workspaceHeader,
 }: FilePreviewProps) {
   const category = getFileCategory(filePath)
@@ -98,8 +101,9 @@ export function FilePreview({
   const activeTask = getTaskForFile(filePath)
 
   const showExtraction = shouldShowFilePreviewExtraction(filePath, currentCase?.path)
+  const showExtractionAction = showExtraction && !hideExtractionAction
   const ocrAvailability = useOcrAvailability()
-  const extractionHint = showExtraction
+  const extractionHint = showExtractionAction
     ? getExtractionHint(filePath, ocrAvailability)
     : null
   const disableExtract = activeTask?.status === "running"
@@ -237,7 +241,7 @@ export function FilePreview({
 
   const workspaceAction = workspaceHeader ? (
     <div className="flex shrink-0 items-center gap-1">
-      {showExtraction ? (
+      {showExtractionAction ? (
         <Button unstyled
           variant="ghost"
           type="button"
@@ -282,7 +286,8 @@ export function FilePreview({
   const workspaceHeaderProps = workspaceHeader ? {
     action: workspaceAction,
     status: workspaceStatus,
-    surfaceClassName: flatWorkspaceSurface ? "bg-[#FAF9F5]" : undefined,
+    surfaceClassName: workspaceHeader.surfaceClassName
+      ?? (flatWorkspaceSurface ? "bg-[#FAF9F5]" : undefined),
     statusVariant: activeTask?.status === "running"
       ? "default" as const
       : extractionError || activeTask?.status === "error"
@@ -368,7 +373,7 @@ export function FilePreview({
           {...workspaceHeaderProps}
         />
       ) : null}
-      {showExtraction && !workspaceHeader ? (
+      {showExtractionAction && !workspaceHeader ? (
         <div className="space-y-2 border-b px-4 py-2.5">
           <div className="flex flex-wrap items-center gap-3">
             <Button

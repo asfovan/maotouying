@@ -1,15 +1,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
+  Check,
   ChevronDown,
   ChevronRight,
   Clock3,
   Folder,
+  FolderOpen,
+  FolderSearch,
+  FolderTree,
   Loader2,
   RefreshCw,
   Search,
+  ShieldCheck,
   TriangleAlert,
   X,
 } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -97,16 +103,15 @@ function DirectoryPickerTreeItem({
 
   return (
     <div>
-      <div className="flex items-center gap-1" style={{ paddingLeft: 4 + depth * 16 }}>
+      <div className="flex items-center gap-1 pr-1" style={{ paddingLeft: 4 + depth * 16 }}>
         {hasChildren ? (
           <Button
             type="button"
             variant="ghost"
             size="icon-sm"
+            className="rounded-full text-[var(--skill-muted-foreground)]"
             onClick={() => onToggle(node.key)}
             aria-label={isExpanded ? `收起 ${node.name}` : `展开 ${node.name}`}
-            tooltip={isExpanded ? `收起 ${node.name}` : `展开 ${node.name}`}
-            tooltipSide="right"
           >
             {isExpanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
           </Button>
@@ -119,19 +124,18 @@ function DirectoryPickerTreeItem({
           type="button"
           onClick={() => onSelect(node.path)}
           className={cn(
-            "flex min-w-0 flex-1 items-center gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[var(--skill-muted)]",
-            isSelected && "bg-[var(--skill-accent-soft)] text-[var(--skill-accent)]",
+            "group flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-[#E2E2DD] dark:hover:bg-[var(--skill-muted-hover)]",
+            isSelected && "bg-[#DCDCD6] text-[var(--skill-foreground)] dark:bg-[var(--skill-muted-hover)]",
           )}
         >
-          <Folder className="size-4 shrink-0 text-[var(--skill-muted-foreground)]" />
-          <TruncatedTextTooltip
-            text={node.name}
-            tooltipText={`${node.relativePath.split("/").filter(Boolean).join(" / ")}/`}
-            className="min-w-0 flex-1 text-sm font-medium"
-            tooltipClassName="max-w-md"
-            side="right"
-            align="start"
-          />
+          <span className={cn(
+            "flex size-7 shrink-0 items-center justify-center text-[var(--skill-muted-foreground)]",
+            isSelected && "text-[var(--skill-accent)]",
+          )}>
+            <Folder className="size-3.5" aria-hidden="true" />
+          </span>
+          <span className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--skill-foreground)]">{node.name}</span>
+          {isSelected ? <Check className="size-4 shrink-0 text-[var(--skill-accent)]" aria-hidden="true" /> : null}
         </Button>
       </div>
       {hasChildren && isExpanded ? (
@@ -262,48 +266,107 @@ export function SearchPanel() {
   return (
     <div className="skills-reference-surface h-full min-h-0 min-w-0 overflow-hidden bg-[var(--skill-canvas)] text-[var(--skill-foreground)] [@media(max-height:600px)]:overflow-y-auto">
       <Dialog open={directoryPickerOpen} onOpenChange={setDirectoryPickerOpen}>
-        <DialogContent size="lg" className="skills-reference-surface gap-0 p-0">
-          <DialogHeader className="px-5 pt-5">
-            <DialogTitle>选择搜索目录</DialogTitle>
-            <DialogDescription>仅显示当前案件内的相对目录，搜索不会读取案件外路径。</DialogDescription>
-          </DialogHeader>
-          <DialogBody className="space-y-2 px-4 pb-4">
-            <Button
-              unstyled
-              variant="ghost"
-              type="button"
-              onClick={() => selectDirectory(casePath)}
-              className={cn(
-                "flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--skill-muted)]",
-                selectedDirectory === casePath && "bg-[var(--skill-accent-soft)] text-[var(--skill-accent)]",
-              )}
-            >
-              <Folder className="size-4 shrink-0 text-[var(--skill-muted-foreground)]" />
-              <span className="font-medium">全部</span>
-            </Button>
-            <ScrollArea className="max-h-[min(24rem,55dvh)]">
-              <div className="space-y-1 pr-2">
-                {directoryTree.map((node) => (
-                  <DirectoryPickerTreeItem
-                    key={node.key}
-                    node={node}
-                    depth={0}
-                    expandedKeys={expandedDirectoryKeys}
-                    selectedPath={selectedDirectory}
-                    onToggle={toggleDirectoryExpanded}
-                    onSelect={selectDirectory}
-                  />
-                ))}
-                {directoryTree.length === 0 ? (
-                  <div className="px-3 py-8 text-center text-sm text-[var(--skill-muted-foreground)]">
-                    案件目录正在加载，或当前没有子目录。
-                  </div>
-                ) : null}
+        <DialogContent
+          size="lg"
+          className="skills-reference-surface gap-0 overflow-hidden rounded-[22px] bg-[var(--skill-canvas)] p-0 text-[var(--skill-foreground)] shadow-[0_24px_70px_rgb(37_38_34/18%)] ring-1 ring-[var(--skill-border)]"
+        >
+          <DialogHeader className="border-b border-[var(--skill-border)] px-5 py-4 pr-14 sm:px-6 sm:py-5">
+            <div className="flex items-start gap-3.5">
+              <div className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-accent-soft)] text-[var(--skill-accent)]">
+                <FolderSearch className="size-5" aria-hidden="true" />
               </div>
-            </ScrollArea>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <DialogTitle className="text-lg leading-6 font-semibold">选择搜索目录</DialogTitle>
+                  <Badge variant="muted" size="xs">案件内</Badge>
+                </div>
+                <DialogDescription className="mt-1.5 max-w-lg text-xs leading-5 text-[var(--skill-muted-foreground)]">
+                  选择案件根目录或任一子目录，将搜索范围限定在对应目录及其全部下级内容。
+                </DialogDescription>
+              </div>
+            </div>
+          </DialogHeader>
+
+          <DialogBody className="space-y-4 px-5 py-5 sm:px-6">
+            <section className="flex min-w-0 items-center gap-2 px-0.5 text-xs">
+              <FolderOpen className="size-3.5 shrink-0 text-[var(--skill-accent)]" aria-hidden="true" />
+              <span className="shrink-0 text-[var(--skill-muted-foreground)]">当前搜索范围：</span>
+              <span className="min-w-0 flex-1 truncate font-semibold text-[var(--skill-foreground)]">{selectedDirectoryLabel}</span>
+            </section>
+
+            <section className="overflow-hidden rounded-[18px] bg-[#EEEEEA] dark:bg-[var(--skill-muted)]">
+              <div className="flex items-center justify-between gap-3 border-b border-[#DEDED8] px-3.5 py-2.5 dark:border-[var(--skill-border)]">
+                <div className="flex items-center gap-2 text-xs font-semibold">
+                  <FolderTree className="size-3.5 text-[var(--skill-accent)]" aria-hidden="true" />
+                  案件目录
+                </div>
+                <span className="text-[11px] tabular-nums text-[var(--skill-muted-foreground)]">{directoryTree.length} 个一级目录</span>
+              </div>
+
+              <div className="border-b border-[#DEDED8] p-2 dark:border-[var(--skill-border)]">
+                <Button
+                  unstyled
+                  variant="ghost"
+                  type="button"
+                  onClick={() => selectDirectory(casePath)}
+                  className={cn(
+                    "flex min-h-12 w-full items-center gap-3 rounded-xl px-3 py-2 text-left transition-colors hover:bg-[#E2E2DD] dark:hover:bg-[var(--skill-muted-hover)]",
+                    selectedDirectory === casePath && "bg-[#DCDCD6] dark:bg-[var(--skill-muted-hover)]",
+                  )}
+                >
+                  <span className={cn(
+                    "flex size-8 shrink-0 items-center justify-center text-[var(--skill-muted-foreground)]",
+                    selectedDirectory === casePath && "text-[var(--skill-accent)]",
+                  )}>
+                    <FolderOpen className="size-4" aria-hidden="true" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-sm font-semibold">全部目录</span>
+                    <span className="mt-0.5 block text-[11px] text-[var(--skill-muted-foreground)]">搜索当前案件中的全部已索引内容</span>
+                  </span>
+                  {selectedDirectory === casePath ? <Check className="size-4 shrink-0 text-[var(--skill-accent)]" aria-hidden="true" /> : null}
+                </Button>
+              </div>
+
+              <ScrollArea className="h-[min(22rem,48dvh)]">
+                <div className="space-y-1 p-2 pr-3">
+                  {directoryTree.map((node) => (
+                    <DirectoryPickerTreeItem
+                      key={node.key}
+                      node={node}
+                      depth={0}
+                      expandedKeys={expandedDirectoryKeys}
+                      selectedPath={selectedDirectory}
+                      onToggle={toggleDirectoryExpanded}
+                      onSelect={selectDirectory}
+                    />
+                  ))}
+                  {directoryTree.length === 0 ? (
+                    <div className="flex min-h-36 flex-col items-center justify-center px-6 py-8 text-center">
+                      <span className="flex size-10 items-center justify-center rounded-2xl bg-[#DEDED8] text-[var(--skill-muted-foreground)] dark:bg-[var(--skill-muted-hover)]">
+                        <FolderTree className="size-4" aria-hidden="true" />
+                      </span>
+                      <p className="mt-3 text-sm font-medium">暂无可选子目录</p>
+                      <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">案件目录可能仍在加载，也可以直接选择“全部目录”。</p>
+                    </div>
+                  ) : null}
+                </div>
+              </ScrollArea>
+            </section>
           </DialogBody>
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDirectoryPickerOpen(false)}>
+
+          <DialogFooter className="mx-0 mb-0 items-center rounded-none border-[var(--skill-border)] bg-[#FAF9F5] px-5 py-3.5 sm:justify-between sm:px-6 dark:bg-[var(--skill-canvas)]">
+            <div className="flex items-start gap-2 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
+              <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-[var(--skill-accent)]" aria-hidden="true" />
+              <span>搜索范围始终限制在当前案件目录内。</span>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="rounded-full border-[var(--skill-border)] bg-transparent px-4 shadow-none"
+              onClick={() => setDirectoryPickerOpen(false)}
+            >
               关闭
             </Button>
           </DialogFooter>

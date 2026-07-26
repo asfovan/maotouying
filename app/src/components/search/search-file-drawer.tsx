@@ -140,11 +140,13 @@ export function SearchFileDrawer() {
               filePath={drawerFilePath}
               textContent={currentTextState.content}
               hideContentHeader
+              hideExtractionAction
               workspaceHeader={{
                 onClose: () => setDrawerFilePath(null),
                 onOpenInTab: handleOpenInTab,
                 status: previewStatus,
                 statusVariant: currentTextState.error ? "error" : "default",
+                surfaceClassName: "bg-[#F2EEE6]",
               }}
             />
           </div>

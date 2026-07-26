@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  ArrowLeft,
   ChevronDown,
   FileCheck2,
   FileDown,
@@ -31,6 +32,7 @@ interface ContractReviewResultsProps {
   config: ContractReviewConfig
   result: ContractReviewResult
   reviewedAtLabel: string
+  onBack: () => void
   onSaveNote: () => void
   onSaveDraft: () => void
   onExportDocx: () => void
@@ -65,6 +67,7 @@ export function ContractReviewResults({
   config,
   result,
   reviewedAtLabel,
+  onBack,
   onSaveNote,
   onSaveDraft,
   onExportDocx,
@@ -89,9 +92,18 @@ export function ContractReviewResults({
       <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-4 py-4 sm:px-6 lg:px-8">
         <header className="flex min-w-0 flex-col gap-3 border-b border-[var(--skill-border)] pb-3 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex min-w-0 items-center gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-icon)]">
-              <FileCheck2 className="size-5" aria-hidden="true" />
-            </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-lg"
+              className="size-10 rounded-2xl bg-[var(--skill-icon-surface)] text-[var(--skill-muted-foreground)] hover:bg-[var(--skill-muted)] hover:text-[var(--skill-foreground)]"
+              onClick={onBack}
+              tooltip="返回合同审查首页"
+              tooltipSide="bottom"
+              aria-label="返回合同审查首页"
+            >
+              <ArrowLeft className="size-4.5" aria-hidden="true" />
+            </Button>
             <div className="min-w-0">
               <div className="flex min-w-0 items-center gap-2">
                 <h1 className="shrink-0 text-lg font-semibold tracking-tight">合同审查报告</h1>

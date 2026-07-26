@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react"
-import { Bot, Maximize2 } from "lucide-react"
+import { Bot, Maximize2, PanelLeftOpen } from "lucide-react"
 import type { ConversationSidebarLayoutState } from "@/components/chat/chat-panel"
 import { Button } from "@/components/ui/button"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
@@ -131,8 +131,8 @@ function CompatibilityColumns({
         aria-hidden={sidebarCollapsed}
         inert={sidebarCollapsed ? true : undefined}
         className={cn(
-          sidebarClassName,
-          "min-w-[220px] shrink-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar opacity-100 transition-[width,min-width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none max-[900px]:hidden",
+          "shrink-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar opacity-100 transition-[width,min-width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none max-[900px]:hidden",
+          !sidebarCollapsed && ["min-w-[220px]", sidebarClassName],
           sidebarCollapsed && "pointer-events-none w-0 min-w-0 border-transparent opacity-0",
         )}
       >
@@ -155,6 +155,7 @@ export function ContentArea() {
   const setTimelinePreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
   const [evidenceFilesCollapsed, setEvidenceFilesCollapsed] = useState(false)
   const [timelineFilesCollapsed, setTimelineFilesCollapsed] = useState(false)
+  const [contractReviewHistoryCollapsed, setContractReviewHistoryCollapsed] = useState(false)
   const [assistantWindowLayout, setAssistantWindowLayout] = useState<AssistantWindowLayoutState>(
     () => normalizeAssistantWindowLayoutState(null),
   )
@@ -306,8 +307,34 @@ export function ContentArea() {
       )
     case "contract-review":
       return (
-        <CompatibilityColumns sidebar={<ContractReviewHistorySidebar />}>
-          {renderLazyView(<ContractReviewPanel />)}
+        <CompatibilityColumns
+          sidebarId="contract-review-history-sidebar"
+          sidebarCollapsed={contractReviewHistoryCollapsed}
+          sidebar={(
+            <ContractReviewHistorySidebar
+              onToggleCollapsed={() => setContractReviewHistoryCollapsed((collapsed) => !collapsed)}
+            />
+          )}
+        >
+          <div className="relative h-full min-h-0">
+            {contractReviewHistoryCollapsed ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon-sm"
+                className="absolute left-0 top-2 z-20 rounded-l-none rounded-r-full border-l-0 bg-[#FAF9F5] text-muted-foreground shadow-none hover:bg-[#EEEEEA] hover:text-foreground"
+                onClick={() => setContractReviewHistoryCollapsed(false)}
+                aria-controls="contract-review-history-sidebar"
+                aria-expanded="false"
+                aria-label="展开审查历史"
+                tooltip="展开审查历史"
+                tooltipSide="right"
+              >
+                <PanelLeftOpen className="size-4" aria-hidden="true" />
+              </Button>
+            ) : null}
+            {renderLazyView(<ContractReviewPanel />)}
+          </div>
         </CompatibilityColumns>
       )
     case "document-desensitization":
