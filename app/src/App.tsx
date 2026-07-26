@@ -256,6 +256,7 @@ function AuthenticatedApp() {
     }
     await flushCurrentWorkspaceSession()
     const generation = ++caseOpenGenerationRef.current
+    useChatStore.getState().reset()
     setCurrentCase(nextCase)
     useAppStore.getState().resetWorkspaceSession()
     setSelectedFile(null)
@@ -265,7 +266,6 @@ function AuthenticatedApp() {
     setDocumentDesensitizationFile(null)
     useDocumentDesensitizationStore.getState().resetToHome()
     setFileTree([])
-    useChatStore.getState().reset()
     await saveLastCase(nextCase)
 
     const isCurrentRequest = () => (
@@ -305,18 +305,14 @@ function AuthenticatedApp() {
       if (!isCurrentRequest()) {
         return
       }
-      useChatStore.getState().reset()
-      useChatStore.getState().setConversations(savedChat.conversations)
-      useChatStore.getState().setMessages(savedChat.messages)
-      if (savedChat.conversations.length > 0) {
-        const sorted = [...savedChat.conversations].sort((a, b) => b.updatedAt - a.updatedAt)
-        if (sorted[0]) {
-          useChatStore.getState().setActiveConversation(sorted[0].id)
-        }
-      }
-    } catch {
+      useChatStore.getState().hydrateCaseHistory(
+        nextCase.path,
+        savedChat.conversations,
+        savedChat.messages,
+      )
+    } catch (error) {
       if (isCurrentRequest()) {
-        useChatStore.getState().reset()
+        showErrorToast(error, { operation: "加载聊天历史" })
       }
     }
   }
@@ -355,6 +351,7 @@ function AuthenticatedApp() {
     }
     await flushCurrentWorkspaceSession()
     caseOpenGenerationRef.current += 1
+    useChatStore.getState().reset()
     setCurrentCase(null)
     setFileTree([])
     setSelectedFile(null)
@@ -364,7 +361,6 @@ function AuthenticatedApp() {
     setContractReviewFile(null)
     setDocumentDesensitizationFile(null)
     useDocumentDesensitizationStore.getState().resetToHome()
-    useChatStore.getState().reset()
   }
 
   if (loading) {

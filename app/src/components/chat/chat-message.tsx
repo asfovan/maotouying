@@ -40,6 +40,13 @@ interface ChatMessageProps {
 }
 
 const ARTIFACT_TOOL_NAMES = new Set(["write_text_file", "propose_text_patch", "write_memory"])
+const CHAT_MARKDOWN_SURFACE_CLASS_NAME = [
+  "[--markdown-blockquote-background:#F6F4F4]",
+  "[--markdown-inline-code-background:#E2E2DE]",
+  "[--markdown-table-body-background:#FAF9F5]",
+  "[--markdown-table-border:#D6D3CC]",
+  "[--markdown-table-header-background:#E2E2DE]",
+].join(" ")
 
 function parseToolResultError(result?: string): string | undefined {
   if (!result) {
@@ -123,6 +130,7 @@ export function ChatMessage({
       <div
         className={cn(
           "min-w-0 space-y-2",
+          isAssistant && CHAT_MARKDOWN_SURFACE_CLASS_NAME,
           isUser ? "max-w-[90%] sm:max-w-[75%]" : "w-full",
         )}
       >
@@ -306,7 +314,7 @@ export function StreamingMessage({
 
   return (
     <div className="flex w-full justify-start">
-      <div className="w-full min-w-0 space-y-2">
+      <div className={cn("w-full min-w-0 space-y-2", CHAT_MARKDOWN_SURFACE_CLASS_NAME)}>
         <ChatModelMarker modelMeta={modelMeta ?? undefined} />
         {thinkingBlocks?.length ? <ThinkingBlock blocks={thinkingBlocks} /> : null}
         {hasContent ? (

@@ -14,6 +14,13 @@ export const DEFAULT_ASSISTANT_WINDOW_LAYOUT_STATE: AssistantWindowLayoutState =
   historySidebarCollapsed: false,
 }
 
+export function resolveAssistantHistorySidebarCollapsed(
+  configuredCollapsed: boolean,
+  panelCollapsed: boolean | undefined,
+): boolean {
+  return panelCollapsed ?? configuredCollapsed
+}
+
 export function normalizeAssistantWindowLayoutState(
   raw: unknown,
 ): AssistantWindowLayoutState {

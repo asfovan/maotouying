@@ -144,16 +144,16 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
   }
 
   return (
-    <div className="rounded-lg border bg-background p-3 text-sm shadow-sm">
+    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2">
             <CalendarDays className="h-4 w-4 text-emphasis" />
             <span className="font-medium text-foreground">时间线提取</span>
-            <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-emphasis">
+            <span className="rounded-md bg-[#E2E2DE] px-2 py-0.5 text-xs font-medium text-emphasis">
               本次 +{data.result.extractedCount}
             </span>
-            <span className="rounded-md bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+            <span className="rounded-md bg-[#E2E2DE] px-2 py-0.5 text-xs text-muted-foreground">
               累计 {data.result.mergedCount}
             </span>
           </div>
@@ -166,9 +166,9 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
       <div className="mt-3 space-y-2">
         {sampleEvents.length > 0 ? (
           sampleEvents.map((event) => (
-            <div key={event.id} className="rounded-md border bg-muted/20 px-3 py-2">
+            <div key={event.id} className="rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-3 py-2 dark:bg-background">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md bg-background px-2 py-0.5 text-xs font-medium text-foreground">
+                <span className="rounded-md bg-[#E2E2DE] px-2 py-0.5 text-xs font-medium text-foreground">
                   {event.date}
                 </span>
                 <span className={`rounded-md px-2 py-0.5 text-xs ${confidenceClassName(event.dateConfidence)}`}>
@@ -179,7 +179,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
               {(event.parties.length > 0 || event.refs.length > 0) ? (
                 <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
                   {event.parties.slice(0, 5).map((party) => (
-                    <span key={party} className="rounded-md bg-background px-2 py-0.5 text-muted-foreground">
+                    <span key={party} className="rounded-md bg-[#EAEAE7] px-2 py-0.5 text-muted-foreground">
                       {party}
                     </span>
                   ))}
@@ -189,7 +189,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
                       key={ref}
                       type="button"
                       onClick={() => openSourceFile(ref)}
-                      className="inline-flex max-w-full items-center gap-1 rounded-md bg-background px-2 py-0.5 text-muted-foreground hover:text-foreground"
+                      className="inline-flex max-w-full items-center gap-1 rounded-md bg-[#EAEAE7] px-2 py-0.5 text-muted-foreground hover:text-foreground"
                     >
                       <span className="truncate">{getFileName(ref)}</span>
                       <ExternalLink className="h-3 w-3 shrink-0" />
@@ -207,7 +207,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
       </div>
 
       {sourceFiles.length > 0 ? (
-        <details className="mt-3 rounded-md border bg-muted/20 p-3">
+        <details className="mt-3 rounded-md border border-[#D6D3CC] bg-transparent p-3">
           <summary className="cursor-pointer select-none text-sm font-medium text-foreground">
             来源文件 {sourceFiles.length}
           </summary>
@@ -218,7 +218,7 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
                 key={filePath}
                 type="button"
                 onClick={() => openSourceFile(filePath)}
-                className="inline-flex max-w-full items-center gap-1 rounded-md bg-background px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#E0DDD6] bg-[#FAF9F5] px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground dark:bg-background"
               >
                 <span className="truncate">{filePath}</span>
                 <ExternalLink className="h-3 w-3 shrink-0" />
@@ -244,12 +244,12 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
 
 export function DegradedTimelineEventsCard({ summary }: { summary: string }) {
   return (
-    <div className="rounded-lg border bg-background p-3 text-sm shadow-sm">
+    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
       <div className="flex items-center gap-2 font-medium text-foreground">
         <CheckCircle2 className="h-4 w-4 text-emphasis" />
         时间线提取
       </div>
-      <div className="mt-2 flex items-start gap-2 rounded-md bg-muted/30 px-3 py-2 text-muted-foreground">
+      <div className="mt-2 flex items-start gap-2 rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-3 py-2 text-muted-foreground dark:bg-background">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
         <p className="whitespace-pre-wrap leading-6">
           {summary || "时间线提取结果详情暂不可用，可前往时间线面板查看完整事件。"}

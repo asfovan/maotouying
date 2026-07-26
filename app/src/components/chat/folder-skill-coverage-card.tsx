@@ -77,9 +77,9 @@ export function FolderSkillCoverageCard({
   }
 
   return (
-    <div className="rounded-xl border bg-background p-3 text-xs">
+    <div className="rounded-xl border bg-[#EEEEEA] p-3 text-xs dark:bg-muted">
       <div className="flex items-start gap-2">
-        <div className="mt-0.5 rounded-md bg-muted p-1.5 text-muted-foreground">
+        <div className="mt-0.5 rounded-md bg-[#FAF9F5] p-1.5 text-muted-foreground dark:bg-background">
           <Icon className="size-4" aria-hidden="true" />
         </div>
         <div className="min-w-0 flex-1">
@@ -103,7 +103,7 @@ export function FolderSkillCoverageCard({
           ["跳过", coverage.skipped],
           ["待处理", coverage.pending],
         ].map(([label, value]) => (
-          <div key={label} className="rounded-lg bg-muted/60 px-2 py-1.5">
+          <div key={label} className="rounded-lg border border-[#D6D3CC] bg-[#FAF9F5] px-2 py-1.5 dark:bg-background">
             <p className="text-muted-foreground">{label}</p>
             <p className="mt-0.5 text-sm font-medium text-foreground">{value}</p>
           </div>

@@ -90,7 +90,7 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
 
   if (toolCall && !toolCall.endedAt) {
     return (
-      <div className="rounded-lg border bg-background p-3 text-sm">
+      <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm dark:bg-muted">
         <div className="flex items-center gap-2 text-muted-foreground">
           <FilePenLine className="h-4 w-4" />
           <span>正在生成文本补丁</span>
@@ -137,7 +137,7 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
   }
 
   return (
-    <div className="space-y-3 rounded-lg border bg-background p-3 text-sm shadow-sm">
+    <div className="space-y-3 rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex flex-wrap items-center gap-2 font-medium">
@@ -186,7 +186,7 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
         </div>
       </div>
 
-      <p className="break-all rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
+      <p className="break-all rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-2 py-1 font-mono text-xs text-muted-foreground dark:bg-background">
         {result?.relativePath ?? result?.path ?? "未返回路径"}
       </p>
 
@@ -213,7 +213,7 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
       ) : null}
 
       {tooLargeForInlineDiff ? (
-        <div className="rounded-md border bg-muted/30 p-2 text-xs text-muted-foreground">
+        <div className="rounded-md border border-[#D6D3CC] bg-[#FAF9F5] p-2 text-xs text-muted-foreground dark:bg-background">
           <p>
             diff 较大：共 {result?.diffTotalLines ?? 0} 行，已折叠预览。
           </p>

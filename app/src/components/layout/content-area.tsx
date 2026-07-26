@@ -97,6 +97,9 @@ function FloatingAssistantPlaceholder() {
         <p className="mt-2 text-xs leading-5 text-muted-foreground">
           为避免两处同时编辑同一对话，主窗口暂时停用聊天内容。
         </p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
+          如需缩小至主窗口，直接关闭浮动窗口即可。
+        </p>
         <Button
           type="button"
           variant="outline"
@@ -161,6 +164,10 @@ export function ContentArea() {
   )
 
   useEffect(() => {
+    if (assistantWindowFloating) {
+      return
+    }
+
     let disposed = false
     void loadAssistantWindowLayoutState()
       .then((layout) => {
@@ -174,7 +181,7 @@ export function ContentArea() {
     return () => {
       disposed = true
     }
-  }, [])
+  }, [assistantWindowFloating])
 
   const handleAssistantHistoryLayoutChange = useCallback((
     next: ConversationSidebarLayoutState,
@@ -246,8 +253,6 @@ export function ContentArea() {
       }
       return renderLazyView(
         <ChatPanel
-          assistantWindowMode="docked"
-          onToggleAssistantWindowMode={restoreAssistantWindowFromMain}
           conversationSidebarLayout={{
             width: assistantWindowLayout.historySidebarWidth,
             collapsed: assistantWindowLayout.historySidebarCollapsed,

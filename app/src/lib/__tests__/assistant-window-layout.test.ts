@@ -4,6 +4,7 @@ import {
   ASSISTANT_HISTORY_SIDEBAR_MIN_WIDTH,
   DEFAULT_ASSISTANT_WINDOW_LAYOUT_STATE,
   normalizeAssistantWindowLayoutState,
+  resolveAssistantHistorySidebarCollapsed,
 } from "@/lib/assistant-window-layout"
 
 describe("assistant window layout", () => {
@@ -39,5 +40,11 @@ describe("assistant window layout", () => {
       historySidebarWidth: 264,
       historySidebarCollapsed: true,
     })
+  })
+
+  it("uses the live panel state after switching between window modes", () => {
+    expect(resolveAssistantHistorySidebarCollapsed(false, true)).toBe(true)
+    expect(resolveAssistantHistorySidebarCollapsed(true, false)).toBe(false)
+    expect(resolveAssistantHistorySidebarCollapsed(true, undefined)).toBe(true)
   })
 })

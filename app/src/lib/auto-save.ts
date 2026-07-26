@@ -1,5 +1,6 @@
 import { useChatStore } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
+import { normalizeWorkspaceCasePath } from "@/lib/workspace-session"
 import { saveChatHistory } from "./persist"
 
 const SAVE_DELAY_MS = 2000
@@ -9,12 +10,27 @@ export function setupAutoSave(): () => void {
   const writeQueuesByCase = new Map<string, Promise<void>>()
 
   const unsubscribe = useChatStore.subscribe((state) => {
-    if (state.isStreaming) return
+    if (
+      state.isStreaming
+      || !state.persistenceReady
+      || !state.persistenceCasePath
+      || state.persistenceRevision === state.persistedRevision
+    ) {
+      return
+    }
 
     const currentCase = useAppStore.getState().currentCase
     if (!currentCase) return
+    if (
+      normalizeWorkspaceCasePath(currentCase.path)
+      !== normalizeWorkspaceCasePath(state.persistenceCasePath)
+    ) {
+      return
+    }
 
-    const casePath = currentCase.path
+    const casePath = state.persistenceCasePath
+    const generation = state.persistenceGeneration
+    const revision = state.persistenceRevision
     const conversations = [...state.conversations]
     const messages = [...state.messages]
     const existingTimer = timersByCase.get(casePath)
@@ -26,6 +42,9 @@ export function setupAutoSave(): () => void {
       const next = previous
         .catch(() => {})
         .then(() => saveChatHistory(casePath, conversations, messages))
+        .then(() => {
+          useChatStore.getState().markPersistenceSaved(casePath, generation, revision)
+        })
         .catch((error) => {
           console.warn(`Failed to auto-save chat for ${casePath}:`, error)
         })

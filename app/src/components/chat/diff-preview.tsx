@@ -32,7 +32,7 @@ export function DiffPreview({ diff }: DiffPreviewProps) {
   const hiddenCount = lines.length - visibleLines.length
 
   return (
-    <div className="overflow-hidden rounded-md border bg-muted/30">
+    <div className="overflow-hidden rounded-md border border-[#D6D3CC] bg-[#FAF9F5] dark:bg-background">
       <pre className="max-h-80 overflow-auto py-2 text-xs leading-5">
         {visibleLines.map((line, index) => (
           <div
@@ -45,7 +45,7 @@ export function DiffPreview({ diff }: DiffPreviewProps) {
         ))}
       </pre>
       {shouldCollapse ? (
-        <div className="border-t bg-background/60 px-2 py-1">
+        <div className="border-t border-[#D6D3CC] bg-[#EAEAE7] px-2 py-1 dark:bg-muted">
           <Button
             type="button"
             variant="ghost"

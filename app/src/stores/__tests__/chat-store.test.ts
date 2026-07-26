@@ -12,6 +12,112 @@ describe("chat-store", () => {
     useChatStore.getState().reset()
   })
 
+  it("hydrates history and binds it to one case atomically", () => {
+    const conversations = [
+      { id: "older", title: "旧会话", createdAt: 1, updatedAt: 2 },
+      { id: "latest", title: "新会话", createdAt: 3, updatedAt: 4 },
+    ]
+    const messages = [
+      {
+        id: "9100",
+        role: "user" as const,
+        content: "历史消息",
+        timestamp: 5,
+        conversationId: "latest",
+      },
+    ]
+
+    useChatStore.getState().hydrateCaseHistory("E:/cases/demo", conversations, messages)
+
+    expect(useChatStore.getState()).toMatchObject({
+      conversations,
+      messages,
+      activeConversationId: "latest",
+      persistenceCasePath: "E:/cases/demo",
+      persistenceReady: true,
+      persistenceRevision: 0,
+      persistedRevision: 0,
+    })
+  })
+
+  it("detaches persistence while resetting for a case switch", () => {
+    useChatStore.getState().hydrateCaseHistory("E:/cases/demo", [], [])
+    const boundGeneration = useChatStore.getState().persistenceGeneration
+
+    useChatStore.getState().reset()
+
+    expect(useChatStore.getState()).toMatchObject({
+      conversations: [],
+      messages: [],
+      persistenceCasePath: null,
+      persistenceReady: false,
+      persistenceGeneration: boundGeneration + 1,
+      persistenceRevision: 0,
+      persistedRevision: 0,
+    })
+  })
+
+  it("ignores a completed save from an obsolete case binding", () => {
+    useChatStore.getState().hydrateCaseHistory("E:/cases/demo", [], [])
+    useChatStore.getState().createConversation()
+    const obsoleteGeneration = useChatStore.getState().persistenceGeneration
+
+    useChatStore.getState().reset()
+    useChatStore.getState().hydrateCaseHistory("E:/cases/demo", [], [])
+    useChatStore.getState().createConversation()
+    useChatStore.getState().markPersistenceSaved("E:/cases/demo", obsoleteGeneration, 1)
+
+    expect(useChatStore.getState().persistedRevision).toBe(0)
+  })
+
+  it("reuses an empty conversation instead of creating unlimited blank history entries", () => {
+    const first = useChatStore.getState().startNewConversation()
+    const revisionAfterFirstCreation = useChatStore.getState().persistenceRevision
+    const second = useChatStore.getState().startNewConversation()
+
+    expect(first.created).toBe(true)
+    expect(second).toEqual({
+      conversationId: first.conversationId,
+      created: false,
+    })
+    expect(useChatStore.getState().conversations).toHaveLength(1)
+    expect(useChatStore.getState().persistenceRevision).toBe(revisionAfterFirstCreation)
+  })
+
+  it("allows a new conversation after the previous one has messages", () => {
+    const first = useChatStore.getState().startNewConversation()
+    useChatStore.getState().addMessageToConversation(
+      first.conversationId,
+      "user",
+      "请分析合同。",
+    )
+
+    const second = useChatStore.getState().startNewConversation()
+
+    expect(second.created).toBe(true)
+    expect(second.conversationId).not.toBe(first.conversationId)
+    expect(useChatStore.getState().conversations).toHaveLength(2)
+  })
+
+  it("returns to an existing empty conversation before creating another one", () => {
+    const emptyConversationId = useChatStore.getState().createConversation()
+    const populatedConversationId = useChatStore.getState().createConversation()
+    useChatStore.getState().addMessageToConversation(
+      populatedConversationId,
+      "user",
+      "已有内容",
+    )
+
+    const result = useChatStore.getState().startNewConversation()
+
+    expect(result).toEqual({
+      conversationId: emptyConversationId,
+      created: false,
+    })
+    expect(useChatStore.getState().activeConversationId).toBe(emptyConversationId)
+    expect(useChatStore.getState().conversations).toHaveLength(2)
+  })
+
   it("adds a message to a specific conversation without depending on the active conversation", () => {
     const firstConversationId = useChatStore.getState().createConversation()
     const secondConversationId = useChatStore.getState().createConversation()

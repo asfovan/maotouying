@@ -30,4 +30,25 @@ describe("MarkdownContentRenderer", () => {
     expect(html).toContain("<th")
     expect(html).toContain("法院")
   })
+
+  it("exposes scoped surface variables for chat markdown elements", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer
+        content={[
+          "正文中的 `引用标签`。",
+          "",
+          "> 引用内容",
+          "",
+          "| 字段 | 内容 |",
+          "| --- | --- |",
+          "| 法院 | 成都 |",
+        ].join("\n")}
+      />,
+    )
+
+    expect(html).toContain("var(--markdown-inline-code-background")
+    expect(html).toContain("var(--markdown-blockquote-background")
+    expect(html).toContain("var(--markdown-table-header-background")
+    expect(html).toContain("var(--markdown-table-border")
+  })
 })

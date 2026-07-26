@@ -54,7 +54,10 @@ export function MarkdownContentRenderer({
           ),
           blockquote: ({ children, ...props }) => (
             <blockquote
-              className="border-l-4 border-border bg-muted/30 py-1 pl-4 italic text-muted-foreground"
+              className="border-l-4 border-border py-1 pl-4 italic text-muted-foreground"
+              style={{
+                backgroundColor: "var(--markdown-blockquote-background, color-mix(in srgb, var(--muted) 30%, transparent))",
+              }}
               {...props}
             >
               {children}
@@ -100,18 +103,46 @@ export function MarkdownContentRenderer({
             )
           },
           table: ({ children, ...props }) => (
-            <div className="my-2 overflow-x-auto rounded border border-border">
+            <div
+              className="my-2 overflow-x-auto rounded-lg border"
+              style={{
+                backgroundColor: "var(--markdown-table-body-background, transparent)",
+                borderColor: "var(--markdown-table-border, var(--border))",
+              }}
+            >
               <table className="w-full border-collapse text-xs" {...props}>{children}</table>
             </div>
           ),
           thead: ({ children, ...props }) => (
-            <thead className="bg-muted" {...props}>{children}</thead>
+            <thead
+              style={{
+                backgroundColor: "var(--markdown-table-header-background, var(--muted))",
+              }}
+              {...props}
+            >
+              {children}
+            </thead>
           ),
           th: ({ children, ...props }) => (
-            <th className="border border-border/80 bg-muted px-3 py-1.5 text-left font-semibold" {...props}>{children}</th>
+            <th
+              className="border px-3 py-2 text-left font-semibold"
+              style={{
+                backgroundColor: "var(--markdown-table-header-background, var(--muted))",
+                borderColor: "var(--markdown-table-border, var(--border))",
+              }}
+              {...props}
+            >
+              {children}
+            </th>
           ),
           td: ({ children, ...props }) => (
-            <td className="border border-border/60 px-3 py-1.5" {...props}>{children}</td>
+            <td
+              className="border px-3 py-2"
+              style={{ borderColor: "var(--markdown-table-border, var(--border))" }}
+              {...props}
+            >
+              {children}
+            </td>
           ),
         }}
       >

@@ -2,10 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import {
   ChevronDown,
   History,
-  Maximize2,
   MessageSquare,
   MessageSquarePlus,
-  Minimize2,
   Trash2,
 } from "lucide-react"
 import { normalizePath } from "@/lib/path-utils"
@@ -21,11 +19,13 @@ import {
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
+import { showToast } from "@/stores/toast-store"
 import { useChatSend } from "@/lib/use-chat-send"
 import { formatWorkingElapsed } from "@/lib/chat-working-status"
 import {
   ASSISTANT_HISTORY_SIDEBAR_MAX_WIDTH,
   ASSISTANT_HISTORY_SIDEBAR_MIN_WIDTH,
+  resolveAssistantHistorySidebarCollapsed,
 } from "@/lib/assistant-window-layout"
 import { cn } from "@/lib/utils"
 import { ChatInput } from "./chat-input"
@@ -126,8 +126,6 @@ function ConversationSidebar({
 interface ChatPanelProps {
   compact?: boolean
   conversationSidebarLayout?: ConversationSidebarLayout
-  assistantWindowMode?: "standalone" | "docked"
-  onToggleAssistantWindowMode?: () => unknown
   onToggleConversationSidebar?: () => void
   showConversationSidebar?: boolean
 }
@@ -144,13 +142,11 @@ export interface ConversationSidebarLayout extends ConversationSidebarLayoutStat
 export function ChatPanel({
   compact = false,
   conversationSidebarLayout,
-  assistantWindowMode,
-  onToggleAssistantWindowMode,
   onToggleConversationSidebar,
   showConversationSidebar,
 }: ChatPanelProps) {
   const activeConversationId = useChatStore((state) => state.activeConversationId)
-  const createConversation = useChatStore((state) => state.createConversation)
+  const startNewConversation = useChatStore((state) => state.startNewConversation)
   const allMessages = useChatStore((state) => state.messages)
   const isStreaming = useChatStore((state) => state.isStreaming)
   const streamingConversationId = useChatStore((state) => state.streamingConversationId)
@@ -279,10 +275,18 @@ export function ChatPanel({
     }
 
     const frameId = window.requestAnimationFrame(() => {
+      const panel = conversationSidebarPanelRef.current
+      if (!panel) {
+        return
+      }
+
       if (conversationSidebarLayout.collapsed) {
-        conversationSidebarPanelRef.current?.collapse()
+        panel.collapse()
       } else {
-        conversationSidebarPanelRef.current?.resize(conversationSidebarLayout.width)
+        if (panel.isCollapsed()) {
+          panel.expand()
+        }
+        panel.resize(conversationSidebarLayout.width)
       }
     })
     return () => window.cancelAnimationFrame(frameId)
@@ -298,31 +302,49 @@ export function ChatPanel({
   }, [onToggleConversationSidebar])
 
   const handleCreateConversation = useCallback(() => {
-    createConversation()
-  }, [createConversation])
+    if (isStreaming) {
+      showToast("请等待当前回复完成后再新建对话。", "warning")
+      return
+    }
+
+    startNewConversation()
+  }, [isStreaming, startNewConversation])
 
   const handleToggleResizableConversationSidebar = useCallback(() => {
     if (!conversationSidebarLayout) {
       return
     }
 
-    if (conversationSidebarLayout.collapsed) {
+    const panel = conversationSidebarPanelRef.current
+    const isCollapsed = resolveAssistantHistorySidebarCollapsed(
+      conversationSidebarLayout.collapsed,
+      panel?.isCollapsed(),
+    )
+
+    if (isCollapsed) {
       setRenderResizableConversationSidebar(true)
       conversationSidebarLayout.onChange({
         width: conversationSidebarLayout.width,
         collapsed: false,
       })
       window.requestAnimationFrame(() => {
-        conversationSidebarPanelRef.current?.resize(conversationSidebarLayout.width)
+        const nextPanel = conversationSidebarPanelRef.current
+        if (!nextPanel) {
+          return
+        }
+        if (nextPanel.isCollapsed()) {
+          nextPanel.expand()
+        }
+        nextPanel.resize(conversationSidebarLayout.width)
       })
       return
     }
 
-    const currentWidth = conversationSidebarPanelRef.current?.getSize().inPixels
+    const currentWidth = panel?.getSize().inPixels
     const nextWidth = typeof currentWidth === "number" && currentWidth > 0
       ? currentWidth
       : conversationSidebarLayout.width
-    conversationSidebarPanelRef.current?.collapse()
+    panel?.collapse()
     conversationSidebarLayout.onChange({
       width: nextWidth,
       collapsed: true,
@@ -468,16 +490,6 @@ export function ChatPanel({
   const toggleLabel = conversationSidebarLayout.collapsed
     ? "展开历史对话"
     : "隐藏历史对话"
-  const assistantWindowActionLabel = isStreaming
-    ? assistantWindowMode === "standalone"
-      ? "输出完成后可缩小至主窗口"
-      : "输出完成后可在浮动窗口打开"
-    : assistantWindowMode === "standalone"
-      ? "缩小至主窗口"
-      : "浮动窗口打开"
-  const AssistantWindowActionIcon = assistantWindowMode === "standalone"
-    ? Minimize2
-    : Maximize2
 
   return (
     <div className="assistant-history-layout relative h-full min-h-0 overflow-hidden bg-[#FAF9F5]">
@@ -527,25 +539,6 @@ export function ChatPanel({
             : conversationSidebarPixelWidth + 4,
         }}
       >
-        {assistantWindowMode && onToggleAssistantWindowMode ? (
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Button unstyled
-                  variant="ghost"
-                  type="button"
-                  onClick={() => void onToggleAssistantWindowMode()}
-                  className="flex size-7 items-center justify-center rounded-md border bg-[#FAF9F5] text-muted-foreground shadow-sm hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
-                  aria-label={assistantWindowActionLabel}
-                />
-              }
-            >
-              <AssistantWindowActionIcon className="size-3.5" aria-hidden="true" />
-            </TooltipTrigger>
-            <TooltipContent side="right">{assistantWindowActionLabel}</TooltipContent>
-          </Tooltip>
-        ) : null}
-
         <Tooltip>
           <TooltipTrigger
             render={

@@ -12,6 +12,7 @@ import type { RenderedSkillExecution } from "@/lib/skill-runner"
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { normalizeWorkspaceCasePath } from "@/lib/workspace-session"
+import { flushWorkspacePersistence } from "@/lib/workspace-persistence-queue"
 
 export const ASSISTANT_WINDOW_LABEL = "assistant"
 export const ASSISTANT_WINDOW_READY_EVENT = "assistant-window:ready"
@@ -54,11 +55,25 @@ let assistantWindowCreation: Promise<WebviewWindow> | null = null
 let assistantWindowReady = false
 let pendingSkillRunRequest: AssistantSkillRunRequest | null = null
 
-function currentAssistantChatSnapshot(): AssistantChatSnapshot {
+function currentAssistantChatSnapshot(): AssistantChatSnapshot | null {
   const appState = useAppStore.getState()
   const chatState = useChatStore.getState()
+  const currentCasePath = appState.currentCase
+    ? normalizeWorkspaceCasePath(appState.currentCase.path)
+    : null
+  const persistenceCasePath = chatState.persistenceCasePath
+    ? normalizeWorkspaceCasePath(chatState.persistenceCasePath)
+    : null
+  if (
+    !chatState.persistenceReady
+    || !chatState.persistenceCasePath
+    || currentCasePath !== persistenceCasePath
+  ) {
+    return null
+  }
+
   return {
-    casePath: appState.currentCase?.path ?? null,
+    casePath: chatState.persistenceCasePath,
     conversations: chatState.conversations,
     messages: chatState.messages,
     activeConversationId: chatState.activeConversationId,
@@ -67,11 +82,12 @@ function currentAssistantChatSnapshot(): AssistantChatSnapshot {
 
 function currentAssistantContext(includeChatSnapshot: boolean): AssistantWindowContext {
   const state = useAppStore.getState()
+  const chatSnapshot = includeChatSnapshot ? currentAssistantChatSnapshot() : null
   return {
     currentCase: state.currentCase,
     chatMentionMultiSelect: state.chatMentionMultiSelect,
     pendingChatMentions: state.pendingChatMentions.map((mention) => ({ ...mention })),
-    ...(includeChatSnapshot ? { chatSnapshot: currentAssistantChatSnapshot() } : {}),
+    ...(chatSnapshot ? { chatSnapshot } : {}),
   }
 }
 
@@ -87,15 +103,16 @@ export function applyAssistantChatSnapshot(snapshot: AssistantChatSnapshot): boo
     return false
   }
 
-  const chatState = useChatStore.getState()
-  chatState.reset()
-  chatState.setConversations(snapshot.conversations)
-  chatState.setMessages(snapshot.messages)
-  const activeConversationId = snapshot.activeConversationId
-    && snapshot.conversations.some((conversation) => conversation.id === snapshot.activeConversationId)
-    ? snapshot.activeConversationId
-    : [...snapshot.conversations].sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? null
-  chatState.setActiveConversation(activeConversationId)
+  if (!snapshot.casePath) {
+    return false
+  }
+
+  useChatStore.getState().hydrateCaseHistory(
+    snapshot.casePath,
+    snapshot.conversations,
+    snapshot.messages,
+    snapshot.activeConversationId,
+  )
   return true
 }
 
@@ -153,6 +170,14 @@ async function focusAssistantWindow(window: WebviewWindow) {
   }
   await window.show()
   await window.setFocus()
+}
+
+async function flushAssistantLayoutPersistence(): Promise<void> {
+  try {
+    await flushWorkspacePersistence()
+  } catch (error) {
+    showErrorToast(error, { operation: "同步 AI 助手布局" })
+  }
 }
 
 async function createAssistantWindow(): Promise<WebviewWindow> {
@@ -224,7 +249,13 @@ export async function dockAssistantWindowToMain(): Promise<boolean> {
   }
 
   try {
-    await emitTo("main", ASSISTANT_WINDOW_DOCK_EVENT, currentAssistantChatSnapshot())
+    await flushAssistantLayoutPersistence()
+    const chatSnapshot = currentAssistantChatSnapshot()
+    if (!chatSnapshot) {
+      showToast("当前案件的聊天历史尚未加载完成，请稍后重试。", "warning")
+      return false
+    }
+    await emitTo("main", ASSISTANT_WINDOW_DOCK_EVENT, chatSnapshot)
     await getCurrentWindow().hide()
     return true
   } catch (error) {
@@ -238,6 +269,7 @@ export async function restoreAssistantWindowFromMain(): Promise<boolean> {
     showToast("请等待当前回复完成后再还原独立助手窗口。", "warning")
     return false
   }
+  await flushAssistantLayoutPersistence()
   return openAssistantWindow()
 }
 

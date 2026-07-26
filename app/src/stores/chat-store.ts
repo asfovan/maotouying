@@ -81,10 +81,20 @@ export interface AddMessageOptions {
   modelMeta?: MessageModelMeta
 }
 
+export interface StartNewConversationResult {
+  conversationId: string
+  created: boolean
+}
+
 interface ChatState {
   conversations: Conversation[]
   activeConversationId: string | null
   messages: DisplayMessage[]
+  persistenceCasePath: string | null
+  persistenceReady: boolean
+  persistenceGeneration: number
+  persistenceRevision: number
+  persistedRevision: number
   isStreaming: boolean
   streamingConversationId: string | null
   streamingStartedAt: number | null
@@ -96,6 +106,7 @@ interface ChatState {
   maxHistoryMessages: number
 
   createConversation: () => string
+  startNewConversation: () => StartNewConversationResult
   deleteConversation: (id: string) => void
   setActiveConversation: (id: string | null) => void
   renameConversation: (id: string, title: string) => void
@@ -113,6 +124,17 @@ interface ChatState {
   ) => string | null
   setMessages: (messages: DisplayMessage[]) => void
   setConversations: (conversations: Conversation[]) => void
+  hydrateCaseHistory: (
+    casePath: string,
+    conversations: Conversation[],
+    messages: DisplayMessage[],
+    activeConversationId?: string | null,
+  ) => void
+  markPersistenceSaved: (
+    casePath: string,
+    generation: number,
+    revision: number,
+  ) => void
   setStreaming: (
     streaming: boolean,
     conversationId?: string | null,
@@ -197,6 +219,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
   conversations: [],
   activeConversationId: null,
   messages: [],
+  persistenceCasePath: null,
+  persistenceReady: false,
+  persistenceGeneration: 0,
+  persistenceRevision: 0,
+  persistedRevision: 0,
   isStreaming: false,
   streamingConversationId: null,
   streamingStartedAt: null,
@@ -219,8 +246,34 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => ({
       conversations: [newConversation, ...state.conversations],
       activeConversationId: id,
+      persistenceRevision: state.persistenceRevision + 1,
     }))
     return id
+  },
+
+  startNewConversation: () => {
+    const state = get()
+    const conversationIdsWithMessages = new Set(
+      state.messages.map((message) => message.conversationId),
+    )
+    const reusableConversation = state.conversations.find(
+      (conversation) => !conversationIdsWithMessages.has(conversation.id),
+    )
+
+    if (reusableConversation) {
+      if (state.activeConversationId !== reusableConversation.id) {
+        set({ activeConversationId: reusableConversation.id })
+      }
+      return {
+        conversationId: reusableConversation.id,
+        created: false,
+      }
+    }
+
+    return {
+      conversationId: get().createConversation(),
+      created: true,
+    }
   },
 
   deleteConversation: (id) => {
@@ -235,6 +288,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         conversations: remaining,
         messages: state.messages.filter((message) => message.conversationId !== id),
         activeConversationId: newActiveId,
+        persistenceRevision: state.persistenceRevision + 1,
       }
     })
   },
@@ -247,7 +301,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
         conversation.id === id
           ? { ...conversation, title, updatedAt: Date.now() }
           : conversation,
-        ),
+      ),
+      persistenceRevision: state.persistenceRevision + 1,
     })),
 
   addMessageToConversation: (conversationId, role, content, options) => {
@@ -284,6 +339,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return {
         messages: [...state.messages, newMessage],
         conversations: updatedConversations,
+        persistenceRevision: state.persistenceRevision + 1,
       }
     })
 
@@ -299,10 +355,58 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   setMessages: (messages) => {
     syncMessageCounter(messages)
-    set({ messages })
+    set((state) => ({
+      messages,
+      persistenceRevision: state.persistenceRevision + 1,
+    }))
   },
 
-  setConversations: (conversations) => set({ conversations }),
+  setConversations: (conversations) => set((state) => ({
+    conversations,
+    persistenceRevision: state.persistenceRevision + 1,
+  })),
+
+  hydrateCaseHistory: (casePath, conversations, messages, activeConversationId = null) => {
+    syncMessageCounter(messages)
+    const resolvedActiveConversationId = activeConversationId
+      && conversations.some((conversation) => conversation.id === activeConversationId)
+      ? activeConversationId
+      : [...conversations].sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? null
+
+    set((state) => ({
+      conversations,
+      activeConversationId: resolvedActiveConversationId,
+      messages,
+      persistenceCasePath: casePath,
+      persistenceReady: true,
+      persistenceGeneration: state.persistenceGeneration + 1,
+      persistenceRevision: 0,
+      persistedRevision: 0,
+      isStreaming: false,
+      streamingConversationId: null,
+      streamingStartedAt: null,
+      streamingContent: "",
+      streamingThinkingBlocks: [],
+      streamingStatusText: "",
+      streamingModelMeta: null,
+      ocrCachingFile: null,
+    }))
+  },
+
+  markPersistenceSaved: (casePath, generation, revision) =>
+    set((state) => {
+      if (
+        !state.persistenceReady
+        || state.persistenceCasePath !== casePath
+        || state.persistenceGeneration !== generation
+        || revision > state.persistenceRevision
+        || revision <= state.persistedRevision
+      ) {
+        return state
+      }
+
+      return { persistedRevision: revision }
+    }),
 
   setStreaming: (isStreaming, conversationId = null, modelMeta = null) =>
     set({
@@ -382,6 +486,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ? { ...conversation, updatedAt: Date.now() }
             : conversation,
         ),
+        persistenceRevision: state.persistenceRevision + 1,
       }
     }),
 
@@ -401,6 +506,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           ),
         }
       }),
+      persistenceRevision: state.persistenceRevision + 1,
     })),
 
   updateMessageParts: (messageId, updater) =>
@@ -413,6 +519,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             }
           : message,
       ),
+      persistenceRevision: state.persistenceRevision + 1,
     })),
 
   failPendingToolCallsInConversation: (conversationId, error) =>
@@ -458,6 +565,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
             }),
           }
         }),
+        persistenceRevision: state.persistenceRevision + 1,
       }
     }),
 
@@ -470,6 +578,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: state.messages.filter(
         (message) => message.conversationId !== state.activeConversationId,
       ),
+      persistenceRevision: state.persistenceRevision + 1,
     }))
   },
 
@@ -497,14 +606,20 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
       return {
         messages: state.messages.filter((message) => !trailingAssistantIds.includes(message.id)),
+        persistenceRevision: state.persistenceRevision + 1,
       }
     }),
 
   reset: () =>
-    set({
+    set((state) => ({
       conversations: [],
       activeConversationId: null,
       messages: [],
+      persistenceCasePath: null,
+      persistenceReady: false,
+      persistenceGeneration: state.persistenceGeneration + 1,
+      persistenceRevision: 0,
+      persistedRevision: 0,
       isStreaming: false,
       streamingConversationId: null,
       streamingStartedAt: null,
@@ -513,7 +628,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingStatusText: "",
       streamingModelMeta: null,
       ocrCachingFile: null,
-    }),
+    })),
 
   getActiveMessages: () => {
     const { messages, activeConversationId } = get()

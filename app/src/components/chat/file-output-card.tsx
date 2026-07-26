@@ -58,7 +58,7 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
 
   if (toolCall && !toolCall.endedAt) {
     return (
-      <div className="rounded-lg border bg-background p-3 text-sm">
+      <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm dark:bg-muted">
         <div className="flex items-center gap-2 text-muted-foreground">
           <FileText className="h-4 w-4" />
           <span>正在生成文本产出物</span>
@@ -84,7 +84,7 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
   const displayPath = result?.relativePath ?? result?.outputPath ?? "未返回路径"
 
   return (
-    <div className="rounded-lg border bg-background p-3 text-sm shadow-sm">
+    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2 font-medium">
@@ -109,7 +109,7 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
           </Button>
         ) : null}
       </div>
-      <p className="mt-2 break-all rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
+      <p className="mt-2 break-all rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-2 py-1 font-mono text-xs text-muted-foreground dark:bg-background">
         {displayPath}
       </p>
     </div>

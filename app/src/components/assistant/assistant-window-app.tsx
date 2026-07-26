@@ -13,7 +13,6 @@ import { TooltipProvider } from "@/components/ui/tooltip"
 import {
   applyAssistantWindowContextState,
   applyAssistantChatSnapshot,
-  dockAssistantWindowToMain,
   hideAssistantWindowOnClose,
   listenForAssistantSkillRun,
   listenForAssistantWindowContext,
@@ -179,15 +178,15 @@ export function AssistantWindowApp() {
         useAppStore.getState().setLlmConfig(llmConfig)
       }
       if (context.chatSnapshot) {
-        applyAssistantChatSnapshot(context.chatSnapshot)
-      } else {
-        useChatStore.getState().setConversations(savedChat.conversations)
-        useChatStore.getState().setMessages(savedChat.messages)
-        const latestConversation = [...savedChat.conversations]
-          .sort((left, right) => right.updatedAt - left.updatedAt)[0]
-        if (latestConversation) {
-          useChatStore.getState().setActiveConversation(latestConversation.id)
+        if (!applyAssistantChatSnapshot(context.chatSnapshot)) {
+          throw new Error("助手聊天快照与当前案件不一致。")
         }
+      } else {
+        useChatStore.getState().hydrateCaseHistory(
+          context.currentCase.path,
+          savedChat.conversations,
+          savedChat.messages,
+        )
       }
     } catch (loadError) {
       if (contextGeneration.current !== generation) {
@@ -312,8 +311,6 @@ export function AssistantWindowApp() {
               </div>
             ) : currentCase ? (
               <ChatPanel
-                assistantWindowMode="standalone"
-                onToggleAssistantWindowMode={dockAssistantWindowToMain}
                 conversationSidebarLayout={{
                   width: windowLayout.historySidebarWidth,
                   collapsed: windowLayout.historySidebarCollapsed,

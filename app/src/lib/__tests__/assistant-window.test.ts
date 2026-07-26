@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   }),
   showErrorToast: vi.fn(),
   showToast: vi.fn(),
+  flushWorkspacePersistence: vi.fn(async () => {}),
   currentWindow: {
     isMinimized: vi.fn(async () => false),
     unminimize: vi.fn(async () => {}),
@@ -40,6 +41,10 @@ vi.mock("@tauri-apps/api/window", () => ({
 vi.mock("@/stores/toast-store", () => ({
   showErrorToast: mocks.showErrorToast,
   showToast: mocks.showToast,
+}))
+
+vi.mock("@/lib/workspace-persistence-queue", () => ({
+  flushWorkspacePersistence: mocks.flushWorkspacePersistence,
 }))
 
 import {
@@ -77,6 +82,7 @@ describe("assistant window lifecycle", () => {
       assistantWindowFloating: false,
     })
     useAppStore.getState().resetWorkspaceSession("E:/cases/demo")
+    useChatStore.getState().hydrateCaseHistory("E:/cases/demo", [], [])
   })
 
   it("restores and focuses the existing singleton before syncing context", async () => {
@@ -126,6 +132,25 @@ describe("assistant window lifecycle", () => {
       }),
     )
     expect(mocks.currentWindow.hide).toHaveBeenCalledOnce()
+    expect(mocks.flushWorkspacePersistence).toHaveBeenCalledOnce()
+    expect(mocks.flushWorkspacePersistence.mock.invocationCallOrder[0])
+      .toBeLessThan(mocks.emitTo.mock.invocationCallOrder[0]!)
+  })
+
+  it("refuses to dock an unbound chat snapshot", async () => {
+    useChatStore.getState().reset()
+
+    await expect(dockAssistantWindowToMain()).resolves.toBe(false)
+
+    expect(mocks.emitTo).not.toHaveBeenCalledWith(
+      "main",
+      "assistant-window:dock-to-main",
+      expect.anything(),
+    )
+    expect(mocks.showToast).toHaveBeenCalledWith(
+      "当前案件的聊天历史尚未加载完成，请稍后重试。",
+      "warning",
+    )
   })
 
   it("keeps the assistant window open while a reply is streaming", async () => {
@@ -155,6 +180,22 @@ describe("assistant window lifecycle", () => {
       "请等待当前回复完成后再还原独立助手窗口。",
       "warning",
     )
+    expect(mocks.flushWorkspacePersistence).not.toHaveBeenCalled()
+  })
+
+  it("flushes the docked layout before restoring the floating window", async () => {
+    const existingWindow = {
+      isMinimized: vi.fn(async () => false),
+      unminimize: vi.fn(async () => {}),
+      show: vi.fn(async () => {}),
+      setFocus: vi.fn(async () => {}),
+    }
+    mocks.getByLabel.mockResolvedValue(existingWindow)
+
+    await expect(restoreAssistantWindowFromMain()).resolves.toBe(true)
+
+    expect(mocks.flushWorkspacePersistence).toHaveBeenCalledOnce()
+    expect(existingWindow.show).toHaveBeenCalledOnce()
   })
 
   it("reports window failures without leaving an unhandled rejection", async () => {

@@ -16,7 +16,7 @@ interface AnalysisResultPartProps {
 
 function UnknownAnalysisResultCard({ summary }: { summary: string }) {
   return (
-    <div className="rounded-lg border bg-background p-3 text-sm shadow-sm">
+    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
       <div className="font-medium text-foreground">分析结果</div>
       <p className="mt-2 whitespace-pre-wrap leading-6 text-muted-foreground">
         {summary || "当前版本暂不支持展示这类分析结果详情。"}

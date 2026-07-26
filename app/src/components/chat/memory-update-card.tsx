@@ -29,7 +29,7 @@ export function MemoryUpdateCard({
   const updatedAt = result.updatedAt ? new Date(result.updatedAt).toLocaleString("zh-CN") : null
 
   return (
-    <div className="space-y-2 rounded-lg border bg-background p-3 text-sm shadow-sm">
+    <div className="space-y-2 rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 space-y-1">
           <div className="flex items-center gap-2 font-medium">
@@ -42,7 +42,7 @@ export function MemoryUpdateCard({
         </div>
         {updatedAt ? <span className="text-xs text-muted-foreground">{updatedAt}</span> : null}
       </div>
-      <div className="rounded-md bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground">
+      <div className="rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-2.5 py-2 text-xs text-muted-foreground dark:bg-background">
         <p className="break-all font-mono">{result.path}</p>
         <p className="mt-1">revision {result.revision.slice(0, 12)}</p>
       </div>
