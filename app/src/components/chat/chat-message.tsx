@@ -31,6 +31,7 @@ import {
   formatChatMessageFullTime,
   formatChatMessageTime,
 } from "@/lib/chat-time"
+import { isFinalAssistantTextOutput } from "@/lib/chat-message-meta"
 
 interface ChatMessageProps {
   message: DisplayMessage
@@ -84,6 +85,7 @@ export function ChatMessage({
   const isUser = message.role === "user"
   const isAssistant = message.role === "assistant"
   const isToolProgressMessage = isAssistant && Boolean(message.toolCalls?.length)
+  const isFinalTextOutput = isFinalAssistantTextOutput(message)
   const hasParts = isAssistant && Boolean(message.parts?.length)
   const showParts = hasParts && hasRenderableParts(message.parts)
   const showToolCards = !hasParts && isToolProgressMessage && shouldRenderToolCallMessage(message)
@@ -156,7 +158,6 @@ export function ChatMessage({
         {hasParts && showParts ? (
           <MessagePartsRenderer
             parts={message.parts ?? []}
-            onRegenerate={onRegenerate}
             messageId={message.id}
             skillMeta={message.skillMeta}
           />
@@ -180,17 +181,17 @@ export function ChatMessage({
         )}
 
         {!hasParts && showToolCards ? (
-          <ToolCallCards message={message} onRegenerate={onRegenerate} />
+          <ToolCallCards message={message} />
         ) : null}
 
-        {isAssistant && (
+        {isAssistant && message.content.trim() && (
           <div className="flex items-center gap-1">
-            {message.content.trim() ? <CopyButton content={message.content} /> : null}
-            {currentCase && message.content.trim() && <SaveAssistantActions onSelectTarget={setSaveTarget} />}
-            {currentCase && message.content.trim() && (
+            <CopyButton content={message.content} />
+            {currentCase && <SaveAssistantActions onSelectTarget={setSaveTarget} />}
+            {currentCase && (
               <CommitToMemoryButton casePath={currentCase.path} content={message.content} />
             )}
-            {isLastAssistant && onRegenerate && (
+            {isFinalTextOutput && isLastAssistant && onRegenerate && (
               <ChatMessageActionButton
                 icon={RefreshCw}
                 label="重新生成"
@@ -201,7 +202,7 @@ export function ChatMessage({
                 ariaHidden={!hovered}
               />
             )}
-            {message.content.trim() || showParts ? (
+            {isFinalTextOutput ? (
               <AssistantMessageTimestamp timestamp={message.timestamp} />
             ) : null}
           </div>
@@ -252,10 +253,8 @@ function AssistantMessageTimestamp({ timestamp }: { timestamp: number }) {
 
 function ToolCallCards({
   message,
-  onRegenerate,
 }: {
   message: DisplayMessage
-  onRegenerate?: () => void
 }) {
   const cards = message.toolCalls?.map((toolCall) => {
     if (toolCall.name === "write_text_file") {
@@ -266,7 +265,6 @@ function ToolCallCards({
         <PatchProposalCard
           key={toolCall.id}
           toolCall={toolCall}
-          onRegenerate={onRegenerate}
         />
       )
     }

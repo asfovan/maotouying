@@ -127,7 +127,7 @@ export function DocumentDesensitizationHistorySidebar() {
               <FileClock className="mx-auto size-5 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
               <p className="mt-2 text-xs font-medium">暂无脱敏记录</p>
               <p className="mt-1 text-[11px] leading-5 text-[var(--skill-muted-foreground)]">
-                在材料面板右键 PDF、DOCX 或文本文件，选择“文档脱敏”。
+                在材料面板右键 PDF、DOCX 或文本文件，选择“应用技能 &gt; 文档脱敏”。
               </p>
             </div>
           </div>

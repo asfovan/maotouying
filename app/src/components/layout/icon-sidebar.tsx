@@ -13,7 +13,6 @@ import { useAppStore } from "@/stores/app-store"
 import { useUnreadAnnouncementCount } from "@/stores/announcement-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import type { WorkspaceView } from "@/types/workspace"
-import { openAssistantWindow } from "@/lib/assistant-window"
 import mainLogoUrl from "../../../logo.png"
 
 const NAV_ITEMS: readonly {
@@ -23,7 +22,6 @@ const NAV_ITEMS: readonly {
 }[] = [
   { view: "overview", icon: WORKSPACE_VIEW_ICONS.overview, label: "案件总览" },
   { view: "search", icon: WORKSPACE_VIEW_ICONS.search, label: "搜索" },
-  { view: "assistant", icon: WORKSPACE_VIEW_ICONS.assistant, label: "AI 助手" },
   { view: "commands", icon: WORKSPACE_VIEW_ICONS.commands, label: "技能中心" },
   { view: "workflows", icon: WORKSPACE_VIEW_ICONS.workflows, label: "工作流" },
   { view: "ocr-cache", icon: WORKSPACE_VIEW_ICONS["ocr-cache"], label: "OCR 预处理" },
@@ -143,9 +141,7 @@ export function IconSidebar({
               label,
               icon,
               active: activeWorkspaceView === view,
-              onClick: view === "assistant"
-                ? () => void openAssistantWindow()
-                : () => openWorkspaceView(view),
+              onClick: () => openWorkspaceView(view),
             }),
           )}
         </div>

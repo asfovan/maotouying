@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react"
-import { AlertTriangle, Check, FilePenLine, RefreshCw, X } from "lucide-react"
+import { AlertTriangle, Check, FilePenLine, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { DiffPreview } from "@/components/chat/diff-preview"
@@ -29,7 +29,6 @@ interface PatchProposalResult {
 interface PatchProposalCardProps {
   toolCall?: ToolCallRecord
   part?: Extract<MessagePart, { type: "patch" }>
-  onRegenerate?: () => void
 }
 
 function parseResult(result?: string): PatchProposalResult | null {
@@ -59,7 +58,7 @@ function statusBadge(status?: string) {
   }
 }
 
-export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposalCardProps) {
+export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
   const result = part
     ? {
         patchId: part.patchId,
@@ -177,12 +176,6 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
             <X />
             拒绝
           </Button>
-          {onRegenerate ? (
-            <Button type="button" variant="ghost" size="xs" onClick={onRegenerate}>
-              <RefreshCw />
-              重新生成
-            </Button>
-          ) : null}
         </div>
       </div>
 
@@ -192,7 +185,7 @@ export function PatchProposalCard({ toolCall, part, onRegenerate }: PatchProposa
 
       {status === "expired" ? (
         <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">
-          应用重启后完整补丁内容已失效，请点击“重新生成”后再审阅。
+          应用重启后完整补丁内容已失效，请让 AI 重新生成补丁后再审阅。
         </p>
       ) : null}
 

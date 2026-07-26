@@ -54,6 +54,8 @@ import {
 } from "./search-utils"
 import { formatSearchIndexedAt, useSearchView } from "./search-view-context"
 
+const SEARCH_CONTROLS_MIN_WIDTH = 254
+
 function SearchStatCard({
   label,
   value,
@@ -386,8 +388,8 @@ export function SearchPanel() {
           <ResizablePanel
             id="search-controls"
             panelRef={controlsPanelRef}
-            defaultSize={340}
-            minSize={254}
+            defaultSize={SEARCH_CONTROLS_MIN_WIDTH}
+            minSize={SEARCH_CONTROLS_MIN_WIDTH}
             maxSize="48%"
             groupResizeBehavior="preserve-pixel-size"
             className="min-w-0 overflow-hidden"

@@ -4,7 +4,10 @@ import { RefreshCw, TriangleAlert } from "lucide-react"
 import App from "./App"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { Button } from "@/components/ui/button"
+import { blockDisallowedAppContextMenu } from "@/lib/app-context-menu"
 import "./index.css"
+
+document.addEventListener("contextmenu", blockDisallowedAppContextMenu, true)
 
 const isAssistantWindow = new URLSearchParams(window.location.search).get("window") === "assistant"
 const RootApplication = isAssistantWindow

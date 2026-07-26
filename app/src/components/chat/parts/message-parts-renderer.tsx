@@ -11,7 +11,6 @@ import type { SkillExecutionMeta } from "@/stores/chat-store"
 
 interface MessagePartsRendererProps {
   parts: MessagePart[]
-  onRegenerate?: () => void
   messageId: string
   skillMeta?: SkillExecutionMeta
 }
@@ -24,7 +23,6 @@ export function hasRenderableParts(parts?: MessagePart[]): boolean {
 
 export function MessagePartsRenderer({
   parts,
-  onRegenerate,
   messageId,
   skillMeta,
 }: MessagePartsRendererProps) {
@@ -43,7 +41,6 @@ export function MessagePartsRenderer({
               <PatchProposalCard
                 key={`patch-${part.patchId}`}
                 part={part}
-                onRegenerate={onRegenerate}
               />
             )
           case "memory_update":
