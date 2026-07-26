@@ -2,7 +2,9 @@ import { load } from "@tauri-apps/plugin-store"
 import type { Case } from "@/types/case"
 import {
   DEFAULT_LLM_CONFIG,
+  EFFORT_LEVELS,
   THINKING_LEVELS,
+  type EffortLevel,
   type LlmConfig,
   type ThinkingLevel,
 } from "@/stores/app-store"
@@ -172,6 +174,7 @@ function llmConfigWithoutSecrets(config: LlmConfig) {
     maxContextSize: config.maxContextSize,
     selectedProvider: config.selectedProvider,
     selectedModel: config.selectedModel,
+    effortLevel: config.effortLevel,
     thinkingLevel: config.thinkingLevel,
     ocrApiUrl: config.ocrApiUrl,
     ocrModel: config.ocrModel,
@@ -232,6 +235,7 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
         : DEFAULT_LLM_CONFIG.maxContextSize,
     selectedProvider,
     selectedModel: normalizeModel(selectedProvider, getSavedModel(candidate)),
+    effortLevel: normalizeEffortLevel(candidate),
     thinkingLevel: normalizeThinkingLevel(candidate),
     ocrApiUrl: DEFAULT_LLM_CONFIG.ocrApiUrl,
     ocrModel: DEFAULT_LLM_CONFIG.ocrModel,
@@ -240,18 +244,35 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
   }
 }
 
+function normalizeEffortLevel(candidate: Record<string, unknown>): EffortLevel {
+  const raw = candidate.effortLevel
+  if (typeof raw === "string" && (EFFORT_LEVELS as readonly string[]).includes(raw)) {
+    return raw as EffortLevel
+  }
+
+  // 旧版把 GPT/Claude effort 与普通模型思考开关共存在 thinkingLevel 中。
+  if (candidate.thinkingLevel === "high" || candidate.thinkingLevel === "xhigh") {
+    return candidate.thinkingLevel
+  }
+
+  return DEFAULT_LLM_CONFIG.effortLevel
+}
+
 function normalizeThinkingLevel(candidate: Record<string, unknown>): ThinkingLevel {
   const raw = candidate.thinkingLevel
   if (typeof raw === "string") {
     if ((THINKING_LEVELS as readonly string[]).includes(raw)) {
       return raw as ThinkingLevel
     }
-    if (raw === "low" || raw === "medium") {
+    if (raw === "low" || raw === "medium" || raw === "xhigh") {
       return "high"
     }
   }
   if (candidate.thinkingEnabled === true) {
     return "high"
+  }
+  if (candidate.thinkingEnabled === false) {
+    return "off"
   }
   return DEFAULT_LLM_CONFIG.thinkingLevel
 }
@@ -288,11 +309,30 @@ function getSavedModel(candidate: Record<string, unknown>): string {
   return DEFAULT_LLM_CONFIG.selectedModel
 }
 
+function needsReasoningConfigMigration(raw: unknown): boolean {
+  if (!raw || typeof raw !== "object") return false
+  const candidate = raw as Record<string, unknown>
+  return !(
+    typeof candidate.effortLevel === "string"
+    && (EFFORT_LEVELS as readonly string[]).includes(candidate.effortLevel)
+  ) || !(
+    typeof candidate.thinkingLevel === "string"
+    && (THINKING_LEVELS as readonly string[]).includes(candidate.thinkingLevel)
+  ) || "thinkingEnabled" in candidate
+}
+
 export async function loadLlmConfig(): Promise<LlmConfig | null> {
   const store = await getStore()
   const raw = await store.get(LLM_CONFIG_KEY)
   const normalized = normalizeLlmConfig(raw)
-  if (!normalized || !(await isCredentialStoreAvailable())) {
+  if (!normalized) {
+    return null
+  }
+  const reasoningConfigNeedsMigration = needsReasoningConfigMigration(raw)
+  if (!(await isCredentialStoreAvailable())) {
+    if (reasoningConfigNeedsMigration) {
+      await store.set(LLM_CONFIG_KEY, normalized)
+    }
     return normalized
   }
 
@@ -337,6 +377,7 @@ export async function loadLlmConfig(): Promise<LlmConfig | null> {
 
   if (
     migratedLegacyKey
+    || reasoningConfigNeedsMigration
     || (
       raw
       && typeof raw === "object"

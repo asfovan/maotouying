@@ -1,5 +1,12 @@
 import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
-import { getProvider, normalizeModel, type ProviderDef, type ProviderId } from "@/lib/zhenguo-models"
+import { getLlmModelCapabilities } from "@/lib/llm-model-capabilities"
+import {
+  getModel,
+  getProvider,
+  normalizeModel,
+  type ProviderDef,
+  type ProviderId,
+} from "@/lib/zhenguo-models"
 import {
   parsedContentToolCallToRequest,
   parseContentToolCallsFromText,
@@ -113,50 +120,39 @@ function getMaxOutputTokens(config: LlmConfig): number {
   return Math.min(Math.max(Math.floor(config.maxContextSize / 8), 4096), 32000)
 }
 
-function getAnthropicThinkingBudget(config: LlmConfig): number {
-  const desired = config.thinkingLevel === "xhigh" ? 10000 : 4096
-  return Math.max(1024, Math.min(desired, getMaxOutputTokens(config) - 1))
-}
-
 function getSelectedApiKey(config: LlmConfig): string {
   return config.apiKeys[config.selectedProvider] ?? ""
 }
 
 // 各家 provider 的"原生 web 搜索"server-side tool schema。
-// 调用方在 config.webSearchEnabled 为 true 时,把返回值追加到请求体的 tools 数组里。
+// 只有用户偏好开启且当前模型能力登记为 native 时，才返回 server-side tool。
 //
-// 当前支持矩阵(2026-05):
+// 当前支持矩阵(2026-07):
 // - openai   :Responses API 的 `{type: "web_search"}` 已 GA,server-side 自动执行
 // - anthropic:Messages API 的 web_search_20260209 块在 stream 里需要单独的 server_tool_use
 //             / web_search_tool_result 解析路径,以及消息历史里完整保留这些块,本仓库
 //             尚未适配,先返回 null 让 UI 灰化
-// - glm      :chat completions 不接受非 function tool;web search 需走独立 Tool API
-//             `/api/paas/v4/web_search`,本仓库尚未接入,先返回 null 让 UI 灰化
+// - glm      :chat completions 不接受非 function tool；由应用层 web_search function tool
+//             适配独立 Tool API，因此这里没有原生 server tool
 // - minimax  :plugin_web_search 启用条件不明朗,实测会报"调用失败",先返回 null
 // - deepseek :API 层无内置 web search,只能切到其他模型
-function buildNativeWebSearchTool(providerId: ProviderId): Record<string, unknown> | null {
-  switch (providerId) {
-    case "openai":
-      return { type: "web_search" }
-    case "anthropic":
-      return null
-    case "glm":
-      return null
-    case "minimax":
-      return null
-    case "deepseek":
-      return null
-  }
+function buildNativeWebSearchTool(config: LlmConfig): Record<string, unknown> | null {
+  const capabilities = getLlmModelCapabilities(config)
+  return capabilities.webSearchEnabled && capabilities.webSearchMode === "native"
+    ? { type: "web_search" }
+    : null
 }
 
 export function providerSupportsNativeWebSearch(providerId: ProviderId): boolean {
-  return buildNativeWebSearchTool(providerId) !== null
+  const provider = getProvider(providerId)
+  return getModel(providerId, provider.defaultModel).webSearch === "native"
 }
 
 // GLM 走独立 Tool API,通过应用层 web_search function tool 暴露给模型。
 // 这里集中判断"是否走应用层适配",settings/工具栏 UI 取这个判断决定开关是否可用。
 function providerUsesApplicationWebSearch(providerId: ProviderId): boolean {
-  return providerId === "glm"
+  const provider = getProvider(providerId)
+  return getModel(providerId, provider.defaultModel).webSearch === "application"
 }
 
 // 总判断:当前 provider 是否能用联网搜索(原生 server tool 或应用层适配二者之一)。
@@ -273,12 +269,13 @@ function buildAnthropicMessagesBody(
 
   flushToolResults()
 
-  const thinkingOn = thinkingActive(config.thinkingLevel)
   const body: Record<string, unknown> = {
     model,
     max_tokens: getMaxOutputTokens(config),
     stream: true,
     messages: anthropicMessages,
+    thinking: { type: "adaptive" },
+    output_config: { effort: config.effortLevel },
   }
 
   if (systemParts.length > 0) {
@@ -295,11 +292,9 @@ function buildAnthropicMessagesBody(
       })
     }
   }
-  if (config.webSearchEnabled) {
-    const native = buildNativeWebSearchTool(config.selectedProvider)
-    if (native) {
-      anthropicTools.push(native)
-    }
+  const nativeWebSearch = buildNativeWebSearchTool(config)
+  if (nativeWebSearch) {
+    anthropicTools.push(nativeWebSearch)
   }
   if (anthropicTools.length > 0) {
     body.tools = anthropicTools
@@ -308,13 +303,6 @@ function buildAnthropicMessagesBody(
   if (options.toolChoice && options.tools?.length) {
     body.tool_choice = {
       type: options.toolChoice === "required" ? "any" : options.toolChoice,
-    }
-  }
-
-  if (thinkingOn) {
-    body.thinking = {
-      type: "enabled",
-      budget_tokens: getAnthropicThinkingBudget(config),
     }
   }
 
@@ -565,10 +553,6 @@ function buildChatReasoningDetails(blocks: ThinkingBlock[] | undefined): Array<R
     }))
 }
 
-function mapOpenAIChatReasoningEffort(level: ThinkingLevel): "high" | "max" {
-  return level === "xhigh" ? "max" : "high"
-}
-
 function applyOpenAIChatThinkingParams(
   body: Record<string, unknown>,
   providerId: ProviderId,
@@ -579,7 +563,7 @@ function applyOpenAIChatThinkingParams(
   if (providerId === "deepseek" || providerId === "glm") {
     body.thinking = { type: thinkingOn ? "enabled" : "disabled" }
     if (thinkingOn && providerId === "deepseek") {
-      body.reasoning_effort = mapOpenAIChatReasoningEffort(thinkingLevel)
+      body.reasoning_effort = "high"
     }
     return
   }
@@ -672,11 +656,9 @@ function buildChatCompletionsBody(
       })
     }
   }
-  if (config.webSearchEnabled) {
-    const native = buildNativeWebSearchTool(config.selectedProvider)
-    if (native) {
-      chatTools.push(native)
-    }
+  const nativeWebSearch = buildNativeWebSearchTool(config)
+  if (nativeWebSearch) {
+    chatTools.push(nativeWebSearch)
   }
   if (chatTools.length > 0) {
     body.tools = chatTools
@@ -891,9 +873,7 @@ function buildResponsesBody(
     input,
   }
 
-  body.reasoning = thinkingActive(config.thinkingLevel)
-    ? { effort: config.thinkingLevel, summary: "auto" }
-    : { effort: "none" }
+  body.reasoning = { effort: config.effortLevel, summary: "auto" }
 
   if (systemParts.length > 0) {
     body.instructions = systemParts.join("\n\n")
@@ -910,11 +890,9 @@ function buildResponsesBody(
       })
     }
   }
-  if (config.webSearchEnabled) {
-    const native = buildNativeWebSearchTool(config.selectedProvider)
-    if (native) {
-      responsesTools.push(native)
-    }
+  const nativeWebSearch = buildNativeWebSearchTool(config)
+  if (nativeWebSearch) {
+    responsesTools.push(nativeWebSearch)
   }
   if (responsesTools.length > 0) {
     body.tools = responsesTools
@@ -1156,7 +1134,6 @@ function parseResponsesResponse(payload: unknown): {
 }
 
 function buildAnthropicProvider(config: LlmConfig, provider: ProviderDef): ProviderConfig {
-  const thinkingEnabled = thinkingActive(config.thinkingLevel)
   return {
     url: buildProviderUrl(provider, "/v1/messages"),
     headers: {
@@ -1165,7 +1142,7 @@ function buildAnthropicProvider(config: LlmConfig, provider: ProviderDef): Provi
       "anthropic-version": "2023-06-01",
     },
     buildBody: (messages, options) => buildAnthropicMessagesBody(config, messages, options),
-    parseStream: (line) => parseAnthropicLine(line, thinkingEnabled),
+    parseStream: (line) => parseAnthropicLine(line, true),
     parseResponse: parseAnthropicResponse,
   }
 }

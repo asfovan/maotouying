@@ -1,6 +1,21 @@
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react"
+import { Settings2 } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { useMemo, type ReactNode } from "react"
-import { Brain, Globe } from "lucide-react"
+import { Label } from "@/components/ui/label"
+import {
+  Popover,
+  PopoverContent,
+  PopoverDescription,
+  PopoverHeader,
+  PopoverTitle,
+  PopoverTrigger,
+} from "@/components/ui/popover"
 import {
   Select,
   SelectContent,
@@ -8,13 +23,16 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { Label } from "@/components/ui/label"
-import { Toggle } from "@/components/ui/toggle"
+import { Slider } from "@/components/ui/slider"
+import { Switch } from "@/components/ui/switch"
+import { getLlmModelCapabilities } from "@/lib/llm-model-capabilities"
 import { cn } from "@/lib/utils"
+import {
+  EFFORT_LEVELS,
+  type EffortLevel,
+  type LlmConfig,
+} from "@/stores/app-store"
 import { useBalanceState } from "@/stores/auth-store"
-import type { LlmConfig } from "@/stores/app-store"
-import { providerSupportsWebSearch } from "@/lib/llm-providers"
 import {
   getConfiguredProviders,
   getModelLabel,
@@ -27,13 +45,16 @@ import {
 } from "@/lib/zhenguo-models"
 
 const NO_PROVIDER_VALUE = "__no_provider__"
+const EFFORT_LABELS: Record<EffortLevel, string> = {
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
+}
 
 interface LlmModelSelectorProps {
   className?: string
   config: LlmConfig
   onChange: (nextConfig: LlmConfig) => void
-  showThinkingToggle?: boolean
-  showWebSearchToggle?: boolean
   trailingContent?: ReactNode
   variant?: "compact" | "settings"
 }
@@ -42,8 +63,6 @@ export function LlmModelSelector({
   className,
   config,
   onChange,
-  showThinkingToggle = true,
-  showWebSearchToggle = true,
   trailingContent,
   variant = "compact",
 }: LlmModelSelectorProps) {
@@ -70,7 +89,6 @@ export function LlmModelSelector({
       ...config,
       selectedProvider: nextProvider.id,
       selectedModel: nextProvider.defaultModel,
-      thinkingLevel: nextProvider.supportsThinking ? config.thinkingLevel : "off",
     })
   }
 
@@ -84,31 +102,9 @@ export function LlmModelSelector({
     })
   }
 
-  function handleSettingsThinkingToggle(checked: boolean) {
-    if (!provider.supportsThinking) return
-    onChange({
-      ...config,
-      thinkingLevel: checked ? (provider.id === "openai" ? "xhigh" : "high") : "off",
-    })
-  }
-
-  const webSearchSupported = providerSupportsWebSearch(provider.id)
-  const thinkingEnabled = provider.supportsThinking && config.thinkingLevel !== "off"
-  const webSearchEnabled = webSearchSupported && config.webSearchEnabled
-
-  function handleSettingsWebSearchToggle(checked: boolean) {
-    if (!webSearchSupported) return
-    onChange({ ...config, webSearchEnabled: checked })
-  }
-
   if (variant === "settings") {
     return (
-      <div
-        className={cn(
-          "space-y-7",
-          className,
-        )}
-      >
+      <div className={cn("space-y-7", className)}>
         <div className="grid gap-4 sm:grid-cols-[minmax(180px,0.8fr)_minmax(260px,1.2fr)]">
           <div className="space-y-2">
             <Label htmlFor="settings-default-provider" className="text-xs font-normal text-muted-foreground">
@@ -123,9 +119,7 @@ export function LlmModelSelector({
                 id="settings-default-provider"
                 className="h-10 w-full rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
               >
-                <SelectValue>
-                  {() => providerLabel}
-                </SelectValue>
+                <SelectValue>{() => providerLabel}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {hasConfiguredProviders
@@ -148,17 +142,12 @@ export function LlmModelSelector({
             <Label htmlFor="settings-default-model" className="text-xs font-normal text-muted-foreground">
               模型
             </Label>
-            <Select
-              value={selectedModel}
-              onValueChange={handleModelChange}
-            >
+            <Select value={selectedModel} onValueChange={handleModelChange}>
               <SelectTrigger
                 id="settings-default-model"
                 className="h-10 w-full rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
               >
-                <SelectValue>
-                  {() => getModelLabel(provider.id, selectedModel)}
-                </SelectValue>
+                <SelectValue>{() => getModelLabel(provider.id, selectedModel)}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 {provider.models.map((model) => (
@@ -169,100 +158,15 @@ export function LlmModelSelector({
           </div>
         </div>
 
-        {showThinkingToggle || showWebSearchToggle ? (
-          <div className="space-y-3">
-            <div>
-              <p className="text-xs font-medium text-foreground">模型能力</p>
-              <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-                按需开启附加能力；不支持的能力会根据当前模型自动停用。
-              </p>
-            </div>
-
-            <div className="space-y-2" data-settings-capability-list>
-              {showThinkingToggle ? (
-                <Tooltip>
-                  <TooltipTrigger render={<span className="block w-full" />}>
-                    <Toggle
-                      id="settings-thinking-enabled"
-                      data-settings-capability="thinking"
-                      aria-label={thinkingEnabled ? "关闭深度思考" : "开启深度思考"}
-                      pressed={thinkingEnabled}
-                      onPressedChange={handleSettingsThinkingToggle}
-                      disabled={!provider.supportsThinking}
-                      className={cn(
-                        "h-auto min-h-16 w-full justify-between gap-4 rounded-[16px] bg-transparent px-4 py-3 text-left font-normal text-[#8E8980] hover:bg-[#EEEEEA] hover:text-[#8E8980] aria-pressed:bg-transparent aria-pressed:text-[#287D46] aria-pressed:hover:bg-[#EEEEEA] aria-pressed:hover:text-[#287D46]",
-                        !provider.supportsThinking && "text-muted-foreground/40",
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#EEEEEA]">
-                          <Brain className="size-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-xs font-medium">深度思考</span>
-                          <span className="mt-1 block text-[11px] leading-4 text-muted-foreground">
-                            提升复杂推理、长文分析与多步骤任务的处理能力。
-                          </span>
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-[11px] font-normal">
-                        {!provider.supportsThinking
-                          ? "不支持"
-                          : thinkingEnabled ? "已开启" : "未开启"}
-                      </span>
-                    </Toggle>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {!provider.supportsThinking
-                      ? "当前模型不支持深度思考"
-                      : thinkingEnabled ? "关闭深度思考" : "开启深度思考"}
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
-
-              {showWebSearchToggle ? (
-                <Tooltip>
-                  <TooltipTrigger render={<span className="block w-full" />}>
-                    <Toggle
-                      id="settings-web-search-enabled"
-                      data-settings-capability="web-search"
-                      aria-label={webSearchEnabled ? "关闭联网搜索" : "开启联网搜索"}
-                      pressed={webSearchEnabled}
-                      onPressedChange={handleSettingsWebSearchToggle}
-                      disabled={!webSearchSupported}
-                      className={cn(
-                        "h-auto min-h-16 w-full justify-between gap-4 rounded-[16px] bg-transparent px-4 py-3 text-left font-normal text-[#8E8980] hover:bg-[#EEEEEA] hover:text-[#8E8980] aria-pressed:bg-transparent aria-pressed:text-[#287D46] aria-pressed:hover:bg-[#EEEEEA] aria-pressed:hover:text-[#287D46]",
-                        !webSearchSupported && "text-muted-foreground/40",
-                      )}
-                    >
-                      <span className="flex min-w-0 items-center gap-3">
-                        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[#EEEEEA]">
-                          <Globe className="size-4" aria-hidden="true" />
-                        </span>
-                        <span className="min-w-0">
-                          <span className="block text-xs font-medium">联网搜索</span>
-                          <span className="mt-1 block text-[11px] leading-4 text-muted-foreground">
-                            允许模型检索公开网络信息，用于补充最新法规与资料。
-                          </span>
-                        </span>
-                      </span>
-                      <span className="shrink-0 text-[11px] font-normal">
-                        {!webSearchSupported
-                          ? "不支持"
-                          : webSearchEnabled ? "已开启" : "未开启"}
-                      </span>
-                    </Toggle>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {!webSearchSupported
-                      ? `${provider.label} 不支持联网搜索`
-                      : webSearchEnabled ? "关闭联网搜索" : "开启联网搜索"}
-                  </TooltipContent>
-                </Tooltip>
-              ) : null}
-            </div>
+        <div className="space-y-3">
+          <div>
+            <p className="text-xs font-medium text-foreground">模型能力</p>
+            <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+              此处与聊天输入框中的模型设置共享并自动保存。
+            </p>
           </div>
-        ) : null}
+          <ModelCapabilityControls config={config} onChange={onChange} variant="settings" />
+        </div>
 
         {trailingContent}
       </div>
@@ -315,18 +219,220 @@ export function LlmModelSelector({
         ))}
       </TechSelect>
 
-      {(showThinkingToggle || showWebSearchToggle) && (
-        <div className="inline-flex items-center gap-1">
-          {showThinkingToggle && provider.supportsThinking && (
-            <ThinkingToggle config={config} onChange={onChange} />
-          )}
-          {showWebSearchToggle && (
-            <WebSearchToggle config={config} provider={provider} onChange={onChange} />
-          )}
-        </div>
-      )}
+      <ModelSettingsPopover config={config} onChange={onChange} />
 
       {trailingContent}
+    </div>
+  )
+}
+
+interface ModelCapabilityControlsProps {
+  config: LlmConfig
+  onChange: (nextConfig: LlmConfig) => void
+  variant?: "popover" | "settings"
+}
+
+export function ModelCapabilityControls({
+  config,
+  onChange,
+  variant = "popover",
+}: ModelCapabilityControlsProps) {
+  const capabilities = getLlmModelCapabilities(config)
+  const settings = variant === "settings"
+
+  return (
+    <div
+      className={cn("space-y-4", settings && "rounded-[16px] bg-[#F4F2EC] p-4")}
+      data-model-capability-controls
+      data-reasoning-control={capabilities.reasoningControl}
+    >
+      {capabilities.reasoningControl === "effort" ? (
+        <EffortControl config={config} onChange={onChange} />
+      ) : (
+        <CapabilitySwitchRow
+          id={settings ? "settings-thinking-enabled" : "popover-thinking-enabled"}
+          checked={capabilities.thinkingEnabled}
+          description="提升复杂推理、长文分析与多步骤任务的处理能力。"
+          label="开启深度思考"
+          onCheckedChange={(checked) => {
+            onChange({ ...config, thinkingLevel: checked ? "high" : "off" })
+          }}
+        />
+      )}
+
+      <CapabilitySwitchRow
+        id={settings ? "settings-web-search-enabled" : "popover-web-search-enabled"}
+        checked={capabilities.webSearchEnabled}
+        description={
+          capabilities.webSearchSupported
+            ? "允许当前模型检索公开网络信息。"
+            : "当前模型不支持联网搜索"
+        }
+        disabled={!capabilities.webSearchSupported}
+        label="联网搜索"
+        onCheckedChange={(checked) => {
+          if (!capabilities.webSearchSupported) return
+          onChange({ ...config, webSearchEnabled: checked })
+        }}
+      />
+    </div>
+  )
+}
+
+function ModelSettingsPopover({ config, onChange }: ModelCapabilityControlsProps) {
+  return (
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            unstyled
+            variant="ghost"
+            type="button"
+            aria-label="模型设置"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          />
+        }
+      >
+        <Settings2 className="size-3.5" aria-hidden="true" />
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="start"
+        sideOffset={8}
+        className="w-[min(20rem,calc(100vw-2rem))] gap-4 rounded-xl p-4"
+      >
+        <PopoverHeader>
+          <PopoverTitle>模型设置</PopoverTitle>
+          <PopoverDescription className="text-xs">
+            调整会同步到“设置 → 默认模型”并自动保存。
+          </PopoverDescription>
+        </PopoverHeader>
+        <ModelCapabilityControls config={config} onChange={onChange} />
+      </PopoverContent>
+    </Popover>
+  )
+}
+
+function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, "variant">) {
+  const effortIndex = EFFORT_LEVELS.indexOf(config.effortLevel)
+  const [sliderPosition, setSliderPosition] = useState(effortIndex)
+
+  useEffect(() => {
+    setSliderPosition(effortIndex)
+  }, [effortIndex])
+
+  function getSliderValue(value: number | readonly number[]): number {
+    return typeof value === "number" ? value : (value[0] ?? effortIndex)
+  }
+
+  function commitEffortIndex(nextIndex: number) {
+    const snappedIndex = Math.max(0, Math.min(2, Math.round(nextIndex)))
+    const nextLevel = EFFORT_LEVELS[snappedIndex]
+    setSliderPosition(snappedIndex)
+    if (!nextLevel || nextLevel === config.effortLevel) return
+    onChange({ ...config, effortLevel: nextLevel })
+  }
+
+  function handleSliderKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const currentIndex = Math.round(sliderPosition)
+    let nextIndex: number | null = null
+
+    if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+      nextIndex = currentIndex - 1
+    } else if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+      nextIndex = currentIndex + 1
+    } else if (event.key === "Home") {
+      nextIndex = 0
+    } else if (event.key === "End") {
+      nextIndex = 2
+    }
+
+    if (nextIndex === null) return
+    event.preventDefault()
+    event.stopPropagation()
+    commitEffortIndex(nextIndex)
+  }
+
+  return (
+    <div
+      className="space-y-3"
+      data-model-capability="effort"
+      data-effort-level={config.effortLevel}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div>
+          <Label className="text-xs font-medium text-foreground">推理强度</Label>
+          <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
+            GPT 与 Claude 始终启用推理，可选择投入强度。
+          </p>
+        </div>
+        <span className="shrink-0 text-xs font-medium text-emphasis">
+          {EFFORT_LABELS[config.effortLevel]}
+        </span>
+      </div>
+      <div className="px-1.5" data-slider-snap="on-release">
+        <Slider
+          aria-label="推理强度"
+          min={0}
+          max={2}
+          step={0.01}
+          value={sliderPosition}
+          onKeyDownCapture={handleSliderKeyDown}
+          onValueChange={(value) => setSliderPosition(getSliderValue(value))}
+          onValueCommitted={(value) => commitEffortIndex(getSliderValue(value))}
+        />
+      </div>
+      <div className="grid grid-cols-3 text-[10px] text-muted-foreground" aria-hidden="true">
+        {EFFORT_LEVELS.map((level, index) => (
+          <span
+            key={level}
+            className={cn(
+              index === 1 && "text-center",
+              index === 2 && "text-right",
+              level === config.effortLevel && "font-medium text-foreground",
+            )}
+          >
+            {EFFORT_LABELS[level]}
+          </span>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+interface CapabilitySwitchRowProps {
+  checked: boolean
+  description: string
+  disabled?: boolean
+  id: string
+  label: string
+  onCheckedChange: (checked: boolean) => void
+}
+
+function CapabilitySwitchRow({
+  checked,
+  description,
+  disabled,
+  id,
+  label,
+  onCheckedChange,
+}: CapabilitySwitchRowProps) {
+  return (
+    <div
+      className={cn("flex items-center justify-between gap-4", disabled && "opacity-60")}
+      data-model-capability={id.includes("web-search") ? "web-search" : "thinking"}
+    >
+      <div className="min-w-0">
+        <Label htmlFor={id} className="text-xs font-medium text-foreground">{label}</Label>
+        <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{description}</p>
+      </div>
+      <Switch
+        id={id}
+        checked={checked}
+        disabled={disabled}
+        aria-label={label}
+        onCheckedChange={onCheckedChange}
+      />
     </div>
   )
 }
@@ -362,14 +468,12 @@ function TechSelect({ ariaLabel, children, disabled, onValueChange, value, value
       <SelectTrigger
         aria-label={ariaLabel}
         disabled={disabled}
-        className="h-8 w-fit min-w-0 overflow-hidden justify-start gap-1 border-0 bg-transparent px-1.5 font-mono text-[12px] shadow-none hover:bg-accent focus-visible:ring-ring"
+        className="h-8 w-fit min-w-0 justify-start gap-1 overflow-hidden border-0 bg-transparent px-1.5 font-mono text-[12px] shadow-none hover:bg-accent focus-visible:ring-ring"
       >
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emphasis" aria-hidden="true" />
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2d4793]" aria-hidden="true" />
         <SelectValue className="min-w-0 truncate text-foreground">{() => valueLabel}</SelectValue>
       </SelectTrigger>
-      <SelectContent>
-        {children}
-      </SelectContent>
+      <SelectContent>{children}</SelectContent>
     </Select>
   )
 }
@@ -392,105 +496,12 @@ function TechSelectItem({ children, disabled, selected, value }: TechSelectItemP
         <span
           className={cn(
             "h-1.5 w-1.5 rounded-full",
-            selected ? "bg-emphasis" : "bg-transparent",
+            selected ? "bg-[#2d4793]" : "bg-transparent",
           )}
           aria-hidden="true"
         />
         <span>{children}</span>
       </span>
     </SelectItem>
-  )
-}
-
-interface ThinkingToggleProps {
-  config: LlmConfig
-  onChange: (nextConfig: LlmConfig) => void
-}
-
-function ThinkingToggle({ config, onChange }: ThinkingToggleProps) {
-  const active = config.thinkingLevel !== "off"
-
-  function handleToggle() {
-    if (active) {
-      onChange({ ...config, thinkingLevel: "off" })
-      return
-    }
-    const nextLevel = config.selectedProvider === "openai" ? "xhigh" : "high"
-    onChange({ ...config, thinkingLevel: nextLevel })
-  }
-
-  const tooltip = active ? "关闭深度思考" : "开启深度思考"
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button unstyled
-            variant="ghost"
-            type="button"
-            aria-label={tooltip}
-            aria-pressed={active}
-            onClick={handleToggle}
-            className={cn(
-              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              active
-                ? "bg-control-pressed text-foreground hover:bg-control-pressed"
-                : "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-            )}
-          />
-        }
-      >
-        <Brain className="h-3.5 w-3.5" />
-      </TooltipTrigger>
-      <TooltipContent>{tooltip}</TooltipContent>
-    </Tooltip>
-  )
-}
-
-interface WebSearchToggleProps {
-  config: LlmConfig
-  provider: { id: ProviderId; label: string }
-  onChange: (nextConfig: LlmConfig) => void
-}
-
-function WebSearchToggle({ config, provider, onChange }: WebSearchToggleProps) {
-  const supported = providerSupportsWebSearch(provider.id)
-  const active = supported && config.webSearchEnabled
-
-  function handleToggle() {
-    if (!supported) return
-    onChange({ ...config, webSearchEnabled: !active })
-  }
-
-  const tooltip = !supported
-    ? `${provider.label} 不支持联网搜索`
-    : active
-      ? "关闭联网搜索"
-      : "开启联网搜索"
-
-  return (
-    <Tooltip>
-      <TooltipTrigger
-        render={
-          <Button unstyled
-            variant="ghost"
-            type="button"
-            aria-label={tooltip}
-            aria-pressed={active}
-            disabled={!supported}
-            onClick={handleToggle}
-            className={cn(
-              "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md bg-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-              !supported && "cursor-not-allowed text-muted-foreground/40",
-              supported && active && "bg-control-pressed text-foreground hover:bg-control-pressed",
-              supported && !active && "text-muted-foreground hover:bg-surface-hover hover:text-foreground",
-            )}
-          />
-        }
-      >
-        <Globe className="h-3.5 w-3.5" />
-      </TooltipTrigger>
-      <TooltipContent>{tooltip}</TooltipContent>
-    </Tooltip>
   )
 }

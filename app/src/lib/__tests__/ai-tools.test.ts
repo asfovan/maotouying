@@ -397,6 +397,22 @@ describe("ai-tools", () => {
     expect(names).not.toContain("run_timeline_extraction")
   })
 
+  it("exposes application web search only to a supported selected model", () => {
+    const glmNames = getAiToolDefinitions("general_chat", {
+      providerId: "glm",
+      selectedModel: "glm-5.1",
+      webSearchEnabled: true,
+    }).map((tool) => tool.function.name)
+    const unsupportedNames = getAiToolDefinitions("general_chat", {
+      providerId: "anthropic",
+      selectedModel: "claude-opus-4-8",
+      webSearchEnabled: true,
+    }).map((tool) => tool.function.name)
+
+    expect(glmNames).toContain("web_search")
+    expect(unsupportedNames).not.toContain("web_search")
+  })
+
   it("surfaces cache hits without triggering another read path", async () => {
     mocks.readCaseDocumentText.mockResolvedValue({
       text: "cached markdown",

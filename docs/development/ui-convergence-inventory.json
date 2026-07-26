@@ -407,6 +407,15 @@
       "modifications": "按 shadcn Base Nova 官方源码同步 Marker、MarkerIcon 与 MarkerContent，接入项目路径别名并用于聊天模型及运行状态。"
     },
     {
+      "module": "popover",
+      "upstream": "shadcn@4.13.0 base-nova/popover",
+      "status": "已同步",
+      "consumers": [
+        "src/components/llm/llm-model-selector.tsx"
+      ],
+      "modifications": "由本地 shadcn@4.13.0 Base Nova CLI 生成；业务层仅通过本地封装使用，未直接导入 Base UI。"
+    },
+    {
       "module": "progress",
       "upstream": "shadcn@4.1.2 base-nova/progress",
       "status": "已真机验证",
@@ -518,6 +527,15 @@
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API；遮罩复用全局 ui-modal-overlay 视觉。"
     },
     {
+      "module": "slider",
+      "upstream": "shadcn@4.13.0 base-nova/slider",
+      "status": "已同步",
+      "consumers": [
+        "src/components/llm/llm-model-selector.tsx"
+      ],
+      "modifications": "由本地 shadcn@4.13.0 Base Nova CLI 生成；用于 high/xhigh/max 三段式 effort 控制，扩大横向点击热区以支持按位置切档，选中态统一为 #2d4739，并增加 hover/拖动手势与 Thumb 缩放/ring 反馈。"
+    },
+    {
       "module": "sonner",
       "upstream": "shadcn@4.1.2 base-nova/sonner",
       "status": "已真机验证",
@@ -532,7 +550,8 @@
       "upstream": "shadcn@4.1.2 base-nova/switch",
       "status": "已真机验证",
       "consumers": [
-        "src/components/editor/markdown-editor-toolbar.tsx"
+        "src/components/editor/markdown-editor-toolbar.tsx",
+        "src/components/llm/llm-model-selector.tsx"
       ],
       "modifications": "同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。"
     },
@@ -597,9 +616,7 @@
       "module": "toggle",
       "upstream": "shadcn@4.1.2 base-nova/toggle",
       "status": "已同步",
-      "consumers": [
-        "src/components/llm/llm-model-selector.tsx"
-      ],
+      "consumers": [],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
     {
@@ -622,7 +639,6 @@
         "src/components/layout/icon-sidebar.tsx",
         "src/components/layout/workspace-files-panel.tsx",
         "src/components/layout/workspace-tabs.tsx",
-        "src/components/llm/llm-model-selector.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/timeline/timeline-file-list.tsx",
         "src/components/timeline/timeline-panel.tsx",
@@ -1251,8 +1267,16 @@
         "reason": "钱包订单列表的表头、横向滚动、空状态、订单操作与分页布局随 PHASE 10 Windows 真机验收。"
       },
       "toggle": {
+        "phase": "PHASE 11",
+        "reason": "模型能力入口已迁移到 Switch/Slider，当前无业务消费者；PHASE 11 收口时删除孤立组件或增加实际消费者后验收。"
+      },
+      "popover": {
         "phase": "PHASE 10",
-        "reason": "LLM 默认模型的深度思考与联网搜索 Toggle，其启用色、禁用态、Tooltip 和窄窗口同行布局随 PHASE 10 Windows 真机验收。"
+        "reason": "聊天模型设置 Popover 的向上定位、主窗口与紧凑助手窗口碰撞回退、Esc/点击外部关闭、键盘焦点，以及设置页/Popover 中联网禁用状态与提示随 PHASE 10 Windows 真机验收。"
+      },
+      "slider": {
+        "phase": "PHASE 10",
+        "reason": "GPT/Claude high/xhigh/max Slider 的连续自由拖动、释放后最近节点吸附、点击切档、方向键操作、high 左边界、焦点环和窄窗口标签布局随 PHASE 10 Windows 真机验收。"
       },
       "separator": {
         "phase": "PHASE 11",

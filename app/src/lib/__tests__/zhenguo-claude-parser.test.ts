@@ -57,6 +57,11 @@ describe("zhenguo claude parser", () => {
       .filter((event) => event !== null)
 
     expect(events).toEqual([
+      {
+        type: "thinking",
+        index: 0,
+        block: { type: "thinking", thinking: "" },
+      },
       { type: "content", delta: "你好" },
       {
         type: "thinking",
@@ -115,14 +120,18 @@ describe("zhenguo claude parser", () => {
     })
   })
 
-  it("does not emit a thinking placeholder when thinking is off", () => {
+  it("keeps Claude thinking enabled regardless of the ordinary-model switch", () => {
     const provider = getProviderConfig(makeClaudeConfig())
 
     expect(
       provider.parseStream(
         "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\"}}",
       ),
-    ).toBeNull()
+    ).toEqual({
+      type: "thinking",
+      index: 0,
+      block: { type: "thinking", thinking: "" },
+    })
   })
 
   it("parses openai responses streaming reasoning events", () => {

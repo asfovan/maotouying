@@ -82,7 +82,8 @@ describe("zhenguo body builders", () => {
     expect(body.system).toBe("System prompt A\n\nSystem prompt B")
     expect(body.max_tokens).toBe(25600)
     expect(body.tool_choice).toEqual({ type: "any" })
-    expect(body.thinking).toEqual({ type: "enabled", budget_tokens: 4096 })
+    expect(body.thinking).toEqual({ type: "adaptive" })
+    expect(body.output_config).toEqual({ effort: "xhigh" })
     expect(body.tools).toEqual([
       {
         name: "read_file",
@@ -226,31 +227,50 @@ describe("zhenguo body builders", () => {
     expect(body.reasoning_split).toBe(true)
   })
 
-  it("anthropic-style providers send thinking with a required budget_tokens value", () => {
-    const offProvider = getProviderConfig({ ...makeConfig("anthropic"), thinkingLevel: "off" })
-    const offBody = offProvider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-    expect(offBody.thinking).toBeUndefined()
-
-    for (const level of ["high", "xhigh"] as const) {
-      const provider = getProviderConfig({ ...makeConfig("anthropic"), thinkingLevel: level })
-      const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-      expect(body.thinking).toEqual({
-        type: "enabled",
-        budget_tokens: level === "xhigh" ? 10000 : 4096,
+  it("maps all effort levels to Claude adaptive thinking", () => {
+    for (const level of ["high", "xhigh", "max"] as const) {
+      const provider = getProviderConfig({
+        ...makeConfig("anthropic"),
+        effortLevel: level,
+        thinkingLevel: "off",
       })
+      const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+      expect(body.thinking).toEqual({ type: "adaptive" })
+      expect(body.output_config).toEqual({ effort: level })
     }
   })
 
-  it("maps thinking levels to responses reasoning effort and includes summary auto", () => {
-    for (const level of ["high", "xhigh"] as const) {
-      const provider = getProviderConfig({ ...makeConfig("openai"), thinkingLevel: level })
+  it("maps all effort levels to responses reasoning and includes summary auto", () => {
+    for (const level of ["high", "xhigh", "max"] as const) {
+      const provider = getProviderConfig({
+        ...makeConfig("openai"),
+        effortLevel: level,
+        thinkingLevel: "off",
+      })
       const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
       expect(body.reasoning).toEqual({ effort: level, summary: "auto" })
     }
+  })
 
-    const offProvider = getProviderConfig({ ...makeConfig("openai"), thinkingLevel: "off" })
-    const offBody = offProvider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-    expect(offBody.reasoning).toEqual({ effort: "none" })
+  it("does not send native search fields to unsupported models when the preference is on", () => {
+    for (const providerId of ["anthropic", "minimax", "deepseek"] as const) {
+      const provider = getProviderConfig({
+        ...makeConfig(providerId),
+        webSearchEnabled: true,
+      })
+      const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+      expect(body.tools).toBeUndefined()
+    }
+  })
+
+  it("adds the native search tool to supported OpenAI responses", () => {
+    const provider = getProviderConfig({
+      ...makeConfig("openai"),
+      webSearchEnabled: true,
+    })
+    const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+
+    expect(body.tools).toEqual([{ type: "web_search" }])
   })
 
   it("builds responses input with function call items and reasoning", () => {
@@ -262,7 +282,7 @@ describe("zhenguo body builders", () => {
 
     expect(body.model).toBe("gpt-5.6-terra")
     expect(body.store).toBe(false)
-    expect(body.reasoning).toEqual({ effort: "high", summary: "auto" })
+    expect(body.reasoning).toEqual({ effort: "xhigh", summary: "auto" })
     expect(body.tool_choice).toBe("required")
     expect(body.instructions).toBe("System prompt A\n\nSystem prompt B")
     expect(body.tools).toEqual([

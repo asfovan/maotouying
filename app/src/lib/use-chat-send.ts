@@ -5,6 +5,7 @@ import { HARD_TOOL_ROUND_LIMIT, runConversation } from "@/lib/ai-tool-runner"
 import { ApiError } from "@/lib/api-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { friendlyChatErrorMessage, isRemoteKeyRotatedMessage } from "@/lib/llm-errors"
+import { getLlmModelCapabilities } from "@/lib/llm-model-capabilities"
 import { buildMemoryPrompt } from "@/lib/memory-context"
 import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
@@ -33,7 +34,7 @@ import {
 } from "@/stores/chat-store"
 import type { ToolCallRequest } from "@/lib/llm-client"
 import type { FolderSkillCoverageReport } from "@/lib/folder-skill-types"
-import { normalizeModel } from "@/lib/zhenguo-models"
+import { getModel, getProvider, normalizeModel } from "@/lib/zhenguo-models"
 import { useAuthStore } from "@/stores/auth-store"
 import { activateMemoryScope } from "@/lib/memory-runtime"
 
@@ -651,6 +652,7 @@ export async function buildSystemMessages(params: {
   onProgress?: (message: string) => void
   webSearchEnabled?: boolean
   providerId?: "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
+  modelId?: string
   timelineWriteAllowed?: boolean
 }): Promise<LLMMessage[]> {
   const mentions = params.mentions ?? []
@@ -810,11 +812,19 @@ export async function buildSystemMessages(params: {
   )
   systemParts.push(...toolGuidance)
 
-  if (params.webSearchEnabled) {
+  const webSearchMode = params.providerId
+    ? getModel(
+        params.providerId,
+        params.modelId ?? getProvider(params.providerId).defaultModel,
+      ).webSearch
+    : "unsupported"
+  const webSearchEnabled = params.webSearchEnabled === true && webSearchMode !== "unsupported"
+
+  if (webSearchEnabled) {
     // GLM 走应用层 function tool(web_search),需要显式告诉模型工具名;
     // OpenAI 走原生 server tool,Anthropic 模型自动感知,不该提"工具名"——
     // 否则模型会去找一个不存在的 function tool。
-    if (params.providerId === "glm") {
+    if (webSearchMode === "application") {
       systemParts.push(
         "联网能力：用户已授权联网搜索，你可以调用 web_search(query, max_results?) 工具查询公开互联网信息。",
         "联网使用原则：",
@@ -833,7 +843,7 @@ export async function buildSystemMessages(params: {
     }
   } else {
     systemParts.push(
-      "联网说明：当前未授权联网搜索，你没有访问互联网的能力。如果用户的问题需要查互联网公开信息（例如最新法规、最新司法解释、新闻），请如实告知用户你目前不能联网，并建议用户在「设置 → 高级 → 允许联网搜索」开启后再问，或自行提供相关材料；不要伪造或臆测网络上的信息。",
+      "联网说明：当前模型未启用联网搜索，你没有访问互联网的能力。如果用户的问题需要查互联网公开信息（例如最新法规、最新司法解释、新闻），请如实告知用户你目前不能联网，并建议用户点击模型右侧的设置按钮或前往「设置 → 默认模型」调整后再问，或自行提供相关材料；不要伪造或臆测网络上的信息。",
     )
   }
 
@@ -1001,7 +1011,9 @@ export function useChatSend() {
         flush: flushStreamBuffer,
       }
 
-      const webSearchEnabled = activeLlmConfig.webSearchEnabled === true
+      const modelCapabilities = getLlmModelCapabilities(activeLlmConfig)
+      const webSearchEnabled = modelCapabilities.webSearchEnabled
+      const thinkingEnabled = modelCapabilities.thinkingEnabled
 
       try {
         setStreamingStatusText("正在整理案件上下文...")
@@ -1015,6 +1027,7 @@ export function useChatSend() {
           systemAddon: options.systemAddon,
           webSearchEnabled,
           providerId: activeLlmConfig.selectedProvider,
+          modelId: activeLlmConfig.selectedModel,
           timelineWriteAllowed,
           onProgress: (message) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -1048,6 +1061,7 @@ export function useChatSend() {
 
         const availableTools = getAiToolDefinitions("general_chat", {
           providerId: activeLlmConfig.selectedProvider,
+          selectedModel: activeLlmConfig.selectedModel,
           webSearchEnabled,
           mentionedFiles: workflowMentions,
           timelineWriteAllowed,
@@ -1139,7 +1153,7 @@ export function useChatSend() {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
-            if (activeLlmConfig.thinkingLevel === "off") {
+            if (!thinkingEnabled) {
               return
             }
             finalThinkingBlocks = blocks
@@ -1164,8 +1178,7 @@ export function useChatSend() {
             finalThinkingBlocks = []
 
             const toolCalls = createToolCallRecords(calls)
-            const filteredThinkingBlocks =
-              activeLlmConfig.thinkingLevel === "off" ? undefined : thinkingBlocks
+            const filteredThinkingBlocks = thinkingEnabled ? thinkingBlocks : undefined
             const messageId = addMessage("assistant", content, {
               toolCalls,
               thinkingBlocks: filteredThinkingBlocks,

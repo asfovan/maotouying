@@ -4,7 +4,7 @@
 > Windows 真机入口与操作步骤见 `ui-convergence-windows-guide.md`。
 
 - 当前状态：批次 1-5 已真机验收；PHASE 5、PHASE 6、PHASE 7、PHASE 8 与 PHASE 9 代码已迁移，等待 Windows 真机验收
-- UI 组件：20/30 已真机验证
+- UI 组件：20/32 已真机验证
 - Dialog/AlertDialog：14/42 已真机验证
 - 已验收批次：1、2、3、4、5
 - 当前门禁范围用户明确验收：是
@@ -36,6 +36,7 @@
 | label | shadcn@4.1.2 base-nova/label | 已真机验证 | — | 20 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | loading-state | 本地扩展 | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | marker | shadcn@4.13.0 base-nova/marker | 已同步 | PHASE 10：Chat Panel 的模型标识、流式状态、系统提示、工具状态与思考折叠标题随 PHASE 10 Windows 真机验收。 | 4 | 按 shadcn Base Nova 官方源码同步 Marker、MarkerIcon 与 MarkerContent，接入项目路径别名并用于聊天模型及运行状态。 |
+| popover | shadcn@4.13.0 base-nova/popover | 已同步 | PHASE 10：聊天模型设置 Popover 的向上定位、主窗口与紧凑助手窗口碰撞回退、Esc/点击外部关闭、键盘焦点，以及设置页/Popover 中联网禁用状态与提示随 PHASE 10 Windows 真机验收。 | 1 | 由本地 shadcn@4.13.0 Base Nova CLI 生成；业务层仅通过本地封装使用，未直接导入 Base UI。 |
 | progress | shadcn@4.1.2 base-nova/progress | 已真机验证 | — | 9 | 改用 Base UI Progress primitive，保留单一 value 与高度 className 的既有调用方式。 |
 | radio-group | shadcn@4.1.2 base-nova/radio-group | 已真机验证 | — | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | resizable | shadcn@4.1.2 base-nova/resizable | 已真机验证 | — | 3 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
@@ -43,13 +44,14 @@
 | select | shadcn@4.1.2 base-nova/select | 已真机验证 | — | 8 | 同步完整 Group/Label/Separator/滚动按钮接口，保留现有 Root/Trigger/Value API；Select List 增加 p-1 四边留白，与 Dropdown Menu 的选项面板边距保持一致。 |
 | separator | shadcn@4.1.2 base-nova/separator | 已同步 | PHASE 11：当前无业务消费者，PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | sheet | shadcn@4.1.2 base-nova/sheet | 已同步 | PHASE 9：文档脱敏字段编辑使用底部 Sheet；打开、关闭、遮罩、Esc、长规则滚动与最小窗口布局随 PHASE 9 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API；遮罩复用全局 ui-modal-overlay 视觉。 |
+| slider | shadcn@4.13.0 base-nova/slider | 已同步 | PHASE 10：GPT/Claude high/xhigh/max Slider 的连续自由拖动、释放后最近节点吸附、点击切档、方向键操作、high 左边界、焦点环和窄窗口标签布局随 PHASE 10 Windows 真机验收。 | 1 | 由本地 shadcn@4.13.0 Base Nova CLI 生成；用于 high/xhigh/max 三段式 effort 控制，扩大横向点击热区以支持按位置切档，选中态统一为 #2d4739，并增加 hover/拖动手势与 Thumb 缩放/ring 反馈。 |
 | sonner | shadcn@4.1.2 base-nova/sonner | 已真机验证 | — | 2 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
-| switch | shadcn@4.1.2 base-nova/switch | 已真机验证 | — | 1 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
+| switch | shadcn@4.1.2 base-nova/switch | 已真机验证 | — | 2 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
 | table | shadcn@4.1.2 base-nova/table | 已同步 | PHASE 10：钱包订单列表的表头、横向滚动、空状态、订单操作与分页布局随 PHASE 10 Windows 真机验收。 | 4 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 17 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
 | textarea | shadcn@4.1.2 base-nova/textarea | 已真机验证 | — | 12 | 保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
-| toggle | shadcn@4.1.2 base-nova/toggle | 已同步 | PHASE 10：LLM 默认模型的深度思考与联网搜索 Toggle，其启用色、禁用态、Tooltip 和窄窗口同行布局随 PHASE 10 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 21 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示；提示浮层禁用 pointer events，避免碰撞位移后遮挡触发按钮。 |
+| toggle | shadcn@4.1.2 base-nova/toggle | 已同步 | PHASE 11：模型能力入口已迁移到 Switch/Slider，当前无业务消费者；PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 20 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示；提示浮层禁用 pointer events，避免碰撞位移后遮挡触发按钮。 |
 | truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 15 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 
 ## Dialog / AlertDialog

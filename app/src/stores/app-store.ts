@@ -29,15 +29,18 @@ import type {
   WorkspaceView,
 } from "@/types/workspace"
 
-type ThinkingLevel = "off" | "high" | "xhigh"
+type EffortLevel = "high" | "xhigh" | "max"
+type ThinkingLevel = "off" | "high"
 
-const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high", "xhigh"]
+const EFFORT_LEVELS: readonly EffortLevel[] = ["high", "xhigh", "max"]
+const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high"]
 
 interface LlmConfig {
   apiKeys: ProviderApiKeys
   maxContextSize: number // max context window in characters
   selectedProvider: ProviderId
   selectedModel: string
+  effortLevel: EffortLevel
   thinkingLevel: ThinkingLevel
   ocrApiUrl: string
   ocrModel: string
@@ -115,6 +118,7 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   maxContextSize: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.6-luna",
+  effortLevel: "xhigh",
   thinkingLevel: "off",
   ocrApiUrl: OCR_API_URL,
   ocrModel: OCR_MODEL,
@@ -437,11 +441,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
 }))
 
-export { DEFAULT_LLM_CONFIG, THINKING_LEVELS }
+export { DEFAULT_LLM_CONFIG, EFFORT_LEVELS, THINKING_LEVELS }
 export type {
   AccountTab,
   AppState,
   ActiveView,
+  EffortLevel,
   LlmConfig,
   LlmSettingsSection,
   SettingsSection,

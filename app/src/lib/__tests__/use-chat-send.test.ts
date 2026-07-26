@@ -58,6 +58,37 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).not.toContain("不要误用 run_timeline_extraction")
   })
 
+  it("does not add networking guidance for unsupported models even when preference is on", async () => {
+    const [systemMessage] = await buildSystemMessages({
+      currentCase: null,
+      providerId: "anthropic",
+      modelId: "claude-opus-4-8",
+      webSearchEnabled: true,
+    })
+
+    expect(systemMessage?.content).not.toContain("用户已授权联网搜索")
+    expect(systemMessage?.content).toContain("当前模型未启用联网搜索")
+  })
+
+  it("adds the correct networking guidance for native and application search models", async () => {
+    const [openAiMessage] = await buildSystemMessages({
+      currentCase: null,
+      providerId: "openai",
+      modelId: "gpt-5.6-luna",
+      webSearchEnabled: true,
+    })
+    const [glmMessage] = await buildSystemMessages({
+      currentCase: null,
+      providerId: "glm",
+      modelId: "glm-5.1",
+      webSearchEnabled: true,
+    })
+
+    expect(openAiMessage?.content).toContain("模型自带的联网搜索功能")
+    expect(openAiMessage?.content).not.toContain("web_search(query")
+    expect(glmMessage?.content).toContain("web_search(query")
+  })
+
   it("treats file references as the only readable material scope", async () => {
     const [systemMessage] = await buildSystemMessages({
       currentCase: null,

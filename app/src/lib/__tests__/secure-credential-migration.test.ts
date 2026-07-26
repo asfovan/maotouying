@@ -142,6 +142,77 @@ describe("system secure credential migration", () => {
     expect(rewritten).toHaveProperty("baiduOcr", { mode: "office_document" })
   })
 
+  it.each([
+    ["xhigh", "xhigh", "high"],
+    ["high", "high", "high"],
+    ["off", "xhigh", "off"],
+  ] as const)(
+    "migrates legacy thinkingLevel=%s into separate effort and toggle settings",
+    async (legacyLevel, effortLevel, thinkingLevel) => {
+      mocks.values.set("llmConfig", {
+        selectedProvider: "openai",
+        selectedModel: "gpt-5.6-luna",
+        thinkingLevel: legacyLevel,
+        maxContextSize: 204800,
+      })
+
+      await expect(loadLlmConfig()).resolves.toMatchObject({
+        effortLevel,
+        thinkingLevel,
+      })
+      expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+        effortLevel,
+        thinkingLevel,
+      }))
+    },
+  )
+
+  it("keeps compatibility with the legacy thinkingEnabled boolean", async () => {
+    mocks.values.set("llmConfig", {
+      selectedProvider: "glm",
+      selectedModel: "glm-5.1",
+      thinkingEnabled: true,
+      maxContextSize: 204800,
+    })
+
+    await expect(loadLlmConfig()).resolves.toMatchObject({
+      effortLevel: "xhigh",
+      thinkingLevel: "high",
+    })
+    expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+      effortLevel: "xhigh",
+      thinkingLevel: "high",
+    }))
+  })
+
+  it("persists reasoning migration without dropping local keys when secure storage is unavailable", async () => {
+    mocks.available.mockResolvedValue(false)
+    mocks.values.set("llmConfig", {
+      selectedProvider: "glm",
+      selectedModel: "glm-5.1",
+      thinkingLevel: "xhigh",
+      maxContextSize: 204800,
+      apiKeys: {
+        openai: "",
+        anthropic: "",
+        glm: "local-glm-key",
+        minimax: "",
+        deepseek: "",
+      },
+    })
+
+    await expect(loadLlmConfig()).resolves.toMatchObject({
+      effortLevel: "xhigh",
+      thinkingLevel: "high",
+      apiKeys: { glm: "local-glm-key" },
+    })
+    expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+      effortLevel: "xhigh",
+      thinkingLevel: "high",
+      apiKeys: expect.objectContaining({ glm: "local-glm-key" }),
+    }))
+  })
+
   it("writes provider keys to secure storage and persists only non-secret settings", async () => {
     const config = {
       apiKeys: {
@@ -153,6 +224,7 @@ describe("system secure credential migration", () => {
       },
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
+      effortLevel: "max",
       thinkingLevel: "off",
       maxContextSize: 204800,
       ocrApiUrl: "",
@@ -174,6 +246,7 @@ describe("system secure credential migration", () => {
     expect(persisted).toEqual(expect.objectContaining({
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
+      effortLevel: "max",
     }))
     expect(persisted).not.toHaveProperty("apiKeys")
     expect(persisted).toHaveProperty("baiduOcr", { mode: "document_parse" })
@@ -215,6 +288,7 @@ describe("system secure credential migration", () => {
       },
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
+      effortLevel: "xhigh",
       thinkingLevel: "off",
       maxContextSize: 204800,
       ocrApiUrl: "",

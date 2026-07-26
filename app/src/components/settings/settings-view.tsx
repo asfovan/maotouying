@@ -769,8 +769,6 @@ function DefaultModelSection({
         className="w-full"
         config={draftLlmConfig}
         onChange={persistLlmConfig}
-        showThinkingToggle
-        showWebSearchToggle
         variant="settings"
       />
     </section>

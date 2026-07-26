@@ -14,7 +14,7 @@ import { webSearchTool } from "@/lib/ai-tools/web-search"
 import { readMemoryTool } from "@/lib/ai-tools/read-memory"
 import { writeMemoryTool } from "@/lib/ai-tools/write-memory"
 import { buildMentionContext } from "@/lib/ai-tools/mention-context"
-import type { ProviderId } from "@/lib/zhenguo-models"
+import { getModel, getProvider, type ProviderId } from "@/lib/zhenguo-models"
 import { createToolCallRecords } from "@/lib/ai-tools/tool-call-records"
 import {
   executeRegisteredTool,
@@ -57,13 +57,19 @@ const WEB_TOOL_NAMES = new Set<string>([webSearchTool.name])
 
 export interface GetAiToolDefinitionsOptions {
   providerId?: ProviderId
+  selectedModel?: string
   webSearchEnabled?: boolean
   mentionedFiles?: readonly AiToolReference[]
   timelineWriteAllowed?: boolean
 }
 
-function providerUsesApplicationWebSearch(providerId: ProviderId | undefined): boolean {
-  return providerId === "glm"
+function modelUsesApplicationWebSearch(
+  providerId: ProviderId | undefined,
+  selectedModel: string | undefined,
+): boolean {
+  if (!providerId) return false
+  const provider = getProvider(providerId)
+  return getModel(providerId, selectedModel ?? provider.defaultModel).webSearch === "application"
 }
 
 export { assertWithinCase, buildMentionContext, createToolCallRecords }
@@ -89,7 +95,8 @@ export function getAiToolDefinitions(
     all = all.filter((tool) => !hiddenForFileReferences.has(tool.function.name))
   }
   const exposeWebSearch =
-    options.webSearchEnabled === true && providerUsesApplicationWebSearch(options.providerId)
+    options.webSearchEnabled === true
+    && modelUsesApplicationWebSearch(options.providerId, options.selectedModel)
   if (exposeWebSearch) {
     return all
   }

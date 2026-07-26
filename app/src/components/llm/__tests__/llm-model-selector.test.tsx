@@ -1,7 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it, vi } from "vitest"
-import { LlmModelSelector } from "@/components/llm/llm-model-selector"
-import { useAppStore } from "@/stores/app-store"
+import {
+  LlmModelSelector,
+  ModelCapabilityControls,
+} from "@/components/llm/llm-model-selector"
+import { useAppStore, type LlmConfig } from "@/stores/app-store"
 
 const mocks = vi.hoisted(() => ({
   balanceState: {
@@ -17,6 +20,24 @@ vi.mock("@/stores/auth-store", () => ({
   useBalanceState: () => mocks.balanceState,
 }))
 
+function makeConfig(
+  provider: LlmConfig["selectedProvider"],
+  model: string,
+  overrides: Partial<LlmConfig> = {},
+): LlmConfig {
+  const current = useAppStore.getState().llmConfig
+  return {
+    ...current,
+    apiKeys: {
+      ...current.apiKeys,
+      [provider]: "shared-key",
+    },
+    selectedProvider: provider,
+    selectedModel: model,
+    ...overrides,
+  }
+}
+
 describe("LlmModelSelector", () => {
   beforeEach(() => {
     Object.assign(mocks.balanceState, {
@@ -28,77 +49,127 @@ describe("LlmModelSelector", () => {
     })
   })
 
-  it("shows the original thinking and web-search controls for OpenAI", () => {
-    const config = {
-      ...useAppStore.getState().llmConfig,
-      apiKeys: {
-        ...useAppStore.getState().llmConfig.apiKeys,
-        openai: "shared-key",
-        anthropic: "shared-key",
-      },
-      selectedProvider: "openai" as const,
-      selectedModel: "gpt-5.6-luna",
-    }
-
+  it("shows the three-step effort slider for GPT and no thinking switch", () => {
     const html = renderToStaticMarkup(
-      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+      <LlmModelSelector
+        config={makeConfig("openai", "gpt-5.6-luna")}
+        onChange={() => undefined}
+        variant="settings"
+      />,
     )
 
     expect(html).toContain("OpenAI")
-    expect(html).toContain("settings-default-provider")
-    expect(html).toContain("settings-thinking-enabled")
+    expect(html).toContain('data-reasoning-control="effort"')
+    expect(html).toContain('data-model-capability="effort"')
+    expect(html).toContain("推理强度")
+    expect(html).toContain("xhigh")
+    expect(html).toContain("data-horizontal:h-5")
+    expect(html).toContain("bg-[#2d4739]")
+    expect(html).toContain('data-slider-snap="on-release"')
+    expect(html).toContain("px-1.5")
+    expect(html).not.toContain("settings-thinking-enabled")
     expect(html).toContain("settings-web-search-enabled")
-    expect(html).toContain("深度思考")
-    expect(html).toContain("联网搜索")
-    expect(html).toContain("模型能力")
-    expect(html).toContain('data-settings-capability="thinking"')
-    expect(html).toContain('data-settings-capability="web-search"')
-    expect(html.match(/min-h-16 w-full/g)).toHaveLength(2)
   })
 
-  it("keeps Anthropic separate and disables unsupported web search", () => {
-    const config = {
-      ...useAppStore.getState().llmConfig,
-      apiKeys: {
-        ...useAppStore.getState().llmConfig.apiKeys,
-        openai: "shared-key",
-        anthropic: "shared-key",
-      },
-      selectedProvider: "anthropic" as const,
-      selectedModel: "claude-opus-4-8",
-    }
-
+  it("shows the effort slider for Claude and disables unsupported web search", () => {
     const html = renderToStaticMarkup(
-      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+      <LlmModelSelector
+        config={makeConfig("anthropic", "claude-opus-4-8", { webSearchEnabled: true })}
+        onChange={() => undefined}
+        variant="settings"
+      />,
     )
 
     expect(html).toContain("Anthropic")
-    expect(html).toContain("settings-thinking-enabled")
-    expect(html).toContain("settings-web-search-enabled")
+    expect(html).toContain('data-reasoning-control="effort"')
+    expect(html).not.toContain("settings-thinking-enabled")
+    expect(html).toContain("当前模型不支持联网搜索")
     expect(html).toContain("disabled")
   })
 
-  it("marks enabled capabilities as pressed for the green active state", () => {
-    const config = {
-      ...useAppStore.getState().llmConfig,
-      apiKeys: {
-        ...useAppStore.getState().llmConfig.apiKeys,
-        openai: "shared-key",
-        anthropic: "shared-key",
-      },
-      selectedProvider: "openai" as const,
-      selectedModel: "gpt-5.6-luna",
-      thinkingLevel: "xhigh" as const,
-      webSearchEnabled: true,
-    }
-
+  it("shows thinking and web-search switches for GLM instead of an effort slider", () => {
     const html = renderToStaticMarkup(
-      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+      <LlmModelSelector
+        config={makeConfig("glm", "glm-5.1", {
+          thinkingLevel: "high",
+          webSearchEnabled: true,
+        })}
+        onChange={() => undefined}
+        variant="settings"
+      />,
     )
 
-    expect(html.match(/aria-pressed="true"/g)).toHaveLength(2)
-    expect(html).toContain("aria-pressed:text-[#287D46]")
-    expect(html).toContain("hover:bg-[#EEEEEA]")
+    expect(html).toContain('data-reasoning-control="toggle"')
+    expect(html).toContain("settings-thinking-enabled")
+    expect(html).toContain("开启深度思考")
+    expect(html).not.toContain('data-model-capability="effort"')
+    expect(html).toContain("settings-web-search-enabled")
+    expect(html).not.toContain("当前模型不支持联网搜索")
+  })
+
+  it.each([
+    ["minimax", "MiniMax-M2.7"],
+    ["deepseek", "deepseek-v4-pro"],
+  ] as const)("shows the thinking switch and disabled search for %s", (provider, model) => {
+    const html = renderToStaticMarkup(
+      <ModelCapabilityControls
+        config={makeConfig(provider, model, { webSearchEnabled: true })}
+        onChange={() => undefined}
+        variant="settings"
+      />,
+    )
+
+    expect(html).toContain('data-reasoning-control="toggle"')
+    expect(html).toContain("settings-thinking-enabled")
+    expect(html).toContain("当前模型不支持联网搜索")
+  })
+
+  it("uses the same global capability values in settings and popover controls", () => {
+    const config = makeConfig("openai", "gpt-5.6-sol", {
+      effortLevel: "max",
+      webSearchEnabled: true,
+    })
+    const settingsHtml = renderToStaticMarkup(
+      <ModelCapabilityControls config={config} onChange={() => undefined} variant="settings" />,
+    )
+    const popoverHtml = renderToStaticMarkup(
+      <ModelCapabilityControls config={config} onChange={() => undefined} />,
+    )
+
+    for (const html of [settingsHtml, popoverHtml]) {
+      expect(html).toContain("max")
+      expect(html).toContain("联网搜索")
+      expect(html).toContain("允许当前模型检索公开网络信息。")
+      expect(html).not.toContain("补充最新法规与资料")
+      expect(html).not.toContain("当前模型不支持联网搜索")
+    }
+  })
+
+  it.each(["high", "xhigh", "max"] as const)(
+    "renders the selected %s effort step",
+    (effortLevel) => {
+      const html = renderToStaticMarkup(
+        <ModelCapabilityControls
+          config={makeConfig("openai", "gpt-5.6-luna", { effortLevel })}
+          onChange={() => undefined}
+        />,
+      )
+
+      expect(html).toContain(`data-effort-level="${effortLevel}"`)
+    },
+  )
+
+  it("replaces the compact Brain and Globe actions with one model settings trigger", () => {
+    const html = renderToStaticMarkup(
+      <LlmModelSelector
+        config={makeConfig("openai", "gpt-5.6-luna")}
+        onChange={() => undefined}
+      />,
+    )
+
+    expect(html).toContain('aria-label="模型设置"')
+    expect(html).not.toContain('aria-label="开启深度思考"')
+    expect(html).not.toContain('aria-label="开启联网搜索"')
   })
 
   it("keeps the selected gateway model visible when the fresh balance is zero", () => {
@@ -107,19 +178,12 @@ describe("LlmModelSelector", () => {
       freshness: "fresh",
       verifiedAt: Date.now(),
     })
-    const config = {
-      ...useAppStore.getState().llmConfig,
-      apiKeys: {
-        ...useAppStore.getState().llmConfig.apiKeys,
-        openai: "shared-key",
-        anthropic: "shared-key",
-      },
-      selectedProvider: "openai" as const,
-      selectedModel: "gpt-5.6-sol",
-    }
-
     const html = renderToStaticMarkup(
-      <LlmModelSelector config={config} onChange={() => undefined} variant="settings" />,
+      <LlmModelSelector
+        config={makeConfig("openai", "gpt-5.6-sol")}
+        onChange={() => undefined}
+        variant="settings"
+      />,
     )
 
     expect(html).toContain("OpenAI（余额不足）")
