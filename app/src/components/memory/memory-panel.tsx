@@ -10,7 +10,6 @@ import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/compo
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { estimateTokens } from "@/lib/cjk-token-estimator"
-import { notifyMemoryChanged } from "@/lib/memory-events"
 import { invalidateMemoryCache } from "@/lib/memory-runtime"
 import { EMPTY_MEMORY_REVISION, readMemory, StaleMemoryRevisionError, writeMemory } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
@@ -114,9 +113,6 @@ export function MemoryPanel() {
       invalidateMemoryCache(scope === "global"
         ? { scope, userId: userId! }
         : { scope, casePath: target.casePath! })
-      await notifyMemoryChanged(scope === "global"
-        ? { scope, userId: userId!, revision: result.document.revision }
-        : { scope, casePath: target.casePath!, revision: result.document.revision })
       bumpDataVersion()
       showToast(scope === "global" ? "全局记忆已保存" : "案件记忆已保存", "success")
     } catch (error) {

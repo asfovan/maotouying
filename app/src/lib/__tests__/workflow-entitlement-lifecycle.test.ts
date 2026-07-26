@@ -1,11 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
-  assistant: false,
   authState: {
     status: "authenticated",
     refreshUser: vi.fn(),
-    reloadSharedSession: vi.fn(),
   },
   entitlementState: {
     status: "valid",
@@ -17,8 +15,6 @@ const mocks = vi.hoisted(() => ({
     markRefreshError: vi.fn(),
     refreshClock: vi.fn(),
   },
-  sharedChangedHandler: null as null | (() => void | Promise<void>),
-  sharedRefreshHandler: null as null | (() => void | Promise<void>),
   focusHandler: null as null | ((event: { payload: boolean }) => void),
 }))
 
@@ -40,19 +36,6 @@ vi.mock("@/stores/workflow-entitlement-store", () => ({
       subscribe: vi.fn(() => vi.fn()),
     },
   ),
-}))
-
-vi.mock("@/lib/shared-auth", () => ({
-  isAssistantWindow: () => mocks.assistant,
-  listenForSharedAuthChanged: vi.fn(async (handler: () => void | Promise<void>) => {
-    mocks.sharedChangedHandler = handler
-    return vi.fn()
-  }),
-  listenForSharedAuthRefreshRequest: vi.fn(async (handler: () => void | Promise<void>) => {
-    mocks.sharedRefreshHandler = handler
-    return vi.fn()
-  }),
-  notifySharedAuthChanged: vi.fn(async () => undefined),
 }))
 
 vi.mock("@tauri-apps/api/window", () => ({
@@ -78,10 +61,8 @@ describe("workflow entitlement lifecycle", () => {
       setTimeout: globalThis.setTimeout.bind(globalThis),
       clearTimeout: globalThis.clearTimeout.bind(globalThis),
     })
-    mocks.assistant = false
     mocks.authState.status = "authenticated"
     mocks.authState.refreshUser.mockReset()
-    mocks.authState.reloadSharedSession.mockReset()
     mocks.entitlementState.status = "valid"
     mocks.entitlementState.lease = {
       status: "valid",
@@ -90,8 +71,6 @@ describe("workflow entitlement lifecycle", () => {
     mocks.entitlementState.refreshError = null
     mocks.entitlementState.markRefreshError.mockReset()
     mocks.entitlementState.refreshClock.mockReset()
-    mocks.sharedChangedHandler = null
-    mocks.sharedRefreshHandler = null
     mocks.focusHandler = null
   })
 
@@ -181,17 +160,6 @@ describe("workflow entitlement lifecycle", () => {
     mocks.focusHandler?.({ payload: true })
     await Promise.resolve()
     expect(mocks.authState.refreshUser).toHaveBeenCalledTimes(1)
-    cleanup()
-  })
-
-  it("makes assistant windows reload shared credentials without remote refresh", async () => {
-    mocks.assistant = true
-    const cleanup = await setupWorkflowEntitlementLifecycle()
-    expect(mocks.sharedChangedHandler).not.toBeNull()
-
-    await mocks.sharedChangedHandler?.()
-    expect(mocks.authState.reloadSharedSession).toHaveBeenCalledTimes(1)
-    expect(mocks.authState.refreshUser).not.toHaveBeenCalled()
     cleanup()
   })
 })

@@ -1,10 +1,4 @@
 import { getCurrentWindow } from "@tauri-apps/api/window"
-import {
-  isAssistantWindow,
-  listenForSharedAuthChanged,
-  listenForSharedAuthRefreshRequest,
-  notifySharedAuthChanged,
-} from "@/lib/shared-auth"
 import { WORKFLOW_ENTITLEMENT_REFRESH_WINDOW_MS } from "@/lib/workflow-entitlement"
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
@@ -15,13 +9,6 @@ const MIN_SUCCESS_REFRESH_DELAY_MS = 60_000
 const MISSING_LEASE_REFRESH_DELAY_MS = 60_000
 
 export async function setupWorkflowEntitlementLifecycle(): Promise<() => void> {
-  if (isAssistantWindow()) {
-    const unlisten = await listenForSharedAuthChanged(async () => {
-      await useAuthStore.getState().reloadSharedSession()
-    })
-    return unlisten
-  }
-
   let refreshTimer: number | null = null
   let expiryTimer: number | null = null
   let retryIndex = 0
@@ -147,13 +134,6 @@ export async function setupWorkflowEntitlementLifecycle(): Promise<() => void> {
       }
     }
   })
-  const unlistenRefreshRequest = await listenForSharedAuthRefreshRequest(async () => {
-    await Promise.all([
-      refreshRemoteLease(),
-      useAuthStore.getState().refreshProfile({ silent: true, force: true }),
-    ])
-    await notifySharedAuthChanged()
-  })
   const unlistenFocus = await getCurrentWindow().onFocusChanged(({ payload: focused }) => {
     if (!focused || useAuthStore.getState().status !== "authenticated") {
       return
@@ -176,7 +156,6 @@ export async function setupWorkflowEntitlementLifecycle(): Promise<() => void> {
     clearTimers()
     unsubscribeEntitlement()
     unsubscribeAuth()
-    unlistenRefreshRequest()
     unlistenFocus()
   }
 }

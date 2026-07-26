@@ -47,7 +47,6 @@ import {
   normalizeWorkspaceSession,
 } from "@/lib/workspace-session"
 import type { FileNode } from "@/types/case"
-import { setupMainAssistantWindowBridge } from "@/lib/assistant-window"
 import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
 import { useAuthStore } from "@/stores/auth-store"
 import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
@@ -145,22 +144,6 @@ function AuthenticatedApp() {
 
   useEffect(() => {
     return setupAutoSave()
-  }, [])
-
-  useEffect(() => {
-    let disposed = false
-    let cleanup: (() => void) | undefined
-    void setupMainAssistantWindowBridge().then((nextCleanup) => {
-      if (disposed) {
-        nextCleanup()
-        return
-      }
-      cleanup = nextCleanup
-    })
-    return () => {
-      disposed = true
-      cleanup?.()
-    }
   }, [])
 
   useEffect(() => {

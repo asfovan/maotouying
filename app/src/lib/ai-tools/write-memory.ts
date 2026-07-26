@@ -6,7 +6,6 @@ import {
   captureMemoryToolScope,
   memoryTargetForScope,
 } from "@/lib/ai-tools/memory-scope"
-import { notifyMemoryChanged } from "@/lib/memory-events"
 import { invalidateMemoryCache } from "@/lib/memory-runtime"
 import { writeMemory } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
@@ -37,9 +36,6 @@ export const writeMemoryTool: AiToolDef<Record<string, unknown>, string> = {
     invalidateMemoryCache(scope === "global"
       ? { scope, userId: snapshot.userId! }
       : { scope, casePath: snapshot.casePath })
-    await notifyMemoryChanged(scope === "global"
-      ? { scope, userId: snapshot.userId!, revision: result.document.revision }
-      : { scope, casePath: snapshot.casePath, revision: result.document.revision })
     useAppStore.getState().bumpDataVersion()
     return JSON.stringify({
       status: "updated",

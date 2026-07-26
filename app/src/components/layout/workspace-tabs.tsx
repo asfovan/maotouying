@@ -10,7 +10,6 @@ import {
 import {
   ArrowLeftRight,
   Ellipsis,
-  Maximize2,
   X,
 } from "lucide-react"
 import {
@@ -30,10 +29,8 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
-import { restoreAssistantWindowFromMain } from "@/lib/assistant-window"
 import { calculateWorkspaceTabOverflow } from "@/lib/workspace-tab-overflow"
 import { useAppStore } from "@/stores/app-store"
-import { useChatStore } from "@/stores/chat-store"
 import type { WorkspaceTab } from "@/types/workspace"
 import { WORKSPACE_VIEW_ICONS } from "./workspace-view-icons"
 
@@ -51,15 +48,6 @@ interface WorkspaceTabsProps {
 interface TabMeasurements {
   availableWidth: number
   naturalWidths: Record<string, number>
-}
-
-export function shouldShowAssistantFloatAction(
-  activeTab: WorkspaceTab | undefined,
-  assistantWindowFloating: boolean,
-): boolean {
-  return activeTab?.type === "view"
-    && activeTab.view === "assistant"
-    && !assistantWindowFloating
 }
 
 function WorkspaceTabIcon({ tab }: { tab: WorkspaceTab }) {
@@ -153,11 +141,9 @@ export function WorkspaceTabs({
   const currentCase = useAppStore((state) => state.currentCase)
   const tabs = useAppStore((state) => state.workspaceTabs)
   const activeTabId = useAppStore((state) => state.activeWorkspaceTabId)
-  const assistantWindowFloating = useAppStore((state) => state.assistantWindowFloating)
   const activateWorkspaceTab = useAppStore((state) => state.activateWorkspaceTab)
   const closeWorkspaceTab = useAppStore((state) => state.closeWorkspaceTab)
   const closeAllWorkspaceTabs = useAppStore((state) => state.closeAllWorkspaceTabs)
-  const isStreaming = useChatStore((state) => state.isStreaming)
   const tabAreaRef = useRef<HTMLDivElement | null>(null)
   const measurementRefs = useRef(new Map<string, HTMLDivElement>())
   const [measurements, setMeasurements] = useState<TabMeasurements>({
@@ -214,11 +200,6 @@ export function WorkspaceTabs({
     () => new Map(tabs.map((tab) => [tab.id, tab])),
     [tabs],
   )
-  const activeTab = tabById.get(activeTabId)
-  const showAssistantFloatAction = shouldShowAssistantFloatAction(
-    activeTab,
-    assistantWindowFloating,
-  )
   const visibleTabs = tabLayout.visibleIds
     .map((id) => tabById.get(id))
     .filter((tab): tab is WorkspaceTab => Boolean(tab))
@@ -232,10 +213,6 @@ export function WorkspaceTabs({
   const rightToggleTitle = rightToggleDisabled
     ? "窗口宽度不足，请放大窗口后展开案件文件"
     : rightCollapsed ? "展开案件文件" : "折叠案件文件"
-  const assistantFloatActionLabel = isStreaming
-    ? "输出完成后可在浮动窗口打开"
-    : "浮动窗口打开"
-
   return (
     <TooltipProvider delay={300}>
       <div className="flex h-full min-h-0 min-w-0 flex-col bg-parent-tab">
@@ -383,23 +360,6 @@ export function WorkspaceTabs({
             </div>
 
             <div className="flex min-w-0 items-center justify-end gap-1 pr-[9px]">
-              {showAssistantFloatAction ? (
-                <Tooltip>
-                  <TooltipTrigger render={<span className="inline-flex" />}>
-                    <Button unstyled
-                      variant="ghost"
-                      type="button"
-                      onClick={() => void restoreAssistantWindowFromMain()}
-                      className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60"
-                      aria-label={assistantFloatActionLabel}
-                    >
-                      <Maximize2 className="size-4" aria-hidden="true" />
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent side="bottom">{assistantFloatActionLabel}</TooltipContent>
-                </Tooltip>
-              ) : null}
-
               <Tooltip>
                 <TooltipTrigger render={<span className="inline-flex" />}>
                   <DropdownMenu>

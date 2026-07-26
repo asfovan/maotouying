@@ -1,7 +1,6 @@
 import { invoke } from "@tauri-apps/api/core"
 import { API_BASE_URL } from "@/lib/zhenguo-models"
 import { useAuthStore } from "@/stores/auth-store"
-import { isAssistantWindow, requestMainAuthRefresh } from "@/lib/shared-auth"
 import type { AuthTokens } from "@/lib/account-store"
 import type { AuthUser } from "@/lib/account-store"
 
@@ -194,21 +193,6 @@ async function request<T>(
       options.skipAuth !== true &&
       options.retryOn401 !== false
     ) {
-      if (isAssistantWindow()) {
-        const previousToken = useAuthStore.getState().accessToken
-        await requestMainAuthRefresh()
-        await useAuthStore.getState().reloadSharedSession()
-        const nextToken = useAuthStore.getState().accessToken
-        if (nextToken && nextToken !== previousToken) {
-          return request<T>(method, path, { ...options, retryOn401: false }, body, query)
-        }
-        throw new ApiError({
-          status: 401,
-          code: "SESSION_EXPIRED",
-          message: "登录已过期,请在主窗口重新登录",
-        })
-      }
-
       const authState = useAuthStore.getState()
       if (authState.refreshToken) {
         try {

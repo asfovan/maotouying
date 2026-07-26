@@ -6,14 +6,11 @@ import { setupWorkflowEntitlementLifecycle } from "@/lib/workflow-entitlement-li
 import { warmWorkflowConfigs } from "@/hooks/use-workflow-configs"
 import { useAppStore } from "@/stores/app-store"
 import {
-  invalidateMemoryCache,
   loadCaseMemoryRuntime,
   loadGlobalMemoryRuntime,
   setActiveMemoryAccount,
   setActiveMemoryCase,
 } from "@/lib/memory-runtime"
-import { listenForMemoryChanged } from "@/lib/memory-events"
-import { normalizePath } from "@/lib/path-utils"
 
 type AuthGateProps = {
   children: ReactNode
@@ -64,26 +61,7 @@ export function AuthGate({ children }: AuthGateProps) {
     const unsubscribeCase = useAppStore.subscribe((state, previous) => {
       if (state.currentCase?.path !== previous.currentCase?.path) syncScope()
     })
-    let disposed = false
-    let unlisten: (() => void) | undefined
-    void listenForMemoryChanged((change) => {
-      invalidateMemoryCache(change)
-      const currentUserId = useAuthStore.getState().user?.id ?? null
-      const currentCasePath = useAppStore.getState().currentCase?.path
-      const relevant = change.scope === "global"
-        ? change.userId === currentUserId
-        : Boolean(currentCasePath && normalizePath(change.casePath) === normalizePath(currentCasePath))
-      if (relevant) useAppStore.getState().bumpDataVersion()
-    }).then((nextUnlisten) => {
-      if (disposed) {
-        nextUnlisten()
-        return
-      }
-      unlisten = nextUnlisten
-    })
     return () => {
-      disposed = true
-      unlisten?.()
       unsubscribeAuth()
       unsubscribeCase()
     }

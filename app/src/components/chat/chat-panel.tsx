@@ -26,7 +26,7 @@ import {
   ASSISTANT_HISTORY_SIDEBAR_MAX_WIDTH,
   ASSISTANT_HISTORY_SIDEBAR_MIN_WIDTH,
   resolveAssistantHistorySidebarCollapsed,
-} from "@/lib/assistant-window-layout"
+} from "@/lib/assistant-layout"
 import { cn } from "@/lib/utils"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"

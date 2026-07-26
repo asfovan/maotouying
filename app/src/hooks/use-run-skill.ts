@@ -1,10 +1,8 @@
 import { useCallback } from "react"
 import { buildSkillExecution, type SkillContext } from "@/lib/skill-runner"
 import { getSkill } from "@/lib/skills-registry"
-import {
-  createAssistantSkillRequestId,
-  runSkillInAssistantWindow,
-} from "@/lib/assistant-window"
+import { startAssistantSkillInMainWorkspace } from "@/lib/assistant-skill-run"
+import { useChatSend } from "@/lib/use-chat-send"
 import { normalizePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast } from "@/stores/toast-store"
@@ -85,6 +83,7 @@ export function buildFolderSkillWarningMessage(plan: FolderSkillExecutionPlan): 
 }
 
 export function useRunSkill() {
+  const { sendMessage } = useChatSend()
   const runSkill = useCallback(async (
     skillId: string,
     options: {
@@ -191,14 +190,14 @@ export function useRunSkill() {
     }
 
     const execution = buildSkillExecution({ skill, context, folderPlan })
-    const accepted = await runSkillInAssistantWindow({
-      requestId: createAssistantSkillRequestId(),
-      casePath: currentCase.path,
+    const accepted = startAssistantSkillInMainWorkspace({
+      requestCasePath: currentCase.path,
       execution,
+      sendMessage,
     })
 
     return { status: accepted ? "started" : "rejected" }
-  }, [])
+  }, [sendMessage])
 
   return { runSkill }
 }

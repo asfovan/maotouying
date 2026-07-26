@@ -540,8 +540,7 @@
       "upstream": "shadcn@4.1.2 base-nova/sonner",
       "status": "已真机验证",
       "consumers": [
-        "src/App.tsx",
-        "src/components/assistant/assistant-window-app.tsx"
+        "src/App.tsx"
       ],
       "modifications": "不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。"
     },
@@ -625,7 +624,6 @@
       "status": "已真机验证",
       "consumers": [
         "src/App.tsx",
-        "src/components/assistant/assistant-window-app.tsx",
         "src/components/chat/chat-message.tsx",
         "src/components/chat/chat-model-toolbar.tsx",
         "src/components/chat/chat-panel.tsx",
@@ -1272,7 +1270,7 @@
       },
       "popover": {
         "phase": "PHASE 10",
-        "reason": "聊天模型设置 Popover 的向上定位、主窗口与紧凑助手窗口碰撞回退、Esc/点击外部关闭、键盘焦点，以及设置页/Popover 中联网禁用状态与提示随 PHASE 10 Windows 真机验收。"
+        "reason": "聊天模型设置 Popover 的向上定位、主窗口紧凑助手布局中的碰撞回退、Esc/点击外部关闭、键盘焦点，以及设置页/Popover 中联网禁用状态与提示随 PHASE 10 Windows 真机验收。"
       },
       "slider": {
         "phase": "PHASE 10",

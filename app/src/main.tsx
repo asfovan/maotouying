@@ -1,4 +1,4 @@
-import React, { lazy, Suspense } from "react"
+import React from "react"
 import ReactDOM from "react-dom/client"
 import { RefreshCw, TriangleAlert } from "lucide-react"
 import App from "./App"
@@ -8,13 +8,6 @@ import { blockDisallowedAppContextMenu } from "@/lib/app-context-menu"
 import "./index.css"
 
 document.addEventListener("contextmenu", blockDisallowedAppContextMenu, true)
-
-const isAssistantWindow = new URLSearchParams(window.location.search).get("window") === "assistant"
-const RootApplication = isAssistantWindow
-  ? lazy(() => import("@/components/assistant/assistant-window-app").then((module) => ({
-      default: module.AssistantWindowApp,
-    })))
-  : App
 
 function RootErrorFallback({ error }: { error?: Error | null }) {
   return (
@@ -50,9 +43,7 @@ if (!root) {
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <ErrorBoundary fallback={(error) => <RootErrorFallback error={error} />}>
-      <Suspense fallback={null}>
-        <RootApplication />
-      </Suspense>
+      <App />
     </ErrorBoundary>
   </React.StrictMode>
 )

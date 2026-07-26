@@ -9,11 +9,6 @@ import { invalidateWorkflowRunPermits } from "@/lib/workflow-run-permit-registry
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import {
-  isAssistantWindow,
-  notifySharedAuthChanged,
-  requestMainAuthRefresh,
-} from "@/lib/shared-auth"
-import {
   useVerifiedIsVip,
   useVerifiedVipExpiresAt,
   useWorkflowEntitlementStore,
@@ -79,7 +74,6 @@ interface AuthState {
     workflowEntitlement?: string,
   ) => Promise<boolean>
   clearSession: () => Promise<void>
-  reloadSharedSession: () => Promise<void>
 }
 
 const INITIAL_AUTH_STATE = {
@@ -234,7 +228,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       error: null,
     })
 
-    if (get().generation !== generation || isAssistantWindow()) {
+    if (get().generation !== generation) {
       return
     }
 
@@ -250,19 +244,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   refreshUser: async (options) => {
     if (get().status !== "authenticated") {
       return null
-    }
-
-    if (isAssistantWindow()) {
-      try {
-        await requestMainAuthRefresh()
-        await get().reloadSharedSession()
-        return get().user
-      } catch (error) {
-        if (!options?.silent) {
-          showToast(getErrorMessage(error), "warning")
-        }
-        return null
-      }
     }
 
     const generation = get().generation
@@ -301,7 +282,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
             ? {}
             : createFreshBalancePatch(nextUser.balance, balanceVerifiedAt, get().profile)),
         })
-        await notifySharedAuthChanged()
         return nextUser
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
@@ -379,12 +359,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     const pending = (async () => {
       try {
-        if (isAssistantWindow()) {
-          await requestMainAuthRefresh()
-          await get().reloadSharedSession()
-          return get().profile
-        }
-
         const profile = await retryAccountRefresh(async () => {
           const result = await userApi.getProfile()
           if (!isCachedBalance(result.balance)) {
@@ -424,7 +398,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           balanceVerifiedAt,
           error: null,
         })
-        await notifySharedAuthChanged()
         return profile
       } catch (error) {
         if (isCurrent() && get().balanceVerifiedAt === startingBalanceVerifiedAt) {
@@ -498,7 +471,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return
       }
       set({ status: "authenticated", error: null })
-      await notifySharedAuthChanged()
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Login failed:", error)
@@ -555,7 +527,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return
       }
       set({ status: "authenticated", error: null })
-      await notifySharedAuthChanged()
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Register failed:", error)
@@ -648,7 +619,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         : accountChanged ? createInitialBalancePatch(nextUser, false) : {}),
       error: null,
     })
-    await notifySharedAuthChanged()
     return true
   },
 
@@ -672,52 +642,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     if (get().generation === generation) {
       await clearManagedGatewayKeys()
     }
-    await notifySharedAuthChanged()
-  },
-
-  reloadSharedSession: async () => {
-    const previousUserId = get().user?.id ?? null
-    const generation = get().generation + 1
-    const [tokens, user] = await Promise.all([
-      accountStore.getAuthTokens(),
-      accountStore.getAuthUser(),
-    ])
-    await prepareDocumentDesensitizationAccountChange(tokens ? user?.id ?? null : null)
-    if (!tokens) {
-      invalidateWorkflowRunPermits()
-      set({ ...INITIAL_AUTH_STATE, generation, status: "unauthenticated" })
-      useWorkflowEntitlementStore.setState({
-        status: "missing",
-        lease: null,
-        error: null,
-        refreshError: null,
-      })
-      return
-    }
-    if (previousUserId !== (user?.id ?? null)) {
-      invalidateWorkflowRunPermits()
-    }
-    if (user) {
-      await useWorkflowEntitlementStore.getState().hydrate(user.id)
-    } else {
-      useWorkflowEntitlementStore.setState({
-        status: "missing",
-        lease: null,
-        error: null,
-        refreshError: null,
-      })
-    }
-    set({
-      generation,
-      status: "authenticated",
-      accessToken: tokens.accessToken,
-      refreshToken: tokens.refreshToken,
-      expiresAt: tokens.expiresAt,
-      user,
-      profile: null,
-      ...createSharedBalancePatch(user),
-      error: null,
-    })
   },
 }))
 
@@ -831,23 +755,6 @@ function createInitialBalancePatch(
     balanceRefreshing: false,
     balanceError: null,
     balanceVerifiedAt: remoteVerified ? user.balanceVerifiedAt ?? Date.now() : null,
-  }
-}
-
-function createSharedBalancePatch(
-  user: AuthUser | null,
-): Pick<AuthState, "balanceFreshness" | "balanceRefreshing" | "balanceError" | "balanceVerifiedAt"> {
-  if (!isCachedBalance(user?.balance)) {
-    return createInitialBalancePatch(user, false)
-  }
-
-  const verifiedAt = isCachedBalance(user.balanceVerifiedAt) ? user.balanceVerifiedAt : null
-  const recent = verifiedAt !== null && Date.now() - verifiedAt < BALANCE_REVALIDATE_INTERVAL_MS
-  return {
-    balanceFreshness: recent ? "fresh" : "stale",
-    balanceRefreshing: false,
-    balanceError: null,
-    balanceVerifiedAt: verifiedAt,
   }
 }
 

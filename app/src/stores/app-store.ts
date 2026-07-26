@@ -75,7 +75,6 @@ interface AppState {
   documentDesensitizationFile: string | null
   documentDesensitizationRunToken: number
   documentDesensitizationRunPending: boolean
-  assistantWindowFloating: boolean
   llmConfig: LlmConfig
   dataVersion: number
 
@@ -108,7 +107,6 @@ interface AppState {
   setDocumentDesensitizationFile: (path: string | null) => void
   requestDocumentDesensitizationRun: (path: string) => void
   consumeDocumentDesensitizationRun: (token: number) => void
-  setAssistantWindowFloating: (floating: boolean) => void
   setLlmConfig: (config: LlmConfig) => void
   bumpDataVersion: () => void
 }
@@ -188,7 +186,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   documentDesensitizationFile: null,
   documentDesensitizationRunToken: 0,
   documentDesensitizationRunPending: false,
-  assistantWindowFloating: false,
   llmConfig: DEFAULT_LLM_CONFIG,
 
   dataVersion: 0,
@@ -436,7 +433,6 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { documentDesensitizationRunPending: false }
         : {}
     )),
-  setAssistantWindowFloating: (assistantWindowFloating) => set({ assistantWindowFloating }),
   setLlmConfig: (llmConfig) => set({ llmConfig }),
   bumpDataVersion: () => set((state) => ({ dataVersion: state.dataVersion + 1 })),
 }))

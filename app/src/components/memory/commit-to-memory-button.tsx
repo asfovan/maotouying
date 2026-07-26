@@ -6,7 +6,6 @@ import { Button } from "@/components/ui/button"
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
-import { notifyMemoryChanged } from "@/lib/memory-events"
 import { invalidateMemoryCache } from "@/lib/memory-runtime"
 import { appendMemory } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
@@ -33,11 +32,8 @@ export function CommitToMemoryButton({ casePath, content }: { casePath: string; 
     const target: MemoryTarget = scope === "global" ? { scope, userId: userId! } : { scope, casePath }
     setSaving(true)
     try {
-      const result = await appendMemory(target, value)
+      await appendMemory(target, value)
       invalidateMemoryCache(scope === "global" ? { scope, userId: userId! } : { scope, casePath })
-      await notifyMemoryChanged(scope === "global"
-        ? { scope, userId: userId!, revision: result.document.revision }
-        : { scope, casePath, revision: result.document.revision })
       bumpDataVersion()
       showToast(scope === "global" ? "已追加到全局记忆" : "已追加到案件记忆", "success")
       setOpen(false)

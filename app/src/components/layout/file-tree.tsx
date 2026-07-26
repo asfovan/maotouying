@@ -59,7 +59,6 @@ import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
-import { openAssistantWindow } from "@/lib/assistant-window"
 import {
   getDirtyDocuments,
   useEditorSessionStore,
@@ -486,8 +485,9 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   }
 
   function askAiAboutNode(node: FileNode, kind: "file" | "directory") {
-    addNodeToChat(node, kind)
-    void openAssistantWindow()
+    if (openWorkspaceView("assistant")) {
+      addNodeToChat(node, kind)
+    }
   }
 
   function handleSelectFile(node: FileNode) {

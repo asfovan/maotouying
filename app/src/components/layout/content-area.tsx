@@ -1,17 +1,16 @@
 import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react"
-import { Bot, Maximize2, PanelLeftOpen } from "lucide-react"
+import { PanelLeftOpen } from "lucide-react"
 import type { ConversationSidebarLayoutState } from "@/components/chat/chat-panel"
 import { Button } from "@/components/ui/button"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
-import { restoreAssistantWindowFromMain } from "@/lib/assistant-window"
 import {
-  normalizeAssistantWindowLayoutState,
-  type AssistantWindowLayoutState,
-} from "@/lib/assistant-window-layout"
+  normalizeAssistantLayoutState,
+  type AssistantLayoutState,
+} from "@/lib/assistant-layout"
 import { relativePath } from "@/lib/path-utils"
 import {
-  loadAssistantWindowLayoutState,
-  queueAssistantWindowLayoutStateSave,
+  loadAssistantLayoutState,
+  queueAssistantLayoutStateSave,
 } from "@/lib/project-store"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
@@ -86,34 +85,6 @@ function renderLazyView(content: ReactNode) {
   return <Suspense fallback={renderLoadingState()}>{content}</Suspense>
 }
 
-function FloatingAssistantPlaceholder() {
-  return (
-    <div className="flex h-full items-center justify-center bg-[#FAF9F5] p-8 text-center">
-      <div className="flex max-w-sm flex-col items-center">
-        <div className="flex size-12 items-center justify-center rounded-2xl bg-[#E8EFEA] text-[#3F6252]">
-          <Bot className="size-5" aria-hidden="true" />
-        </div>
-        <h2 className="mt-4 text-base font-semibold text-foreground">AI 助手已在浮动窗口打开</h2>
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">
-          为避免两处同时编辑同一对话，主窗口暂时停用聊天内容。
-        </p>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">
-          如需缩小至主窗口，直接关闭浮动窗口即可。
-        </p>
-        <Button
-          type="button"
-          variant="outline"
-          className="mt-5 bg-white shadow-sm"
-          onClick={() => void restoreAssistantWindowFromMain()}
-        >
-          <Maximize2 className="size-4" aria-hidden="true" />
-          聚焦浮动窗口
-        </Button>
-      </div>
-    </div>
-  )
-}
-
 function CompatibilityColumns({
   sidebar,
   children,
@@ -150,7 +121,6 @@ export function ContentArea() {
   const currentCase = useAppStore((state) => state.currentCase)
   const tabs = useAppStore((state) => state.workspaceTabs)
   const activeTabId = useAppStore((state) => state.activeWorkspaceTabId)
-  const assistantWindowFloating = useAppStore((state) => state.assistantWindowFloating)
   const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0]
   const evidencePreviewFile = useEvidenceBookStore((state) => state.previewFile)
   const setEvidencePreviewFile = useEvidenceBookStore((state) => state.setPreviewFile)
@@ -159,20 +129,16 @@ export function ContentArea() {
   const [evidenceFilesCollapsed, setEvidenceFilesCollapsed] = useState(false)
   const [timelineFilesCollapsed, setTimelineFilesCollapsed] = useState(false)
   const [contractReviewHistoryCollapsed, setContractReviewHistoryCollapsed] = useState(false)
-  const [assistantWindowLayout, setAssistantWindowLayout] = useState<AssistantWindowLayoutState>(
-    () => normalizeAssistantWindowLayoutState(null),
+  const [assistantLayout, setAssistantLayout] = useState<AssistantLayoutState>(
+    () => normalizeAssistantLayoutState(null),
   )
 
   useEffect(() => {
-    if (assistantWindowFloating) {
-      return
-    }
-
     let disposed = false
-    void loadAssistantWindowLayoutState()
+    void loadAssistantLayoutState()
       .then((layout) => {
         if (!disposed) {
-          setAssistantWindowLayout(layout)
+          setAssistantLayout(layout)
         }
       })
       .catch((layoutError) => {
@@ -181,17 +147,17 @@ export function ContentArea() {
     return () => {
       disposed = true
     }
-  }, [assistantWindowFloating])
+  }, [])
 
   const handleAssistantHistoryLayoutChange = useCallback((
     next: ConversationSidebarLayoutState,
   ) => {
-    const normalized = normalizeAssistantWindowLayoutState({
+    const normalized = normalizeAssistantLayoutState({
       historySidebarWidth: next.width,
       historySidebarCollapsed: next.collapsed,
     })
-    setAssistantWindowLayout(normalized)
-    void queueAssistantWindowLayoutStateSave(normalized).catch((layoutError) => {
+    setAssistantLayout(normalized)
+    void queueAssistantLayoutStateSave(normalized).catch((layoutError) => {
       console.error("保存助手历史栏布局失败:", layoutError)
     })
   }, [])
@@ -248,14 +214,11 @@ export function ContentArea() {
     case "search":
       return renderLazyView(<SearchPanel />)
     case "assistant":
-      if (assistantWindowFloating) {
-        return <FloatingAssistantPlaceholder />
-      }
       return renderLazyView(
         <ChatPanel
           conversationSidebarLayout={{
-            width: assistantWindowLayout.historySidebarWidth,
-            collapsed: assistantWindowLayout.historySidebarCollapsed,
+            width: assistantLayout.historySidebarWidth,
+            collapsed: assistantLayout.historySidebarCollapsed,
             onChange: handleAssistantHistoryLayoutChange,
           }}
         />,
