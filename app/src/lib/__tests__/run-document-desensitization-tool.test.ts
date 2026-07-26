@@ -100,4 +100,75 @@ describe("run_document_desensitization tool", () => {
       historyRecordId: "history-1",
     })
   })
+
+  it("falls back to the current account config when the model sends empty field arrays", async () => {
+    const globalConfig = {
+      selectedFieldIds: ["phone_number"],
+      fieldOverrides: {},
+      customFields: [{
+        id: "project-name",
+        title: "项目名称",
+        description: "替换项目名称",
+        enabled: true,
+      }],
+    }
+    const ensureGlobalConfig = vi.fn().mockResolvedValue(globalConfig)
+    useDocumentDesensitizationStore.setState({ ensureGlobalConfig })
+
+    await runDocumentDesensitizationTool.execute(
+      {
+        path: "materials/合同.pdf",
+        configOverride: {
+          selectedFieldIds: [],
+          customFields: [],
+        },
+      },
+      { casePath: "/cases/demo" },
+    )
+
+    expect(mocks.runDocumentDesensitizationTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configOverride: globalConfig,
+      }),
+      expect.objectContaining({ casePath: "/cases/demo" }),
+    )
+  })
+
+  it("keeps an empty preset list when non-empty custom fields explicitly request custom-only redaction", async () => {
+    const ensureGlobalConfig = vi.fn().mockResolvedValue({
+      selectedFieldIds: ["phone_number"],
+      fieldOverrides: {},
+      customFields: [],
+    })
+    useDocumentDesensitizationStore.setState({ ensureGlobalConfig })
+
+    await runDocumentDesensitizationTool.execute(
+      {
+        path: "materials/合同.pdf",
+        configOverride: {
+          selectedFieldIds: [],
+          customFields: [{
+            title: "项目名称",
+            description: "替换项目名称",
+          }],
+        },
+      },
+      { casePath: "/cases/demo" },
+    )
+
+    expect(mocks.runDocumentDesensitizationTask).toHaveBeenCalledWith(
+      expect.objectContaining({
+        configOverride: {
+          selectedFieldIds: [],
+          fieldOverrides: {},
+          customFields: [{
+            id: "custom-1",
+            title: "项目名称",
+            description: "替换项目名称",
+          }],
+        },
+      }),
+      expect.objectContaining({ casePath: "/cases/demo" }),
+    )
+  })
 })

@@ -72,13 +72,17 @@ function parseArgs(args: Record<string, unknown>): DesensitizationTaskInput {
       : undefined
   const outputMode = args.outputMode === "patch_proposal" ? "patch_proposal" : "new_draft"
 
+  const selectedFieldIds = parseSelectedFieldIds(configOverride?.selectedFieldIds)
+  const customFields = parseCustomFields(configOverride?.customFields)
+  const hasUsableOverride = Boolean(selectedFieldIds?.length || customFields?.length)
+
   return {
     path: getRequiredString(args, "path"),
     outputMode,
-    configOverride: configOverride
+    configOverride: configOverride && hasUsableOverride
       ? {
-        selectedFieldIds: parseSelectedFieldIds(configOverride.selectedFieldIds),
-        customFields: parseCustomFields(configOverride.customFields),
+        selectedFieldIds,
+        customFields,
       }
       : undefined,
   }

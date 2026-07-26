@@ -26,6 +26,7 @@ import {
   Printer,
   RefreshCw,
   Save as SaveIcon,
+  ShieldCheck,
   Sparkles,
   Timer,
   Trash2,
@@ -56,6 +57,7 @@ import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
+import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { openAssistantWindow } from "@/lib/assistant-window"
 import {
@@ -231,6 +233,11 @@ function isContractFile(path: string): boolean {
   return ext === "pdf" || ext === "docx" || ext === "doc"
 }
 
+function isDocumentDesensitizationFile(path: string): boolean {
+  const ext = path.split(".").pop()?.toLowerCase() ?? ""
+  return UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext) || ext === "md" || ext === "markdown" || ext === "txt"
+}
+
 async function printFile(
   node: FileNode,
   options: {
@@ -330,12 +337,14 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const setFileContent = useAppStore((s) => s.setFileContent)
   const setActiveView = useAppStore((s) => s.setActiveView)
+  const openWorkspaceView = useAppStore((s) => s.openWorkspaceView)
   const openFileTab = useAppStore((s) => s.openFileTab)
   const removeFileTabsUnderPath = useAppStore((s) => s.removeFileTabsUnderPath)
   const contractReviewFile = useAppStore((s) => s.contractReviewFile)
   const setContractReviewFile = useAppStore((s) => s.setContractReviewFile)
   const documentDesensitizationFile = useAppStore((s) => s.documentDesensitizationFile)
   const setDocumentDesensitizationFile = useAppStore((s) => s.setDocumentDesensitizationFile)
+  const requestDocumentDesensitizationRun = useAppStore((s) => s.requestDocumentDesensitizationRun)
   const evidencePreviewFile = useEvidenceBookStore((s) => s.previewFile)
   const setEvidencePreviewFile = useEvidenceBookStore((s) => s.setPreviewFile)
   const timelinePreviewFile = useTimelineEventsStore((s) => s.previewFile)
@@ -720,6 +729,38 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     >
                       <FileSearch className="h-4 w-4" />
                       合同审查
+                    </Button>
+                  )}
+                  {isDocumentDesensitizationFile(menu.node.path) && (
+                    <Button unstyled
+                      variant="ghost"
+                      type="button"
+                      onMouseEnter={closeSkillMenu}
+                      onFocus={closeSkillMenu}
+                      onClick={() => {
+                        setMenu(null)
+                        const decision = getWorkflowActionDecision(
+                          "document_desensitization",
+                          "execute",
+                        )
+                        if (!openWorkspaceView("document-desensitization")) {
+                          return
+                        }
+
+                        const desensitizationStore = useDocumentDesensitizationStore.getState()
+                        setDocumentDesensitizationFile(menu.node.path)
+                        desensitizationStore.resetForNewFile(menu.node.path)
+                        if (decision.allowed) {
+                          desensitizationStore.prepareNewRun()
+                          requestDocumentDesensitizationRun(menu.node.path)
+                        } else {
+                          showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
+                        }
+                      }}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                    >
+                      <ShieldCheck className="h-4 w-4" />
+                      文档脱敏
                     </Button>
                   )}
                   <Button unstyled

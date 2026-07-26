@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   createDirectory: vi.fn(),
-  fileExists: vi.fn(),
+  pathExists: vi.fn(),
   writeFile: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
   createDirectory: mocks.createDirectory,
-  fileExists: mocks.fileExists,
+  pathExists: mocks.pathExists,
   writeFile: mocks.writeFile,
 }))
 
@@ -32,36 +32,39 @@ describe("starter-user-skills", () => {
 
     expect(parsed).toMatchObject({
       id: "starter_document_desensitization",
+      name: "技能示例",
       contextType: "folder",
       group: "自定义技能",
       defaultSaveTarget: "drafts",
+      conversationTitle: "技能示例：{basename}/",
     })
     expect(parsed.userPromptTemplate).toContain("# 1. 公司信息脱敏")
-    expect(parsed.userPromptTemplate).toContain("深圳市张三工程有限公司")
-    expect(parsed.userPromptTemplate).toContain("深圳李四发展有限公司")
+    expect(parsed.userPromptTemplate).toContain("深圳市张三公司")
+    expect(parsed.userPromptTemplate).toContain("深圳市李四公司")
+    expect(parsed.userPromptTemplate).toContain("例外白名单：熊大、熊二")
     expect(parsed.userPromptTemplate).toContain("（2011）深福法民二初字第0000号")
     expect(parsed.userPromptTemplate).toContain("0000000000000000号")
     expect(parsed.userPromptTemplate).toContain("输出位置：对应文件写入到 drafts 目录")
-    expect(parsed.systemAddon).toContain("本技能为用户自定义脱敏技能")
+    expect(parsed.systemAddon).toContain("自定义 SKILL 的结构示例")
   })
 
-  it("installs starter skills when the file is missing", async () => {
-    mocks.fileExists.mockResolvedValue(false)
+  it("installs starter skills only when the user skill root is missing", async () => {
+    mocks.pathExists.mockResolvedValue(false)
 
     await ensureStarterUserSkillsInitialized("/home/demo")
 
+    expect(mocks.pathExists).toHaveBeenCalledWith("/home/demo/.zhenguo/skills")
     expect(mocks.createDirectory).toHaveBeenCalledWith(
       "/home/demo/.zhenguo/skills/starter_document_desensitization/scripts",
     )
     expect(mocks.writeFile).toHaveBeenCalledWith(
       "/home/demo/.zhenguo/skills/starter_document_desensitization/SKILL.md",
-      expect.stringContaining("文档脱敏（示例）"),
+      expect.stringContaining("name: 技能示例"),
     )
   })
 
-  it("skips starter skills that already exist", async () => {
-    mocks.fileExists.mockImplementation(async (path: string) =>
-      path === "/home/demo/.zhenguo/skills/starter_document_desensitization/SKILL.md")
+  it("does not reinstall starter skills once the user skill root exists", async () => {
+    mocks.pathExists.mockResolvedValue(true)
 
     await ensureStarterUserSkillsInitialized("/home/demo")
 

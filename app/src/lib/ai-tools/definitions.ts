@@ -174,14 +174,16 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
           path: { type: "string", description: "案件目录内的 .md/.txt/.pdf/.docx 等文件路径" },
           configOverride: {
             type: "object",
+            description: "仅当用户明确指定本次脱敏字段时传入；省略或字段数组均为空时，使用当前账号的全局脱敏配置。",
             properties: {
               selectedFieldIds: {
                 type: "array",
                 items: { type: "string" },
-                description: "可选；不传则使用默认全字段脱敏",
+                description: "本次使用的预设字段；未明确指定时请省略。仅使用自定义字段时，可与非空 customFields 一并传空数组。",
               },
               customFields: {
                 type: "array",
+                description: "本次使用的自定义字段；未明确指定时请省略。仅使用预设字段时，可与非空 selectedFieldIds 一并传空数组。",
                 items: {
                   type: "object",
                   properties: {
