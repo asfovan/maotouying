@@ -11,6 +11,8 @@ import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
 import { runTimelineExtractionTool } from "@/lib/ai-tools/run-timeline-extraction"
 import { runBatchAnalysisTool } from "@/lib/ai-tools/run-batch-analysis"
 import { webSearchTool } from "@/lib/ai-tools/web-search"
+import { readMemoryTool } from "@/lib/ai-tools/read-memory"
+import { writeMemoryTool } from "@/lib/ai-tools/write-memory"
 import { buildMentionContext } from "@/lib/ai-tools/mention-context"
 import type { ProviderId } from "@/lib/zhenguo-models"
 import { createToolCallRecords } from "@/lib/ai-tools/tool-call-records"
@@ -38,6 +40,8 @@ const GENERAL_CHAT_TOOLS = [
   runContractReviewTool,
   runTimelineExtractionTool,
   runBatchAnalysisTool,
+  readMemoryTool,
+  writeMemoryTool,
   webSearchTool,
 ]
 

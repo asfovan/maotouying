@@ -22,6 +22,8 @@ export interface AiToolContext {
   onProgress?: (progress: string | ToolProgressUpdate) => void
   conversationId?: string
   messageId?: string
+  userId?: number | null
+  authGeneration?: number
   folderSkillPlan?: import("@/lib/folder-skill-types").FolderSkillExecutionPlan
 }
 
@@ -31,5 +33,7 @@ export interface ToolExecutionOptions {
   onProgress?: (progress: string | ToolProgressUpdate) => void
   conversationId?: string
   messageId?: string
+  userId?: number | null
+  authGeneration?: number
   folderSkillPlan?: import("@/lib/folder-skill-types").FolderSkillExecutionPlan
 }

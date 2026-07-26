@@ -80,7 +80,9 @@
         "src/components/account/tabs/redeem-tab.tsx",
         "src/components/account/tabs/wallet-tab.tsx",
         "src/components/announcements/announcements-view.tsx",
+        "src/components/case/case-overview.tsx",
         "src/components/chat/file-output-card.tsx",
+        "src/components/chat/memory-update-card.tsx",
         "src/components/chat/patch-proposal-card.tsx",
         "src/components/contract-review/contract-review-config.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
@@ -95,6 +97,7 @@
         "src/components/evidence/evidence-book-progress.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/evidence/evidence-book-setup.tsx",
+        "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/timeline/timeline-file-list.tsx",
@@ -264,7 +267,6 @@
         "src/components/evidence/evidence-proof-item-dialog.tsx",
         "src/components/layout/workspace-dialogs.tsx",
         "src/components/memory/commit-to-memory-button.tsx",
-        "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/search/search-panel.tsx",
         "src/components/skills/skill-editor-panel.tsx",
@@ -367,7 +369,6 @@
         "src/components/evidence/evidence-meta-dialog.tsx",
         "src/components/evidence/evidence-proof-item-dialog.tsx",
         "src/components/llm/llm-model-selector.tsx",
-        "src/components/memory/memory-kind-field.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
@@ -425,7 +426,6 @@
       "status": "已真机验证",
       "consumers": [
         "src/components/case/import-materials-dialog.tsx",
-        "src/components/memory/memory-kind-field.tsx",
         "src/components/settings/settings-view.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
@@ -560,6 +560,7 @@
         "src/components/evidence/evidence-book-panel.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
+        "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skills-panel.tsx",
@@ -618,6 +619,7 @@
         "src/components/layout/workspace-files-panel.tsx",
         "src/components/layout/workspace-tabs.tsx",
         "src/components/llm/llm-model-selector.tsx",
+        "src/components/memory/memory-panel.tsx",
         "src/components/timeline/timeline-file-list.tsx",
         "src/components/timeline/timeline-panel.tsx",
         "src/components/ui/button.tsx",
@@ -1017,19 +1019,6 @@
     {
       "id": "src/components/memory/commit-to-memory-button.tsx#Dialog#1",
       "file": "src/components/memory/commit-to-memory-button.tsx",
-      "kind": "Dialog",
-      "status": "已真机验证",
-      "checks": {
-        "normal": "已真机验证",
-        "disabled": "已真机验证",
-        "loading": "已真机验证",
-        "error": "已真机验证",
-        "longContent": "已真机验证"
-      }
-    },
-    {
-      "id": "src/components/memory/memory-panel.tsx#Dialog#1",
-      "file": "src/components/memory/memory-panel.tsx",
       "kind": "Dialog",
       "status": "已真机验证",
       "checks": {

@@ -6,6 +6,7 @@ import { ToolStatusBar } from "@/components/chat/parts/tool-status-bar"
 import { TaskProgressInline } from "@/components/chat/parts/task-progress-inline"
 import { AnalysisResultPart } from "@/components/chat/parts/analysis-result-part"
 import { FolderSkillCoverageCard } from "@/components/chat/folder-skill-coverage-card"
+import { MemoryUpdateCard } from "@/components/chat/memory-update-card"
 import type { SkillExecutionMeta } from "@/stores/chat-store"
 
 interface MessagePartsRendererProps {
@@ -45,6 +46,8 @@ export function MessagePartsRenderer({
                 onRegenerate={onRegenerate}
               />
             )
+          case "memory_update":
+            return <MemoryUpdateCard key={`memory-update-${part.revision}`} part={part} />
           case "task_progress":
             return <TaskProgressInline key={`task-${part.taskId}`} part={part} />
           case "analysis_result":

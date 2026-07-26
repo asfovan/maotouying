@@ -17,6 +17,14 @@ export type MessagePart =
     }
   | { type: "patch"; patchId: string; path: string; summary: string }
   | {
+      type: "memory_update"
+      scope: "global" | "case"
+      path: string
+      summary: string
+      revision: string
+      updatedAt: string
+    }
+  | {
       type: "file"
       path: string
       bytesWritten: number

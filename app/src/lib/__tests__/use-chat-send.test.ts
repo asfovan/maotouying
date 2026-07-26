@@ -42,6 +42,8 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("PERMISSION_DENIED")
     expect(systemMessage?.content).toContain("默认从 materials/ 开始按需")
     expect(systemMessage?.content).toContain("不要在每轮自动读取全部材料")
+    expect(systemMessage?.content).toContain("write_memory")
+    expect(systemMessage?.content).toContain("写入后应用会用聊天卡片告知用户")
   })
 
   it("handles non-VIP timeline requests as ordinary prompts without persistence tools", async () => {

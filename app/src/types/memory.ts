@@ -1,12 +1,28 @@
-export interface MemoryItem {
-  id: string
-  kind: "summary" | "decision" | "followup" | "note"
-  content: string
-  relatedPaths?: string[]
-  createdAt: string
-  updatedAt: string
+export type MemoryScope = "global" | "case"
+
+export interface MemoryTarget {
+  scope: MemoryScope
+  casePath?: string
+  userId?: number
 }
 
-export interface WorkspaceMemory {
-  items: MemoryItem[]
+export interface MemoryDocument {
+  scope: MemoryScope
+  path: string
+  content: string
+  revision: string
+}
+
+export interface MemoryWriteResult {
+  document: MemoryDocument
+  previousRevision: string
+  updatedAt: string
+  bytesWritten: number
+}
+
+export interface MemoryPromptResult {
+  prompt: string
+  tokenCount: number
+  globalTruncated: boolean
+  caseTruncated: boolean
 }

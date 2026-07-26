@@ -13,6 +13,7 @@ import { CommitToMemoryButton } from "@/components/memory/commit-to-memory-butto
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { FileOutputCard } from "@/components/chat/file-output-card"
 import { PatchProposalCard } from "@/components/chat/patch-proposal-card"
+import { MemoryUpdateCard } from "@/components/chat/memory-update-card"
 import {
   hasRenderableParts,
   MessagePartsRenderer,
@@ -38,7 +39,7 @@ interface ChatMessageProps {
   onSaved?: (savedPath: string) => void
 }
 
-const ARTIFACT_TOOL_NAMES = new Set(["write_text_file", "propose_text_patch"])
+const ARTIFACT_TOOL_NAMES = new Set(["write_text_file", "propose_text_patch", "write_memory"])
 
 function parseToolResultError(result?: string): string | undefined {
   if (!result) {
@@ -260,6 +261,9 @@ function ToolCallCards({
           onRegenerate={onRegenerate}
         />
       )
+    }
+    if (toolCall.name === "write_memory") {
+      return <MemoryUpdateCard key={toolCall.id} toolCall={toolCall} />
     }
 
     const error = toolCall.error ?? parseToolResultError(toolCall.result)

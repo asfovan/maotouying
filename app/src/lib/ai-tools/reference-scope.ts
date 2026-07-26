@@ -7,6 +7,8 @@ const UNRESTRICTED_TOOLS = new Set([
   "web_search",
   "write_text_file",
   "write_docx_file",
+  "read_memory",
+  "write_memory",
 ])
 
 const FILE_TARGET_TOOLS = new Set([
