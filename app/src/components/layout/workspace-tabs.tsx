@@ -12,6 +12,7 @@ import {
   Ellipsis,
   X,
 } from "lucide-react"
+import { AssistantConversationActions } from "@/components/chat/assistant-conversation-actions"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -33,6 +34,7 @@ import { calculateWorkspaceTabOverflow } from "@/lib/workspace-tab-overflow"
 import { useAppStore } from "@/stores/app-store"
 import type { WorkspaceTab } from "@/types/workspace"
 import { WORKSPACE_VIEW_ICONS } from "./workspace-view-icons"
+import { workspaceParentTabActionClass } from "./workspace-parent-tab-action"
 
 interface WorkspaceTabsProps {
   children: ReactNode
@@ -62,7 +64,7 @@ function WorkspaceTabIcon({ tab }: { tab: WorkspaceTab }) {
 function SidebarToggleIcon({ side }: { side: "left" | "right" }) {
   return (
     <span
-      className="relative block h-[15px] w-[17px] rounded-[5px] border border-current"
+      className="relative block h-[15px] w-[17px] rounded-[5px] border-[1px] border-current"
       aria-hidden="true"
     >
       <span
@@ -224,10 +226,7 @@ export function WorkspaceTabs({
               type="button"
               disabled={leftToggleDisabled}
               onClick={onToggleLeft}
-              className={cn(
-                "flex h-7 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-[#DEDCD3] disabled:cursor-not-allowed disabled:opacity-45",
-                !leftCollapsed && "bg-[#DEDCD3] text-[#495C52]",
-              )}
+              className={workspaceParentTabActionClass(!leftCollapsed)}
               aria-label={leftToggleTitle}
             >
               <SidebarToggleIcon side="left" />
@@ -251,11 +250,12 @@ export function WorkspaceTabs({
               className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground"
               aria-label="切换案件"
             >
-              <ArrowLeftRight className="size-4" aria-hidden="true" />
+              <ArrowLeftRight className="size-4" strokeWidth={1} aria-hidden="true" />
             </Button>
           </TooltipTrigger>
           <TooltipContent side="bottom">切换案件</TooltipContent>
         </Tooltip>
+        <AssistantConversationActions />
         <Tooltip>
           <TooltipTrigger render={<span className="ml-auto mr-2 inline-flex shrink-0" />}>
             <Button unstyled
@@ -263,10 +263,7 @@ export function WorkspaceTabs({
               type="button"
               disabled={rightToggleDisabled}
               onClick={onToggleRight}
-              className={cn(
-                "flex h-7 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-[#DEDCD3] disabled:cursor-not-allowed disabled:opacity-45",
-                !rightCollapsed && "bg-[#DEDCD3] text-[#495C52]",
-              )}
+              className={workspaceParentTabActionClass(!rightCollapsed)}
               aria-label={rightToggleTitle}
             >
               <SidebarToggleIcon side="right" />

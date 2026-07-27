@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button"
 import type { ReactNode } from "react"
-import { History, List, MessageSquarePlus } from "lucide-react"
+import { List } from "lucide-react"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { cn } from "@/lib/utils"
@@ -11,9 +11,6 @@ interface ChatModelToolbarProps {
   action?: ReactNode
   config: LlmConfig
   onChange: (nextConfig: LlmConfig) => void
-  conversationSidebarVisible?: boolean
-  onCreateConversation?: () => void
-  onToggleConversationSidebar?: () => void
 }
 
 interface ToolbarIconButtonProps {
@@ -60,10 +57,7 @@ function ToolbarIconButton({
 export function ChatModelToolbar({
   action,
   config,
-  conversationSidebarVisible,
   onChange,
-  onCreateConversation,
-  onToggleConversationSidebar,
 }: ChatModelToolbarProps) {
   const chatMentionMultiSelect = useAppStore((state) => state.chatMentionMultiSelect)
   const setChatMentionMultiSelect = useAppStore((state) => state.setChatMentionMultiSelect)
@@ -83,27 +77,6 @@ export function ChatModelToolbar({
           >
             <List className="h-3.5 w-3.5" />
           </ToolbarIconButton>
-
-          {onToggleConversationSidebar ? (
-            <ToolbarIconButton
-              active={conversationSidebarVisible}
-              ariaLabel={conversationSidebarVisible ? "隐藏历史对话" : "显示历史对话"}
-              onClick={onToggleConversationSidebar}
-              tooltip="历史对话"
-            >
-              <History className="h-3.5 w-3.5" />
-            </ToolbarIconButton>
-          ) : null}
-
-          {onCreateConversation ? (
-            <ToolbarIconButton
-              ariaLabel="新对话"
-              onClick={onCreateConversation}
-              tooltip="新对话"
-            >
-              <MessageSquarePlus className="h-3.5 w-3.5" />
-            </ToolbarIconButton>
-          ) : null}
 
           {action}
         </div>

@@ -13,21 +13,15 @@ import { INSUFFICIENT_BALANCE_MESSAGE } from "@/lib/llm-config"
 import { showToast } from "@/stores/toast-store"
 
 interface ChatInputProps {
-  conversationSidebarVisible?: boolean
   onSend: (text: string, mentionedFiles?: MessageReference[]) => void
   onStop: () => void
-  onCreateConversation?: () => void
-  onToggleConversationSidebar?: () => void
   isStreaming: boolean
   placeholder?: string
 }
 
 export function ChatInput({
-  conversationSidebarVisible,
   onSend,
   onStop,
-  onCreateConversation,
-  onToggleConversationSidebar,
   isStreaming,
   placeholder,
 }: ChatInputProps) {
@@ -186,10 +180,7 @@ export function ChatInput({
             </Button>
           )}
           config={llmConfig}
-          conversationSidebarVisible={conversationSidebarVisible}
           onChange={persistLlmConfig}
-          onCreateConversation={onCreateConversation}
-          onToggleConversationSidebar={onToggleConversationSidebar}
         />
       </div>
     </div>

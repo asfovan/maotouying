@@ -24,8 +24,19 @@ describe("WorkspaceTabs switch-case entry", () => {
 
     expect(html).toContain('aria-label="切换案件"')
     expect(html).toContain("lucide-arrow-left-right")
+    expect(html).toContain('aria-label="新建会话"')
+    expect(html).toContain("lucide-message-square-plus")
+    expect(html).toContain('aria-label="历史会话"')
+    expect(html).toContain("lucide-clock")
     expect(html).not.toContain("添加案件（尚未开放）")
     expect(html).not.toContain("多案件工作区尚未开放")
+
+    expect(html.indexOf('aria-label="切换案件"'))
+      .toBeLessThan(html.indexOf('aria-label="新建会话"'))
+    expect(html.indexOf('aria-label="新建会话"'))
+      .toBeLessThan(html.indexOf('aria-label="历史会话"'))
+    expect(html.indexOf('aria-label="历史会话"'))
+      .toBeLessThan(html.indexOf('aria-label="折叠案件文件"'))
   })
 
   it("does not expose an assistant floating-window action", () => {

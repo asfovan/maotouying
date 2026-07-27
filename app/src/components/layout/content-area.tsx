@@ -1,17 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState, type ReactNode } from "react"
+import { lazy, Suspense, useState, type ReactNode } from "react"
 import { PanelLeftOpen } from "lucide-react"
-import type { ConversationSidebarLayoutState } from "@/components/chat/chat-panel"
 import { Button } from "@/components/ui/button"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
-import {
-  normalizeAssistantLayoutState,
-  type AssistantLayoutState,
-} from "@/lib/assistant-layout"
 import { relativePath } from "@/lib/path-utils"
-import {
-  loadAssistantLayoutState,
-  queueAssistantLayoutStateSave,
-} from "@/lib/project-store"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
@@ -129,38 +120,6 @@ export function ContentArea() {
   const [evidenceFilesCollapsed, setEvidenceFilesCollapsed] = useState(false)
   const [timelineFilesCollapsed, setTimelineFilesCollapsed] = useState(false)
   const [contractReviewHistoryCollapsed, setContractReviewHistoryCollapsed] = useState(false)
-  const [assistantLayout, setAssistantLayout] = useState<AssistantLayoutState>(
-    () => normalizeAssistantLayoutState(null),
-  )
-
-  useEffect(() => {
-    let disposed = false
-    void loadAssistantLayoutState()
-      .then((layout) => {
-        if (!disposed) {
-          setAssistantLayout(layout)
-        }
-      })
-      .catch((layoutError) => {
-        console.error("加载助手历史栏布局失败:", layoutError)
-      })
-    return () => {
-      disposed = true
-    }
-  }, [])
-
-  const handleAssistantHistoryLayoutChange = useCallback((
-    next: ConversationSidebarLayoutState,
-  ) => {
-    const normalized = normalizeAssistantLayoutState({
-      historySidebarWidth: next.width,
-      historySidebarCollapsed: next.collapsed,
-    })
-    setAssistantLayout(normalized)
-    void queueAssistantLayoutStateSave(normalized).catch((layoutError) => {
-      console.error("保存助手历史栏布局失败:", layoutError)
-    })
-  }, [])
 
   function renderFileWorkspace(filePath: string) {
     const relativeSelectedPath = currentCase ? relativePath(currentCase.path, filePath) : null
@@ -214,15 +173,7 @@ export function ContentArea() {
     case "search":
       return renderLazyView(<SearchPanel />)
     case "assistant":
-      return renderLazyView(
-        <ChatPanel
-          conversationSidebarLayout={{
-            width: assistantLayout.historySidebarWidth,
-            collapsed: assistantLayout.historySidebarCollapsed,
-            onChange: handleAssistantHistoryLayoutChange,
-          }}
-        />,
-      )
+      return renderLazyView(<ChatPanel />)
     case "commands":
       return renderLazyView(<SkillsPanel />)
     case "workflows":

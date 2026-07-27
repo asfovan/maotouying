@@ -130,6 +130,7 @@
         "src/components/case/create-case-dialog.tsx",
         "src/components/case/import-materials-dialog.tsx",
         "src/components/case/welcome-screen.tsx",
+        "src/components/chat/assistant-conversation-actions.tsx",
         "src/components/chat/cards/contract-review-result-card.tsx",
         "src/components/chat/cards/timeline-events-card.tsx",
         "src/components/chat/chat-input.tsx",
@@ -411,6 +412,7 @@
       "upstream": "shadcn@4.13.0 base-nova/popover",
       "status": "已同步",
       "consumers": [
+        "src/components/chat/assistant-conversation-actions.tsx",
         "src/components/llm/llm-model-selector.tsx"
       ],
       "modifications": "由本地 shadcn@4.13.0 Base Nova CLI 生成；业务层仅通过本地封装使用，未直接导入 Base UI。"
@@ -447,7 +449,6 @@
       "upstream": "shadcn@4.1.2 base-nova/resizable",
       "status": "已真机验证",
       "consumers": [
-        "src/components/chat/chat-panel.tsx",
         "src/components/layout/app-layout.tsx",
         "src/components/search/search-panel.tsx"
       ],
@@ -462,6 +463,7 @@
         "src/components/announcements/announcements-view.tsx",
         "src/components/case/case-overview.tsx",
         "src/components/case/welcome-screen.tsx",
+        "src/components/chat/assistant-conversation-actions.tsx",
         "src/components/chat/chat-panel.tsx",
         "src/components/contract-review/contract-review-config.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
@@ -624,6 +626,7 @@
       "status": "已真机验证",
       "consumers": [
         "src/App.tsx",
+        "src/components/chat/assistant-conversation-actions.tsx",
         "src/components/chat/chat-message.tsx",
         "src/components/chat/chat-model-toolbar.tsx",
         "src/components/chat/chat-panel.tsx",
@@ -1270,7 +1273,7 @@
       },
       "popover": {
         "phase": "PHASE 10",
-        "reason": "聊天模型设置 Popover 的向上定位、主窗口紧凑助手布局中的碰撞回退、Esc/点击外部关闭、键盘焦点，以及设置页/Popover 中联网禁用状态与提示随 PHASE 10 Windows 真机验收。"
+        "reason": "顶部历史会话 Popover 的固定宽高、长列表滚动、会话选择/删除、碰撞回退、Esc/点击外部关闭和键盘焦点，以及聊天模型设置 Popover 的定位与联网禁用状态随 PHASE 10 Windows 真机验收。"
       },
       "slider": {
         "phase": "PHASE 10",
