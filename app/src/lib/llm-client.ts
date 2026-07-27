@@ -75,9 +75,14 @@ async function tryRotateKeyFromRemote(): Promise<boolean> {
     return remoteKeyRotation
   }
 
-  remoteKeyRotation = syncManagedGatewayKeyFromAccount({
-    rotatedSource: "remote",
-    requireChanged: true,
+  remoteKeyRotation = import("@/stores/auth-store").then(({ useAuthStore }) => {
+    const userId = useAuthStore.getState().user?.id
+    if (!userId) return false
+    return syncManagedGatewayKeyFromAccount(userId, {
+      rotatedSource: "remote",
+      requireChanged: true,
+      isCurrent: () => useAuthStore.getState().user?.id === userId,
+    })
   })
     .catch(() => false)
     .finally(() => {

@@ -1,4 +1,6 @@
-import { ReactNode, useEffect } from "react"
+import { ReactNode, useEffect, useRef } from "react"
+import { AppLoadingScreen } from "@/components/app/app-loading-screen"
+import { AuthScreen } from "@/components/auth/auth-screen"
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
 import { showToast } from "@/stores/toast-store"
@@ -37,6 +39,17 @@ async function hydrateAuthSession(): Promise<void> {
 }
 
 export function AuthGate({ children }: AuthGateProps) {
+  const hydrated = useAuthStore((state) => state.hydrated)
+  const status = useAuthStore((state) => state.status)
+  const user = useAuthStore((state) => state.user)
+  const preserveWorkbench = useAuthStore((state) => state.preserveWorkbench)
+  const sessionTransitioning = useAuthStore((state) => state.sessionTransitioning)
+  const hadAuthenticatedWorkbench = useRef(false)
+  const authenticated = hydrated && status === "authenticated" && user !== null
+  if (authenticated) {
+    hadAuthenticatedWorkbench.current = true
+  }
+
   useEffect(() => {
     const syncScope = () => {
       const userId = useAuthStore.getState().user?.id ?? null
@@ -68,14 +81,15 @@ export function AuthGate({ children }: AuthGateProps) {
   }, [])
 
   useEffect(() => {
-    void warmWorkflowConfigs()
     if (!hydratePromise) {
       const pending = hydrateAuthSession()
         .catch((error) => {
           console.error("Failed to hydrate auth session:", error)
           const message = getErrorMessage(error)
           useAuthStore.setState({
+            hydrated: true,
             status: "unauthenticated",
+            gateReason: "initial",
             error: message,
           })
           showToast(message, "warning")
@@ -88,6 +102,12 @@ export function AuthGate({ children }: AuthGateProps) {
       hydratePromise = pending
     }
   }, [])
+
+  useEffect(() => {
+    if (authenticated) {
+      void warmWorkflowConfigs()
+    }
+  }, [authenticated])
 
   useEffect(() => {
     let disposed = false
@@ -127,5 +147,47 @@ export function AuthGate({ children }: AuthGateProps) {
     }
   }, [])
 
-  return <>{children}</>
+  if (!hydrated) {
+    return (
+      <AppLoadingScreen
+        title="正在恢复登录状态"
+        description="正在读取本机缓存会话与账号授权。"
+      />
+    )
+  }
+
+  const keepFrozenWorkbench = preserveWorkbench && hadAuthenticatedWorkbench.current
+  if (sessionTransitioning && !keepFrozenWorkbench) {
+    return (
+      <AppLoadingScreen
+        title="正在切换登录状态"
+        description="正在停止任务并保存本机账号配置。"
+      />
+    )
+  }
+  if (!authenticated && !keepFrozenWorkbench) {
+    return <AuthScreen />
+  }
+
+  return (
+    <div className="relative h-screen min-h-0 overflow-hidden">
+      <div
+        className={authenticated ? "h-full min-h-0" : "pointer-events-none invisible h-full min-h-0"}
+        aria-hidden={!authenticated}
+        inert={!authenticated ? true : undefined}
+      >
+        {children}
+      </div>
+      {!authenticated ? (
+        <div className="absolute inset-0 z-50 bg-app-canvas">
+          {sessionTransitioning ? (
+            <AppLoadingScreen
+              title="正在切换登录状态"
+              description="正在停止任务并保存本机账号配置。"
+            />
+          ) : <AuthScreen />}
+        </div>
+      ) : null}
+    </div>
+  )
 }

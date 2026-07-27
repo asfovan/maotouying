@@ -1,6 +1,7 @@
 import { create } from "zustand"
+import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 
-export type BackgroundTaskStatus = "running" | "done" | "error"
+export type BackgroundTaskStatus = "running" | "done" | "error" | "cancelled"
 
 export interface BackgroundTask {
   id: string
@@ -54,7 +55,13 @@ export const useBackgroundTaskStore = create<BackgroundTaskStore>((set, get) => 
     })),
   updateTask: (id, patch) =>
     set((state) => ({
-      tasks: state.tasks.map((task) => (task.id === id ? { ...task, ...patch } : task)),
+      tasks: state.tasks.map((task) => {
+        if (task.id !== id) return task
+        if (task.status === "cancelled" && patch.status !== "running") {
+          return task
+        }
+        return { ...task, ...patch }
+      }),
     })),
   removeTask: (id) =>
     set((state) => ({
@@ -73,3 +80,16 @@ export const useBackgroundTaskStore = create<BackgroundTaskStore>((set, get) => 
     return undefined
   },
 }))
+
+registerAuthenticationRuntimeStopHandler((message) => {
+  const store = useBackgroundTaskStore.getState()
+  for (const task of store.tasks) {
+    if (task.status !== "running") continue
+    task.abort()
+    store.updateTask(task.id, {
+      status: "cancelled",
+      progress: "已取消",
+      error: message,
+    })
+  }
+})

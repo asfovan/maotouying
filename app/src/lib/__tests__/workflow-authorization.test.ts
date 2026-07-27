@@ -78,9 +78,17 @@ describe("workflow authorization", () => {
     useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
-  it("allows local viewing, preparation, and export without a workflow lease", () => {
+  it("requires login before allowing local workflow data access", () => {
     useAuthStore.setState({ status: "unauthenticated", user: null })
 
+    for (const capability of ["view", "prepare", "export"] as const) {
+      expect(getWorkflowActionDecision("evidence_book", capability)).toMatchObject({
+        allowed: false,
+        reason: "login-required",
+      })
+    }
+
+    setAuthenticatedUser()
     for (const capability of ["view", "prepare", "export"] as const) {
       expect(getWorkflowActionDecision("evidence_book", capability)).toEqual({
         allowed: true,
@@ -156,9 +164,9 @@ describe("workflow authorization", () => {
       free: true,
       expired: true,
     })
-    expect(getWorkflowActionDecision("document_desensitization", "execute")).toEqual({
-      allowed: true,
-      reason: "free-after-expiry",
+    expect(getWorkflowActionDecision("document_desensitization", "execute")).toMatchObject({
+      allowed: false,
+      reason: "verification-required",
     })
 
     setLease({

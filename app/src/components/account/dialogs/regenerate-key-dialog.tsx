@@ -13,6 +13,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { useState } from "react"
+import { useAuthStore } from "@/stores/auth-store"
 
 interface RegenerateKeyDialogProps {
   open: boolean
@@ -31,7 +32,11 @@ export function RegenerateKeyDialog({
     setLoading(true)
     try {
       const rotatedKey = await keysApi.regenerate()
-      await applyManagedGatewayKey(rotatedKey, { rotatedSource: "local" })
+      const userId = useAuthStore.getState().user?.id
+      if (!userId) {
+        throw new Error("需要登录后才能更新 API Key。")
+      }
+      await applyManagedGatewayKey(userId, rotatedKey, { rotatedSource: "local" })
 
       showToast("已重新生成,本端 LLM 调用已切到新 KEY", "success")
       await onSuccess()

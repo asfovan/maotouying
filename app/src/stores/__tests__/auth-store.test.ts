@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   getAuthUser: vi.fn(),
   setAuthTokens: vi.fn(),
   setAuthUser: vi.fn(),
+  clearAuthTokens: vi.fn(),
   clearAccount: vi.fn(),
   me: vi.fn(),
   login: vi.fn(),
@@ -12,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   logout: vi.fn(),
   getProfile: vi.fn(),
   syncManagedGatewayKeyFromAccount: vi.fn(),
-  saveLlmConfig: vi.fn(),
+  clearManagedLlmCredentials: vi.fn(),
   setLlmConfig: vi.fn(),
   hydrateEntitlement: vi.fn(),
   acceptEntitlement: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock("@/lib/account-store", () => ({
   getAuthUser: mocks.getAuthUser,
   setAuthTokens: mocks.setAuthTokens,
   setAuthUser: mocks.setAuthUser,
+  clearAuthTokens: mocks.clearAuthTokens,
   clearAccount: mocks.clearAccount,
 }))
 
@@ -74,7 +76,7 @@ vi.mock("@/lib/account-key-sync", () => ({
 }))
 
 vi.mock("@/lib/project-store", () => ({
-  saveLlmConfig: mocks.saveLlmConfig,
+  clearManagedLlmCredentials: mocks.clearManagedLlmCredentials,
 }))
 
 vi.mock("@/lib/workflow-run-permit-registry", () => ({
@@ -85,7 +87,13 @@ vi.mock("@/stores/app-store", () => ({
   useAppStore: {
     getState: () => ({
       llmConfig: {
-        apiKeys: { openai: "managed", anthropic: "managed" },
+        apiKeys: {
+          openai: "managed",
+          anthropic: "managed",
+          glm: "user-glm",
+          minimax: "user-minimax",
+          deepseek: "user-deepseek",
+        },
       },
       setLlmConfig: mocks.setLlmConfig,
     }),
@@ -123,8 +131,9 @@ describe("auth store persistence races", () => {
     vi.resetModules()
     entitlementState.refreshError = null
     mocks.clearAccount.mockResolvedValue(undefined)
+    mocks.clearAuthTokens.mockResolvedValue(undefined)
     mocks.setAuthUser.mockResolvedValue(undefined)
-    mocks.saveLlmConfig.mockResolvedValue(undefined)
+    mocks.clearManagedLlmCredentials.mockResolvedValue(undefined)
     mocks.syncManagedGatewayKeyFromAccount.mockResolvedValue(true)
     mocks.hydrateEntitlement.mockResolvedValue(null)
     mocks.acceptEntitlement.mockResolvedValue(null)
@@ -174,6 +183,53 @@ describe("auth store persistence races", () => {
     expect(useAuthStore.getState().status).toBe("unauthenticated")
   })
 
+  it("keeps a complete cached session authenticated when remote calibration is offline", async () => {
+    const tokens = {
+      accessToken: "cached-access",
+      refreshToken: "cached-refresh",
+      expiresAt: Date.now() + 60_000,
+    }
+    const user = { id: 9, email: "offline@example.com", username: "offline" }
+    mocks.getAuthTokens.mockResolvedValue(tokens)
+    mocks.getAuthUser.mockResolvedValue(user)
+    mocks.me.mockRejectedValueOnce(new Error("offline"))
+
+    const { useAuthStore } = await import("@/stores/auth-store")
+    await useAuthStore.getState().hydrate()
+
+    expect(useAuthStore.getState()).toMatchObject({
+      hydrated: true,
+      status: "authenticated",
+      accessToken: "cached-access",
+      refreshToken: "cached-refresh",
+      user: { id: 9 },
+    })
+    await vi.waitFor(() => expect(mocks.me).toHaveBeenCalledTimes(1))
+    expect(useAuthStore.getState().status).toBe("authenticated")
+  })
+
+  it("blocks workbench entry when cached tokens have no user identity", async () => {
+    mocks.getAuthTokens.mockResolvedValue({
+      accessToken: "orphan-access",
+      refreshToken: "orphan-refresh",
+      expiresAt: Date.now() + 60_000,
+    })
+    mocks.getAuthUser.mockResolvedValue(null)
+
+    const { useAuthStore } = await import("@/stores/auth-store")
+    await useAuthStore.getState().hydrate()
+
+    expect(useAuthStore.getState()).toMatchObject({
+      hydrated: true,
+      status: "unauthenticated",
+      gateReason: "missing-user",
+      accessToken: "orphan-access",
+      refreshToken: "orphan-refresh",
+      user: null,
+    })
+    expect(mocks.me).not.toHaveBeenCalled()
+  })
+
   it("does not let stale session clearing erase API keys from a newer login", async () => {
     let releaseAccountClear: (() => void) | undefined
     const accountClearStarted = new Promise<void>((resolve) => {
@@ -195,7 +251,36 @@ describe("auth store persistence races", () => {
     await clearing
 
     expect(mocks.setLlmConfig).not.toHaveBeenCalled()
-    expect(mocks.saveLlmConfig).not.toHaveBeenCalled()
+    expect(mocks.clearManagedLlmCredentials).not.toHaveBeenCalled()
+  })
+
+  it("clears stale managed keys when the account confirms no active key", async () => {
+    mocks.syncManagedGatewayKeyFromAccount.mockResolvedValueOnce(false)
+    const { useAuthStore } = await import("@/stores/auth-store")
+    useAuthStore.setState({
+      generation: 8,
+      status: "authenticated",
+      user: { id: 7, email: "user@example.com", username: "user" },
+      managedKeySyncStatus: "syncing",
+      managedKeySyncError: null,
+    })
+
+    await useAuthStore.getState().syncActiveKey()
+
+    expect(mocks.clearManagedLlmCredentials).toHaveBeenCalledWith(7)
+    expect(mocks.setLlmConfig).toHaveBeenCalledWith({
+      apiKeys: {
+        openai: "",
+        anthropic: "",
+        glm: "user-glm",
+        minimax: "user-minimax",
+        deepseek: "user-deepseek",
+      },
+    })
+    expect(useAuthStore.getState()).toMatchObject({
+      managedKeySyncStatus: "missing",
+      managedKeySyncError: null,
+    })
   })
 
   it("does not delete a still-valid local lease when a remote lease fails verification", async () => {

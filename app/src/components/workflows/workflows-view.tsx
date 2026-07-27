@@ -24,6 +24,7 @@ function cardState(
   decision: WorkflowActionDecision,
 ): WorkflowCardState {
   if (!decision.allowed) {
+    if (decision.reason === "login-required") return "pending"
     if (decision.reason === "disabled") return "disabled"
     if (decision.reason === "verification-required") return "expired"
     if (decision.reason === "pending-verification") return "pending"

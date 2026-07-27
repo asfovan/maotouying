@@ -10,9 +10,11 @@ const KEY_SYNC_SETTLE_MS = 100
 export type AuthKeyRotatedSource = "remote" | "local"
 
 export async function syncManagedGatewayKeyFromAccount(
+  userId: number,
   options: {
     rotatedSource?: AuthKeyRotatedSource
     requireChanged?: boolean
+    isCurrent?: () => boolean
   } = {},
 ): Promise<boolean> {
   const page = await keysApi.list({
@@ -23,6 +25,9 @@ export async function syncManagedGatewayKeyFromAccount(
   })
 
   const active = page.items[0]
+  if (options.isCurrent && !options.isCurrent()) {
+    return false
+  }
   if (!active) {
     return false
   }
@@ -33,9 +38,10 @@ export async function syncManagedGatewayKeyFromAccount(
     return false
   }
 
-  await applyManagedGatewayKey(active, {
+  await applyManagedGatewayKey(userId, active, {
     keyCache: page.items.map(toKeyCacheEntry),
     rotatedSource: options.rotatedSource,
+    isCurrent: options.isCurrent,
   })
   return true
 }
@@ -46,12 +52,17 @@ function hasManagedGatewayKeyChanged(nextKey: string): boolean {
 }
 
 export async function applyManagedGatewayKey(
+  userId: number,
   apiKey: ApiKey,
   options: {
     keyCache?: KeyCacheEntry[]
     rotatedSource?: AuthKeyRotatedSource
+    isCurrent?: () => boolean
   } = {},
 ): Promise<void> {
+  if (options.isCurrent && !options.isCurrent()) {
+    return
+  }
   const current = useAppStore.getState().llmConfig
   const next = {
     ...current,
@@ -63,7 +74,10 @@ export async function applyManagedGatewayKey(
   }
 
   useAppStore.getState().setLlmConfig(next)
-  await saveLlmConfig(next)
+  await saveLlmConfig(userId, next)
+  if (options.isCurrent && !options.isCurrent()) {
+    return
+  }
   await accountStore.setActiveKeyId(apiKey.id)
   await accountStore.setKeyCache(options.keyCache ?? [toKeyCacheEntry(apiKey)])
 

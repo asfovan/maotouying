@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import {
   getOcrAvailability,
   getOcrCacheExpectation,
@@ -476,4 +477,15 @@ useAppStore.subscribe((state, previousState) => {
   } else {
     useOcrCacheStore.getState().reset()
   }
+})
+
+registerAuthenticationRuntimeStopHandler((message) => {
+  const state = useOcrCacheStore.getState()
+  if (!state.abortController) return
+  state.abortController.abort()
+  useOcrCacheStore.setState({
+    abortController: null,
+    phase: "cancelled",
+    executionError: message,
+  })
 })

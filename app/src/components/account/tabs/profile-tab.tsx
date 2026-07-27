@@ -154,8 +154,12 @@ export function ProfileTab() {
   async function handleLogout() {
     setLoggingOut(true)
     try {
-      await useAuthStore.getState().logout()
-      setSettingsDialogOpen(false)
+      const loggedOut = await useAuthStore.getState().logout()
+      if (loggedOut) {
+        setSettingsDialogOpen(false)
+      } else {
+        setLoggingOut(false)
+      }
     } catch (err) {
       showErrorToast(err)
       setLoggingOut(false)

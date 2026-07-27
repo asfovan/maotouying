@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import type { DocumentDesensitizationPhase } from "@/components/document-desensitization/document-desensitization-progress"
 import type { DocumentDesensitizationHistoryRecord } from "@/lib/document-desensitization-history"
 import {
@@ -377,3 +378,15 @@ export const useDocumentDesensitizationStore = create<
 export function isDocumentDesensitizingPhase(phase: DocumentDesensitizationPhase): boolean {
   return phase === "reading" || phase === "redacting" || phase === "organizing" || phase === "saving"
 }
+
+registerAuthenticationRuntimeStopHandler((message) => {
+  const state = useDocumentDesensitizationStore.getState()
+  if (!state.abortController) return
+  state.abortController.abort()
+  useDocumentDesensitizationStore.setState({
+    abortController: null,
+    phase: "error",
+    error: message,
+    progressMessage: "已取消",
+  })
+})

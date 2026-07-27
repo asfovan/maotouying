@@ -7,9 +7,9 @@ import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
 import type { MessageReference } from "@/stores/chat-store"
 import { saveLlmConfig } from "@/lib/project-store"
-import { useBalanceState } from "@/stores/auth-store"
+import { useAuthStore, useBalanceState } from "@/stores/auth-store"
 import { getProviderAccessState } from "@/lib/zhenguo-models"
-import { INSUFFICIENT_BALANCE_MESSAGE } from "@/lib/llm-config"
+import { validateChatLlmConfig } from "@/lib/llm-config"
 import { showToast } from "@/stores/toast-store"
 
 interface ChatInputProps {
@@ -28,16 +28,29 @@ export function ChatInput({
   const [value, setValue] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const llmConfig = useAppStore((state) => state.llmConfig)
+  const userId = useAuthStore((state) => state.user?.id ?? null)
+  const authenticated = useAuthStore((state) => state.status === "authenticated" && state.user !== null)
+  const managedKeySyncStatus = useAuthStore((state) => state.managedKeySyncStatus)
   const balanceState = useBalanceState()
   const setLlmConfig = useAppStore((state) => state.setLlmConfig)
   const pendingChatMentions = useAppStore((state) => state.pendingChatMentions)
   const removePendingChatMention = useAppStore((state) => state.removePendingChatMention)
   const clearPendingChatMentions = useAppStore((state) => state.clearPendingChatMentions)
-  const balanceInsufficient = getProviderAccessState(
+  const providerAccessState = getProviderAccessState(
     llmConfig.selectedProvider,
     llmConfig.apiKeys,
     balanceState,
-  ) === "insufficient-balance"
+    { authenticated, managedKeySyncStatus },
+  )
+  const providerBlocked = ![
+    "available",
+    "available-cached-syncing",
+    "available-cached-sync-error",
+    "balance-pending",
+  ].includes(providerAccessState)
+  const providerBlockedMessage = providerBlocked
+    ? validateChatLlmConfig(llmConfig, balanceState) ?? "当前模型暂不可用。"
+    : null
   const resolvedPlaceholder = placeholder ?? "请输入案件问题"
 
   useEffect(() => {
@@ -52,11 +65,12 @@ export function ChatInput({
   const persistLlmConfig = useCallback(
     (nextConfig: LlmConfig) => {
       setLlmConfig(nextConfig)
-      void saveLlmConfig(nextConfig).catch((error) => {
+      if (userId === null) return
+      void saveLlmConfig(userId, nextConfig).catch((error) => {
         console.error("Failed to persist LLM config:", error)
       })
     },
-    [setLlmConfig],
+    [setLlmConfig, userId],
   )
 
   const handleInput = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
@@ -69,8 +83,8 @@ export function ChatInput({
   const handleSend = useCallback(() => {
     const trimmed = value.trim()
     if (!trimmed || isStreaming) return
-    if (balanceInsufficient) {
-      showToast(INSUFFICIENT_BALANCE_MESSAGE, "warning")
+    if (providerBlockedMessage) {
+      showToast(providerBlockedMessage, "warning")
       return
     }
 
@@ -84,7 +98,7 @@ export function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto"
     }
-  }, [balanceInsufficient, isStreaming, onSend, pendingChatMentions, value])
+  }, [isStreaming, onSend, pendingChatMentions, providerBlockedMessage, value])
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -172,9 +186,9 @@ export function ChatInput({
             <Button
               size="icon"
               onClick={handleSend}
-              disabled={!value.trim() || balanceInsufficient}
+              disabled={!value.trim() || providerBlocked}
               className="size-8 shrink-0 rounded-full bg-[#566B5F] text-white hover:bg-[#495B51] disabled:bg-[#EEEEEA] disabled:text-muted-foreground"
-              tooltip={balanceInsufficient ? INSUFFICIENT_BALANCE_MESSAGE : "发送消息"}
+              tooltip={providerBlockedMessage ?? "发送消息"}
             >
               <Send className="h-3.5 w-3.5" />
             </Button>

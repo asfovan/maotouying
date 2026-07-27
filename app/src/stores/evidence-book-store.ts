@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import { saveAssistantContent } from "@/commands/fs"
 import { getPdfPageCount } from "@/commands/documents"
 import { createAppError, toAppError } from "@/lib/app-error"
@@ -1380,3 +1381,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   setActiveTab: (activeTab) => set({ activeTab }),
   setPreviewFile: (previewFile) => set({ previewFile }),
 }))
+
+registerAuthenticationRuntimeStopHandler((message) => {
+  const state = useEvidenceBookStore.getState()
+  if (!state.abortController) return
+  state.abortController.abort()
+  useEvidenceBookStore.setState({
+    abortController: null,
+    phase: "error",
+    error: message,
+  })
+})

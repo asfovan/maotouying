@@ -3,6 +3,21 @@ import { describe, expect, it, vi } from "vitest"
 import { ChatInput } from "@/components/chat/chat-input"
 
 vi.mock("@/stores/auth-store", () => ({
+  useAuthStore: Object.assign((selector: (state: {
+    status: "authenticated"
+    user: { id: number }
+    managedKeySyncStatus: "available"
+  }) => unknown) => selector({
+    status: "authenticated",
+    user: { id: 1 },
+    managedKeySyncStatus: "available",
+  }), {
+    getState: () => ({
+      status: "authenticated",
+      user: { id: 1 },
+      managedKeySyncStatus: "available",
+    }),
+  }),
   useBalanceState: () => ({
     balance: 10,
     freshness: "fresh",

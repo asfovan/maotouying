@@ -17,6 +17,7 @@ export type { WorkflowRunPermit } from "@/lib/workflow-run-permit-registry"
 export type WorkflowCapability = "view" | "prepare" | "execute" | "mutate" | "export"
 
 export type WorkflowActionDenialReason =
+  | "login-required"
   | "disabled"
   | "vip-required"
   | "verification-required"
@@ -25,7 +26,7 @@ export type WorkflowActionDenialReason =
 export type WorkflowActionDecision =
   | {
       allowed: true
-      reason: "local-data" | "lease" | "free-lease" | "free-after-expiry"
+      reason: "local-data" | "lease" | "free-lease"
     }
   | {
       allowed: false
@@ -75,6 +76,13 @@ function denied(
 ): WorkflowActionDecision {
   const title = workflowTitle(workflowKey)
   switch (reason) {
+    case "login-required":
+      return {
+        allowed: false,
+        reason,
+        message: `${title}需要登录后使用。`,
+        hint: "登录后可查看既有本地数据，并按账号授权开始新任务。",
+      }
     case "disabled":
       return {
         allowed: false,
@@ -111,6 +119,10 @@ function decideWorkflowAction(
   capability: WorkflowCapability,
   snapshot: WorkflowAuthorizationSnapshot,
 ): WorkflowActionDecision {
+  if (snapshot.authStatus !== "authenticated" || snapshot.userId === null) {
+    return denied("login-required", workflowKey)
+  }
+
   if (capability === "view" || capability === "prepare" || capability === "export") {
     return { allowed: true, reason: "local-data" }
   }
@@ -125,11 +137,7 @@ function decideWorkflowAction(
     )
   }
 
-  if (
-    snapshot.authStatus !== "authenticated"
-    || snapshot.userId === null
-    || lease.userId !== snapshot.userId
-  ) {
+  if (lease.userId !== snapshot.userId) {
     return denied("verification-required", workflowKey)
   }
 
@@ -148,11 +156,7 @@ function decideWorkflowAction(
     return denied("vip-required", workflowKey)
   }
 
-  if (expired) {
-    return lease.freeWorkflows.includes(workflowKey)
-      ? { allowed: true, reason: "free-after-expiry" }
-      : denied("verification-required", workflowKey)
-  }
+  if (expired) return denied("verification-required", workflowKey)
 
   if (lease.allowedWorkflows.includes(workflowKey)) {
     return { allowed: true, reason: "lease" }

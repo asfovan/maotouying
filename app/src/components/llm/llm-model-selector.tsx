@@ -32,13 +32,13 @@ import {
   type EffortLevel,
   type LlmConfig,
 } from "@/stores/app-store"
-import { useBalanceState } from "@/stores/auth-store"
+import { useAuthStore, useBalanceState } from "@/stores/auth-store"
 import {
-  getConfiguredProviders,
   getModelLabel,
   getProvider,
   getProviderAccessState,
   normalizeModel,
+  PROVIDERS,
   type ProviderAccessState,
   type ProviderDef,
   type ProviderId,
@@ -67,16 +67,27 @@ export function LlmModelSelector({
   variant = "compact",
 }: LlmModelSelectorProps) {
   const balanceState = useBalanceState()
-  const configuredProviders = useMemo(
-    () => getConfiguredProviders(config.apiKeys),
-    [config.apiKeys],
+  const authenticated = useAuthStore((state) => state.status === "authenticated" && state.user !== null)
+  const managedKeySyncStatus = useAuthStore((state) => state.managedKeySyncStatus)
+  const accessContext = useMemo(
+    () => ({ authenticated, managedKeySyncStatus }),
+    [authenticated, managedKeySyncStatus],
   )
-  const hasConfiguredProviders = configuredProviders.length > 0
+  const selectableProviders = useMemo(
+    () => PROVIDERS.filter((item) => (
+      item.credentialSource === "account-managed"
+      || Boolean(config.apiKeys[item.id]?.trim())
+      || item.id === config.selectedProvider
+    )),
+    [config.apiKeys, config.selectedProvider],
+  )
+  const hasSelectableProviders = selectableProviders.length > 0
   const provider = getProvider(config.selectedProvider)
   const providerAccessState = getProviderAccessState(
     provider.id,
     config.apiKeys,
     balanceState,
+    accessContext,
   )
   const selectedModel = normalizeModel(provider.id, config.selectedModel)
   const providerLabel = getProviderAccessLabel(provider, providerAccessState)
@@ -111,9 +122,9 @@ export function LlmModelSelector({
               模型供应商
             </Label>
             <Select
-              value={hasConfiguredProviders ? provider.id : NO_PROVIDER_VALUE}
+              value={hasSelectableProviders ? provider.id : NO_PROVIDER_VALUE}
               onValueChange={handleProviderChange}
-              disabled={!hasConfiguredProviders}
+              disabled={!hasSelectableProviders}
             >
               <SelectTrigger
                 id="settings-default-provider"
@@ -122,12 +133,12 @@ export function LlmModelSelector({
                 <SelectValue>{() => providerLabel}</SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {hasConfiguredProviders
-                  ? configuredProviders.map((item) => (
+                {hasSelectableProviders
+                  ? selectableProviders.map((item) => (
                       <SelectItem key={item.id} value={item.id}>
                         {getProviderAccessLabel(
                           item,
-                          getProviderAccessState(item.id, config.apiKeys, balanceState),
+                          getProviderAccessState(item.id, config.apiKeys, balanceState, accessContext),
                         )}
                       </SelectItem>
                     ))
@@ -177,13 +188,13 @@ export function LlmModelSelector({
     <div className={cn("flex min-w-0 flex-nowrap items-center gap-2 text-xs", className)}>
       <TechSelect
         ariaLabel="选择模型提供商"
-        disabled={!hasConfiguredProviders}
-        value={hasConfiguredProviders ? provider.id : NO_PROVIDER_VALUE}
+        disabled={!hasSelectableProviders}
+        value={hasSelectableProviders ? provider.id : NO_PROVIDER_VALUE}
         valueLabel={providerLabel}
         onValueChange={handleProviderChange}
       >
-        {hasConfiguredProviders
-          ? configuredProviders.map((item) => (
+        {hasSelectableProviders
+          ? selectableProviders.map((item) => (
               <TechSelectItem
                 key={item.id}
                 value={item.id}
@@ -191,7 +202,7 @@ export function LlmModelSelector({
               >
                 {getProviderAccessLabel(
                   item,
-                  getProviderAccessState(item.id, config.apiKeys, balanceState),
+                  getProviderAccessState(item.id, config.apiKeys, balanceState, accessContext),
                 )}
               </TechSelectItem>
             ))
@@ -447,9 +458,13 @@ function getProviderAccessLabel(
   if (accessState === "insufficient-balance") {
     return `${provider.label}（余额不足）`
   }
-  if (accessState === "missing-key") {
-    return `${provider.label}（未配置 Key）`
-  }
+  if (accessState === "available-cached-syncing") return `${provider.label}（缓存 Key，同步中）`
+  if (accessState === "available-cached-sync-error") return `${provider.label}（缓存 Key，同步失败）`
+  if (accessState === "login-required") return `${provider.label}（需要登录）`
+  if (accessState === "managed-key-syncing") return `${provider.label}（Key 同步中）`
+  if (accessState === "managed-key-missing") return `${provider.label}（账号无 Key）`
+  if (accessState === "managed-key-error") return `${provider.label}（Key 同步失败）`
+  if (accessState === "user-key-missing") return `${provider.label}（未配置 Key）`
   return provider.label
 }
 

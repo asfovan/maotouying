@@ -11,10 +11,8 @@ import {
   UserRound,
   Wallet,
 } from "lucide-react"
-import { AccountAuthEmpty } from "@/components/account/account-auth-empty"
 import { cn } from "@/lib/utils"
 import { useAppStore, type AccountTab } from "@/stores/app-store"
-import { useAuthStore } from "@/stores/auth-store"
 
 const ACCOUNT_ITEMS: readonly {
   id: AccountTab
@@ -41,7 +39,6 @@ export function SettingsNav() {
   const setSettingsSection = useAppStore((s) => s.setSettingsSection)
   const accountTab = useAppStore((s) => s.accountTab)
   const setAccountTab = useAppStore((s) => s.setAccountTab)
-  const authenticated = useAuthStore((s) => s.status === "authenticated")
 
   function openAccountTab(tab: AccountTab) {
     setAccountTab(tab)
@@ -59,7 +56,7 @@ export function SettingsNav() {
             <UserRound className="h-4 w-4 shrink-0 text-muted-foreground" />
             <span>账户</span>
           </div>
-          {authenticated ? ACCOUNT_ITEMS.map(({ id, label, icon: Icon }) => {
+          {ACCOUNT_ITEMS.map(({ id, label, icon: Icon }) => {
             const active = settingsSection === "account" && accountTab === id
             return (
               <Button
@@ -77,9 +74,7 @@ export function SettingsNav() {
                 <span>{label}</span>
               </Button>
             )
-          }) : (
-            <AccountAuthEmpty compact />
-          )}
+          })}
         </div>
 
         <div className="space-y-1">

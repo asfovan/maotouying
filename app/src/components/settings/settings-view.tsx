@@ -7,8 +7,9 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { useAppStore } from "@/stores/app-store"
+import { useAuthStore } from "@/stores/auth-store"
 import type { LlmConfig, LlmSettingsSection } from "@/stores/app-store"
-import { saveLlmConfig } from "@/lib/project-store"
+import { loadLlmConfig, saveLlmConfig } from "@/lib/project-store"
 import { showToast } from "@/stores/toast-store"
 import {
   normalizeProviderApiKeys,
@@ -28,13 +29,13 @@ import {
 } from "@/components/settings/provider-key-row"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { cn } from "@/lib/utils"
-import { useRequireAuth } from "@/hooks/use-require-auth"
 import {
   ChevronDown,
   CircleCheck,
   Eye,
   EyeOff,
   KeyRound,
+  RefreshCw,
   Settings2,
   Sparkles,
 } from "lucide-react"
@@ -323,7 +324,9 @@ export function SettingsView() {
   const setActiveSection = useAppStore((state) => state.setLlmSettingsSection)
   const setSettingsSection = useAppStore((state) => state.setSettingsSection)
   const setAccountTab = useAppStore((state) => state.setAccountTab)
-  const requireAuth = useRequireAuth()
+  const userId = useAuthStore((state) => state.user?.id ?? null)
+  const managedKeySyncStatus = useAuthStore((state) => state.managedKeySyncStatus)
+  const managedKeySyncError = useAuthStore((state) => state.managedKeySyncError)
 
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
   const [baiduOcr, setBaiduOcr] = useState<BaiduOcrSettings>(() => ({ ...llmConfig.baiduOcr }))
@@ -371,7 +374,8 @@ export function SettingsView() {
       lastSavedSnapshot.current = snapshot
 
       setLlmConfig(normalizedConfig)
-      void saveLlmConfig(normalizedConfig).catch((error) => {
+      if (userId === null) return
+      void saveLlmConfig(userId, normalizedConfig).catch((error) => {
         console.error("Failed to persist LLM config:", error)
         showToast("保存失败，请检查日志", "error")
       })
@@ -380,7 +384,7 @@ export function SettingsView() {
         showToast("已保存", "success")
       }
     },
-    [setLlmConfig],
+    [setLlmConfig, userId],
   )
 
   // Initialize snapshot from incoming config so the first non-change blur doesn't toast.
@@ -421,11 +425,38 @@ export function SettingsView() {
     }
   }
 
-  async function handleOpenAccountKeys() {
-    const authenticated = await requireAuth("访问账户 API Key 页面需先登录")
-    if (!authenticated) return
+  function handleOpenAccountKeys() {
     setAccountTab("keys")
     setSettingsSection("account")
+  }
+
+  async function retryManagedKeySync() {
+    if (userId === null) return
+    const auth = useAuthStore.getState()
+    if (auth.status !== "authenticated" || auth.user?.id !== userId) return
+    const generation = auth.generation
+    const isCurrent = () => {
+      const current = useAuthStore.getState()
+      return current.generation === generation
+        && current.status === "authenticated"
+        && current.user?.id === userId
+    }
+    useAuthStore.setState({ managedKeySyncStatus: "syncing", managedKeySyncError: null })
+    try {
+      const savedConfig = await loadLlmConfig(userId)
+      if (!isCurrent()) return
+      if (savedConfig) {
+        setLlmConfig(savedConfig)
+      }
+      await useAuthStore.getState().syncActiveKey()
+    } catch (error) {
+      if (!isCurrent()) return
+      useAuthStore.setState({
+        managedKeySyncStatus: "error",
+        managedKeySyncError: error instanceof Error ? error.message : String(error),
+      })
+      showToast("模型配置或榛果API Key 同步失败，请稍后重试", "error")
+    }
   }
 
   const activeTab = getSettingsTab(activeSection)
@@ -566,6 +597,9 @@ export function SettingsView() {
                   onApiKeyChange={handleApiKeyChange}
                   onCommit={commitDraft}
                   onOpenAccountKeys={() => void handleOpenAccountKeys()}
+                  managedKeySyncStatus={managedKeySyncStatus}
+                  managedKeySyncError={managedKeySyncError}
+                  onRetryManagedKeySync={() => void retryManagedKeySync()}
                 />
               ) : selectedModelPane === "default-model" ? (
                 <DefaultModelSection
@@ -637,6 +671,9 @@ interface ProviderDetailSectionProps {
   onApiKeyChange: (providerIds: readonly ProviderId[], value: string) => void
   onCommit: () => void
   onOpenAccountKeys: () => void
+  managedKeySyncStatus: ReturnType<typeof useAuthStore.getState>["managedKeySyncStatus"]
+  managedKeySyncError: string | null
+  onRetryManagedKeySync: () => void
 }
 
 function ProviderDetailSection({
@@ -645,6 +682,9 @@ function ProviderDetailSection({
   onApiKeyChange,
   onCommit,
   onOpenAccountKeys,
+  managedKeySyncStatus,
+  managedKeySyncError,
+  onRetryManagedKeySync,
 }: ProviderDetailSectionProps) {
   const [showApiKey, setShowApiKey] = useState(false)
   const keyRow = getProviderKeyRow(providerGroup.id)
@@ -745,9 +785,46 @@ function ProviderDetailSection({
             {showApiKey ? <EyeOff className="size-4" aria-hidden="true" /> : <Eye className="size-4" aria-hidden="true" />}
           </Button>
         </div>
+        {managedByAccount ? (
+          <div className="flex items-start justify-between gap-3 rounded-xl bg-[#EEEEEA] px-3 py-2 text-[11px] leading-5 text-muted-foreground">
+            <span>
+              {getManagedKeySyncDescription(managedKeySyncStatus, Boolean(apiKey), managedKeySyncError)}
+            </span>
+            {(managedKeySyncStatus === "missing" || managedKeySyncStatus === "error") ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                className="h-7 shrink-0 rounded-full px-2.5 text-[11px]"
+                onClick={onRetryManagedKeySync}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                重试
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
     </section>
   )
+}
+
+function getManagedKeySyncDescription(
+  status: ReturnType<typeof useAuthStore.getState>["managedKeySyncStatus"],
+  hasCachedKey: boolean,
+  error: string | null,
+): string {
+  if (status === "available") return "已从当前账号同步榛果API Key。"
+  if (status === "missing") return "当前账号没有可用的榛果API Key；默认模型设置保持不变。"
+  if (status === "error") {
+    return hasCachedKey
+      ? `正在使用本机缓存 Key；后台同步失败：${error ?? "请稍后重试"}`
+      : `榛果API Key 同步失败：${error ?? "请稍后重试"}`
+  }
+  if (status === "syncing") {
+    return hasCachedKey ? "正在后台校准账号 Key，本机缓存 Key 可立即使用。" : "正在同步当前账号的榛果API Key。"
+  }
+  return hasCachedKey ? "已加载本机缓存 Key，等待后台校准。" : "等待同步当前账号的榛果API Key。"
 }
 
 interface DefaultModelSectionProps {

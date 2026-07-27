@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import type { ContractReviewPhase } from "@/components/contract-review/contract-review-progress"
 import type { ContractReviewHistoryRecord } from "@/lib/contract-review-history"
 import {
@@ -95,3 +96,15 @@ export function isAnalyzingPhase(phase: ContractReviewPhase): boolean {
     phase === "analyzing_summary"
   )
 }
+
+registerAuthenticationRuntimeStopHandler((message) => {
+  const state = useContractReviewStore.getState()
+  if (!state.abortController) return
+  state.abortController.abort()
+  useContractReviewStore.setState({
+    abortController: null,
+    phase: "error",
+    error: message,
+    progressMessage: "已取消",
+  })
+})

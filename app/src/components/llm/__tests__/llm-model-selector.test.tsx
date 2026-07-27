@@ -17,6 +17,15 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/stores/auth-store", () => ({
+  useAuthStore: (selector: (state: {
+    status: "authenticated"
+    user: { id: number }
+    managedKeySyncStatus: "available"
+  }) => unknown) => selector({
+    status: "authenticated",
+    user: { id: 1 },
+    managedKeySyncStatus: "available",
+  }),
   useBalanceState: () => mocks.balanceState,
 }))
 

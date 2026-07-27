@@ -76,7 +76,46 @@ describe("zhenguo model provider gating", () => {
     })
 
     expect(ids(keys)).toEqual(["anthropic", "deepseek"])
-    expect(getProviderAccessState("openai", keys, balanceState(10, "fresh"))).toBe("missing-key")
+    expect(getProviderAccessState("openai", keys, balanceState(10, "fresh"), {
+      authenticated: true,
+      managedKeySyncStatus: "missing",
+    })).toBe("managed-key-missing")
+  })
+
+  it("distinguishes login, managed-key sync, and user-provided key states", () => {
+    const keys = makeKeys()
+    const balance = balanceState(10, "fresh")
+
+    expect(getProviderAccessState("openai", keys, balance, {
+      authenticated: false,
+      managedKeySyncStatus: "idle",
+    })).toBe("login-required")
+    expect(getProviderAccessState("openai", keys, balance, {
+      authenticated: true,
+      managedKeySyncStatus: "syncing",
+    })).toBe("managed-key-syncing")
+    expect(getProviderAccessState("openai", keys, balance, {
+      authenticated: true,
+      managedKeySyncStatus: "error",
+    })).toBe("managed-key-error")
+    expect(getProviderAccessState("deepseek", keys, balance, {
+      authenticated: true,
+      managedKeySyncStatus: "available",
+    })).toBe("user-key-missing")
+
+    const cachedKeys = makeKeys({ openai: "cached-key" })
+    expect(getProviderAccessState("openai", cachedKeys, balance, {
+      authenticated: true,
+      managedKeySyncStatus: "missing",
+    })).toBe("managed-key-missing")
+    expect(getProviderAccessState("openai", cachedKeys, balance, {
+      authenticated: true,
+      managedKeySyncStatus: "syncing",
+    })).toBe("available-cached-syncing")
+    expect(getProviderAccessState("openai", cachedKeys, balance, {
+      authenticated: true,
+      managedKeySyncStatus: "error",
+    })).toBe("available-cached-sync-error")
   })
 
   it("uses the current provider model lists", () => {

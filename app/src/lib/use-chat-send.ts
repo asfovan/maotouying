@@ -37,6 +37,7 @@ import type { FolderSkillCoverageReport } from "@/lib/folder-skill-types"
 import { getModel, getProvider, normalizeModel } from "@/lib/zhenguo-models"
 import { useAuthStore } from "@/stores/auth-store"
 import { activateMemoryScope } from "@/lib/memory-runtime"
+import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -82,7 +83,33 @@ let activeStreamBuffer:
   | null = null
 export const MANUAL_STOP_TOOL_ERROR = "aborted"
 export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
-export const CHAT_SESSION_CANCELLED_MESSAGE = "已取消登录,请重新发送消息"
+export const CHAT_SESSION_CANCELLED_MESSAGE = "登录状态已变化，请重新登录后重试"
+
+export function cancelActiveChatForAuthChange(
+  message = CHAT_SESSION_CANCELLED_MESSAGE,
+): void {
+  activeStreamBuffer?.flush()
+  activeRequestId += 1
+  activeAbortController?.abort()
+  activeAbortController = null
+
+  const state = useChatStore.getState()
+  const conversationId = state.streamingConversationId
+  const partialContent = state.streamingContent
+  state.failPendingToolCallsInConversation(conversationId, message)
+  if (partialContent.trim()) {
+    state.finalizeStream(partialContent, undefined, conversationId)
+  } else {
+    state.clearStreamingStatusText()
+    state.clearStreamingContent()
+    state.setStreaming(false)
+  }
+  if (conversationId) {
+    state.addMessageToConversation(conversationId, "system", message)
+  }
+}
+
+registerAuthenticationRuntimeStopHandler(cancelActiveChatForAuthChange)
 
 export function notifyToolCallLimitExceeded(hardLimit: number): void {
   useToolBudgetDialogStore.getState().show(hardLimit)

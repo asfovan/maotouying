@@ -10,16 +10,29 @@ export type ProviderId = "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
 export type TransportKind = "openai-responses" | "anthropic-messages" | "openai-chat"
 export type ReasoningControl = "effort" | "toggle"
 export type WebSearchMode = "native" | "application" | "unsupported"
+export type ProviderCredentialSource = "account-managed" | "user-provided"
 export type ProviderApiKeys = Record<ProviderId, string>
 export type ProviderAccessState =
   | "available"
+  | "available-cached-syncing"
+  | "available-cached-sync-error"
+  | "login-required"
+  | "managed-key-syncing"
+  | "managed-key-missing"
+  | "managed-key-error"
+  | "user-key-missing"
   | "balance-pending"
   | "insufficient-balance"
-  | "missing-key"
+
+export interface ProviderAccessContext {
+  authenticated: boolean
+  managedKeySyncStatus: "idle" | "syncing" | "available" | "missing" | "error"
+}
 
 export interface ProviderDef {
   id: ProviderId
   label: string
+  credentialSource: ProviderCredentialSource
   transport: TransportKind
   baseUrl: string
   chatPath?: string
@@ -38,6 +51,7 @@ export const PROVIDERS: readonly ProviderDef[] = [
   {
     id: "openai",
     label: "OpenAI",
+    credentialSource: "account-managed",
     transport: "openai-responses",
     baseUrl: UNIFIED_ENDPOINT,
     models: [
@@ -65,6 +79,7 @@ export const PROVIDERS: readonly ProviderDef[] = [
   {
     id: "anthropic",
     label: "Anthropic",
+    credentialSource: "account-managed",
     transport: "anthropic-messages",
     baseUrl: UNIFIED_ENDPOINT,
     models: [
@@ -86,6 +101,7 @@ export const PROVIDERS: readonly ProviderDef[] = [
   {
     id: "glm",
     label: "GLM",
+    credentialSource: "user-provided",
     transport: "openai-chat",
     baseUrl: "https://open.bigmodel.cn/api/paas/v4",
     chatPath: "/chat/completions",
@@ -108,6 +124,7 @@ export const PROVIDERS: readonly ProviderDef[] = [
   {
     id: "minimax",
     label: "MiniMax",
+    credentialSource: "user-provided",
     transport: "openai-chat",
     baseUrl: "https://api.minimax.chat/v1",
     chatPath: "/text/chatcompletion_v2",
@@ -130,6 +147,7 @@ export const PROVIDERS: readonly ProviderDef[] = [
   {
     id: "deepseek",
     label: "DeepSeek",
+    credentialSource: "user-provided",
     transport: "openai-chat",
     baseUrl: "https://api.deepseek.com/v1",
     chatPath: "/chat/completions",
@@ -150,8 +168,6 @@ export const PROVIDERS: readonly ProviderDef[] = [
     defaultModel: "deepseek-v4-pro",
   },
 ]
-
-export const GATED_PROVIDER_IDS: readonly ProviderId[] = ["openai", "anthropic"]
 
 export function isProviderId(value: unknown): value is ProviderId {
   return typeof value === "string" && PROVIDERS.some((provider) => provider.id === value)
@@ -189,17 +205,39 @@ export function getProviderAccessState(
   providerId: ProviderId,
   apiKeys: ProviderApiKeys,
   balanceState: AccountBalanceState,
+  context: ProviderAccessContext = {
+    authenticated: true,
+    managedKeySyncStatus: "available",
+  },
 ): ProviderAccessState {
-  if (!(apiKeys[providerId] ?? "").trim()) {
-    return "missing-key"
+  if (!context.authenticated) {
+    return "login-required"
   }
-  if (!GATED_PROVIDER_IDS.includes(providerId)) {
-    return "available"
+  const provider = getProvider(providerId)
+  const hasKey = Boolean((apiKeys[providerId] ?? "").trim())
+  if (provider.credentialSource === "user-provided") {
+    return hasKey ? "available" : "user-key-missing"
+  }
+  if (context.managedKeySyncStatus === "missing") {
+    return "managed-key-missing"
+  }
+  if (!hasKey) {
+    if (context.managedKeySyncStatus === "available") return "managed-key-missing"
+    if (context.managedKeySyncStatus === "error") return "managed-key-error"
+    return "managed-key-syncing"
   }
   if (balanceState.freshness !== "fresh") {
     return "balance-pending"
   }
-  return (balanceState.balance ?? 0) > 0 ? "available" : "insufficient-balance"
+  if ((balanceState.balance ?? 0) <= 0) {
+    return "insufficient-balance"
+  }
+  if (context.managedKeySyncStatus === "error") return "available-cached-sync-error"
+  if (
+    context.managedKeySyncStatus === "idle"
+    || context.managedKeySyncStatus === "syncing"
+  ) return "available-cached-syncing"
+  return "available"
 }
 
 export function normalizeProviderApiKeys(raw: unknown): ProviderApiKeys {

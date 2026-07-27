@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import { createAppError, toAppError } from "@/lib/app-error"
 import type {
   TimelineGenerationMode,
@@ -177,3 +178,20 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set, 
         : { progress: null }
     )),
 }))
+
+registerAuthenticationRuntimeStopHandler((message) => {
+  const state = useTimelineGenerationStore.getState()
+  if (!state.abortController) return
+  state.abortController.abort()
+  useTimelineGenerationStore.setState({
+    abortController: null,
+    progress: {
+      totalFiles: 0,
+      processedFiles: 0,
+      currentFile: "",
+      extractedEvents: 0,
+      status: "error",
+      error: message,
+    },
+  })
+})

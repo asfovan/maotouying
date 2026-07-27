@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState, useEffect, useRef } from "react"
 import { open } from "@tauri-apps/plugin-dialog"
 import { CircleAlert } from "lucide-react"
-import { useAppStore } from "@/stores/app-store"
+import { DEFAULT_LLM_CONFIG, useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
 import { ensureCaseSubdirs, listDirectory, openCase } from "@/commands/fs"
 import {
@@ -31,7 +31,6 @@ import {
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AuthGate } from "@/components/auth/auth-gate"
-import { LoginDialog } from "@/components/auth/login-dialog"
 import { ToolBudgetDialog } from "@/components/chat/tool-budget-dialog"
 import { MandatoryUpdateDialog } from "@/components/update/mandatory-update-dialog"
 import { checkForUpdate } from "@/lib/updater"
@@ -82,11 +81,11 @@ async function withTimeout<T>(promise: Promise<T>, fallback: T, timeoutMs = INIT
   }
 }
 
-async function loadLlmConfigWithRetry() {
+async function loadLlmConfigWithRetry(userId: number) {
   let lastError: unknown
   for (let attempt = 0; attempt <= LLM_CONFIG_RETRY_DELAYS_MS.length; attempt += 1) {
     try {
-      return await loadLlmConfig()
+      return await loadLlmConfig(userId)
     } catch (error) {
       lastError = error
       const delayMs = LLM_CONFIG_RETRY_DELAYS_MS[attempt]
@@ -100,6 +99,8 @@ async function loadLlmConfigWithRetry() {
 
 function AuthenticatedApp() {
   const authUserId = useAuthStore((state) => state.user?.id ?? null)
+  const authStatus = useAuthStore((state) => state.status)
+  const authGeneration = useAuthStore((state) => state.generation)
   const currentCase = useAppStore((s) => s.currentCase)
   const setCurrentCase = useAppStore((s) => s.setCurrentCase)
   const setFileTree = useAppStore((s) => s.setFileTree)
@@ -112,6 +113,7 @@ function AuthenticatedApp() {
   const [showCreateDialog, setShowCreateDialog] = useState(false)
   const [openCaseError, setOpenCaseError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
+  const [llmConfigReady, setLlmConfigReady] = useState(false)
   const caseOpenGenerationRef = useRef(0)
 
   function collectFilePaths(nodes: FileNode[], paths = new Set<string>()): Set<string> {
@@ -177,15 +179,32 @@ function AuthenticatedApp() {
     let cancelled = false
 
     async function init() {
+      if (authUserId === null) {
+        return
+      }
       setLoading(true)
+      setLlmConfigReady(false)
+      let configReady = false
+      useAppStore.getState().setLlmConfig({
+        ...DEFAULT_LLM_CONFIG,
+        apiKeys: { ...DEFAULT_LLM_CONFIG.apiKeys },
+        baiduOcr: { ...DEFAULT_LLM_CONFIG.baiduOcr },
+      })
       try {
-        const [savedConfig, savedPanelLayout, lastCase] = await Promise.all([
-          loadLlmConfigWithRetry().catch((error) => {
-            if (!cancelled) {
-              showErrorToast(error, { operation: "加载 API 配置" })
-            }
-            return null
-          }),
+        const [llmConfigResult, savedPanelLayout, lastCase] = await Promise.all([
+          loadLlmConfigWithRetry(authUserId).then(
+            (config) => ({ ok: true as const, config }),
+            (error) => {
+              if (!cancelled) {
+                showErrorToast(error, { operation: "加载 API 配置" })
+                useAuthStore.setState({
+                  managedKeySyncStatus: "error",
+                  managedKeySyncError: "本账号的模型配置加载失败，请重试。",
+                })
+              }
+              return { ok: false as const, config: null }
+            },
+          ),
           withTimeout(loadPanelLayoutState(), null),
           withTimeout(getLastCase(), null),
         ])
@@ -194,8 +213,9 @@ function AuthenticatedApp() {
           return
         }
 
-        if (savedConfig) {
-          useAppStore.getState().setLlmConfig(savedConfig)
+        configReady = llmConfigResult.ok
+        if (llmConfigResult.config) {
+          useAppStore.getState().setLlmConfig(llmConfigResult.config)
         }
         if (savedPanelLayout !== null) {
           useAppStore.getState().setPanelLayoutState(savedPanelLayout)
@@ -218,6 +238,7 @@ function AuthenticatedApp() {
         // Ignore init errors and continue to the welcome screen.
       } finally {
         if (!cancelled) {
+          setLlmConfigReady(configReady)
           setLoading(false)
         }
       }
@@ -227,7 +248,13 @@ function AuthenticatedApp() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [authUserId])
+
+  useEffect(() => {
+    if (llmConfigReady && authStatus === "authenticated" && authUserId !== null) {
+      void useAuthStore.getState().syncActiveKey()
+    }
+  }, [authGeneration, authStatus, authUserId, llmConfigReady])
 
   async function handleCaseOpened(nextCase: Case) {
     const previousCase = useAppStore.getState().currentCase
@@ -538,9 +565,8 @@ function App() {
       <Toaster />
       <AuthGate>
         <AuthenticatedApp />
+        <ToolBudgetDialog />
       </AuthGate>
-      <LoginDialog />
-      <ToolBudgetDialog />
       <MandatoryUpdateDialog />
     </TooltipProvider>
   )

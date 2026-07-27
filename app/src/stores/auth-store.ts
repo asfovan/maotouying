@@ -4,9 +4,11 @@ import * as authApi from "@/lib/api/auth"
 import * as userApi from "@/lib/api/user"
 import { syncManagedGatewayKeyFromAccount, type AuthKeyRotatedSource } from "@/lib/account-key-sync"
 import { ApiError, getErrorMessage } from "@/lib/api-client"
-import { saveLlmConfig } from "@/lib/project-store"
+import { clearManagedLlmCredentials } from "@/lib/project-store"
+import { stopAuthenticationRuntime } from "@/lib/auth-runtime"
 import { invalidateWorkflowRunPermits } from "@/lib/workflow-run-permit-registry"
 import { useAppStore } from "@/stores/app-store"
+import { confirmDiscardDirtyDocuments } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import {
   useVerifiedIsVip,
@@ -32,6 +34,13 @@ import {
 } from "@/lib/account-balance"
 
 export type AuthStatus = "idle" | "authenticating" | "authenticated" | "unauthenticated"
+export type AuthGateReason =
+  | "initial"
+  | "logout"
+  | "session-expired"
+  | "password-changed"
+  | "missing-user"
+export type ManagedKeySyncStatus = "idle" | "syncing" | "available" | "missing" | "error"
 
 export type AuthKeyRotatedEventDetail = {
   source: AuthKeyRotatedSource
@@ -44,6 +53,7 @@ export type RefreshProfileOptions = {
 
 interface AuthState {
   generation: number
+  hydrated: boolean
   status: AuthStatus
   accessToken: string | null
   refreshToken: string | null
@@ -55,10 +65,16 @@ interface AuthState {
   balanceError: string | null
   balanceVerifiedAt: number | null
   error: string | null
-  loginDialogOpen: boolean
-  setLoginDialogOpen: (open: boolean) => void
-  ensureAuthenticated: (reason?: string) => Promise<boolean>
+  gateReason: AuthGateReason
+  lockedUser: AuthUser | null
+  preserveWorkbench: boolean
+  sessionTransitioning: boolean
+  managedKeySyncStatus: ManagedKeySyncStatus
+  managedKeySyncError: string | null
   hydrate: () => Promise<void>
+  recoverCachedSession: () => Promise<void>
+  discardCachedSession: () => Promise<void>
+  useAnotherAccount: () => Promise<boolean>
   refreshUser: (options?: { silent?: boolean }) => Promise<AuthUser | null>
   refreshProfile: (options?: RefreshProfileOptions) => Promise<UserProfile | null>
   login: (email: string, password: string, turnstileToken?: string) => Promise<void>
@@ -66,18 +82,23 @@ interface AuthState {
   forgotPassword: (req: ForgotPasswordRequest) => Promise<ForgotPasswordResponse>
   syncActiveKey: () => Promise<void>
   changePassword: (oldPassword: string, newPassword: string) => Promise<void>
-  logout: () => Promise<void>
+  logout: () => Promise<boolean>
+  invalidateSession: (reason: Extract<AuthGateReason, "session-expired" | "password-changed">) => Promise<void>
   setSession: (
     tokens: AuthTokens,
     user: AuthUser | null,
     guard?: { generation: number; refreshToken: string },
     workflowEntitlement?: string,
   ) => Promise<boolean>
-  clearSession: () => Promise<void>
+  clearSession: (options?: {
+    reason?: AuthGateReason
+    preserveWorkbench?: boolean
+  }) => Promise<void>
 }
 
 const INITIAL_AUTH_STATE = {
   generation: 0,
+  hydrated: false,
   status: "idle" as AuthStatus,
   accessToken: null,
   refreshToken: null,
@@ -89,6 +110,12 @@ const INITIAL_AUTH_STATE = {
   balanceError: null,
   balanceVerifiedAt: null,
   error: null,
+  gateReason: "initial" as AuthGateReason,
+  lockedUser: null,
+  preserveWorkbench: false,
+  sessionTransitioning: false,
+  managedKeySyncStatus: "idle" as ManagedKeySyncStatus,
+  managedKeySyncError: null,
 }
 
 export class TwoFactorRequiredError extends Error {
@@ -116,62 +143,22 @@ const BALANCE_REFRESH_THROTTLE_MS = 15_000
 
 export const useAuthStore = create<AuthState>((set, get) => ({
   ...INITIAL_AUTH_STATE,
-  loginDialogOpen: false,
-
-  setLoginDialogOpen: (open) => set({ loginDialogOpen: open }),
-
-  ensureAuthenticated: async (reason) => {
-    const current = get()
-
-    if (current.status === "authenticated") {
-      return true
-    }
-
-    if (current.status === "authenticating") {
-      await waitUntilAuthSettled()
-      return get().ensureAuthenticated(reason)
-    }
-
-    if (reason && import.meta.env.DEV) {
-      console.debug("Authentication required:", reason)
-    }
-
-    if (!current.loginDialogOpen) {
-      set({ loginDialogOpen: true })
-    }
-
-    return new Promise<boolean>((resolve) => {
-      let settled = false
-      const unsubscribe = useAuthStore.subscribe((state) => {
-        if (state.status === "authenticated") {
-          settle(true)
-        } else if (!state.loginDialogOpen) {
-          settle(false)
-        }
-      })
-
-      function settle(value: boolean) {
-        if (settled) {
-          return
-        }
-        settled = true
-        unsubscribe()
-        resolve(value)
-      }
-
-      const next = get()
-      if (next.status === "authenticated") {
-        settle(true)
-      } else if (!next.loginDialogOpen) {
-        settle(false)
-      }
-    })
-  },
 
   hydrate: async () => {
     invalidateWorkflowRunPermits()
     const generation = get().generation + 1
-    set({ generation, status: "authenticating", error: null })
+    set({
+      generation,
+      hydrated: false,
+      status: "authenticating",
+      error: null,
+      gateReason: "initial",
+      lockedUser: null,
+      preserveWorkbench: false,
+      sessionTransitioning: false,
+      managedKeySyncStatus: "idle",
+      managedKeySyncError: null,
+    })
 
     const [tokens, cachedUser] = await Promise.all([
       accountStore.getAuthTokens(),
@@ -188,7 +175,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
 
     if (!tokens) {
-      set({ ...INITIAL_AUTH_STATE, generation, status: "unauthenticated" })
+      set({
+        ...INITIAL_AUTH_STATE,
+        generation,
+        hydrated: true,
+        status: "unauthenticated",
+      })
       useWorkflowEntitlementStore.setState({
         status: "missing",
         lease: null,
@@ -198,21 +190,35 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return
     }
 
-    if (cachedUser) {
-      await useWorkflowEntitlementStore.getState().hydrate(cachedUser.id)
-    } else {
+    if (!cachedUser) {
+      set({
+        ...INITIAL_AUTH_STATE,
+        generation,
+        hydrated: true,
+        status: "unauthenticated",
+        accessToken: tokens.accessToken,
+        refreshToken: tokens.refreshToken,
+        expiresAt: tokens.expiresAt,
+        gateReason: "missing-user",
+        error: "本机缓存的登录凭据缺少账号信息，请联网恢复或重新登录。",
+      })
       useWorkflowEntitlementStore.setState({
         status: "missing",
         lease: null,
         error: null,
+        refreshError: null,
       })
+      return
     }
+
+    await useWorkflowEntitlementStore.getState().hydrate(cachedUser.id)
 
     if (get().generation !== generation) {
       return
     }
 
     set({
+      hydrated: true,
       status: "authenticated",
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
@@ -226,6 +232,11 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         ? cachedUser.balanceVerifiedAt
         : null,
       error: null,
+      gateReason: "initial",
+      lockedUser: null,
+      preserveWorkbench: false,
+      managedKeySyncStatus: "syncing",
+      managedKeySyncError: null,
     })
 
     if (get().generation !== generation) {
@@ -234,11 +245,90 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
     // Local credentials and the verified lease are enough to render immediately.
     // The main window performs one non-blocking remote calibration afterwards.
-    void get().refreshUser({ silent: true }).then((user) => {
-      if (user && get().generation === generation) {
-        void get().syncActiveKey()
+    void get().refreshUser({ silent: true })
+  },
+
+  recoverCachedSession: async () => {
+    const current = get()
+    if (!current.refreshToken || !current.accessToken) {
+      await get().discardCachedSession()
+      return
+    }
+
+    const generation = current.generation
+    set({ status: "authenticating", error: null })
+    try {
+      const snapshot = await retryAccountRefresh(() => authApi.me())
+      if (get().generation !== generation) return
+      const balanceVerifiedAt = isCachedBalance(snapshot.user.balance) ? Date.now() : null
+      const user = mergeRemoteUser(snapshot.user, null, balanceVerifiedAt)
+      await prepareDocumentDesensitizationAccountChange(user.id)
+      const committed = await enqueueAuthPersistence(async () => {
+        if (get().generation !== generation) return false
+        await persistUser(user)
+        await applyRemoteWorkflowEntitlement(snapshot.workflowEntitlement, user.id)
+        return get().generation === generation
+      })
+      if (!committed) return
+      set({
+        hydrated: true,
+        status: "authenticated",
+        user,
+        profile: null,
+        ...createInitialBalancePatch(user, true),
+        error: null,
+        gateReason: "initial",
+        lockedUser: null,
+        preserveWorkbench: false,
+        managedKeySyncStatus: "syncing",
+        managedKeySyncError: null,
+      })
+    } catch (error) {
+      if (get().generation !== generation) return
+      set({
+        hydrated: true,
+        status: "unauthenticated",
+        gateReason: "missing-user",
+        error: getErrorMessage(error),
+      })
+      throw error
+    }
+  },
+
+  discardCachedSession: async () => {
+    await get().clearSession({ reason: "initial", preserveWorkbench: false })
+  },
+
+  useAnotherAccount: async () => {
+    if (!confirmDiscardDirtyDocuments()) {
+      return false
+    }
+    const previousUserId = get().lockedUser?.id ?? get().user?.id ?? null
+    const generation = get().generation + 1
+    set({ generation, sessionTransitioning: true })
+    try {
+      if (previousUserId !== null) {
+        await tryClearManagedGatewayKeys(previousUserId)
       }
-    })
+      await enqueueAuthPersistence(() => accountStore.clearAccount())
+      const { discardWorkbenchForAccountSwitch } = await import("@/lib/workbench-account-switch")
+      discardWorkbenchForAccountSwitch()
+      set({
+        user: null,
+        profile: null,
+        lockedUser: null,
+        preserveWorkbench: false,
+        gateReason: "initial",
+        error: null,
+        managedKeySyncStatus: "idle",
+        managedKeySyncError: null,
+      })
+      return true
+    } finally {
+      if (get().generation === generation) {
+        set({ sessionTransitioning: false })
+      }
+    }
   },
 
   refreshUser: async (options) => {
@@ -286,7 +376,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       } catch (error) {
         if (error instanceof ApiError && error.status === 401) {
           if (isCurrent()) {
-            await get().clearSession()
+            await get().invalidateSession("session-expired")
           }
           return null
         }
@@ -422,6 +512,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   login: async (email, password, turnstileToken) => {
     invalidateWorkflowRunPermits()
+    const lockedUser = get().lockedUser
     const generation = get().generation + 1
     set({
       generation,
@@ -447,6 +538,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
       const tokens = authApi.tokensFromLoginResponse(response)
       const user = mergeRemoteUser(response.user, null, Date.now())
+      if (lockedUser && user.id !== lockedUser.id) {
+        throw new ApiError({
+          status: 409,
+          code: "ACCOUNT_SWITCH_CONFIRMATION_REQUIRED",
+          message: "当前工作台属于原账号，请先选择“使用其他账号”并确认放弃未保存内容。",
+        })
+      }
       await prepareDocumentDesensitizationAccountChange(user.id)
       if (!(await persistLoginSessionIfCurrent(
         tokens,
@@ -457,7 +555,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return
       }
       set({
-        status: "authenticating",
+        hydrated: true,
+        status: "authenticated",
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
@@ -465,20 +564,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         profile: null,
         ...createInitialBalancePatch(user, true),
         error: null,
+        gateReason: "initial",
+        lockedUser: null,
+        preserveWorkbench: false,
+        managedKeySyncStatus: "syncing",
+        managedKeySyncError: null,
       })
-      await get().syncActiveKey()
-      if (get().generation !== generation) {
-        return
-      }
-      set({ status: "authenticated", error: null })
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Login failed:", error)
       }
       if (get().generation === generation) {
         set({
+          hydrated: true,
           status: "unauthenticated",
           error: getErrorMessage(error),
+          lockedUser,
+          preserveWorkbench: Boolean(lockedUser),
         })
       }
       throw error
@@ -513,7 +615,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return
       }
       set({
-        status: "authenticating",
+        hydrated: true,
+        status: "authenticated",
         accessToken: tokens.accessToken,
         refreshToken: tokens.refreshToken,
         expiresAt: tokens.expiresAt,
@@ -521,18 +624,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         profile: null,
         ...createInitialBalancePatch(user, true),
         error: null,
+        gateReason: "initial",
+        lockedUser: null,
+        preserveWorkbench: false,
+        managedKeySyncStatus: "syncing",
+        managedKeySyncError: null,
       })
-      await get().syncActiveKey()
-      if (get().generation !== generation) {
-        return
-      }
-      set({ status: "authenticated", error: null })
     } catch (error) {
       if (import.meta.env.DEV) {
         console.error("Register failed:", error)
       }
       if (get().generation === generation) {
         set({
+          hydrated: true,
           status: "unauthenticated",
           error: getErrorMessage(error),
         })
@@ -544,7 +648,36 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   forgotPassword: async (req) => authApi.forgotPassword(req),
 
   syncActiveKey: async () => {
-    await syncActiveKeyFromAccount()
+    const current = get()
+    const userId = current.user?.id
+    if (current.status !== "authenticated" || !userId) {
+      return
+    }
+    const generation = current.generation
+    set({ managedKeySyncStatus: "syncing", managedKeySyncError: null })
+    try {
+      const synced = await syncManagedGatewayKeyFromAccount(userId, {
+        isCurrent: () => get().generation === generation && get().user?.id === userId,
+      })
+      if (get().generation !== generation || get().user?.id !== userId) return
+      if (!synced) {
+        await clearManagedGatewayKeys(userId)
+      }
+      if (get().generation !== generation || get().user?.id !== userId) return
+      set({
+        managedKeySyncStatus: synced ? "available" : "missing",
+        managedKeySyncError: null,
+      })
+    } catch (error) {
+      if (get().generation !== generation || get().user?.id !== userId) return
+      set({
+        managedKeySyncStatus: "error",
+        managedKeySyncError: getErrorMessage(error),
+      })
+      if (!(error instanceof ApiError && error.status === 401)) {
+        showErrorToast(error, { operation: "同步 API Key" })
+      }
+    }
   },
 
   changePassword: async (oldPassword, newPassword) => {
@@ -553,17 +686,25 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       new_password: newPassword,
     })
     showToast("密码已修改,请重新登录", "success")
-    await get().logout()
+    await get().invalidateSession("password-changed")
   },
 
   logout: async () => {
+    if (!confirmDiscardDirtyDocuments()) {
+      return false
+    }
     const refreshToken = get().refreshToken
-    await get().clearSession()
+    await get().clearSession({ reason: "logout", preserveWorkbench: false })
     try {
       await authApi.logout(refreshToken ?? undefined)
     } catch {
       // Local logout must complete even if the server cannot be reached.
     }
+    return true
+  },
+
+  invalidateSession: async (reason) => {
+    await get().clearSession({ reason, preserveWorkbench: true })
   },
 
   setSession: async (tokens, user, guard, workflowEntitlement) => {
@@ -609,6 +750,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       invalidateWorkflowRunPermits()
     }
     set({
+      hydrated: true,
       status: get().status === "authenticating" ? "authenticating" : "authenticated",
       accessToken: tokens.accessToken,
       refreshToken: tokens.refreshToken,
@@ -622,25 +764,51 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     return true
   },
 
-  clearSession: async () => {
-    await prepareDocumentDesensitizationAccountChange(null)
+  clearSession: async (options) => {
+    const reason = options?.reason ?? "logout"
+    const preserveWorkbench = options?.preserveWorkbench ?? false
+    const currentUser = get().user ?? get().lockedUser
+    stopAuthenticationRuntime()
     invalidateWorkflowRunPermits()
     const generation = get().generation + 1
     set({
       ...INITIAL_AUTH_STATE,
       generation,
+      hydrated: true,
       status: "unauthenticated",
-      loginDialogOpen: false,
+      gateReason: reason,
+      user: preserveWorkbench ? currentUser : null,
+      lockedUser: preserveWorkbench ? currentUser : null,
+      preserveWorkbench,
+      sessionTransitioning: true,
+      error: authGateReasonMessage(reason),
     })
-    await enqueueAuthPersistence(() => accountStore.clearAccount())
-    useWorkflowEntitlementStore.setState({
-      status: "missing",
-      lease: null,
-      error: null,
-      refreshError: null,
-    })
-    if (get().generation === generation) {
-      await clearManagedGatewayKeys()
+    try {
+      if (!preserveWorkbench) {
+        await prepareDocumentDesensitizationAccountChange(null)
+      }
+      await enqueueAuthPersistence(() => (
+        preserveWorkbench
+          ? accountStore.clearAuthTokens()
+          : accountStore.clearAccount()
+      ))
+      useWorkflowEntitlementStore.setState({
+        status: "missing",
+        lease: null,
+        error: null,
+        refreshError: null,
+      })
+      if (
+        get().generation === generation
+        && currentUser
+        && (reason === "logout" || reason === "password-changed")
+      ) {
+        await tryClearManagedGatewayKeys(currentUser.id)
+      }
+    } finally {
+      if (get().generation === generation) {
+        set({ sessionTransitioning: false })
+      }
     }
   },
 }))
@@ -848,48 +1016,37 @@ function enqueueAuthPersistence<T>(operation: () => Promise<T>): Promise<T> {
   return result
 }
 
-function waitUntilAuthSettled(): Promise<void> {
-  if (useAuthStore.getState().status !== "authenticating") {
-    return Promise.resolve()
+function authGateReasonMessage(reason: AuthGateReason): string | null {
+  switch (reason) {
+    case "logout":
+      return "已安全退出登录。"
+    case "session-expired":
+      return "登录状态已失效，请重新登录后重试。"
+    case "password-changed":
+      return "密码已修改，请使用新密码重新登录。"
+    case "missing-user":
+      return "本机缓存的登录凭据缺少账号信息，请联网恢复或重新登录。"
+    case "initial":
+      return null
   }
+}
 
-  return new Promise((resolve) => {
-    const unsubscribe = useAuthStore.subscribe((state) => {
-      if (state.status !== "authenticating") {
-        unsubscribe()
-        resolve()
-      }
-    })
+async function clearManagedGatewayKeys(userId: number): Promise<void> {
+  const current = useAppStore.getState().llmConfig
+  useAppStore.getState().setLlmConfig({
+    ...current,
+    apiKeys: {
+      ...current.apiKeys,
+      openai: "",
+      anthropic: "",
+    },
   })
+  await clearManagedLlmCredentials(userId)
 }
 
-async function syncActiveKeyFromAccount(): Promise<void> {
+async function tryClearManagedGatewayKeys(userId: number): Promise<void> {
   try {
-    const synced = await syncManagedGatewayKeyFromAccount()
-    if (!synced) {
-      showToast("当前账号没有可用的 API Key,请联系管理员", "warning")
-    }
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 401) {
-      throw error
-    }
-    showErrorToast(error, { operation: "同步 API Key" })
-  }
-}
-
-async function clearManagedGatewayKeys(): Promise<void> {
-  try {
-    const current = useAppStore.getState().llmConfig
-    const next = {
-      ...current,
-      apiKeys: {
-        ...current.apiKeys,
-        openai: "",
-        anthropic: "",
-      },
-    }
-    useAppStore.getState().setLlmConfig(next)
-    await saveLlmConfig(next)
+    await clearManagedGatewayKeys(userId)
   } catch (error) {
     if (import.meta.env.DEV) {
       console.error("Failed to clear managed gateway keys:", error)
@@ -897,33 +1054,14 @@ async function clearManagedGatewayKeys(): Promise<void> {
   }
 }
 
-function bindAuthEvents(): void {
-  if (typeof window === "undefined") {
-    return
-  }
-
-  if (window.__authLoggedOutListener) {
-    window.removeEventListener("auth:logged-out", window.__authLoggedOutListener)
-  }
-
-  window.__authLoggedOutListener = () => {
-    void useAuthStore.getState().clearSession()
-  }
-  window.addEventListener("auth:logged-out", window.__authLoggedOutListener)
-}
-
-bindAuthEvents()
-
 declare global {
   interface Window {
     __authStore?: typeof useAuthStore
     __authApi?: typeof authApi
     __accountStore?: typeof accountStore
-    __authLoggedOutListener?: () => void
   }
 
   interface WindowEventMap {
-    "auth:logged-out": CustomEvent<void>
     "auth:key-rotated": CustomEvent<AuthKeyRotatedEventDetail>
   }
 }

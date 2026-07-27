@@ -32,13 +32,19 @@ vi.mock("@/lib/secure-credential-store", () => ({
 }))
 
 import { getAuthTokens, setAuthTokens } from "@/lib/account-store"
-import { loadLlmConfig, saveLlmConfig } from "@/lib/project-store"
+import {
+  clearManagedLlmCredentials,
+  loadLlmConfig,
+  saveLlmConfig,
+} from "@/lib/project-store"
 
 const store = {
   get: mocks.get,
   set: mocks.set,
   delete: mocks.delete,
 }
+const USER_ID = 7
+const USER_CONFIG_KEY = `llmConfig.user.${USER_ID}.v1`
 
 describe("system secure credential migration", () => {
   beforeEach(() => {
@@ -107,7 +113,7 @@ describe("system secure credential migration", () => {
     expect(mocks.delete).not.toHaveBeenCalledWith("authTokens")
   })
 
-  it("migrates provider API keys and rewrites app-state without plaintext secrets", async () => {
+  it("clears legacy device-level LLM settings instead of migrating them", async () => {
     mocks.values.set("llmConfig", {
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
@@ -127,19 +133,14 @@ describe("system secure credential migration", () => {
       },
     })
 
-    const loaded = await loadLlmConfig()
+    await expect(loadLlmConfig(USER_ID)).resolves.toBeNull()
 
-    expect(loaded?.apiKeys).toMatchObject({
-      openai: "openai-secret",
-      glm: "glm-secret",
-    })
-    expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.openai", "openai-secret")
-    expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.glm", "glm-secret")
-    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.api_key", "baidu-ak")
-    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.secret_key", "baidu-sk")
-    const rewritten = mocks.set.mock.calls.find(([key]) => key === "llmConfig")?.[1]
-    expect(rewritten).not.toHaveProperty("apiKeys")
-    expect(rewritten).toHaveProperty("baiduOcr", { mode: "office_document" })
+    expect(mocks.delete).toHaveBeenCalledWith("llmConfig")
+    expect(mocks.deleteSecure).toHaveBeenCalledWith("llm.api_key.openai")
+    expect(mocks.deleteSecure).toHaveBeenCalledWith("llm.api_key.glm")
+    expect(mocks.deleteSecure).toHaveBeenCalledWith("ocr.baidu.api_key")
+    expect(mocks.deleteSecure).toHaveBeenCalledWith("ocr.baidu.secret_key")
+    expect(mocks.values.get("migration.llmConfig.accountIsolation.v1")).toBe(true)
   })
 
   it.each([
@@ -149,18 +150,19 @@ describe("system secure credential migration", () => {
   ] as const)(
     "migrates legacy thinkingLevel=%s into separate effort and toggle settings",
     async (legacyLevel, effortLevel, thinkingLevel) => {
-      mocks.values.set("llmConfig", {
+      mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+      mocks.values.set(USER_CONFIG_KEY, {
         selectedProvider: "openai",
         selectedModel: "gpt-5.6-luna",
         thinkingLevel: legacyLevel,
         maxContextSize: 204800,
       })
 
-      await expect(loadLlmConfig()).resolves.toMatchObject({
+      await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
         effortLevel,
         thinkingLevel,
       })
-      expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+      expect(mocks.values.get(USER_CONFIG_KEY)).toEqual(expect.objectContaining({
         effortLevel,
         thinkingLevel,
       }))
@@ -168,18 +170,19 @@ describe("system secure credential migration", () => {
   )
 
   it("keeps compatibility with the legacy thinkingEnabled boolean", async () => {
-    mocks.values.set("llmConfig", {
+    mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+    mocks.values.set(USER_CONFIG_KEY, {
       selectedProvider: "glm",
       selectedModel: "glm-5.1",
       thinkingEnabled: true,
       maxContextSize: 204800,
     })
 
-    await expect(loadLlmConfig()).resolves.toMatchObject({
+    await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
       effortLevel: "xhigh",
       thinkingLevel: "high",
     })
-    expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+    expect(mocks.values.get(USER_CONFIG_KEY)).toEqual(expect.objectContaining({
       effortLevel: "xhigh",
       thinkingLevel: "high",
     }))
@@ -187,7 +190,8 @@ describe("system secure credential migration", () => {
 
   it("persists reasoning migration without dropping local keys when secure storage is unavailable", async () => {
     mocks.available.mockResolvedValue(false)
-    mocks.values.set("llmConfig", {
+    mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+    mocks.values.set(USER_CONFIG_KEY, {
       selectedProvider: "glm",
       selectedModel: "glm-5.1",
       thinkingLevel: "xhigh",
@@ -201,12 +205,12 @@ describe("system secure credential migration", () => {
       },
     })
 
-    await expect(loadLlmConfig()).resolves.toMatchObject({
+    await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
       effortLevel: "xhigh",
       thinkingLevel: "high",
       apiKeys: { glm: "local-glm-key" },
     })
-    expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+    expect(mocks.values.get(USER_CONFIG_KEY)).toEqual(expect.objectContaining({
       effortLevel: "xhigh",
       thinkingLevel: "high",
       apiKeys: expect.objectContaining({ glm: "local-glm-key" }),
@@ -237,12 +241,12 @@ describe("system secure credential migration", () => {
       webSearchEnabled: false,
     } as LlmConfig
 
-    await saveLlmConfig(config)
+    await saveLlmConfig(USER_ID, config)
 
-    expect(mocks.setSecure).toHaveBeenCalledWith("llm.api_key.openai", "openai-secret")
-    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.api_key", "baidu-ak")
-    expect(mocks.setSecure).toHaveBeenCalledWith("ocr.baidu.secret_key", "baidu-sk")
-    const persisted = mocks.set.mock.calls.find(([key]) => key === "llmConfig")?.[1]
+    expect(mocks.setSecure).toHaveBeenCalledWith(`user.${USER_ID}.llm.api_key.openai`, "openai-secret")
+    expect(mocks.setSecure).toHaveBeenCalledWith(`user.${USER_ID}.ocr.baidu.api_key`, "baidu-ak")
+    expect(mocks.setSecure).toHaveBeenCalledWith(`user.${USER_ID}.ocr.baidu.secret_key`, "baidu-sk")
+    const persisted = mocks.set.mock.calls.find(([key]) => key === USER_CONFIG_KEY)?.[1]
     expect(persisted).toEqual(expect.objectContaining({
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
@@ -253,7 +257,8 @@ describe("system secure credential migration", () => {
   })
 
   it("loads Baidu OCR credentials from secure storage", async () => {
-    mocks.values.set("llmConfig", {
+    mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+    mocks.values.set(USER_CONFIG_KEY, {
       selectedProvider: "glm",
       selectedModel: "glm-5.1",
       thinkingLevel: "off",
@@ -261,19 +266,57 @@ describe("system secure credential migration", () => {
       baiduOcr: { mode: "office_document" },
     })
     mocks.getSecure.mockImplementation(async (key?: string) => {
-      if (key === "llm.api_key.glm") return "glm-secret"
-      if (key === "ocr.baidu.api_key") return "baidu-ak"
-      if (key === "ocr.baidu.secret_key") return "baidu-sk"
+      if (key === `user.${USER_ID}.llm.api_key.glm`) return "glm-secret"
+      if (key === `user.${USER_ID}.ocr.baidu.api_key`) return "baidu-ak"
+      if (key === `user.${USER_ID}.ocr.baidu.secret_key`) return "baidu-sk"
       return null
     })
 
-    await expect(loadLlmConfig()).resolves.toMatchObject({
+    await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
       apiKeys: { glm: "glm-secret" },
       baiduOcr: {
         apiKey: "baidu-ak",
         secretKey: "baidu-sk",
         mode: "office_document",
       },
+    })
+  })
+
+  it("loads model and OCR credentials independently for different accounts", async () => {
+    const otherUserId = 8
+    const otherConfigKey = `llmConfig.user.${otherUserId}.v1`
+    mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+    mocks.values.set(USER_CONFIG_KEY, {
+      selectedProvider: "glm",
+      selectedModel: "glm-5.1",
+      thinkingLevel: "off",
+      maxContextSize: 204800,
+      baiduOcr: { mode: "office_document" },
+    })
+    mocks.values.set(otherConfigKey, {
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-pro",
+      thinkingLevel: "high",
+      maxContextSize: 102400,
+      baiduOcr: { mode: "accurate_basic" },
+    })
+    mocks.getSecure.mockImplementation(async (key?: string) => {
+      if (key === `user.${USER_ID}.llm.api_key.glm`) return "user-7-glm"
+      if (key === `user.${USER_ID}.ocr.baidu.api_key`) return "user-7-baidu-ak"
+      if (key === `user.${USER_ID}.ocr.baidu.secret_key`) return "user-7-baidu-sk"
+      if (key === `user.${otherUserId}.llm.api_key.deepseek`) return "user-8-deepseek"
+      return null
+    })
+
+    await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
+      selectedProvider: "glm",
+      apiKeys: { glm: "user-7-glm", deepseek: "" },
+      baiduOcr: { apiKey: "user-7-baidu-ak", secretKey: "user-7-baidu-sk" },
+    })
+    await expect(loadLlmConfig(otherUserId)).resolves.toMatchObject({
+      selectedProvider: "deepseek",
+      apiKeys: { glm: "", deepseek: "user-8-deepseek" },
+      baiduOcr: { apiKey: "", secretKey: "" },
     })
   })
 
@@ -302,10 +345,10 @@ describe("system secure credential migration", () => {
     } as LlmConfig
     mocks.available.mockResolvedValue(false)
 
-    await saveLlmConfig(config)
+    await saveLlmConfig(USER_ID, config)
 
     expect(mocks.setSecure).not.toHaveBeenCalled()
-    expect(mocks.values.get("llmConfig")).toEqual(expect.objectContaining({
+    expect(mocks.values.get(USER_CONFIG_KEY)).toEqual(expect.objectContaining({
       apiKeys: expect.objectContaining({ openai: "dev-openai-secret" }),
       baiduOcr: {
         apiKey: "dev-baidu-ak",
@@ -315,7 +358,67 @@ describe("system secure credential migration", () => {
     }))
   })
 
-  it("does not erase plaintext provider keys when secure migration fails", async () => {
+  it("clears only account-managed credentials from secure storage", async () => {
+    const storedConfig = {
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-pro",
+      thinkingLevel: "high",
+      maxContextSize: 204800,
+      baiduOcr: { mode: "office_document" },
+    }
+    mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+    mocks.values.set(USER_CONFIG_KEY, storedConfig)
+
+    await clearManagedLlmCredentials(USER_ID)
+
+    expect(mocks.deleteSecure).toHaveBeenCalledWith(`user.${USER_ID}.llm.api_key.openai`)
+    expect(mocks.deleteSecure).toHaveBeenCalledWith(`user.${USER_ID}.llm.api_key.anthropic`)
+    expect(mocks.deleteSecure).not.toHaveBeenCalledWith(`user.${USER_ID}.llm.api_key.deepseek`)
+    expect(mocks.deleteSecure).not.toHaveBeenCalledWith(`user.${USER_ID}.ocr.baidu.api_key`)
+    expect(mocks.values.get(USER_CONFIG_KEY)).toEqual(storedConfig)
+  })
+
+  it("preserves user-provided and OCR keys when clearing managed fallback credentials", async () => {
+    mocks.available.mockResolvedValue(false)
+    mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+    mocks.values.set(USER_CONFIG_KEY, {
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-pro",
+      thinkingLevel: "high",
+      maxContextSize: 204800,
+      apiKeys: {
+        openai: "managed-openai",
+        anthropic: "managed-anthropic",
+        glm: "user-glm",
+        minimax: "user-minimax",
+        deepseek: "user-deepseek",
+      },
+      baiduOcr: {
+        apiKey: "baidu-ak",
+        secretKey: "baidu-sk",
+        mode: "office_document",
+      },
+    })
+
+    await clearManagedLlmCredentials(USER_ID)
+
+    expect(mocks.values.get(USER_CONFIG_KEY)).toEqual(expect.objectContaining({
+      apiKeys: {
+        openai: "",
+        anthropic: "",
+        glm: "user-glm",
+        minimax: "user-minimax",
+        deepseek: "user-deepseek",
+      },
+      baiduOcr: {
+        apiKey: "baidu-ak",
+        secretKey: "baidu-sk",
+        mode: "office_document",
+      },
+    }))
+  })
+
+  it("does not mark legacy cleanup complete when credential deletion fails", async () => {
     const legacyConfig = {
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
@@ -330,11 +433,11 @@ describe("system secure credential migration", () => {
       },
     }
     mocks.values.set("llmConfig", legacyConfig)
-    mocks.setSecure.mockRejectedValueOnce(new Error("keychain denied"))
+    mocks.deleteSecure.mockRejectedValueOnce(new Error("keychain denied"))
 
-    await expect(loadLlmConfig()).rejects.toThrow("keychain denied")
+    await expect(loadLlmConfig(USER_ID)).rejects.toThrow("keychain denied")
 
     expect(mocks.values.get("llmConfig")).toEqual(legacyConfig)
-    expect(mocks.set).not.toHaveBeenCalled()
+    expect(mocks.values.has("migration.llmConfig.accountIsolation.v1")).toBe(false)
   })
 })

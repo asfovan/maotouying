@@ -159,6 +159,10 @@ interface LoginViewProps {
   onGoForgotPassword: () => void
   onClose?: () => void
   surface?: AuthSurfaceMode
+  initialEmail?: string
+  emailLocked?: boolean
+  notice?: string | null
+  onUseAnotherAccount?: () => void | Promise<void>
 }
 
 export function LoginView({
@@ -166,9 +170,13 @@ export function LoginView({
   onGoForgotPassword,
   onClose,
   surface = "fullscreen",
+  initialEmail = "",
+  emailLocked = false,
+  notice,
+  onUseAnotherAccount,
 }: LoginViewProps) {
   const { data: publicSettings, isLoading: settingsLoading, error: settingsError } = usePublicSettings()
-  const [email, setEmail] = useState("")
+  const [email, setEmail] = useState(initialEmail)
   const [password, setPassword] = useState("")
   const [turnstileToken, setTurnstileToken] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -181,6 +189,10 @@ export function LoginView({
     password.length >= 6 &&
     (!turnstileRequired || Boolean(turnstileToken)) &&
     !settingsLoading
+
+  useEffect(() => {
+    setEmail(initialEmail)
+  }, [initialEmail])
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -244,6 +256,12 @@ export function LoginView({
           </div>
         ) : null}
 
+        {notice ? (
+          <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-900">
+            {notice}
+          </div>
+        ) : null}
+
         <form className="space-y-4" onSubmit={handleSubmit}>
           <div className="space-y-2">
             <Label htmlFor="login-email" className="sr-only">
@@ -259,6 +277,7 @@ export function LoginView({
                 className="pl-8"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
+                readOnly={emailLocked}
                 required
               />
             </div>
@@ -303,17 +322,19 @@ export function LoginView({
         </form>
 
         <div className="mt-5 flex items-center justify-between gap-3 text-sm">
-          <Button unstyled
-            variant="ghost"
-            type="button"
-            onClick={onGoRegister}
-            className={cn(
-              "text-emphasis underline-offset-4 hover:underline",
-              submitting && "pointer-events-none opacity-50",
-            )}
-          >
-            注册
-          </Button>
+          {!emailLocked ? (
+            <Button unstyled
+              variant="ghost"
+              type="button"
+              onClick={onGoRegister}
+              className={cn(
+                "text-emphasis underline-offset-4 hover:underline",
+                submitting && "pointer-events-none opacity-50",
+              )}
+            >
+              注册
+            </Button>
+          ) : <span />}
           <Button unstyled
             variant="ghost"
             type="button"
@@ -326,6 +347,16 @@ export function LoginView({
             忘记密码?
           </Button>
         </div>
+        {emailLocked && onUseAnotherAccount ? (
+          <Button
+            unstyled
+            type="button"
+            className="mt-4 w-full text-center text-xs text-muted-foreground underline-offset-4 hover:text-foreground hover:underline"
+            onClick={() => void onUseAnotherAccount()}
+          >
+            使用其他账号
+          </Button>
+        ) : null}
       </div>
     </AuthSurface>
   )

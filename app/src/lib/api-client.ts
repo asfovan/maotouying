@@ -205,20 +205,11 @@ async function request<T>(
           if (!shouldClearSessionAfterRefreshFailure(error)) {
             throw error
           }
-          await useAuthStore.getState().clearSession()
+          await useAuthStore.getState().invalidateSession("session-expired")
         }
       } else if (authState.status === "authenticated" || authState.accessToken) {
-        await authState.clearSession()
+        await authState.invalidateSession("session-expired")
       }
-
-      const authenticated = await useAuthStore
-        .getState()
-        .ensureAuthenticated("会话已过期,请重新登录")
-      if (authenticated) {
-        return request<T>(method, path, { ...options, retryOn401: false }, body, query)
-      }
-
-      dispatchLoggedOut()
       throw new ApiError({
         status: 401,
         code: "SESSION_EXPIRED",
@@ -542,13 +533,6 @@ function toErrorCode(code: unknown, fallback: number): string | number {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
-}
-
-function dispatchLoggedOut(): void {
-  if (typeof window === "undefined") {
-    return
-  }
-  window.dispatchEvent(new CustomEvent("auth:logged-out"))
 }
 
 function refreshBalanceAfterInsufficientResponse(): void {

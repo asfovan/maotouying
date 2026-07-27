@@ -12,7 +12,7 @@ type MockAuthState = {
   user: AuthUser | null
   setSession: ReturnType<typeof vi.fn>
   clearSession: ReturnType<typeof vi.fn>
-  ensureAuthenticated: ReturnType<typeof vi.fn>
+  invalidateSession: ReturnType<typeof vi.fn>
   refreshProfile: ReturnType<typeof vi.fn>
 }
 
@@ -30,7 +30,7 @@ const mocks = vi.hoisted(() => {
     } as AuthUser,
     setSession: vi.fn(),
     clearSession: vi.fn(),
-    ensureAuthenticated: vi.fn(),
+    invalidateSession: vi.fn(),
     refreshProfile: vi.fn(),
   }
 
@@ -98,7 +98,13 @@ describe("api-client refresh handling", () => {
       mocks.authState.expiresAt = null
       mocks.authState.user = null
     })
-    mocks.authState.ensureAuthenticated = vi.fn(async () => false)
+    mocks.authState.invalidateSession = vi.fn(async () => {
+      mocks.authState.status = "unauthenticated"
+      mocks.authState.generation += 1
+      mocks.authState.accessToken = null
+      mocks.authState.refreshToken = null
+      mocks.authState.expiresAt = null
+    })
     mocks.authState.refreshProfile = vi.fn(async () => null)
   })
 
@@ -169,7 +175,6 @@ describe("api-client refresh handling", () => {
       fetchMock.mock.calls.filter(([, init]) => getAuthorization(init) === "Bearer fresh-access"),
     ).toHaveLength(3)
     expect(mocks.authState.clearSession).not.toHaveBeenCalled()
-    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
   })
 
   it("commits the latest user and workflow entitlement from refresh", async () => {
@@ -253,8 +258,8 @@ describe("api-client refresh handling", () => {
     expect(mocks.authState.refreshToken).toBeNull()
   })
 
-  it("prompts for login and replays the request when refresh fails", async () => {
-    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+  it("invalidates the session without replaying when refresh is rejected", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input))
 
       if (url.pathname.endsWith("/auth/refresh")) {
@@ -268,15 +273,6 @@ describe("api-client refresh handling", () => {
         )
       }
 
-      if (getAuthorization(init) === "Bearer logged-in-access") {
-        return jsonResponse({
-          code: 0,
-          data: {
-            path: url.pathname,
-          },
-        })
-      }
-
       return jsonResponse(
         {
           code: "TOKEN_EXPIRED",
@@ -287,27 +283,18 @@ describe("api-client refresh handling", () => {
       )
     })
 
-    mocks.authState.ensureAuthenticated = vi.fn(async () => {
-      mocks.authState.status = "authenticated"
-      mocks.authState.accessToken = "logged-in-access"
-      mocks.authState.refreshToken = "logged-in-refresh"
-      mocks.authState.expiresAt = Date.now() + 3600_000
-      return true
-    })
     vi.stubGlobal("fetch", fetchMock)
 
     const { apiGet } = await import("@/lib/api-client")
-    const result = await apiGet<{ path: string }>("/user/profile")
+    await expect(apiGet<{ path: string }>("/user/profile")).rejects.toMatchObject({
+      status: 401,
+      code: "SESSION_EXPIRED",
+    })
 
-    expect(result.path).toBe("/api/v1/user/profile")
-    expect(mocks.authState.clearSession).toHaveBeenCalledTimes(1)
-    expect(mocks.authState.ensureAuthenticated).toHaveBeenCalledWith("会话已过期,请重新登录")
+    expect(mocks.authState.invalidateSession).toHaveBeenCalledWith("session-expired")
     expect(
       fetchMock.mock.calls.filter(([input]) => !String(input).endsWith("/auth/refresh")),
-    ).toHaveLength(2)
-    expect(
-      fetchMock.mock.calls.some(([, init]) => getAuthorization(init) === "Bearer logged-in-access"),
-    ).toBe(true)
+    ).toHaveLength(1)
   })
 
   it("preserves the session when refresh fails because the network is unavailable", async () => {
@@ -330,7 +317,7 @@ describe("api-client refresh handling", () => {
       code: "NETWORK_ERROR",
     })
     expect(mocks.authState.clearSession).not.toHaveBeenCalled()
-    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
+    expect(mocks.authState.invalidateSession).not.toHaveBeenCalled()
     expect(mocks.authState.refreshToken).toBe("refresh-token")
   })
 
@@ -358,27 +345,18 @@ describe("api-client refresh handling", () => {
       code: "MAINTENANCE",
     })
     expect(mocks.authState.clearSession).not.toHaveBeenCalled()
-    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
+    expect(mocks.authState.invalidateSession).not.toHaveBeenCalled()
     expect(mocks.authState.refreshToken).toBe("refresh-token")
   })
 
-  it("prompts anonymous users on 401 and replays after login", async () => {
+  it("does not prompt or replay anonymous requests after a 401", async () => {
     mocks.authState.status = "unauthenticated"
     mocks.authState.accessToken = null
     mocks.authState.refreshToken = null
     mocks.authState.expiresAt = null
     mocks.authState.user = null
 
-    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-      if (getAuthorization(init) === "Bearer logged-in-access") {
-        return jsonResponse({
-          code: 0,
-          data: {
-            ok: true,
-          },
-        })
-      }
-
+    const fetchMock = vi.fn(async () => {
       return jsonResponse(
         {
           code: "TOKEN_EXPIRED",
@@ -389,22 +367,15 @@ describe("api-client refresh handling", () => {
       )
     })
 
-    mocks.authState.ensureAuthenticated = vi.fn(async () => {
-      mocks.authState.status = "authenticated"
-      mocks.authState.accessToken = "logged-in-access"
-      mocks.authState.refreshToken = "logged-in-refresh"
-      mocks.authState.expiresAt = Date.now() + 3600_000
-      return true
-    })
     vi.stubGlobal("fetch", fetchMock)
 
     const { apiPost } = await import("@/lib/api-client")
-    await expect(apiPost<{ ok: boolean }>("/chat/test", { content: "hello" })).resolves.toEqual({
-      ok: true,
+    await expect(apiPost<{ ok: boolean }>("/chat/test", { content: "hello" })).rejects.toMatchObject({
+      status: 401,
+      code: "SESSION_EXPIRED",
     })
-    expect(mocks.authState.clearSession).not.toHaveBeenCalled()
-    expect(mocks.authState.ensureAuthenticated).toHaveBeenCalledWith("会话已过期,请重新登录")
-    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(mocks.authState.invalidateSession).not.toHaveBeenCalled()
+    expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 
   it("throws SESSION_EXPIRED when the login prompt is cancelled", async () => {
@@ -429,7 +400,7 @@ describe("api-client refresh handling", () => {
       code: "SESSION_EXPIRED",
       message: "登录已过期,请重新登录",
     })
-    expect(mocks.authState.ensureAuthenticated).toHaveBeenCalledWith("会话已过期,请重新登录")
+    expect(mocks.authState.invalidateSession).not.toHaveBeenCalled()
   })
 
   it("does not prompt or replay when retryOn401 is disabled", async () => {
@@ -448,7 +419,7 @@ describe("api-client refresh handling", () => {
       code: "TOKEN_EXPIRED",
     })
     expect(mocks.authState.clearSession).not.toHaveBeenCalled()
-    expect(mocks.authState.ensureAuthenticated).not.toHaveBeenCalled()
+    expect(mocks.authState.invalidateSession).not.toHaveBeenCalled()
   })
 
   it("aborts browser requests at the configured timeout", async () => {

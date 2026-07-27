@@ -1,4 +1,4 @@
-import { CircleOff, Crown, Loader2, RefreshCw, WifiOff } from "lucide-react"
+import { CircleOff, Crown, Loader2, LogIn, RefreshCw, WifiOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { WorkflowActionDecision } from "@/lib/workflow-authorization"
@@ -23,6 +23,11 @@ export function WorkflowAccessNotice({
 
   const meta = (() => {
     switch (decision.reason) {
+      case "login-required":
+        return {
+          icon: LogIn,
+          iconClassName: "text-muted-foreground",
+        }
       case "vip-required":
         return {
           icon: Crown,
