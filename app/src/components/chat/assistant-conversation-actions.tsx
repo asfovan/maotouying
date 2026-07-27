@@ -9,7 +9,7 @@ import {
 } from "@/components/ui/popover"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { workspaceParentTabActionClass } from "@/components/layout/workspace-parent-tab-action"
+import { workspaceParentTabIconActionClass } from "@/components/layout/workspace-parent-tab-action"
 import { normalizePath } from "@/lib/path-utils"
 import { normalizeWorkspaceCasePath } from "@/lib/workspace-session"
 import { useAppStore } from "@/stores/app-store"
@@ -127,7 +127,7 @@ export function AssistantConversationActions() {
             variant="ghost"
             type="button"
             onClick={handleCreateConversation}
-            className={workspaceParentTabActionClass(false)}
+            className={workspaceParentTabIconActionClass(false)}
             aria-label="新建会话"
           >
             <MessageSquarePlus className="size-4" strokeWidth={1} aria-hidden="true" />
@@ -144,7 +144,7 @@ export function AssistantConversationActions() {
                 <Button unstyled
                   variant="ghost"
                   type="button"
-                  className={workspaceParentTabActionClass(historyOpen)}
+                  className={workspaceParentTabIconActionClass(historyOpen)}
                   aria-label="历史会话"
                   aria-expanded={historyOpen}
                 />

@@ -46,6 +46,19 @@ describe("WorkspaceTabs switch-case entry", () => {
     expect(html).toContain('aria-label="管理工作区标签"')
   })
 
+  it("uses the same neutral color and hover geometry for the three parent-tab actions", () => {
+    const html = renderWorkspaceTabs()
+
+    for (const label of ["切换案件", "新建会话", "历史会话"]) {
+      const button = html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0]
+      expect(button).toContain("h-7")
+      expect(button).toContain("w-9")
+      expect(button).toContain("rounded-full")
+      expect(button).toContain("text-[#7E7F7E]")
+      expect(button).toContain("hover:bg-[#DEDCD3]")
+    }
+  })
+
   it("keeps the split icon visible but disabled for the singleton assistant", () => {
     const html = renderWorkspaceTabs()
 

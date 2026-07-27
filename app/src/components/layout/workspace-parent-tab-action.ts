@@ -9,3 +9,10 @@ export function workspaceParentTabActionClass(selected: boolean): string {
     selected && "bg-[#DEDCD3] text-[#495C52]",
   )
 }
+
+export function workspaceParentTabIconActionClass(selected: boolean): string {
+  return cn(
+    workspaceParentTabActionClass(selected),
+    !selected && "text-[#7E7F7E]",
+  )
+}

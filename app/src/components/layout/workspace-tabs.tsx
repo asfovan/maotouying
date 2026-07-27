@@ -61,7 +61,10 @@ import { calculateWorkspaceTabOverflow } from "@/lib/workspace-tab-overflow"
 import { ASSISTANT_TAB_ID } from "@/lib/workspace-session"
 import { useAppStore } from "@/stores/app-store"
 import type { WorkspacePaneId, WorkspacePaneState, WorkspaceTab } from "@/types/workspace"
-import { workspaceParentTabActionClass } from "./workspace-parent-tab-action"
+import {
+  workspaceParentTabActionClass,
+  workspaceParentTabIconActionClass,
+} from "./workspace-parent-tab-action"
 import { WORKSPACE_VIEW_ICONS } from "./workspace-view-icons"
 
 const WORKSPACE_PANE_MIN_SIZE = 240
@@ -601,7 +604,7 @@ export function WorkspaceTabs({
                 variant="ghost"
                 type="button"
                 onClick={() => void onSwitchCase()}
-                className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-control-pressed hover:text-foreground"
+                className={workspaceParentTabIconActionClass(false)}
                 aria-label="切换案件"
               >
                 <ArrowLeftRight className="size-4" strokeWidth={1} aria-hidden="true" />
