@@ -5,13 +5,11 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tabs, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useWorkflowConfigs } from "@/hooks/use-workflow-configs"
 import {
-  getWorkflowActionDecision,
   useWorkflowActionDecision,
   type WorkflowActionDecision,
 } from "@/lib/workflow-authorization"
-import { enterWorkflow } from "@/lib/workflow-entry"
+import { enterConfiguredWorkflow } from "@/lib/workflow-entry"
 import { WORKFLOW_META } from "@/lib/workflow-meta"
-import { showToast } from "@/stores/toast-store"
 import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 import { WorkflowCard, type WorkflowCardState } from "./workflow-card"
 import type { WorkflowConfig } from "@/lib/api/workflows"
@@ -67,14 +65,6 @@ export function WorkflowsView() {
     const isFree = config.is_free || !config.vip_only
     return scope === "free" ? isFree : !isFree
   })
-
-  function handleCardEnter(meta: WorkflowMeta, config: WorkflowConfig) {
-    enterWorkflow(meta.view)
-    const decision = getWorkflowActionDecision(config.key, "execute")
-    if (!decision.allowed) {
-      showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
-    }
-  }
 
   return (
     <ScrollArea
@@ -143,7 +133,7 @@ export function WorkflowsView() {
                 key={config.key}
                 meta={meta}
                 config={config}
-                onEnter={() => handleCardEnter(meta, config)}
+                onEnter={() => enterConfiguredWorkflow(meta, config)}
               />
             )
           })}

@@ -45,4 +45,21 @@ describe("ChatInput", () => {
     expect(html).toContain('data-slot="chat-input-placeholder"')
     expect(html).toContain(">请输入案件问题</span>")
   })
+
+  it("renders the taller welcome presentation without changing input behavior", () => {
+    const html = renderToStaticMarkup(
+      <ChatInput
+        presentation="welcome"
+        placeholder="描述案件问题，或从文件树引用材料"
+        isStreaming={false}
+        onSend={() => undefined}
+        onStop={() => undefined}
+      />,
+    )
+
+    expect(html).toContain('data-presentation="welcome"')
+    expect(html).toContain("min-h-[156px]")
+    expect(html).toContain('rows="3"')
+    expect(html).toContain("描述案件问题，或从文件树引用材料")
+  })
 })

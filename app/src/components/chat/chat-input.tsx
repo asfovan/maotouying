@@ -11,12 +11,16 @@ import { useAuthStore, useBalanceState } from "@/stores/auth-store"
 import { getProviderAccessState } from "@/lib/zhenguo-models"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { showToast } from "@/stores/toast-store"
+import { cn } from "@/lib/utils"
+
+export type ChatInputPresentation = "docked" | "welcome"
 
 interface ChatInputProps {
   onSend: (text: string, mentionedFiles?: MessageReference[]) => void
   onStop: () => void
   isStreaming: boolean
   placeholder?: string
+  presentation?: ChatInputPresentation
 }
 
 export function ChatInput({
@@ -24,6 +28,7 @@ export function ChatInput({
   onStop,
   isStreaming,
   placeholder,
+  presentation = "docked",
 }: ChatInputProps) {
   const [value, setValue] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -52,6 +57,7 @@ export function ChatInput({
     ? validateChatLlmConfig(llmConfig, balanceState) ?? "当前模型暂不可用。"
     : null
   const resolvedPlaceholder = placeholder ?? "请输入案件问题"
+  const welcome = presentation === "welcome"
 
   useEffect(() => {
     if (!isStreaming) return
@@ -111,8 +117,19 @@ export function ChatInput({
   )
 
   return (
-    <div className="w-full px-[clamp(24px,calc(20%_-_96px),200px)] pb-4 pt-2">
-      <div className="rounded-[18px] border border-[#E2DFD8] bg-white px-4 py-3 shadow-[0_4px_16px_rgb(37_38_34/7%)]">
+    <div
+      className={cn(
+        "w-full",
+        welcome ? "p-0" : "px-[clamp(24px,calc(20%_-_96px),200px)] pb-4 pt-2",
+      )}
+      data-presentation={presentation}
+    >
+      <div className={cn(
+        "border border-[#E2DFD8] bg-white shadow-[0_4px_16px_rgb(37_38_34/7%)] dark:border-border dark:bg-card",
+        welcome
+          ? "flex min-h-[156px] flex-col rounded-[20px] px-5 py-3 shadow-[0_12px_34px_rgb(37_38_34/10%)]"
+          : "rounded-[18px] px-4 py-3",
+      )}>
         {pendingChatMentions.length > 0 && (
           <div className="relative mb-3 p-2 pr-9">
             <div className="flex flex-wrap gap-2">
@@ -147,7 +164,7 @@ export function ChatInput({
             </Button>
           </div>
         )}
-        <div className="relative">
+        <div className={cn("relative", welcome && "flex-1")}>
           {!value.trim() ? (
             <span
               data-slot="chat-input-placeholder"
@@ -166,36 +183,41 @@ export function ChatInput({
             aria-label={resolvedPlaceholder}
             readOnly={isStreaming}
             aria-disabled={isStreaming}
-            rows={1}
-            className="relative z-20 min-h-6 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm leading-6 placeholder:text-transparent focus-visible:ring-0 read-only:cursor-not-allowed"
+            rows={welcome ? 3 : 1}
+            className={cn(
+              "relative z-20 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm leading-6 placeholder:text-transparent focus-visible:ring-0 read-only:cursor-not-allowed dark:bg-transparent",
+              welcome ? "min-h-[60px]" : "min-h-6",
+            )}
             style={{ maxHeight: "120px", overflowY: "auto" }}
           />
         </div>
-        <ChatModelToolbar
-          action={isStreaming ? (
-            <Button
-              variant="destructive"
-              size="icon"
-              onClick={onStop}
-              className="size-8 shrink-0 rounded-full"
-              tooltip="停止生成"
-            >
-              <Square className="h-3.5 w-3.5" />
-            </Button>
-          ) : (
-            <Button
-              size="icon"
-              onClick={handleSend}
-              disabled={!value.trim() || providerBlocked}
-              className="size-8 shrink-0 rounded-full bg-[#566B5F] text-white hover:bg-[#495B51] disabled:bg-[#EEEEEA] disabled:text-muted-foreground"
-              tooltip={providerBlockedMessage ?? "发送消息"}
-            >
-              <Send className="h-3.5 w-3.5" />
-            </Button>
-          )}
-          config={llmConfig}
-          onChange={persistLlmConfig}
-        />
+        <div className={welcome ? "mt-auto" : undefined}>
+          <ChatModelToolbar
+            action={isStreaming ? (
+              <Button
+                variant="destructive"
+                size="icon"
+                onClick={onStop}
+                className="size-8 shrink-0 rounded-full"
+                tooltip="停止生成"
+              >
+                <Square className="h-3.5 w-3.5" />
+              </Button>
+            ) : (
+              <Button
+                size="icon"
+                onClick={handleSend}
+                disabled={!value.trim() || providerBlocked}
+                className="size-8 shrink-0 rounded-full bg-[#566B5F] text-white hover:bg-[#495B51] disabled:bg-[#EEEEEA] disabled:text-muted-foreground"
+                tooltip={providerBlockedMessage ?? "发送消息"}
+              >
+                <Send className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            config={llmConfig}
+            onChange={persistLlmConfig}
+          />
+        </div>
       </div>
     </div>
   )

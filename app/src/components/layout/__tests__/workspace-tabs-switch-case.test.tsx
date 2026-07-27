@@ -46,6 +46,13 @@ describe("WorkspaceTabs switch-case entry", () => {
     expect(html).toContain('aria-label="管理工作区标签"')
   })
 
+  it("shows a close icon whose accessible action creates a new assistant conversation", () => {
+    const html = renderWorkspaceTabs()
+
+    expect(html).toContain('aria-label="关闭当前 AI 会话并新建会话"')
+    expect(html).toContain("lucide-x")
+  })
+
   it("uses the same neutral color and hover geometry for the three parent-tab actions", () => {
     const html = renderWorkspaceTabs()
 

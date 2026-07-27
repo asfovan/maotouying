@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { AnimatePresence, motion, useReducedMotion } from "motion/react"
 import {
   ChevronDown,
   MessageSquare,
@@ -11,8 +12,13 @@ import { useChatSend } from "@/lib/use-chat-send"
 import { formatWorkingElapsed } from "@/lib/chat-working-status"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"
+import {
+  AssistantWelcomeActions,
+  AssistantWelcomeHeader,
+} from "./assistant-new-conversation"
 import { PermissionInlinePrompt } from "./permission-inline-prompt"
 import { formatChatRoundDate, getChatDateMarkerVisibility } from "@/lib/chat-time"
+import { cn } from "@/lib/utils"
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 48
 
@@ -38,6 +44,7 @@ export function ChatPanel() {
   const stickToBottomRef = useRef(true)
   const [timerNow, setTimerNow] = useState(() => Date.now())
   const [showScrollToBottom, setShowScrollToBottom] = useState(false)
+  const reduceMotion = useReducedMotion()
   const { sendMessage, stopMessage, regenerateMessage, refreshFileTree } = useChatSend()
 
   const activeMessages = useMemo(
@@ -111,6 +118,7 @@ export function ChatPanel() {
       ? `working... ${formatWorkingElapsed(workingElapsedSeconds)}`
       : null
   const showStreamingMessage = isActiveConversationStreaming
+  const showWelcome = activeMessages.length === 0 && !isStreaming
 
   useEffect(() => {
     if (!isActiveConversationStreaming || !streamingStartedAt) {
@@ -128,15 +136,15 @@ export function ChatPanel() {
   }, [isActiveConversationStreaming, streamingStartedAt])
 
   const chatContent = (
-    <div className="flex h-full min-w-0 flex-1 flex-col bg-[#FAF9F5]">
+    <div className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-workspace">
       <ScrollArea
         fadeEdges
         viewportRef={scrollContainerRef}
         className="min-h-0 flex-1 [--scroll-fade-color:var(--workspace)]"
-        viewportClassName="bg-[#FAF9F5]"
+        viewportClassName="bg-workspace"
       >
         <div className="mx-auto flex min-h-full w-full max-w-6xl flex-col px-4 py-6 sm:px-6">
-          {activeMessages.length === 0 && !isActiveConversationStreaming ? (
+          {showWelcome ? null : activeMessages.length === 0 && !isActiveConversationStreaming ? (
             <div className="flex min-h-[320px] flex-1 flex-col items-center justify-center gap-3 text-center text-muted-foreground">
               <MessageSquare className="h-8 w-8" />
               <div className="space-y-1">
@@ -183,8 +191,36 @@ export function ChatPanel() {
         </div>
       </ScrollArea>
 
-      <div className="relative">
-        {showScrollToBottom ? (
+      <AnimatePresence>
+        {showWelcome ? (
+          <motion.div
+            key="assistant-welcome-chrome"
+            initial={reduceMotion ? false : { opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8 }}
+            transition={{ duration: reduceMotion ? 0 : 0.18, ease: "easeOut" }}
+            className="pointer-events-none absolute inset-0 z-10 flex justify-center overflow-hidden px-6 py-8"
+          >
+            <div className="grid h-full min-h-0 w-full max-w-[960px] grid-rows-[minmax(0,1fr)_188px_minmax(0,1fr)]">
+              <div className="self-end pb-3">
+                <AssistantWelcomeHeader conversationId={activeConversationId} />
+              </div>
+              <div aria-hidden="true" />
+              <div className="pointer-events-auto self-start pt-[3px]">
+                <AssistantWelcomeActions />
+              </div>
+            </div>
+          </motion.div>
+        ) : null}
+      </AnimatePresence>
+
+      <div className={cn(
+        "z-20",
+        showWelcome
+          ? "pointer-events-none absolute inset-0 flex items-center justify-center px-6 py-8"
+          : "relative shrink-0",
+      )}>
+        {!showWelcome && showScrollToBottom ? (
           <Tooltip>
             <TooltipTrigger
               render={
@@ -201,14 +237,30 @@ export function ChatPanel() {
             <TooltipContent>跳转到最新消息</TooltipContent>
           </Tooltip>
         ) : null}
-        <ChatInput
-          onSend={(text, mentionedFiles) => {
-            void sendMessage(text, { mentionedFiles })
+        <motion.div
+          layout
+          transition={{
+            layout: reduceMotion
+              ? { duration: 0 }
+              : { duration: 0.28, ease: [0.22, 1, 0.36, 1] },
           }}
-          onStop={stopMessage}
-          isStreaming={isStreaming}
-          placeholder="请输入案件问题"
-        />
+          className={cn(
+            "pointer-events-auto w-full",
+            showWelcome && "max-w-[732px]",
+          )}
+        >
+          <ChatInput
+            onSend={(text, mentionedFiles) => {
+              void sendMessage(text, { mentionedFiles })
+            }}
+            onStop={stopMessage}
+            isStreaming={isStreaming}
+            placeholder={showWelcome
+              ? "描述案件问题，或从文件树引用材料"
+              : "请输入案件问题"}
+            presentation={showWelcome ? "welcome" : "docked"}
+          />
+        </motion.div>
       </div>
     </div>
   )

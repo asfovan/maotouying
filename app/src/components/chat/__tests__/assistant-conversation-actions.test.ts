@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
   ASSISTANT_HISTORY_POPOVER_CLASS,
-  decideNewAssistantConversation,
   sortAssistantConversations,
 } from "@/components/chat/assistant-conversation-actions"
+import { decideNewAssistantConversation } from "@/hooks/use-assistant-conversation-starter"
 
 describe("assistant conversation actions", () => {
   it("rejects new conversations until history is ready", () => {

@@ -28,7 +28,7 @@ const LEFT_PANEL_MIN_SIZE = 208
 const LEFT_PANEL_COLLAPSED_SIZE = 52
 const RIGHT_PANEL_MIN_SIZE = 288
 const RIGHT_PANEL_COLLAPSED_SIZE = 0
-const CENTER_PANEL_MIN_SIZE = 500
+const CENTER_PANEL_MIN_SIZE = 460
 const APP_HORIZONTAL_PADDING = 20
 const PANEL_GAPS = 16
 const PANEL_COLLAPSE_TRANSITION_MS = 180
@@ -45,6 +45,32 @@ interface AppLayoutProps {
 
 function reportPersistenceError(operation: string, error: unknown) {
   console.error(`${operation}:`, error)
+}
+
+function createStartupPanelLayout(
+  availableWidth: number,
+  savedLayout: PanelLayoutState["layout"],
+  leftCollapsed: boolean,
+  rightCollapsed: boolean,
+): ResizableLayout {
+  const safeWidth = Math.max(1, availableWidth)
+  const left = Math.min(
+    100,
+    ((leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : LEFT_PANEL_MIN_SIZE) / safeWidth) * 100,
+  )
+  const minimumCenter = (CENTER_PANEL_MIN_SIZE / safeWidth) * 100
+  const minimumRight = rightCollapsed ? 0 : (RIGHT_PANEL_MIN_SIZE / safeWidth) * 100
+  const maximumRight = Math.max(minimumRight, 100 - left - minimumCenter)
+  const restoredRight = rightCollapsed ? 0 : (savedLayout?.right ?? minimumRight)
+  const right = rightCollapsed
+    ? 0
+    : Math.min(maximumRight, Math.max(minimumRight, restoredRight))
+
+  return {
+    left,
+    center: Math.max(0, 100 - left - right),
+    right,
+  }
 }
 
 export function AppLayout({ onSwitchCase }: AppLayoutProps) {
@@ -66,6 +92,17 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   const leftCollapsed = responsiveCollapsed || panelLayoutState.leftCollapsed
   const rightCollapsed = responsiveCollapsed || panelLayoutState.rightCollapsed
   const [keepRightPanelMounted, setKeepRightPanelMounted] = useState(() => !rightCollapsed)
+  const [defaultLayout] = useState<ResizableLayout>(() => {
+    const groupWidth = typeof window === "undefined"
+      ? LEFT_PANEL_MIN_SIZE + CENTER_PANEL_MIN_SIZE + RIGHT_PANEL_MIN_SIZE + PANEL_GAPS
+      : window.innerWidth - APP_HORIZONTAL_PADDING
+    return createStartupPanelLayout(
+      groupWidth - PANEL_GAPS,
+      panelLayoutState.layout,
+      leftCollapsed,
+      rightCollapsed,
+    )
+  })
 
   useEffect(() => {
     if (!rightCollapsed) {
@@ -107,18 +144,14 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
     const frame = window.requestAnimationFrame(() => {
       const width = panelGroupElementRef.current?.clientWidth ?? 0
       const availableWidth = Math.max(1, width - PANEL_GAPS)
-      const layout = panelLayoutState.layout ?? (
-        width > 0
-          ? {
-              left: (LEFT_PANEL_MIN_SIZE / availableWidth) * 100,
-              center: (
-                (availableWidth - LEFT_PANEL_MIN_SIZE - RIGHT_PANEL_MIN_SIZE)
-                / availableWidth
-              ) * 100,
-              right: (RIGHT_PANEL_MIN_SIZE / availableWidth) * 100,
-            }
-          : null
-      )
+      const layout = width > 0
+        ? createStartupPanelLayout(
+            availableWidth,
+            panelLayoutState.layout,
+            leftCollapsed,
+            rightCollapsed,
+          )
+        : null
       if (layout) {
         panelGroupRef.current?.setLayout({
           left: layout.left,
@@ -194,14 +227,6 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   }, [panelLayoutState, persistPanelState, responsiveCollapsed, setRightPanelCollapsed])
 
   const showRightPanelContent = !rightCollapsed || keepRightPanelMounted
-  const defaultLayout = panelLayoutState.layout
-    ? {
-        left: panelLayoutState.layout.left,
-        center: panelLayoutState.layout.center,
-        right: panelLayoutState.layout.right,
-      }
-    : undefined
-
   return (
     <div className="h-screen min-w-0 overflow-hidden bg-[#F2EEE6] p-[10px] text-foreground">
       <DocumentDesensitizationRunner />

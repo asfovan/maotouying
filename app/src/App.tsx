@@ -218,7 +218,10 @@ function AuthenticatedApp() {
           useAppStore.getState().setLlmConfig(llmConfigResult.config)
         }
         if (savedPanelLayout !== null) {
-          useAppStore.getState().setPanelLayoutState(savedPanelLayout)
+          useAppStore.getState().setPanelLayoutState({
+            ...savedPanelLayout,
+            leftCollapsed: false,
+          })
         }
 
         if (lastCase) {

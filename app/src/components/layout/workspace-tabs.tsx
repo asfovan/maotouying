@@ -50,6 +50,7 @@ import {
 } from "@/components/ui/resizable"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
+import { useAssistantConversationStarter } from "@/hooks/use-assistant-conversation-starter"
 import {
   Tooltip,
   TooltipContent,
@@ -214,7 +215,9 @@ function SortableWorkspaceTab({
               onClose(paneId, tab.id)
             }}
             className="absolute right-1 top-1/2 z-10 flex size-6 -translate-y-1/2 items-center justify-center rounded-md bg-subtab-selected/95 text-muted-foreground opacity-0 shadow-[-6px_0_8px_var(--subtab-selected)] transition-[background-color,color,opacity] hover:bg-control-pressed hover:text-foreground focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60 group-focus-within/tab:opacity-100 group-hover/tab:opacity-100"
-            aria-label={`关闭 ${tab.title}`}
+            aria-label={tab.id === ASSISTANT_TAB_ID
+              ? "关闭当前 AI 会话并新建会话"
+              : `关闭 ${tab.title}`}
           >
             <X className="size-3.5" />
           </Button>
@@ -243,6 +246,7 @@ function WorkspacePane({
   const closeAllWorkspaceTabs = useAppStore((state) => state.closeAllWorkspaceTabs)
   const focusWorkspacePane = useAppStore((state) => state.focusWorkspacePane)
   const splitWorkspace = useAppStore((state) => state.splitWorkspace)
+  const { startAssistantConversation } = useAssistantConversationStarter()
   const tabAreaRef = useRef<HTMLDivElement | null>(null)
   const measurementRefs = useRef(new Map<string, HTMLDivElement>())
   const [measurements, setMeasurements] = useState<TabMeasurements>({
@@ -308,6 +312,13 @@ function WorkspacePane({
   const activeTab = tabById.get(pane.activeTabId) ?? pane.tabs[0]
   const splitDisabled = activeTab?.id === ASSISTANT_TAB_ID
   const hasClosableTabs = split ? pane.tabs.length > 0 : pane.tabs.some((tab) => tab.closable)
+  const handleCloseWorkspaceTab = useCallback((paneId: WorkspacePaneId, tabId: string) => {
+    if (tabId === ASSISTANT_TAB_ID) {
+      startAssistantConversation()
+      return
+    }
+    closeWorkspaceTab(paneId, tabId)
+  }, [closeWorkspaceTab, startAssistantConversation])
 
   return (
     <section
@@ -356,8 +367,8 @@ function WorkspacePane({
                       tab={tab}
                       active={tab.id === pane.activeTabId}
                       width={tabLayout.widths[tab.id] ?? 96}
-                      canClose={tab.closable || split}
-                      onClose={closeWorkspaceTab}
+                      canClose={tab.id === ASSISTANT_TAB_ID || tab.closable || split}
+                      onClose={handleCloseWorkspaceTab}
                     />
                   ))}
                 </SortableContext>
@@ -389,14 +400,16 @@ function WorkspacePane({
                                 side="left"
                               />
                             </DropdownMenuItem>
-                            {tab.closable || split ? (
+                            {tab.id === ASSISTANT_TAB_ID || tab.closable || split ? (
                               <DropdownMenuItem
                                 className="ml-0.5 w-8 shrink-0 justify-center px-0 py-1.5"
                                 onClick={(event) => {
                                   event.stopPropagation()
-                                  closeWorkspaceTab(pane.id, tab.id)
+                                  handleCloseWorkspaceTab(pane.id, tab.id)
                                 }}
-                                aria-label={`关闭 ${tab.title}`}
+                                aria-label={tab.id === ASSISTANT_TAB_ID
+                                  ? "关闭当前 AI 会话并新建会话"
+                                  : `关闭 ${tab.title}`}
                               >
                                 <X className="size-3.5" />
                               </DropdownMenuItem>
@@ -514,10 +527,10 @@ export function WorkspaceTabs({
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
   const leftToggleTitle = leftToggleDisabled
-    ? "窗口宽度不足，请放大窗口后展开菜单"
+    ? "窗口宽度不足，请先放大窗口"
     : leftCollapsed ? "展开菜单" : "折叠菜单"
   const rightToggleTitle = rightToggleDisabled
-    ? "窗口宽度不足，请放大窗口后展开案件文件"
+    ? "窗口宽度不足，请先放大窗口"
     : rightCollapsed ? "展开案件文件" : "折叠案件文件"
   const split = panes.length === 2
 

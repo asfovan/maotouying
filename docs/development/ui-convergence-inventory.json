@@ -131,6 +131,7 @@
         "src/components/case/import-materials-dialog.tsx",
         "src/components/case/welcome-screen.tsx",
         "src/components/chat/assistant-conversation-actions.tsx",
+        "src/components/chat/assistant-new-conversation.tsx",
         "src/components/chat/cards/contract-review-result-card.tsx",
         "src/components/chat/cards/timeline-events-card.tsx",
         "src/components/chat/chat-input.tsx",
