@@ -1,12 +1,14 @@
-import { lazy, Suspense, useState, type ReactNode } from "react"
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react"
 import { PanelLeftOpen } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { getCaseFolderSelectionMessage, matchCaseFolderInfo } from "@/lib/case-folders"
 import { relativePath } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
+import { workspaceEditorInstanceId } from "@/lib/workspace-session"
 import { useAppStore } from "@/stores/app-store"
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
+import type { WorkspacePaneId } from "@/types/workspace"
 
 const MarkdownEditor = lazy(() =>
   import("@/components/editor/markdown-editor").then((module) => ({
@@ -82,22 +84,36 @@ function CompatibilityColumns({
   sidebarClassName = "w-[260px]",
   sidebarCollapsed = false,
   sidebarId,
+  compact = false,
+  onCompactOverlayDismiss,
 }: {
   sidebar: ReactNode
   children: ReactNode
   sidebarClassName?: string
   sidebarCollapsed?: boolean
   sidebarId?: string
+  compact?: boolean
+  onCompactOverlayDismiss?: () => void
 }) {
   return (
-    <div className="flex h-full min-h-0 min-w-0 overflow-hidden">
+    <div className="relative flex h-full min-h-0 min-w-0 overflow-hidden">
+      {compact && !sidebarCollapsed && onCompactOverlayDismiss ? (
+        <Button
+          unstyled
+          type="button"
+          className="absolute inset-0 z-20 bg-transparent"
+          onClick={onCompactOverlayDismiss}
+          aria-label="关闭侧栏"
+        />
+      ) : null}
       <aside
         id={sidebarId}
         aria-hidden={sidebarCollapsed}
         inert={sidebarCollapsed ? true : undefined}
         className={cn(
-          "shrink-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar opacity-100 transition-[width,min-width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none max-[900px]:hidden",
+          "shrink-0 overflow-hidden border-r border-[#E7E4DB] bg-left-sidebar opacity-100 transition-[width,min-width,opacity,border-color] duration-200 ease-out motion-reduce:transition-none",
           !sidebarCollapsed && ["min-w-[220px]", sidebarClassName],
+          compact && !sidebarCollapsed && "absolute inset-y-0 left-0 z-30 shadow-[8px_0_24px_rgb(37_38_34/12%)]",
           sidebarCollapsed && "pointer-events-none w-0 min-w-0 border-transparent opacity-0",
         )}
       >
@@ -108,11 +124,18 @@ function CompatibilityColumns({
   )
 }
 
-export function ContentArea() {
+export function ContentArea({
+  paneId,
+  tabId,
+}: {
+  paneId: WorkspacePaneId
+  tabId: string
+}) {
   const currentCase = useAppStore((state) => state.currentCase)
-  const tabs = useAppStore((state) => state.workspaceTabs)
-  const activeTabId = useAppStore((state) => state.activeWorkspaceTabId)
-  const activeTab = tabs.find((tab) => tab.id === activeTabId) ?? tabs[0]
+  const activeTab = useAppStore((state) => {
+    const pane = state.workspacePanes.find((item) => item.id === paneId)
+    return pane?.tabs.find((tab) => tab.id === tabId) ?? pane?.tabs[0]
+  })
   const evidencePreviewFile = useEvidenceBookStore((state) => state.previewFile)
   const setEvidencePreviewFile = useEvidenceBookStore((state) => state.setPreviewFile)
   const timelinePreviewFile = useTimelineEventsStore((state) => state.previewFile)
@@ -120,6 +143,41 @@ export function ContentArea() {
   const [evidenceFilesCollapsed, setEvidenceFilesCollapsed] = useState(false)
   const [timelineFilesCollapsed, setTimelineFilesCollapsed] = useState(false)
   const [contractReviewHistoryCollapsed, setContractReviewHistoryCollapsed] = useState(false)
+  const [compactEvidenceFilesExpanded, setCompactEvidenceFilesExpanded] = useState(false)
+  const [compactTimelineFilesExpanded, setCompactTimelineFilesExpanded] = useState(false)
+  const [compactContractHistoryExpanded, setCompactContractHistoryExpanded] = useState(false)
+  const [compactPane, setCompactPane] = useState(false)
+  const paneElementRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    const element = paneElementRef.current
+    if (!element || typeof ResizeObserver === "undefined") {
+      return
+    }
+    const update = () => setCompactPane(element.clientWidth < 560)
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  useEffect(() => {
+    if (!compactPane) {
+      setCompactEvidenceFilesExpanded(false)
+      setCompactTimelineFilesExpanded(false)
+      setCompactContractHistoryExpanded(false)
+    }
+  }, [compactPane])
+
+  const effectiveEvidenceFilesCollapsed = compactPane
+    ? !compactEvidenceFilesExpanded
+    : evidenceFilesCollapsed
+  const effectiveTimelineFilesCollapsed = compactPane
+    ? !compactTimelineFilesExpanded
+    : timelineFilesCollapsed
+  const effectiveContractReviewHistoryCollapsed = compactPane
+    ? !compactContractHistoryExpanded
+    : contractReviewHistoryCollapsed
 
   function renderFileWorkspace(filePath: string) {
     const relativeSelectedPath = currentCase ? relativePath(currentCase.path, filePath) : null
@@ -152,26 +210,46 @@ export function ContentArea() {
     }
 
     if (isEditableTextFile && matchedFolder?.relativePath === "drafts") {
-      return renderLazyView(<DraftEditor key={filePath} filePath={filePath} />)
+      return renderLazyView(
+        <DraftEditor
+          key={`${paneId}:${filePath}`}
+          filePath={filePath}
+          editorInstanceId={workspaceEditorInstanceId(paneId, tabId)}
+        />,
+      )
     }
     if (isEditableTextFile) {
-      return renderLazyView(<MarkdownEditor key={filePath} filePath={filePath} />)
+      return renderLazyView(
+        <MarkdownEditor
+          key={`${paneId}:${filePath}`}
+          filePath={filePath}
+          editorInstanceId={workspaceEditorInstanceId(paneId, tabId)}
+        />,
+      )
     }
-    return renderLazyView(<PreviewPanel key={filePath} filePath={filePath} />)
+    return renderLazyView(
+      <PreviewPanel
+        key={`${paneId}:${filePath}`}
+        paneId={paneId}
+        tabId={tabId}
+        filePath={filePath}
+      />,
+    )
   }
 
-  if (!activeTab) {
-    return renderLoadingState()
-  }
-  if (activeTab.type === "file") {
-    return renderFileWorkspace(activeTab.path)
-  }
+  function renderActiveWorkspace() {
+    if (!activeTab) {
+      return renderLoadingState()
+    }
+    if (activeTab.type === "file") {
+      return renderFileWorkspace(activeTab.path)
+    }
 
-  switch (activeTab.view) {
+    switch (activeTab.view) {
     case "overview":
       return renderLazyView(<CaseOverview />)
     case "search":
-      return renderLazyView(<SearchPanel />)
+      return renderLazyView(<SearchPanel instanceId={paneId} compact={compactPane} />)
     case "assistant":
       return renderLazyView(<ChatPanel />)
     case "commands":
@@ -185,8 +263,10 @@ export function ContentArea() {
     case "evidence":
       return (
         <CompatibilityColumns
-          sidebarId="evidence-file-sidebar"
-          sidebarCollapsed={evidenceFilesCollapsed}
+          sidebarId={`${paneId}-evidence-file-sidebar`}
+          sidebarCollapsed={effectiveEvidenceFilesCollapsed}
+          compact={compactPane}
+          onCompactOverlayDismiss={() => setCompactEvidenceFilesExpanded(false)}
           sidebar={currentCase ? (
             <EvidenceFileList
               casePath={currentCase.path}
@@ -197,8 +277,15 @@ export function ContentArea() {
         >
           {renderLazyView(
             <EvidenceBookPanel
-              evidenceFilesCollapsed={evidenceFilesCollapsed}
-              onToggleEvidenceFiles={() => setEvidenceFilesCollapsed((collapsed) => !collapsed)}
+              evidenceFilesCollapsed={effectiveEvidenceFilesCollapsed}
+              evidenceFilesSidebarId={`${paneId}-evidence-file-sidebar`}
+              onToggleEvidenceFiles={() => {
+                if (compactPane) {
+                  setCompactEvidenceFilesExpanded((expanded) => !expanded)
+                } else {
+                  setEvidenceFilesCollapsed((collapsed) => !collapsed)
+                }
+              }}
             />,
           )}
         </CompatibilityColumns>
@@ -206,8 +293,10 @@ export function ContentArea() {
     case "timeline":
       return (
         <CompatibilityColumns
-          sidebarId="timeline-file-sidebar"
-          sidebarCollapsed={timelineFilesCollapsed}
+          sidebarId={`${paneId}-timeline-file-sidebar`}
+          sidebarCollapsed={effectiveTimelineFilesCollapsed}
+          compact={compactPane}
+          onCompactOverlayDismiss={() => setCompactTimelineFilesExpanded(false)}
           sidebar={currentCase ? (
             <TimelineFileList
               casePath={currentCase.path}
@@ -218,8 +307,15 @@ export function ContentArea() {
         >
           {renderLazyView(
             <TimelinePanel
-              timelineFilesCollapsed={timelineFilesCollapsed}
-              onToggleTimelineFiles={() => setTimelineFilesCollapsed((collapsed) => !collapsed)}
+              timelineFilesCollapsed={effectiveTimelineFilesCollapsed}
+              timelineFilesSidebarId={`${paneId}-timeline-file-sidebar`}
+              onToggleTimelineFiles={() => {
+                if (compactPane) {
+                  setCompactTimelineFilesExpanded((expanded) => !expanded)
+                } else {
+                  setTimelineFilesCollapsed((collapsed) => !collapsed)
+                }
+              }}
             />,
           )}
         </CompatibilityColumns>
@@ -227,23 +323,38 @@ export function ContentArea() {
     case "contract-review":
       return (
         <CompatibilityColumns
-          sidebarId="contract-review-history-sidebar"
-          sidebarCollapsed={contractReviewHistoryCollapsed}
+          sidebarId={`${paneId}-contract-review-history-sidebar`}
+          sidebarCollapsed={effectiveContractReviewHistoryCollapsed}
+          compact={compactPane}
+          onCompactOverlayDismiss={() => setCompactContractHistoryExpanded(false)}
           sidebar={(
             <ContractReviewHistorySidebar
-              onToggleCollapsed={() => setContractReviewHistoryCollapsed((collapsed) => !collapsed)}
+              sidebarId={`${paneId}-contract-review-history-sidebar`}
+              onToggleCollapsed={() => {
+                if (compactPane) {
+                  setCompactContractHistoryExpanded(false)
+                } else {
+                  setContractReviewHistoryCollapsed((collapsed) => !collapsed)
+                }
+              }}
             />
           )}
         >
           <div className="relative h-full min-h-0">
-            {contractReviewHistoryCollapsed ? (
+            {effectiveContractReviewHistoryCollapsed ? (
               <Button
                 type="button"
                 variant="outline"
                 size="icon-sm"
                 className="absolute left-0 top-2 z-20 rounded-l-none rounded-r-full border-l-0 bg-[#FAF9F5] text-muted-foreground shadow-none hover:bg-[#EEEEEA] hover:text-foreground"
-                onClick={() => setContractReviewHistoryCollapsed(false)}
-                aria-controls="contract-review-history-sidebar"
+                onClick={() => {
+                  if (compactPane) {
+                    setCompactContractHistoryExpanded(true)
+                  } else {
+                    setContractReviewHistoryCollapsed(false)
+                  }
+                }}
+                aria-controls={`${paneId}-contract-review-history-sidebar`}
                 aria-expanded="false"
                 aria-label="展开审查历史"
                 tooltip="展开审查历史"
@@ -260,5 +371,12 @@ export function ContentArea() {
       return renderLazyView(<DocumentDesensitizationPanel />)
     default:
       return null
+    }
   }
+
+  return (
+    <div ref={paneElementRef} className="h-full min-h-0 min-w-0 overflow-hidden">
+      {renderActiveWorkspace()}
+    </div>
+  )
 }

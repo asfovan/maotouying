@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useAppStore } from "@/stores/app-store"
 import { useEditorSessionStore } from "@/stores/editor-session-store"
+import { workspaceEditorInstanceId } from "@/lib/workspace-session"
 import type { MessageReference } from "@/stores/chat-store"
 import type { Case } from "@/types/case"
 
@@ -77,28 +78,44 @@ describe("app-store chat mention selection", () => {
 
 describe("app-store workspace tabs", () => {
   beforeEach(() => {
-    useEditorSessionStore.getState().clearMatching()
+    useEditorSessionStore.setState({
+      dirtyDocuments: {},
+      dirtyOwners: {},
+      editOwners: {},
+      fileRevisions: {},
+    })
     useAppStore.getState().setCurrentCase(caseA)
     useAppStore.getState().resetWorkspaceSession(caseA.path)
   })
 
   afterEach(() => {
-    useEditorSessionStore.getState().clearMatching()
+    useEditorSessionStore.setState({
+      dirtyDocuments: {},
+      dirtyOwners: {},
+      editOwners: {},
+      fileRevisions: {},
+    })
     vi.unstubAllGlobals()
   })
 
-  it("does not add or activate another tab when discarding dirty edits is cancelled", () => {
-    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+  function markDirty(filePath: string, paneId: "primary" | "secondary" = "primary") {
+    const tabId = `file:${filePath}`
     useEditorSessionStore.getState().markDirty({
       casePath: caseA.path,
-      filePath: fileA.path,
+      filePath,
+      ownerId: workspaceEditorInstanceId(paneId, tabId),
     })
+  }
+
+  it("does not add or activate another tab when discarding dirty edits is cancelled", () => {
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    markDirty(fileA.path)
     const confirm = vi.fn().mockReturnValue(false)
     vi.stubGlobal("window", { confirm })
 
     expect(useAppStore.getState().openFileTab(fileB.path)).toBe(false)
     expect(confirm).toHaveBeenCalledTimes(1)
-    expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
+    expect(useAppStore.getState().workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual([
       "view:assistant",
       "file:/cases/demo/materials/材料A.pdf",
     ])
@@ -112,6 +129,7 @@ describe("app-store workspace tabs", () => {
     expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
 
     expect(useAppStore.getState().activateWorkspaceTab(
+      "primary",
       "file:/cases/demo/materials/材料A.pdf",
     )).toBe(true)
 
@@ -123,9 +141,9 @@ describe("app-store workspace tabs", () => {
     expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
     expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
 
-    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(true)
+    expect(useAppStore.getState().closeAllWorkspaceTabs("primary")).toBe(true)
 
-    expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
+    expect(useAppStore.getState().workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual([
       "view:assistant",
     ])
     expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:assistant")
@@ -135,25 +153,25 @@ describe("app-store workspace tabs", () => {
   it("does nothing when there are no closable tabs", () => {
     const before = useAppStore.getState()
 
-    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(false)
-    expect(useAppStore.getState().workspaceTabs).toBe(before.workspaceTabs)
+    expect(useAppStore.getState().closeAllWorkspaceTabs("primary")).toBe(false)
+    expect(useAppStore.getState().workspacePanes).toBe(before.workspacePanes)
     expect(useAppStore.getState().activeWorkspaceTabId).toBe(before.activeWorkspaceTabId)
   })
 
   it("keeps tabs, active state, and dirty documents unchanged when close-all is cancelled", () => {
     expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
     expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
-    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileA.path })
-    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileB.path })
+    markDirty(fileA.path)
+    markDirty(fileB.path)
     const confirm = vi.fn().mockReturnValue(false)
     vi.stubGlobal("window", { confirm })
     const before = useAppStore.getState()
     const dirtyBefore = useEditorSessionStore.getState().dirtyDocuments
 
-    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(false)
+    expect(useAppStore.getState().closeAllWorkspaceTabs("primary")).toBe(false)
 
     expect(confirm).toHaveBeenCalledTimes(1)
-    expect(useAppStore.getState().workspaceTabs).toBe(before.workspaceTabs)
+    expect(useAppStore.getState().workspacePanes).toBe(before.workspacePanes)
     expect(useAppStore.getState().activeWorkspaceTabId).toBe(before.activeWorkspaceTabId)
     expect(useEditorSessionStore.getState().dirtyDocuments).toBe(dirtyBefore)
   })
@@ -161,19 +179,138 @@ describe("app-store workspace tabs", () => {
   it("confirms dirty files once, clears them together, and then closes all tabs", () => {
     expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
     expect(useAppStore.getState().openFileTab(fileB.path)).toBe(true)
-    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileA.path })
-    useEditorSessionStore.getState().markDirty({ casePath: caseA.path, filePath: fileB.path })
+    markDirty(fileA.path)
+    markDirty(fileB.path)
     const confirm = vi.fn().mockReturnValue(true)
     vi.stubGlobal("window", { confirm })
 
-    expect(useAppStore.getState().closeAllWorkspaceTabs()).toBe(true)
+    expect(useAppStore.getState().closeAllWorkspaceTabs("primary")).toBe(true)
 
     expect(confirm).toHaveBeenCalledTimes(1)
     expect(useEditorSessionStore.getState().dirtyDocuments).toEqual({})
-    expect(useAppStore.getState().workspaceTabs.map((tab) => tab.id)).toEqual([
+    expect(useAppStore.getState().workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual([
       "view:assistant",
     ])
     expect(useAppStore.getState().activeWorkspaceTabId).toBe("view:assistant")
+  })
+
+  it("keeps the split action disabled while the assistant is active", () => {
+    expect(useAppStore.getState().splitWorkspace()).toBe(false)
+    expect(useAppStore.getState().workspacePanes).toHaveLength(1)
+    expect(useAppStore.getState().workspaceSplitLayout).toBeNull()
+  })
+
+  it("moves the active non-assistant tab into a focused second pane only once", () => {
+    expect(useAppStore.getState().openWorkspaceView("search")).toBe(true)
+
+    expect(useAppStore.getState().splitWorkspace()).toBe(true)
+    const state = useAppStore.getState()
+    expect(state.workspacePanes).toHaveLength(2)
+    expect(state.workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual(["view:assistant"])
+    expect(state.workspacePanes[0]?.activeTabId).toBe("view:assistant")
+    expect(state.workspacePanes[1]?.tabs.map((tab) => tab.id)).toEqual(["view:search"])
+    expect(state.workspacePanes.flatMap((pane) => pane.tabs)
+      .filter((tab) => tab.id === "view:search")).toHaveLength(1)
+    expect(state.focusedWorkspacePaneId).toBe("secondary")
+    expect(state.workspaceSplitLayout).toEqual({ primary: 50, secondary: 50 })
+    expect(useAppStore.getState().splitWorkspace()).toBe(false)
+  })
+
+  it("reorders tabs in one pane and moves tabs across panes", () => {
+    expect(useAppStore.getState().openWorkspaceView("search")).toBe(true)
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    const fileTabId = `file:${fileA.path}`
+
+    expect(useAppStore.getState().moveWorkspaceTab(
+      "primary",
+      "primary",
+      fileTabId,
+      "view:assistant",
+    )).toBe(true)
+    expect(useAppStore.getState().workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual([
+      fileTabId,
+      "view:assistant",
+      "view:search",
+    ])
+
+    expect(useAppStore.getState().splitWorkspace()).toBe(true)
+    expect(useAppStore.getState().moveWorkspaceTab(
+      "primary",
+      "secondary",
+      "view:assistant",
+      fileTabId,
+    )).toBe(true)
+
+    const state = useAppStore.getState()
+    expect(state.workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual(["view:search"])
+    expect(state.workspacePanes[1]?.tabs.map((tab) => tab.id)).toEqual([
+      "view:assistant",
+      fileTabId,
+    ])
+    expect(state.workspacePanes.flatMap((pane) => pane.tabs)
+      .filter((tab) => tab.id === fileTabId)).toHaveLength(1)
+    expect(state.focusedWorkspacePaneId).toBe("secondary")
+  })
+
+  it("cancels splitting an active dirty file without changing the workspace", () => {
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    markDirty(fileA.path)
+    const confirm = vi.fn().mockReturnValue(false)
+    vi.stubGlobal("window", { confirm })
+    const before = useAppStore.getState().workspacePanes
+
+    expect(useAppStore.getState().splitWorkspace()).toBe(false)
+
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(useAppStore.getState().workspacePanes).toBe(before)
+  })
+
+  it("discards confirmed dirty edits before moving a file into the second pane", () => {
+    expect(useAppStore.getState().openFileTab(fileA.path)).toBe(true)
+    markDirty(fileA.path)
+    const confirm = vi.fn().mockReturnValue(true)
+    vi.stubGlobal("window", { confirm })
+    const fileTabId = `file:${fileA.path}`
+
+    expect(useAppStore.getState().splitWorkspace()).toBe(true)
+
+    const state = useAppStore.getState()
+    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(useEditorSessionStore.getState().dirtyDocuments).toEqual({})
+    expect(state.workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual(["view:assistant"])
+    expect(state.workspacePanes[1]?.tabs.map((tab) => tab.id)).toEqual([fileTabId])
+  })
+
+  it("closes an empty pane and promotes the survivor to the primary pane", () => {
+    expect(useAppStore.getState().openWorkspaceView("search")).toBe(true)
+    expect(useAppStore.getState().splitWorkspace()).toBe(true)
+
+    expect(useAppStore.getState().closeWorkspaceTab("secondary", "view:search")).toBe(true)
+
+    const state = useAppStore.getState()
+    expect(state.workspacePanes).toHaveLength(1)
+    expect(state.workspacePanes[0]?.id).toBe("primary")
+    expect(state.workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual(["view:assistant"])
+    expect(state.focusedWorkspacePaneId).toBe("primary")
+    expect(state.workspaceSplitLayout).toBeNull()
+  })
+
+  it("rehomes the singleton assistant and collapses its emptied split pane", () => {
+    expect(useAppStore.getState().openWorkspaceView("search")).toBe(true)
+    expect(useAppStore.getState().splitWorkspace()).toBe(true)
+
+    expect(useAppStore.getState().closeWorkspaceTab("primary", "view:assistant")).toBe(true)
+
+    const state = useAppStore.getState()
+    expect(state.workspacePanes).toHaveLength(1)
+    expect(state.workspacePanes[0]?.id).toBe("primary")
+    expect(state.workspacePanes[0]?.tabs.map((tab) => tab.id)).toEqual([
+      "view:search",
+      "view:assistant",
+    ])
+    expect(state.workspaceSplitLayout).toBeNull()
+    expect(state.workspacePanes.flatMap((pane) => pane.tabs)
+      .filter((tab) => tab.id === "view:assistant")).toHaveLength(1)
   })
 })
 

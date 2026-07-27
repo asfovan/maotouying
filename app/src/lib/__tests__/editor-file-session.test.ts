@@ -30,7 +30,12 @@ describe("editor file sessions", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.invoke.mockResolvedValue(undefined)
-    useEditorSessionStore.setState({ dirtyDocuments: {} })
+    useEditorSessionStore.setState({
+      dirtyDocuments: {},
+      dirtyOwners: {},
+      editOwners: {},
+      fileRevisions: {},
+    })
   })
 
   it("retries a read once when the source changes during loading", async () => {
@@ -86,5 +91,89 @@ describe("editor file sessions", () => {
       },
     ])
     expect(mocks.invoke).toHaveBeenLastCalledWith("set_unsaved_document_count", { count: 1 })
+  })
+
+  it("tracks dirty ownership per editor while counting each file once", () => {
+    const store = useEditorSessionStore.getState()
+    store.markDirty({
+      casePath: "/cases/demo",
+      filePath: "/cases/demo/drafts/a.md",
+      ownerId: "primary:file-a",
+    })
+    store.markDirty({
+      casePath: "/cases/demo",
+      filePath: "/cases/demo/drafts/a.md",
+      ownerId: "secondary:file-a",
+    })
+
+    expect(getDirtyDocuments()).toHaveLength(1)
+    expect(getDirtyDocuments({ ownerId: "primary:file-a" })).toHaveLength(1)
+
+    useEditorSessionStore.getState().clearDirty(
+      "/cases/demo",
+      "/cases/demo/drafts/a.md",
+      "primary:file-a",
+    )
+    expect(getDirtyDocuments()).toHaveLength(1)
+    expect(getDirtyDocuments({ ownerId: "primary:file-a" })).toHaveLength(0)
+
+    useEditorSessionStore.getState().clearDirty(
+      "/cases/demo",
+      "/cases/demo/drafts/a.md",
+      "secondary:file-a",
+    )
+    expect(getDirtyDocuments()).toHaveLength(0)
+  })
+
+  it("allows only one editor owner and releases the lock explicitly", () => {
+    const store = useEditorSessionStore.getState()
+    const document = {
+      casePath: "/cases/demo",
+      filePath: "/cases/demo/drafts/a.md",
+    }
+
+    expect(store.claimEdit({ ...document, ownerId: "primary:file-a" })).toBe(true)
+    expect(useEditorSessionStore.getState().claimEdit({
+      ...document,
+      ownerId: "secondary:file-a",
+    })).toBe(false)
+
+    useEditorSessionStore.getState().releaseEdit(
+      document.casePath,
+      document.filePath,
+      "secondary:file-a",
+    )
+    expect(useEditorSessionStore.getState().claimEdit({
+      ...document,
+      ownerId: "secondary:file-a",
+    })).toBe(false)
+
+    useEditorSessionStore.getState().releaseEdit(
+      document.casePath,
+      document.filePath,
+      "primary:file-a",
+    )
+    expect(useEditorSessionStore.getState().claimEdit({
+      ...document,
+      ownerId: "secondary:file-a",
+    })).toBe(true)
+  })
+
+  it("publishes monotonically increasing file revisions with the saving owner", () => {
+    const store = useEditorSessionStore.getState()
+    const casePath = "/cases/demo"
+    const filePath = "/cases/demo/drafts/a.md"
+
+    store.publishFileRevision(casePath, filePath, "primary:file-a")
+    useEditorSessionStore.getState().publishFileRevision(
+      casePath,
+      filePath,
+      "secondary:file-a",
+    )
+
+    expect(Object.values(useEditorSessionStore.getState().fileRevisions)).toEqual([{
+      revision: 2,
+      publisherId: "secondary:file-a",
+    }])
   })
 })

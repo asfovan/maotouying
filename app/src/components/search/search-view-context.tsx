@@ -70,7 +70,9 @@ interface SearchViewContextValue {
 const SearchViewContext = createContext<SearchViewContextValue | null>(null)
 
 export function SearchViewProvider({ children }: { children: ReactNode }) {
-  const activeView = useAppStore((state) => state.activeView)
+  const searchActive = useAppStore((state) => state.workspacePanes.some(
+    (pane) => pane.activeTabId === "view:search",
+  ))
   const currentCase = useAppStore((state) => state.currentCase)
   const fileTree = useAppStore((state) => state.fileTree)
   const searchQuery = useAppStore((state) => state.searchQuery)
@@ -165,18 +167,18 @@ export function SearchViewProvider({ children }: { children: ReactNode }) {
   }, [currentCase?.path, setSearchQuery])
 
   useEffect(() => {
-    if (!currentCase || activeView !== "search") {
+    if (!currentCase || !searchActive) {
       return
     }
 
     void loadIndexStatus(currentCase.path)
-  }, [activeView, currentCase, dataVersion, loadIndexStatus])
+  }, [currentCase, dataVersion, loadIndexStatus, searchActive])
 
   useEffect(() => {
-    if (activeView !== "search") {
+    if (!searchActive) {
       setDrawerFilePath(null)
     }
-  }, [activeView])
+  }, [searchActive])
 
   useEffect(() => {
     if (!currentCase || !selectedDirectory || fileTree.length === 0) {

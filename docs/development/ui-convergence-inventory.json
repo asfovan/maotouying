@@ -447,12 +447,13 @@
     {
       "module": "resizable",
       "upstream": "shadcn@4.1.2 base-nova/resizable",
-      "status": "已真机验证",
+      "status": "已同步",
       "consumers": [
         "src/components/layout/app-layout.tsx",
+        "src/components/layout/workspace-tabs.tsx",
         "src/components/search/search-panel.tsx"
       ],
-      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。工作区二分屏与窄栏搜索均只通过本地 Resizable 封装使用 orientation、onLayoutChanged 和 Panel ref API。"
     },
     {
       "module": "scroll-area",
@@ -1294,6 +1295,10 @@
       "marker": {
         "phase": "PHASE 10",
         "reason": "Chat Panel 的模型标识、流式状态、系统提示、工具状态与思考折叠标题随 PHASE 10 Windows 真机验收。"
+      },
+      "resizable": {
+        "phase": "PHASE 11",
+        "reason": "工作区二分屏的拖动边界、50/50 默认比例、按案件恢复、空栏合并，以及窄栏搜索纵向调整纳入最终壳层与最小窗口 Windows Tauri 真机回归。"
       }
     },
     "dialogs": {

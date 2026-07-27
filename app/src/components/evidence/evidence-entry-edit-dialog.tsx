@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { resolveManualPageNumbersInput } from "@/lib/evidence-page-numbers"
 import { Button } from "@/components/ui/button"
 import {
@@ -35,6 +35,7 @@ export function EvidenceEntryEditDialog({
   mode,
   onSave,
 }: EvidenceEntryEditDialogProps) {
+  const fieldIdPrefix = useId()
   const [content, setContent] = useState("")
   const [manualPageNumbers, setManualPageNumbers] = useState("")
   const [saving, setSaving] = useState(false)
@@ -106,9 +107,9 @@ export function EvidenceEntryEditDialog({
                 </p>
               </div>
               <div className="space-y-2">
-                <Label htmlFor="evidence-entry-page-numbers" className="text-xs">手工覆盖（可选）</Label>
+                <Label htmlFor={`${fieldIdPrefix}-page-numbers`} className="text-xs">手工覆盖（可选）</Label>
                 <Input
-                  id="evidence-entry-page-numbers"
+                  id={`${fieldIdPrefix}-page-numbers`}
                   value={manualPageNumbers}
                   onChange={(e) => setManualPageNumbers(e.target.value)}
                   placeholder="如 16 或 16-27"
@@ -121,9 +122,9 @@ export function EvidenceEntryEditDialog({
             </>
           ) : (
             <div className="space-y-2">
-              <Label htmlFor="evidence-entry-content" className="text-xs">内容及证明对象</Label>
+              <Label htmlFor={`${fieldIdPrefix}-content`} className="text-xs">内容及证明对象</Label>
               <Textarea
-                id="evidence-entry-content"
+                id={`${fieldIdPrefix}-content`}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
                 rows={7}

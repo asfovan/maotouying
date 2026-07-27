@@ -40,9 +40,10 @@ export function IconSidebar({
   collapsed,
 }: IconSidebarProps) {
   const activeWorkspaceView = useAppStore((state) => {
-    const activeTab = state.workspaceTabs.find(
-      (tab) => tab.id === state.activeWorkspaceTabId,
-    )
+    const pane = state.workspacePanes.find(
+      (item) => item.id === state.focusedWorkspacePaneId,
+    ) ?? state.workspacePanes[0]
+    const activeTab = pane?.tabs.find((tab) => tab.id === pane.activeTabId)
     return activeTab?.type === "view" ? activeTab.view : null
   })
   const openWorkspaceView = useAppStore((state) => state.openWorkspaceView)

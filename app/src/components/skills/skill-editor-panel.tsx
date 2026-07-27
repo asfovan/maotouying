@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useId, useRef, useState } from "react"
 import {
   ArrowLeft,
   ChevronDown,
@@ -100,6 +100,7 @@ function SkillHelpButton({ label, onClick }: SkillHelpButtonProps) {
 }
 
 export function SkillEditorPanel() {
+  const fieldIdPrefix = useId()
   const editorSession = useSkillCatalogStore((state) => state.editorSession)
   const updateDraft = useSkillCatalogStore((state) => state.updateDraft)
   const closeEditor = useSkillCatalogStore((state) => state.closeEditor)
@@ -259,7 +260,7 @@ export function SkillEditorPanel() {
             <div className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-3">
               <span className="whitespace-nowrap text-xs leading-none font-medium select-none">技能名称</span>
               <Input
-                id="skill-name"
+                id={`${fieldIdPrefix}-skill-name`}
                 aria-label="技能名称"
                 value={draft.name}
                 onChange={(event) => updateDraft({ name: event.target.value })}
@@ -284,7 +285,7 @@ export function SkillEditorPanel() {
                   }
                 }}
               >
-                <SelectTrigger id="skill-context-type" aria-label="上下文类型" className="w-full bg-[var(--skill-card)]">
+                <SelectTrigger id={`${fieldIdPrefix}-skill-context-type`} aria-label="上下文类型" className="w-full bg-[var(--skill-card)]">
                   <SelectValue>{() => CONTEXT_TYPE_LABELS[draft.contextType]}</SelectValue>
                 </SelectTrigger>
                 <SelectContent>
@@ -298,7 +299,7 @@ export function SkillEditorPanel() {
             <div className="grid min-w-0 grid-cols-[72px_minmax(0,1fr)] items-center gap-3 min-[600px]:col-span-2">
               <span className="whitespace-nowrap text-xs leading-none font-medium select-none">技能说明</span>
               <Input
-                id="skill-description"
+                id={`${fieldIdPrefix}-skill-description`}
                 aria-label="技能说明"
                 value={draft.description}
                 onChange={(event) => updateDraft({ description: event.target.value })}
@@ -334,7 +335,7 @@ export function SkillEditorPanel() {
               </Button>
             </div>
             <LazyMilkdownEditor
-              editorKey={`skill-editor-${mode}-${draft.id}`}
+              editorKey={`${fieldIdPrefix}-skill-editor-${mode}-${draft.id}`}
               initialValue={draft.userPromptTemplate}
               disabled={saving}
               fillAvailableSpace={workflowExpanded}
@@ -368,9 +369,9 @@ export function SkillEditorPanel() {
             <CollapsibleContent className="pt-3">
               <section className="grid min-w-0 gap-5 rounded-[22px] border border-[var(--skill-border)] bg-[var(--skill-card)] p-5 shadow-[0_1px_2px_rgb(31_38_33_/_3%)] md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="skill-group" className="text-xs">分组</Label>
+                  <Label htmlFor={`${fieldIdPrefix}-skill-group`} className="text-xs">分组</Label>
                   <Select value={draft.group} onValueChange={(value) => value && updateDraft({ group: value })}>
-                    <SelectTrigger id="skill-group" className="w-full bg-[var(--skill-card)]">
+                    <SelectTrigger id={`${fieldIdPrefix}-skill-group`} className="w-full bg-[var(--skill-card)]">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -382,9 +383,9 @@ export function SkillEditorPanel() {
                 </div>
 
                 <div className="space-y-2">
-                  <Label htmlFor="skill-icon" className="text-xs">技能图标</Label>
+                  <Label htmlFor={`${fieldIdPrefix}-skill-icon`} className="text-xs">技能图标</Label>
                   <Select value={draft.icon} onValueChange={(value) => value && updateDraft({ icon: value })}>
-                    <SelectTrigger id="skill-icon" className="w-full bg-[var(--skill-card)]">
+                    <SelectTrigger id={`${fieldIdPrefix}-skill-icon`} className="w-full bg-[var(--skill-card)]">
                       <SelectValue>
                         {() => (
                           <span className="flex min-w-0 items-center gap-2">
@@ -407,14 +408,14 @@ export function SkillEditorPanel() {
 
                 <div className="space-y-2 md:col-span-2">
                   <div className="flex items-center gap-1">
-                    <Label htmlFor="skill-conversation-title" className="text-xs">运行后会话标题</Label>
+                    <Label htmlFor={`${fieldIdPrefix}-skill-conversation-title`} className="text-xs">运行后会话标题</Label>
                     <SkillHelpButton
                       label="查看运行后会话标题说明"
                       onClick={() => setHelpTopic("conversation-title")}
                     />
                   </div>
                   <Input
-                    id="skill-conversation-title"
+                    id={`${fieldIdPrefix}-skill-conversation-title`}
                     value={draft.conversationTitle}
                     onChange={(event) => updateDraft({ conversationTitle: event.target.value })}
                     placeholder="例如：庭审提纲：{caseName}"
@@ -424,14 +425,14 @@ export function SkillEditorPanel() {
 
                 <div className="space-y-2 md:col-span-2">
                   <div className="flex items-center gap-1">
-                    <Label htmlFor="skill-system-addon" className="text-xs">系统约束（高级）</Label>
+                    <Label htmlFor={`${fieldIdPrefix}-skill-system-addon`} className="text-xs">系统约束（高级）</Label>
                     <SkillHelpButton
                       label="查看系统约束说明"
                       onClick={() => setHelpTopic("system-addon")}
                     />
                   </div>
                   <Textarea
-                    id="skill-system-addon"
+                    id={`${fieldIdPrefix}-skill-system-addon`}
                     value={draft.systemAddon}
                     onChange={(event) => updateDraft({ systemAddon: event.target.value })}
                     className="min-h-32 bg-[var(--skill-card)]"

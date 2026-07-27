@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react"
+import { useEffect, useId, useState } from "react"
 import { CalendarDays, CalendarPlus, FileText, Link2, StickyNote, Users } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import {
@@ -56,6 +56,7 @@ export function TimelineEventEditDialog({
   initialValue,
   onSave,
 }: TimelineEventEditDialogProps) {
+  const fieldIdPrefix = useId()
   const [draft, setDraft] = useState<DraftState>(() => toDraft(initialValue))
 
   useEffect(() => {
@@ -120,9 +121,9 @@ export function TimelineEventEditDialog({
             </div>
             <div className="grid items-stretch gap-3 sm:grid-cols-[minmax(0,1fr)_140px]">
               <div className="grid grid-rows-[1rem_2.5rem] gap-2">
-                <Label htmlFor="tl-date" className="h-4 text-xs">日期</Label>
+                <Label htmlFor={`${fieldIdPrefix}-date`} className="h-4 text-xs">日期</Label>
                 <Input
-                  id="tl-date"
+                  id={`${fieldIdPrefix}-date`}
                   className={fieldClassName}
                   value={draft.date}
                   onChange={(event) => update({ date: event.target.value })}
@@ -130,12 +131,12 @@ export function TimelineEventEditDialog({
                 />
               </div>
               <div className="grid grid-rows-[1rem_2.5rem] gap-2">
-                <Label htmlFor="tl-date-confidence" className="h-4 text-xs">日期可信度</Label>
+                <Label htmlFor={`${fieldIdPrefix}-date-confidence`} className="h-4 text-xs">日期可信度</Label>
                 <Select
                   value={draft.dateConfidence}
                   onValueChange={(value) => update({ dateConfidence: value as DateConfidence })}
                 >
-                  <SelectTrigger id="tl-date-confidence" className={selectTriggerClassName}>
+                  <SelectTrigger id={`${fieldIdPrefix}-date-confidence`} className={selectTriggerClassName}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -155,7 +156,7 @@ export function TimelineEventEditDialog({
               <span className="text-[11px] text-destructive">必填</span>
             </div>
             <Textarea
-              id="tl-event"
+              id={`${fieldIdPrefix}-event`}
               className={`${textareaClassName} min-h-28 resize-y`}
               value={draft.event}
               onChange={(event) => update({ event: event.target.value })}
@@ -175,12 +176,12 @@ export function TimelineEventEditDialog({
 
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
-                <Label htmlFor="tl-refs" className="text-xs">
+                <Label htmlFor={`${fieldIdPrefix}-refs`} className="text-xs">
                   <Link2 className="size-3.5 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
                   来源文件
                 </Label>
                 <Input
-                  id="tl-refs"
+                  id={`${fieldIdPrefix}-refs`}
                   className={fieldClassName}
                   value={draft.refsText}
                   onChange={(event) => update({ refsText: event.target.value })}
@@ -189,12 +190,12 @@ export function TimelineEventEditDialog({
               </div>
 
               <div className="space-y-2">
-                <Label htmlFor="tl-parties" className="text-xs">
+                <Label htmlFor={`${fieldIdPrefix}-parties`} className="text-xs">
                   <Users className="size-3.5 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
                   相关当事人
                 </Label>
                 <Input
-                  id="tl-parties"
+                  id={`${fieldIdPrefix}-parties`}
                   className={fieldClassName}
                   value={draft.parties}
                   onChange={(event) => update({ parties: event.target.value })}
@@ -204,12 +205,12 @@ export function TimelineEventEditDialog({
             </div>
 
             <div className="space-y-2">
-              <Label htmlFor="tl-notes" className="text-xs">
+              <Label htmlFor={`${fieldIdPrefix}-notes`} className="text-xs">
                 <StickyNote className="size-3.5 text-[var(--skill-muted-foreground)]" aria-hidden="true" />
                 备注
               </Label>
               <Textarea
-                id="tl-notes"
+                id={`${fieldIdPrefix}-notes`}
                 className={`${textareaClassName} min-h-20 resize-y`}
                 value={draft.notes}
                 onChange={(event) => update({ notes: event.target.value })}

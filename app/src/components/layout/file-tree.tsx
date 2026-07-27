@@ -326,9 +326,10 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const fileTree = useAppStore((s) => s.fileTree)
   const currentCase = useAppStore((s) => s.currentCase)
   const activeFilePath = useAppStore((state) => {
-    const activeTab = state.workspaceTabs.find(
-      (tab) => tab.id === state.activeWorkspaceTabId,
-    )
+    const pane = state.workspacePanes.find(
+      (item) => item.id === state.focusedWorkspacePaneId,
+    ) ?? state.workspacePanes[0]
+    const activeTab = pane?.tabs.find((tab) => tab.id === pane.activeTabId)
     return activeTab?.type === "file" ? activeTab.path : null
   })
   const selectedFile = useAppStore((s) => s.selectedFile)

@@ -61,11 +61,13 @@ type DeleteTarget =
 
 interface EvidenceBookPanelProps {
   evidenceFilesCollapsed: boolean
+  evidenceFilesSidebarId: string
   onToggleEvidenceFiles: () => void
 }
 
 export function EvidenceBookPanel({
   evidenceFilesCollapsed,
+  evidenceFilesSidebarId,
   onToggleEvidenceFiles,
 }: EvidenceBookPanelProps) {
   const mutateDecision = useWorkflowActionDecision("evidence_book", "mutate")
@@ -427,6 +429,7 @@ export function EvidenceBookPanel({
           matchProgress={{ done: matchProgress.done, total: matchProgress.total }}
           uncachedOcrFiles={ocrStatus.uncachedFiles}
           evidenceFilesCollapsed={evidenceFilesCollapsed}
+          evidenceFilesSidebarId={evidenceFilesSidebarId}
           onToggleEvidenceFiles={onToggleEvidenceFiles}
         />
 

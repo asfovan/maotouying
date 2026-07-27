@@ -28,13 +28,14 @@ import {
   normalizePanelLayoutState,
   normalizeWorkspaceCasePath,
 } from "@/lib/workspace-session"
-import type { PanelLayoutState, WorkspaceSessionV1 } from "@/types/workspace"
+import type { PanelLayoutState, WorkspaceSession } from "@/types/workspace"
 
 const STORE_NAME = "app-state.json"
 const RECENT_CASES_KEY = "recentCases"
 const LAST_CASE_KEY = "lastCase"
 const DISMISSED_ANNOUNCEMENT_POPUP_IDS_KEY = "dismissedAnnouncementPopupIds"
 const WORKSPACE_SESSIONS_V1_KEY = "workspaceSessionsV1"
+const WORKSPACE_SESSIONS_V2_KEY = "workspaceSessionsV2"
 const PANEL_LAYOUT_V1_KEY = "panelLayoutV1"
 
 async function getStore() {
@@ -65,19 +66,24 @@ function workspaceCaseKey(casePath: string): string {
 
 export async function loadWorkspaceSession(casePath: string): Promise<unknown> {
   const store = await getStore()
+  const sessionsV2 = await store.get<Record<string, unknown>>(WORKSPACE_SESSIONS_V2_KEY)
+  const savedV2 = sessionsV2?.[workspaceCaseKey(casePath)]
+  if (savedV2 !== undefined) {
+    return savedV2
+  }
   const sessions = await store.get<Record<string, unknown>>(WORKSPACE_SESSIONS_V1_KEY)
   return sessions?.[workspaceCaseKey(casePath)] ?? null
 }
 
 async function saveWorkspaceSession(
   casePath: string,
-  session: WorkspaceSessionV1,
+  session: WorkspaceSession,
 ): Promise<void> {
   const store = await getStore()
-  const sessions = (await store.get<Record<string, WorkspaceSessionV1>>(
-    WORKSPACE_SESSIONS_V1_KEY,
+  const sessions = (await store.get<Record<string, WorkspaceSession>>(
+    WORKSPACE_SESSIONS_V2_KEY,
   )) ?? {}
-  await store.set(WORKSPACE_SESSIONS_V1_KEY, {
+  await store.set(WORKSPACE_SESSIONS_V2_KEY, {
     ...sessions,
     [workspaceCaseKey(casePath)]: session,
   })
@@ -85,7 +91,7 @@ async function saveWorkspaceSession(
 
 export function queueWorkspaceSessionSave(
   casePath: string,
-  session: WorkspaceSessionV1,
+  session: WorkspaceSession,
 ): Promise<void> {
   return enqueueWorkspacePersistence(() => saveWorkspaceSession(casePath, session))
 }

@@ -10,6 +10,7 @@ import {
   normalizeWorkspaceCasePath,
   ASSISTANT_TAB_ID,
   selectAdjacentWorkspaceTabId,
+  workspaceEditorInstanceId,
 } from "@/lib/workspace-session"
 import {
   createEmptyProviderApiKeys,
@@ -24,7 +25,10 @@ import {
 } from "@/lib/ocr-providers"
 import type {
   PanelLayoutState,
-  WorkspaceSessionV1,
+  WorkspacePaneId,
+  WorkspacePaneState,
+  WorkspaceSession,
+  WorkspaceSplitLayoutPercentages,
   WorkspaceTab,
   WorkspaceView,
 } from "@/types/workspace"
@@ -62,8 +66,10 @@ interface AppState {
   pendingChatMentions: MessageReference[]
   chatMentionMultiSelect: boolean
   activeView: ActiveView
-  workspaceTabs: WorkspaceTab[]
+  workspacePanes: WorkspacePaneState[]
+  focusedWorkspacePaneId: WorkspacePaneId
   activeWorkspaceTabId: string
+  workspaceSplitLayout: WorkspaceSplitLayoutPercentages | null
   workspaceSessionCasePath: string | null
   panelLayoutState: PanelLayoutState
   settingsDialogOpen: boolean
@@ -91,12 +97,21 @@ interface AppState {
   setActiveView: (view: ActiveView) => void
   openWorkspaceView: (view: WorkspaceView) => boolean
   openFileTab: (path: string) => boolean
-  activateWorkspaceTab: (tabId: string) => boolean
-  closeWorkspaceTab: (tabId: string) => boolean
-  closeAllWorkspaceTabs: () => boolean
+  focusWorkspacePane: (paneId: WorkspacePaneId) => boolean
+  activateWorkspaceTab: (paneId: WorkspacePaneId, tabId: string) => boolean
+  splitWorkspace: () => boolean
+  moveWorkspaceTab: (
+    sourcePaneId: WorkspacePaneId,
+    targetPaneId: WorkspacePaneId,
+    tabId: string,
+    overTabId: string | null,
+  ) => boolean
+  closeWorkspaceTab: (paneId: WorkspacePaneId, tabId: string) => boolean
+  closeAllWorkspaceTabs: (paneId: WorkspacePaneId) => boolean
   removeFileTabsUnderPath: (path: string) => void
-  restoreWorkspaceSession: (casePath: string, session: WorkspaceSessionV1) => void
+  restoreWorkspaceSession: (casePath: string, session: WorkspaceSession) => void
   resetWorkspaceSession: (casePath?: string | null) => void
+  setWorkspaceSplitLayout: (layout: WorkspaceSplitLayoutPercentages) => void
   setPanelLayoutState: (state: PanelLayoutState) => void
   setSettingsDialogOpen: (open: boolean) => void
   setSettingsSection: (section: SettingsSection) => void
@@ -126,16 +141,34 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
 
 const DEFAULT_WORKSPACE_SESSION = createDefaultWorkspaceSession()
 
-function getActiveWorkspaceTab(state: AppState): WorkspaceTab | undefined {
-  return state.workspaceTabs.find((tab) => tab.id === state.activeWorkspaceTabId)
+function getWorkspacePane(
+  state: Pick<AppState, "workspacePanes">,
+  paneId: WorkspacePaneId,
+): WorkspacePaneState | undefined {
+  return state.workspacePanes.find((pane) => pane.id === paneId)
 }
 
-function confirmLeavingActiveFile(state: AppState, nextTabId: string): boolean {
-  if (state.activeWorkspaceTabId === nextTabId) {
+function getFocusedWorkspacePane(
+  state: Pick<AppState, "workspacePanes" | "focusedWorkspacePaneId">,
+): WorkspacePaneState | undefined {
+  return getWorkspacePane(state, state.focusedWorkspacePaneId) ?? state.workspacePanes[0]
+}
+
+function getPaneActiveTab(pane: WorkspacePaneState | undefined): WorkspaceTab | undefined {
+  return pane?.tabs.find((tab) => tab.id === pane.activeTabId) ?? pane?.tabs[0]
+}
+
+function confirmLeavingPaneActiveFile(
+  state: AppState,
+  paneId: WorkspacePaneId,
+  nextTabId: string,
+): boolean {
+  const pane = getWorkspacePane(state, paneId)
+  if (!pane || pane.activeTabId === nextTabId) {
     return true
   }
 
-  const activeTab = getActiveWorkspaceTab(state)
+  const activeTab = getPaneActiveTab(pane)
   if (activeTab?.type !== "file") {
     return true
   }
@@ -143,6 +176,7 @@ function confirmLeavingActiveFile(state: AppState, nextTabId: string): boolean {
   return confirmDiscardDirtyDocuments({
     casePath: state.currentCase?.path,
     filePath: activeTab.path,
+    ownerId: workspaceEditorInstanceId(paneId, activeTab.id),
   })
 }
 
@@ -160,6 +194,45 @@ function activeTabState(tab: WorkspaceTab): Partial<AppState> {
   }
 }
 
+function workspaceStatePatch(
+  panes: WorkspacePaneState[],
+  focusedPaneId: WorkspacePaneId,
+): Partial<AppState> {
+  const normalizedPanes = panes.length === 1
+    ? [{ ...panes[0]!, id: "primary" as const }]
+    : panes
+  const normalizedFocusedPaneId: WorkspacePaneId = normalizedPanes.some(
+    (pane) => pane.id === focusedPaneId,
+  )
+    ? focusedPaneId
+    : "primary"
+  const focusedPane = normalizedPanes.find((pane) => pane.id === normalizedFocusedPaneId)
+    ?? normalizedPanes[0]
+  const activeTab = getPaneActiveTab(focusedPane)
+    ?? createWorkspaceViewTab("assistant")
+
+  return {
+    workspacePanes: normalizedPanes,
+    focusedWorkspacePaneId: normalizedFocusedPaneId,
+    ...activeTabState(activeTab),
+  }
+}
+
+function insertTabBefore(
+  tabs: WorkspaceTab[],
+  tab: WorkspaceTab,
+  overTabId: string | null,
+): WorkspaceTab[] {
+  if (!overTabId) {
+    return [...tabs, tab]
+  }
+  const index = tabs.findIndex((item) => item.id === overTabId)
+  if (index < 0) {
+    return [...tabs, tab]
+  }
+  return [...tabs.slice(0, index), tab, ...tabs.slice(index)]
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   currentCase: null,
   fileTree: [],
@@ -168,8 +241,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   pendingChatMentions: [],
   chatMentionMultiSelect: false,
   activeView: "assistant",
-  workspaceTabs: DEFAULT_WORKSPACE_SESSION.tabs,
-  activeWorkspaceTabId: DEFAULT_WORKSPACE_SESSION.activeTabId,
+  workspacePanes: DEFAULT_WORKSPACE_SESSION.panes,
+  focusedWorkspacePaneId: DEFAULT_WORKSPACE_SESSION.focusedPaneId,
+  activeWorkspaceTabId: DEFAULT_WORKSPACE_SESSION.panes[0]!.activeTabId,
+  workspaceSplitLayout: DEFAULT_WORKSPACE_SESSION.splitLayout,
   workspaceSessionCasePath: null,
   panelLayoutState: {
     version: 1,
@@ -253,16 +328,30 @@ export const useAppStore = create<AppState>((set, get) => ({
   openWorkspaceView: (view) => {
     const nextTab = createWorkspaceViewTab(view)
     const state = get()
-    if (!confirmLeavingActiveFile(state, nextTab.id)) {
+    if (view === "assistant") {
+      const assistantPane = state.workspacePanes.find((pane) =>
+        pane.tabs.some((tab) => tab.id === ASSISTANT_TAB_ID),
+      )
+      if (assistantPane) {
+        return get().activateWorkspaceTab(assistantPane.id, ASSISTANT_TAB_ID)
+      }
+    }
+
+    const focusedPane = getFocusedWorkspacePane(state)
+    if (!focusedPane) {
+      return false
+    }
+    if (focusedPane.tabs.some((tab) => tab.id === nextTab.id)) {
+      return get().activateWorkspaceTab(focusedPane.id, nextTab.id)
+    }
+    if (!confirmLeavingPaneActiveFile(state, focusedPane.id, nextTab.id)) {
       return false
     }
 
-    set({
-      workspaceTabs: state.workspaceTabs.some((tab) => tab.id === nextTab.id)
-        ? state.workspaceTabs
-        : [...state.workspaceTabs, nextTab],
-      ...activeTabState(nextTab),
-    })
+    const panes = state.workspacePanes.map((pane) => pane.id === focusedPane.id
+      ? { ...pane, tabs: [...pane.tabs, nextTab], activeTabId: nextTab.id }
+      : pane)
+    set(workspaceStatePatch(panes, focusedPane.id))
     return true
   },
   openFileTab: (path) => {
@@ -275,32 +364,183 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!state.currentCase || relativePath(state.currentCase.path, nextTab.path) === null) {
       return false
     }
-    if (!confirmLeavingActiveFile(state, nextTab.id)) {
+    const focusedPane = getFocusedWorkspacePane(state)
+    if (!focusedPane) {
+      return false
+    }
+    if (focusedPane.tabs.some((tab) => tab.id === nextTab.id)) {
+      return get().activateWorkspaceTab(focusedPane.id, nextTab.id)
+    }
+    if (!confirmLeavingPaneActiveFile(state, focusedPane.id, nextTab.id)) {
       return false
     }
 
+    const panes = state.workspacePanes.map((pane) => pane.id === focusedPane.id
+      ? { ...pane, tabs: [...pane.tabs, nextTab], activeTabId: nextTab.id }
+      : pane)
+    set(workspaceStatePatch(panes, focusedPane.id))
+    return true
+  },
+  focusWorkspacePane: (paneId) => {
+    const state = get()
+    const pane = getWorkspacePane(state, paneId)
+    const activeTab = getPaneActiveTab(pane)
+    if (!pane || !activeTab) {
+      return false
+    }
+
+    set({ focusedWorkspacePaneId: pane.id, ...activeTabState(activeTab) })
+    return true
+  },
+  activateWorkspaceTab: (paneId, tabId) => {
+    const state = get()
+    const pane = getWorkspacePane(state, paneId)
+    const nextTab = pane?.tabs.find((tab) => tab.id === tabId)
+    if (!pane || !nextTab || !confirmLeavingPaneActiveFile(state, paneId, tabId)) {
+      return false
+    }
+
+    const panes = state.workspacePanes.map((item) => item.id === paneId
+      ? { ...item, activeTabId: tabId }
+      : item)
+    set(workspaceStatePatch(panes, paneId))
+    return true
+  },
+  splitWorkspace: () => {
+    const state = get()
+    if (state.workspacePanes.length !== 1) {
+      return false
+    }
+    const primaryPane = state.workspacePanes[0]
+    const activeTab = getPaneActiveTab(primaryPane)
+    if (
+      !primaryPane
+      || !activeTab
+      || activeTab.id === ASSISTANT_TAB_ID
+      || primaryPane.tabs.length < 2
+    ) {
+      return false
+    }
+
+    if (
+      activeTab.type === "file"
+      && !confirmDiscardDirtyDocuments({
+        casePath: state.currentCase?.path,
+        filePath: activeTab.path,
+        ownerId: workspaceEditorInstanceId("primary", activeTab.id),
+      })
+    ) {
+      return false
+    }
+
+    const primaryTabs = primaryPane.tabs.filter((tab) => tab.id !== activeTab.id)
+    const adjacentTabId = selectAdjacentWorkspaceTabId(primaryPane.tabs, activeTab.id)
+    const primaryActiveTabId = primaryTabs.some((tab) => tab.id === adjacentTabId)
+      ? adjacentTabId
+      : primaryTabs[0]!.id
+
+    const panes: WorkspacePaneState[] = [
+      {
+        ...primaryPane,
+        id: "primary",
+        tabs: primaryTabs,
+        activeTabId: primaryActiveTabId,
+      },
+      { id: "secondary", tabs: [activeTab], activeTabId: activeTab.id },
+    ]
     set({
-      workspaceTabs: state.workspaceTabs.some((tab) => tab.id === nextTab.id)
-        ? state.workspaceTabs
-        : [...state.workspaceTabs, nextTab],
-      ...activeTabState(nextTab),
+      ...workspaceStatePatch(panes, "secondary"),
+      workspaceSplitLayout: { primary: 50, secondary: 50 },
     })
     return true
   },
-  activateWorkspaceTab: (tabId) => {
+  moveWorkspaceTab: (sourcePaneId, targetPaneId, tabId, overTabId) => {
     const state = get()
-    const nextTab = state.workspaceTabs.find((tab) => tab.id === tabId)
-    if (!nextTab || !confirmLeavingActiveFile(state, tabId)) {
+    const sourcePane = getWorkspacePane(state, sourcePaneId)
+    const targetPane = getWorkspacePane(state, targetPaneId)
+    const movingTab = sourcePane?.tabs.find((tab) => tab.id === tabId)
+    if (!sourcePane || !targetPane || !movingTab) {
       return false
     }
 
-    set(activeTabState(nextTab))
+    if (sourcePaneId === targetPaneId) {
+      if (!overTabId || overTabId === tabId) {
+        return false
+      }
+      const oldIndex = sourcePane.tabs.findIndex((tab) => tab.id === tabId)
+      const newIndex = sourcePane.tabs.findIndex((tab) => tab.id === overTabId)
+      if (oldIndex < 0 || newIndex < 0) {
+        return false
+      }
+      const tabs = [...sourcePane.tabs]
+      const [removed] = tabs.splice(oldIndex, 1)
+      tabs.splice(newIndex, 0, removed!)
+      set({
+        workspacePanes: state.workspacePanes.map((pane) => pane.id === sourcePaneId
+          ? { ...pane, tabs }
+          : pane),
+      })
+      return true
+    }
+
+    if (
+      sourcePane.activeTabId === tabId
+      && movingTab.type === "file"
+      && !confirmDiscardDirtyDocuments({
+        casePath: state.currentCase?.path,
+        filePath: movingTab.path,
+        ownerId: workspaceEditorInstanceId(sourcePaneId, movingTab.id),
+      })
+    ) {
+      return false
+    }
+
+    const sourceTabs = sourcePane.tabs.filter((tab) => tab.id !== tabId)
+    const targetHasTab = targetPane.tabs.some((tab) => tab.id === tabId)
+    const targetTabs = targetHasTab
+      ? targetPane.tabs
+      : insertTabBefore(targetPane.tabs, movingTab, overTabId)
+    const sourceActiveTabId = sourcePane.activeTabId === tabId
+      ? selectAdjacentWorkspaceTabId(sourcePane.tabs, tabId)
+      : sourcePane.activeTabId
+    const nextSourcePane: WorkspacePaneState = {
+      ...sourcePane,
+      tabs: sourceTabs,
+      activeTabId: sourceTabs.some((tab) => tab.id === sourceActiveTabId)
+        ? sourceActiveTabId
+        : sourceTabs[0]?.id ?? ASSISTANT_TAB_ID,
+    }
+    const nextTargetPane: WorkspacePaneState = {
+      ...targetPane,
+      tabs: targetTabs,
+      activeTabId: tabId,
+    }
+
+    if (sourceTabs.length === 0) {
+      set({
+        ...workspaceStatePatch([{ ...nextTargetPane, id: "primary" }], "primary"),
+        workspaceSplitLayout: null,
+      })
+      return true
+    }
+
+    const panes = state.workspacePanes.map((pane) => {
+      if (pane.id === sourcePaneId) return nextSourcePane
+      if (pane.id === targetPaneId) return nextTargetPane
+      return pane
+    })
+    set(workspaceStatePatch(panes, targetPaneId))
     return true
   },
-  closeWorkspaceTab: (tabId) => {
+  closeWorkspaceTab: (paneId, tabId) => {
     const state = get()
-    const closingTab = state.workspaceTabs.find((tab) => tab.id === tabId)
-    if (!closingTab?.closable) {
+    const pane = getWorkspacePane(state, paneId)
+    const closingTab = pane?.tabs.find((tab) => tab.id === tabId)
+    if (!pane || !closingTab) {
+      return false
+    }
+    const isSplit = state.workspacePanes.length === 2
+    if (!closingTab.closable && !(isSplit && closingTab.id === ASSISTANT_TAB_ID)) {
       return false
     }
     if (
@@ -308,36 +548,61 @@ export const useAppStore = create<AppState>((set, get) => ({
       && !confirmDiscardDirtyDocuments({
         casePath: state.currentCase?.path,
         filePath: closingTab.path,
+        ownerId: workspaceEditorInstanceId(paneId, closingTab.id),
       })
     ) {
       return false
     }
 
-    const nextTabs = state.workspaceTabs.filter((tab) => tab.id !== tabId)
-    if (state.activeWorkspaceTabId !== tabId) {
-      set({ workspaceTabs: nextTabs })
+    const otherPane = state.workspacePanes.find((item) => item.id !== paneId)
+    let nextOtherPane = otherPane
+    if (closingTab.id === ASSISTANT_TAB_ID && otherPane) {
+      const assistant = createWorkspaceViewTab("assistant")
+      nextOtherPane = otherPane.tabs.some((tab) => tab.id === ASSISTANT_TAB_ID)
+        ? otherPane
+        : { ...otherPane, tabs: [...otherPane.tabs, assistant] }
+    }
+
+    const tabs = pane.tabs.filter((tab) => tab.id !== tabId)
+    if (tabs.length === 0 && nextOtherPane) {
+      set({
+        ...workspaceStatePatch([{ ...nextOtherPane, id: "primary" }], "primary"),
+        workspaceSplitLayout: null,
+      })
       return true
     }
 
-    const nextTabId = selectAdjacentWorkspaceTabId(state.workspaceTabs, tabId)
-    const nextTab = nextTabs.find((tab) => tab.id === nextTabId) ?? nextTabs[0]
-    if (!nextTab) {
-      const fallback = createWorkspaceViewTab("assistant")
-      set({ workspaceTabs: [fallback], ...activeTabState(fallback) })
-      return true
+    const adjacentTabId = pane.activeTabId === tabId
+      ? selectAdjacentWorkspaceTabId(pane.tabs, tabId)
+      : pane.activeTabId
+    const nextPane: WorkspacePaneState = {
+      ...pane,
+      tabs,
+      activeTabId: tabs.some((tab) => tab.id === adjacentTabId)
+        ? adjacentTabId
+        : tabs[0]!.id,
     }
-
-    set({ workspaceTabs: nextTabs, ...activeTabState(nextTab) })
+    const panes = state.workspacePanes.map((item) => {
+      if (item.id === paneId) return nextPane
+      if (nextOtherPane && item.id === nextOtherPane.id) return nextOtherPane
+      return item
+    })
+    set(workspaceStatePatch(panes, state.focusedWorkspacePaneId))
     return true
   },
-  closeAllWorkspaceTabs: () => {
+  closeAllWorkspaceTabs: (paneId) => {
     const state = get()
-    const closableTabs = state.workspaceTabs.filter((tab) => tab.closable)
-    if (closableTabs.length === 0) {
+    const pane = getWorkspacePane(state, paneId)
+    if (!pane) {
       return false
     }
 
-    const closingFilePaths = closableTabs
+    const isSplit = state.workspacePanes.length === 2
+    const closingTabs = isSplit ? pane.tabs : pane.tabs.filter((tab) => tab.closable)
+    if (closingTabs.length === 0) {
+      return false
+    }
+    const closingFilePaths = closingTabs
       .filter((tab) => tab.type === "file")
       .map((tab) => tab.path)
     if (
@@ -345,20 +610,35 @@ export const useAppStore = create<AppState>((set, get) => ({
       && !confirmDiscardDirtyDocuments({
         casePath: state.currentCase?.path,
         filePaths: closingFilePaths,
+        ownerIds: closingTabs.map((tab) => workspaceEditorInstanceId(paneId, tab.id)),
       })
     ) {
       return false
     }
 
-    const remainingTabs = state.workspaceTabs.filter((tab) => !tab.closable)
-    const assistantTab = remainingTabs.find((tab) => tab.id === ASSISTANT_TAB_ID)
+    if (isSplit) {
+      const otherPane = state.workspacePanes.find((item) => item.id !== paneId)!
+      const assistant = pane.tabs.find((tab) => tab.id === ASSISTANT_TAB_ID)
+      const tabs = assistant && !otherPane.tabs.some((tab) => tab.id === ASSISTANT_TAB_ID)
+        ? [...otherPane.tabs, assistant]
+        : otherPane.tabs
+      const activeTabId = tabs.some((tab) => tab.id === otherPane.activeTabId)
+        ? otherPane.activeTabId
+        : tabs[0]?.id ?? ASSISTANT_TAB_ID
+      set({
+        ...workspaceStatePatch([{ id: "primary", tabs, activeTabId }], "primary"),
+        workspaceSplitLayout: null,
+      })
+      return true
+    }
+
+    const assistantTab = pane.tabs.find((tab) => tab.id === ASSISTANT_TAB_ID)
       ?? createWorkspaceViewTab("assistant")
-    set({
-      workspaceTabs: remainingTabs.some((tab) => tab.id === ASSISTANT_TAB_ID)
-        ? remainingTabs
-        : [assistantTab, ...remainingTabs],
-      ...activeTabState(assistantTab),
-    })
+    set(workspaceStatePatch([{
+      id: "primary",
+      tabs: [assistantTab],
+      activeTabId: assistantTab.id,
+    }], "primary"))
     return true
   },
   removeFileTabsUnderPath: (path) => {
@@ -370,43 +650,55 @@ export const useAppStore = create<AppState>((set, get) => ({
         normalizePath(tab.path) === normalizedTarget
         || normalizePath(tab.path).startsWith(`${normalizedTarget}/`)
       )
-    const nextTabs = state.workspaceTabs.filter((tab) => !isAffected(tab))
-    const activeTab = getActiveWorkspaceTab(state)
-    if (!activeTab || !isAffected(activeTab)) {
-      set({ workspaceTabs: nextTabs })
+    const panes = state.workspacePanes
+      .map((pane) => {
+        const tabs = pane.tabs.filter((tab) => !isAffected(tab))
+        if (tabs.length === 0) return null
+        const activeTab = getPaneActiveTab(pane)
+        if (!activeTab || !isAffected(activeTab)) return { ...pane, tabs }
+        const nextTabId = selectAdjacentWorkspaceTabId(pane.tabs, activeTab.id)
+        return {
+          ...pane,
+          tabs,
+          activeTabId: tabs.some((tab) => tab.id === nextTabId)
+            ? nextTabId
+            : tabs[0]!.id,
+        }
+      })
+      .filter((pane): pane is WorkspacePaneState => Boolean(pane))
+
+    if (panes.length === 0) {
+      const session = createDefaultWorkspaceSession()
+      set({
+        ...workspaceStatePatch(session.panes, session.focusedPaneId),
+        workspaceSplitLayout: null,
+      })
       return
     }
 
-    const nextTabId = selectAdjacentWorkspaceTabId(state.workspaceTabs, activeTab.id)
-    const nextTab = nextTabs.find((tab) => tab.id === nextTabId)
-      ?? nextTabs[0]
-      ?? createWorkspaceViewTab("assistant")
     set({
-      workspaceTabs: nextTabs.length > 0 ? nextTabs : [nextTab],
-      ...activeTabState(nextTab),
+      ...workspaceStatePatch(panes, state.focusedWorkspacePaneId),
+      ...(panes.length === 1 ? { workspaceSplitLayout: null } : {}),
     })
   },
   restoreWorkspaceSession: (casePath, session) => {
-    const activeTab = session.tabs.find((tab) => tab.id === session.activeTabId)
-      ?? session.tabs[0]
-      ?? createWorkspaceViewTab("assistant")
     set({
-      workspaceTabs: session.tabs.length > 0 ? session.tabs : [activeTab],
+      ...workspaceStatePatch(session.panes, session.focusedPaneId),
+      workspaceSplitLayout: session.splitLayout,
       workspaceSessionCasePath: normalizeWorkspaceCasePath(casePath),
-      ...activeTabState(activeTab),
     })
   },
   resetWorkspaceSession: (casePath = null) => {
     const session = createDefaultWorkspaceSession()
     set({
-      workspaceTabs: session.tabs,
-      activeWorkspaceTabId: session.activeTabId,
+      ...workspaceStatePatch(session.panes, session.focusedPaneId),
+      workspaceSplitLayout: session.splitLayout,
       workspaceSessionCasePath: casePath
         ? normalizeWorkspaceCasePath(casePath)
         : null,
-      activeView: "assistant",
     })
   },
+  setWorkspaceSplitLayout: (workspaceSplitLayout) => set({ workspaceSplitLayout }),
   setPanelLayoutState: (panelLayoutState) => set({ panelLayoutState }),
   setSettingsDialogOpen: (settingsDialogOpen) => set({ settingsDialogOpen }),
   setSettingsSection: (settingsSection) => set({ settingsSection }),

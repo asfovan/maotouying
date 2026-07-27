@@ -401,9 +401,11 @@ function TimelineTab({ value, count, children }: { value: TimelineFilter; count:
 
 export function TimelinePanel({
   timelineFilesCollapsed,
+  timelineFilesSidebarId,
   onToggleTimelineFiles,
 }: {
   timelineFilesCollapsed: boolean
+  timelineFilesSidebarId: string
   onToggleTimelineFiles: () => void
 }) {
   const currentCase = useAppStore((state) => state.currentCase)
@@ -660,7 +662,7 @@ export function TimelinePanel({
             variant="ghost"
             size="icon-sm"
             onClick={onToggleTimelineFiles}
-            aria-controls="timeline-file-sidebar"
+            aria-controls={timelineFilesSidebarId}
             aria-expanded={!timelineFilesCollapsed}
             tooltip={timelineFilesCollapsed ? "展开时间线文件" : "折叠时间线文件"}
             tooltipSide="bottom"

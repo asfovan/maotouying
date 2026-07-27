@@ -18,6 +18,7 @@ interface EvidenceWorkflowBarProps {
   matchProgress: { done: number; total: number }
   uncachedOcrFiles: number
   evidenceFilesCollapsed: boolean
+  evidenceFilesSidebarId: string
   onToggleEvidenceFiles: () => void
 }
 
@@ -78,6 +79,7 @@ export function EvidenceWorkflowBar({
   matchProgress,
   uncachedOcrFiles,
   evidenceFilesCollapsed,
+  evidenceFilesSidebarId,
   onToggleEvidenceFiles,
 }: EvidenceWorkflowBarProps) {
   const steps: WorkflowStep[] = [
@@ -155,7 +157,7 @@ export function EvidenceWorkflowBar({
             size="icon-sm"
             type="button"
             onClick={onToggleEvidenceFiles}
-            aria-controls="evidence-file-sidebar"
+            aria-controls={evidenceFilesSidebarId}
             aria-expanded={!evidenceFilesCollapsed}
             aria-label={evidenceFilesToggleLabel}
             tooltip={evidenceFilesToggleLabel}

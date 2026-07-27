@@ -13,7 +13,7 @@ function renderWorkspaceTabs() {
       onToggleRight={vi.fn()}
       onSwitchCase={vi.fn()}
     >
-      <div>工作区内容</div>
+      {() => <div>工作区内容</div>}
     </WorkspaceTabs>,
   )
 }
@@ -44,5 +44,13 @@ describe("WorkspaceTabs switch-case entry", () => {
 
     expect(html).not.toContain("浮动窗口")
     expect(html).toContain('aria-label="管理工作区标签"')
+  })
+
+  it("keeps the split icon visible but disabled for the singleton assistant", () => {
+    const html = renderWorkspaceTabs()
+
+    expect(html).toContain("lucide-columns-2")
+    expect(html).toContain('aria-label="AI 助手不支持分屏"')
+    expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="AI 助手不支持分屏"/)
   })
 })

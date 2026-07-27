@@ -52,8 +52,10 @@ function formatReviewedAt(value: string) {
 }
 
 export function ContractReviewHistorySidebar({
+  sidebarId,
   onToggleCollapsed,
 }: {
+  sidebarId: string
   onToggleCollapsed?: () => void
 }) {
   const currentCase = useAppStore((state) => state.currentCase)
@@ -121,7 +123,7 @@ export function ContractReviewHistorySidebar({
               size="icon-sm"
               className="rounded-full text-[var(--skill-muted-foreground)]"
               onClick={onToggleCollapsed}
-              aria-controls="contract-review-history-sidebar"
+              aria-controls={sidebarId}
               aria-expanded="true"
               aria-label="折叠审查历史"
               tooltip="折叠审查历史"
@@ -152,7 +154,7 @@ export function ContractReviewHistorySidebar({
               size="icon-sm"
               className="rounded-full text-[var(--skill-muted-foreground)]"
               onClick={onToggleCollapsed}
-              aria-controls="contract-review-history-sidebar"
+              aria-controls={sidebarId}
               aria-expanded="true"
               tooltip="折叠审查历史"
               tooltipSide="right"

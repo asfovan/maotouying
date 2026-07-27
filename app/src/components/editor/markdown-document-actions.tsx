@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { BookmarkPlus, FileDown, History, Printer } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { listDirectory } from "@/commands/fs"
@@ -36,6 +36,7 @@ export function MarkdownDocumentActions({
   onSaveVersion,
   onToggleVersions,
 }: MarkdownDocumentActionsProps) {
+  const versionLabelId = useId()
   const [saveDialogOpen, setSaveDialogOpen] = useState(false)
   const [versionLabel, setVersionLabel] = useState("")
   const [savingVersion, setSavingVersion] = useState(false)
@@ -170,9 +171,9 @@ export function MarkdownDocumentActions({
             <DialogDescription>输入版本名称后，将当前文档内容存入版本历史。</DialogDescription>
           </DialogHeader>
           <DialogBody className="space-y-2 px-0.5">
-            <Label htmlFor="document-version-label">版本名称</Label>
+            <Label htmlFor={versionLabelId}>版本名称</Label>
             <Input
-              id="document-version-label"
+              id={versionLabelId}
               placeholder="例如：第三稿"
               value={versionLabel}
               onChange={(event) => setVersionLabel(event.target.value)}

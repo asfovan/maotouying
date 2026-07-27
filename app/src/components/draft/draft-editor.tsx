@@ -21,12 +21,14 @@ import { readStableTextFile } from "@/lib/editor-file-session"
 import { useAppStore } from "@/stores/app-store"
 import {
   confirmDiscardDirtyDocuments,
+  editorDocumentKey,
   useEditorSessionStore,
 } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 
 interface DraftEditorProps {
   filePath: string
+  editorInstanceId: string
 }
 
 interface MilkdownEditorProps {
@@ -41,7 +43,7 @@ interface MilkdownEditorHandle {
   getMarkdown: () => string
 }
 
-export function DraftEditor({ filePath }: DraftEditorProps) {
+export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
   const setSelectedFile = useAppStore((state) => state.setSelectedFile)
   const currentCasePath = useAppStore((state) => state.currentCase?.path ?? null)
   const activeFileRef = useRef(filePath)
@@ -57,6 +59,7 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
   const [isEditing, setIsEditing] = useState(false)
   const [markdownEditMode, setMarkdownEditMode] = useState<MarkdownEditMode>("rich")
   const [loading, setLoading] = useState(true)
+  const [reloadToken, setReloadToken] = useState(0)
   const [showVersions, setShowVersions] = useState(false)
   const [versionRefreshKey, setVersionRefreshKey] = useState(0)
   const [diffState, setDiffState] = useState<{
@@ -72,6 +75,13 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
+  const documentSessionKey = currentCasePath
+    ? editorDocumentKey(currentCasePath, activeFilePath)
+    : null
+  const fileRevision = useEditorSessionStore((state) =>
+    documentSessionKey ? state.fileRevisions[documentSessionKey] : undefined,
+  )
+  const lastSeenRevisionRef = useRef(0)
 
   useEffect(() => {
     activeFileRef.current = activeFilePath
@@ -85,11 +95,16 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
       useEditorSessionStore.getState().markDirty({
         casePath: currentCasePath,
         filePath: activeFilePath,
+        ownerId: editorInstanceId,
       })
     } else {
-      useEditorSessionStore.getState().clearDirty(currentCasePath, activeFilePath)
+      useEditorSessionStore.getState().clearDirty(
+        currentCasePath,
+        activeFilePath,
+        editorInstanceId,
+      )
     }
-  }, [activeFilePath, currentCasePath, dirty])
+  }, [activeFilePath, currentCasePath, dirty, editorInstanceId])
 
   useEffect(() => {
     return () => {
@@ -97,8 +112,15 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
         window.clearTimeout(savedResetTimerRef.current)
       }
       milkdownHandleRef.current = null
+      if (currentCasePath) {
+        useEditorSessionStore.getState().releaseEdit(
+          currentCasePath,
+          activeFileRef.current,
+          editorInstanceId,
+        )
+      }
     }
-  }, [])
+  }, [currentCasePath, editorInstanceId])
 
   useEffect(() => {
     if (filePath === activeFileRef.current) {
@@ -136,7 +158,7 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     setLoading(true)
     setMilkdownRuntimeError("")
     milkdownHandleRef.current = null
-  }, [currentCasePath, dirty, filePath, setSelectedFile])
+  }, [currentCasePath, dirty, editorInstanceId, filePath, setSelectedFile])
 
   useEffect(() => {
     let cancelled = false
@@ -169,7 +191,17 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     return () => {
       cancelled = true
     }
-  }, [activeFilePath])
+  }, [activeFilePath, reloadToken])
+
+  useEffect(() => {
+    if (!fileRevision || fileRevision.revision <= lastSeenRevisionRef.current) {
+      return
+    }
+    lastSeenRevisionRef.current = fileRevision.revision
+    if (fileRevision.publisherId !== editorInstanceId && !dirty && !isEditing) {
+      setReloadToken((value) => value + 1)
+    }
+  }, [dirty, editorInstanceId, fileRevision, isEditing])
 
   useEffect(() => {
     if (!isEditing || !isMarkdownFile || MilkdownEditorComponent || milkdownLoadError) {
@@ -227,6 +259,26 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
     setMilkdownRuntimeError("")
     if (nextMode === "preview") {
       setIsEditing(false)
+      if (!dirty && currentCasePath) {
+        useEditorSessionStore.getState().releaseEdit(
+          currentCasePath,
+          activeFilePath,
+          editorInstanceId,
+        )
+      }
+      return
+    }
+
+    if (
+      !isEditing
+      && currentCasePath
+      && !useEditorSessionStore.getState().claimEdit({
+        casePath: currentCasePath,
+        filePath: activeFilePath,
+        ownerId: editorInstanceId,
+      })
+    ) {
+      showToast("该文件正在另一分屏编辑，请先结束另一侧编辑。", "warning")
       return
     }
 
@@ -251,6 +303,11 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
       setContent(markdown)
       setDirty(false)
       setSaved(true)
+      useEditorSessionStore.getState().publishFileRevision(
+        currentCasePath,
+        activeFilePath,
+        editorInstanceId,
+      )
       if (savedResetTimerRef.current) {
         window.clearTimeout(savedResetTimerRef.current)
       }
@@ -358,8 +415,8 @@ export function DraftEditor({ filePath }: DraftEditorProps) {
               MilkdownEditorComponent ? (
                 <div className="draft-print-target min-h-0 flex-1 overflow-auto bg-[#FAF9F5]">
                   <MilkdownEditorComponent
-                    key={activeFilePath}
-                    editorKey={activeFilePath}
+                    key={`${editorInstanceId}:${activeFilePath}`}
+                    editorKey={`${editorInstanceId}:${activeFilePath}`}
                     initialValue={content}
                     flatWorkspaceSurface
                     onChange={handleChange}

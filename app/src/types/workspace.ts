@@ -35,6 +35,28 @@ export interface WorkspaceSessionV1 {
   activeTabId: string
 }
 
+export type WorkspacePaneId = "primary" | "secondary"
+
+export interface WorkspacePaneState {
+  id: WorkspacePaneId
+  tabs: WorkspaceTab[]
+  activeTabId: string
+}
+
+export interface WorkspaceSplitLayoutPercentages {
+  primary: number
+  secondary: number
+}
+
+export interface WorkspaceSessionV2 {
+  version: 2
+  panes: WorkspacePaneState[]
+  focusedPaneId: WorkspacePaneId
+  splitLayout: WorkspaceSplitLayoutPercentages | null
+}
+
+export type WorkspaceSession = WorkspaceSessionV2
+
 export interface PanelLayoutPercentages {
   left: number
   center: number

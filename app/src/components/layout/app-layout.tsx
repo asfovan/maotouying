@@ -16,7 +16,7 @@ import {
   queueWorkspaceSessionSave,
 } from "@/lib/project-store"
 import { useAppStore } from "@/stores/app-store"
-import type { PanelLayoutState, WorkspaceSessionV1 } from "@/types/workspace"
+import type { PanelLayoutState, WorkspaceSession } from "@/types/workspace"
 import { normalizeWorkspaceCasePath } from "@/lib/workspace-session"
 import { ContentArea } from "./content-area"
 import { IconSidebar } from "./icon-sidebar"
@@ -49,8 +49,9 @@ function reportPersistenceError(operation: string, error: unknown) {
 
 export function AppLayout({ onSwitchCase }: AppLayoutProps) {
   const currentCase = useAppStore((state) => state.currentCase)
-  const workspaceTabs = useAppStore((state) => state.workspaceTabs)
-  const activeWorkspaceTabId = useAppStore((state) => state.activeWorkspaceTabId)
+  const workspacePanes = useAppStore((state) => state.workspacePanes)
+  const focusedWorkspacePaneId = useAppStore((state) => state.focusedWorkspacePaneId)
+  const workspaceSplitLayout = useAppStore((state) => state.workspaceSplitLayout)
   const workspaceSessionCasePath = useAppStore((state) => state.workspaceSessionCasePath)
   const panelLayoutState = useAppStore((state) => state.panelLayoutState)
   const openWorkspaceView = useAppStore((state) => state.openWorkspaceView)
@@ -139,15 +140,16 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
       return
     }
 
-    const session: WorkspaceSessionV1 = {
-      version: 1,
-      tabs: workspaceTabs,
-      activeTabId: activeWorkspaceTabId,
+    const session: WorkspaceSession = {
+      version: 2,
+      panes: workspacePanes,
+      focusedPaneId: focusedWorkspacePaneId,
+      splitLayout: workspaceSplitLayout,
     }
     void queueWorkspaceSessionSave(currentCase.path, session).catch((error) => {
       reportPersistenceError("保存工作区标签失败", error)
     })
-  }, [activeWorkspaceTabId, currentCase, workspaceSessionCasePath, workspaceTabs])
+  }, [currentCase, focusedWorkspacePaneId, workspacePanes, workspaceSessionCasePath, workspaceSplitLayout])
 
   const persistPanelState = useCallback((state: PanelLayoutState) => {
     setPanelLayoutState(state)
@@ -248,11 +250,13 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
               onToggleRight={handleToggleRight}
               onSwitchCase={onSwitchCase}
             >
-              <div className="h-full min-h-0 min-w-0 overflow-hidden">
-                <ErrorBoundary>
-                  <ContentArea />
-                </ErrorBoundary>
-              </div>
+              {(paneId, tabId) => (
+                <div className="h-full min-h-0 min-w-0 overflow-hidden">
+                  <ErrorBoundary>
+                    <ContentArea paneId={paneId} tabId={tabId} />
+                  </ErrorBoundary>
+                </div>
+              )}
             </WorkspaceTabs>
           </SearchViewProvider>
         </ResizablePanel>

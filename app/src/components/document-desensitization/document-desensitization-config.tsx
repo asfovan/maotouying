@@ -1,4 +1,4 @@
-import { useState } from "react"
+import { useId, useState } from "react"
 import { Check, LockKeyhole, Pencil, Plus, Trash2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -87,6 +87,11 @@ function FieldEditorSheet({
   titleEditable = true,
   onUpdate,
 }: FieldEditorSheetProps) {
+  const fieldIdPrefix = useId()
+  const titleId = `${fieldIdPrefix}-${fieldKey}-sheet-title`
+  const titleHintId = `${fieldIdPrefix}-${fieldKey}-sheet-title-hint`
+  const descriptionId = `${fieldIdPrefix}-${fieldKey}-sheet-description`
+
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent
@@ -106,7 +111,7 @@ function FieldEditorSheet({
           <div className="mx-auto grid w-full max-w-[760px] gap-4 px-5 py-5">
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-3">
-                <Label htmlFor={`${fieldKey}-sheet-title`} className="text-xs">字段名称</Label>
+                <Label htmlFor={titleId} className="text-xs">字段名称</Label>
                 {!titleEditable ? (
                   <span className="inline-flex items-center gap-1 text-[11px] text-[var(--skill-muted-foreground)]">
                     <LockKeyhole className="size-3" aria-hidden="true" />
@@ -115,12 +120,12 @@ function FieldEditorSheet({
                 ) : null}
               </div>
               <Input
-                id={`${fieldKey}-sheet-title`}
+                id={titleId}
                 value={title}
                 onChange={(event) => onUpdate({ title: event.target.value })}
                 placeholder="输入字段名称"
                 disabled={disabled || !titleEditable}
-                aria-describedby={!titleEditable ? `${fieldKey}-sheet-title-hint` : undefined}
+                aria-describedby={!titleEditable ? titleHintId : undefined}
                 className={cn(
                   "h-9 rounded-xl border-[var(--skill-border)] bg-[var(--skill-card)] text-sm shadow-none",
                   !titleEditable && "bg-[var(--skill-muted)] text-[var(--skill-muted-foreground)] opacity-100",
@@ -128,7 +133,7 @@ function FieldEditorSheet({
               />
               {!titleEditable ? (
                 <p
-                  id={`${fieldKey}-sheet-title-hint`}
+                  id={titleHintId}
                   className="text-[11px] leading-5 text-[var(--skill-muted-foreground)]"
                 >
                   系统字段名称用于稳定识别字段身份和统计结果，不支持修改。
@@ -136,9 +141,9 @@ function FieldEditorSheet({
               ) : null}
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor={`${fieldKey}-sheet-description`} className="text-xs">识别与替换规则</Label>
+              <Label htmlFor={descriptionId} className="text-xs">识别与替换规则</Label>
               <Textarea
-                id={`${fieldKey}-sheet-description`}
+                id={descriptionId}
                 value={description}
                 onChange={(event) => onUpdate({ description: event.target.value })}
                 placeholder={"说明触发特征、识别范围和替换方式。\n示例：识别开户行及账号，保留银行名称，账号统一替换为 xxxxxxxx。"}

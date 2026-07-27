@@ -131,9 +131,10 @@ function AuthenticatedApp() {
       const normalizedCasePath = normalizeWorkspaceCasePath(state.currentCase.path)
       if (normalizedCasePath === state.workspaceSessionCasePath) {
         void queueWorkspaceSessionSave(state.currentCase.path, {
-          version: 1,
-          tabs: state.workspaceTabs,
-          activeTabId: state.activeWorkspaceTabId,
+          version: 2,
+          panes: state.workspacePanes,
+          focusedPaneId: state.focusedWorkspacePaneId,
+          splitLayout: state.workspaceSplitLayout,
         }).catch((error) => {
           console.error("Failed to save current workspace session:", error)
         })

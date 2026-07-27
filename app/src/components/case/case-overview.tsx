@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react"
+import { useEffect, useId, useRef, useState, type FormEvent } from "react"
 import {
   Archive,
   BriefcaseBusiness,
@@ -80,6 +80,7 @@ function OverviewStatCard({ item }: { item: StatCard }) {
 }
 
 export function CaseOverview() {
+  const instanceId = useId()
   const currentCase = useAppStore((s) => s.currentCase)
   const dataVersion = useAppStore((s) => s.dataVersion)
   const setCurrentCase = useAppStore((s) => s.setCurrentCase)
@@ -250,7 +251,7 @@ export function CaseOverview() {
           {CASE_INFO_FIELDS.map((field) => {
             const value = currentCase[field.key]?.trim()
             const isEditing = editingCaseField === field.key
-            const inputId = `case-overview-${field.key}`
+            const inputId = `${instanceId}-case-overview-${field.key}`
 
             return isEditing ? (
               <form

@@ -3,7 +3,11 @@ import type {
   PanelLayoutPercentages,
   PanelLayoutState,
   WorkspaceFileTab,
-  WorkspaceSessionV1,
+  WorkspacePaneId,
+  WorkspacePaneState,
+  WorkspaceSession,
+  WorkspaceSessionV2,
+  WorkspaceSplitLayoutPercentages,
   WorkspaceTab,
   WorkspaceView,
   WorkspaceViewTab,
@@ -89,12 +93,25 @@ export function createWorkspaceFileTab(path: string): WorkspaceFileTab | null {
   }
 }
 
-export function createDefaultWorkspaceSession(): WorkspaceSessionV1 {
+export function createDefaultWorkspaceSession(): WorkspaceSessionV2 {
+  const assistantTab = createWorkspaceViewTab("assistant")
   return {
-    version: 1,
-    tabs: [createWorkspaceViewTab("assistant")],
-    activeTabId: ASSISTANT_TAB_ID,
+    version: 2,
+    panes: [{
+      id: "primary",
+      tabs: [assistantTab],
+      activeTabId: assistantTab.id,
+    }],
+    focusedPaneId: "primary",
+    splitLayout: null,
   }
+}
+
+export function workspaceEditorInstanceId(
+  paneId: WorkspacePaneId,
+  tabId: string,
+): string {
+  return `${paneId}:${tabId}`
 }
 
 export function selectAdjacentWorkspaceTabId(
@@ -115,19 +132,32 @@ function isWorkspaceView(value: unknown): value is WorkspaceView {
   return typeof value === "string" && WORKSPACE_VIEWS.has(value as WorkspaceView)
 }
 
-export async function normalizeWorkspaceSession(
-  raw: unknown,
+interface NormalizedPaneResult {
+  pane: WorkspacePaneState | null
+  hasAssistant: boolean
+  activeTabRestored: boolean
+}
+
+async function normalizeWorkspacePane(
+  rawPane: unknown,
+  id: WorkspacePaneId,
   fileExists: (path: string) => boolean | Promise<boolean>,
-): Promise<WorkspaceSessionV1> {
-  if (!raw || typeof raw !== "object") {
-    return createDefaultWorkspaceSession()
+  assistantAlreadyRestored: boolean,
+): Promise<NormalizedPaneResult> {
+  if (!rawPane || typeof rawPane !== "object") {
+    return {
+      pane: null,
+      hasAssistant: assistantAlreadyRestored,
+      activeTabRestored: false,
+    }
   }
 
-  const candidate = raw as Record<string, unknown>
+  const candidate = rawPane as Record<string, unknown>
   const rawTabs = Array.isArray(candidate.tabs) ? candidate.tabs : []
-  const tabs: WorkspaceTab[] = [createWorkspaceViewTab("assistant")]
-  const seen = new Set<string>([ASSISTANT_TAB_ID])
-  const restoredIds = new Map<string, string>([[ASSISTANT_TAB_ID, ASSISTANT_TAB_ID]])
+  const tabs: WorkspaceTab[] = []
+  const seen = new Set<string>()
+  const restoredIds = new Map<string, string>()
+  let hasAssistant = assistantAlreadyRestored
 
   for (const rawTab of rawTabs) {
     if (!rawTab || typeof rawTab !== "object") {
@@ -145,9 +175,18 @@ export async function normalizeWorkspaceSession(
       }
 
       const normalizedTab = createWorkspaceViewTab(tab.view)
+      if (normalizedTab.id === ASSISTANT_TAB_ID && hasAssistant) {
+        if (typeof tab.id === "string") {
+          restoredIds.set(tab.id, ASSISTANT_TAB_ID)
+        }
+        continue
+      }
       if (!seen.has(normalizedTab.id)) {
         tabs.push(normalizedTab)
         seen.add(normalizedTab.id)
+        if (normalizedTab.id === ASSISTANT_TAB_ID) {
+          hasAssistant = true
+        }
       }
       if (typeof tab.id === "string") {
         restoredIds.set(tab.id, normalizedTab.id)
@@ -180,15 +219,144 @@ export async function normalizeWorkspaceSession(
     }
   }
 
+  if (tabs.length === 0) {
+    return { pane: null, hasAssistant, activeTabRestored: false }
+  }
+
   const savedActiveId = typeof candidate.activeTabId === "string"
     ? candidate.activeTabId
-    : ASSISTANT_TAB_ID
-  const activeTabId = restoredIds.get(savedActiveId) ?? savedActiveId
+    : tabs[0]?.id
+  const restoredActiveId = savedActiveId
+    ? restoredIds.get(savedActiveId) ?? savedActiveId
+    : undefined
+  const activeTabRestored = Boolean(restoredActiveId && seen.has(restoredActiveId))
+  const activeTabId = activeTabRestored && restoredActiveId
+    ? restoredActiveId
+    : tabs[0]!.id
 
   return {
-    version: 1,
-    tabs,
-    activeTabId: seen.has(activeTabId) ? activeTabId : ASSISTANT_TAB_ID,
+    pane: { id, tabs, activeTabId },
+    hasAssistant,
+    activeTabRestored,
+  }
+}
+
+function normalizeSplitLayout(raw: unknown): WorkspaceSplitLayoutPercentages | null {
+  if (!raw || typeof raw !== "object") {
+    return null
+  }
+
+  const candidate = raw as Record<string, unknown>
+  const primary = candidate.primary
+  const secondary = candidate.secondary
+  if (
+    typeof primary !== "number"
+    || !Number.isFinite(primary)
+    || primary < 0
+    || typeof secondary !== "number"
+    || !Number.isFinite(secondary)
+    || secondary < 0
+  ) {
+    return null
+  }
+
+  const total = primary + secondary
+  if (total <= 0) {
+    return null
+  }
+
+  return {
+    primary: Number(((primary / total) * 100).toFixed(6)),
+    secondary: Number(((secondary / total) * 100).toFixed(6)),
+  }
+}
+
+async function normalizeWorkspaceSessionV1(
+  candidate: Record<string, unknown>,
+  fileExists: (path: string) => boolean | Promise<boolean>,
+): Promise<WorkspaceSessionV2> {
+  const result = await normalizeWorkspacePane({
+    tabs: Array.isArray(candidate.tabs) ? candidate.tabs : [],
+    activeTabId: typeof candidate.activeTabId === "string"
+      ? candidate.activeTabId
+      : ASSISTANT_TAB_ID,
+  }, "primary", fileExists, false)
+  const pane = result.pane ?? {
+    id: "primary" as const,
+    tabs: [],
+    activeTabId: ASSISTANT_TAB_ID,
+  }
+
+  if (!result.hasAssistant) {
+    const assistant = createWorkspaceViewTab("assistant")
+    pane.tabs = [assistant, ...pane.tabs]
+    if (!result.activeTabRestored) {
+      pane.activeTabId = assistant.id
+    }
+  }
+
+  return {
+    version: 2,
+    panes: [pane],
+    focusedPaneId: "primary",
+    splitLayout: null,
+  }
+}
+
+export async function normalizeWorkspaceSession(
+  raw: unknown,
+  fileExists: (path: string) => boolean | Promise<boolean>,
+): Promise<WorkspaceSession> {
+  if (!raw || typeof raw !== "object") {
+    return createDefaultWorkspaceSession()
+  }
+
+  const candidate = raw as Record<string, unknown>
+  if (candidate.version !== 2 || !Array.isArray(candidate.panes)) {
+    return normalizeWorkspaceSessionV1(candidate, fileExists)
+  }
+
+  const panes: WorkspacePaneState[] = []
+  let hasAssistant = false
+  for (const [index, rawPane] of candidate.panes.slice(0, 2).entries()) {
+    const id: WorkspacePaneId = index === 0 ? "primary" : "secondary"
+    const result = await normalizeWorkspacePane(rawPane, id, fileExists, hasAssistant)
+    hasAssistant = result.hasAssistant
+    if (result.pane) {
+      panes.push(result.pane)
+    }
+  }
+
+  if (panes.length === 0) {
+    return createDefaultWorkspaceSession()
+  }
+
+  if (!hasAssistant) {
+    const assistant = createWorkspaceViewTab("assistant")
+    panes[0] = {
+      ...panes[0]!,
+      tabs: [assistant, ...panes[0]!.tabs],
+    }
+  }
+
+  const normalizedPanes = panes.length === 1
+    ? [{ ...panes[0]!, id: "primary" as const }]
+    : [
+        { ...panes[0]!, id: "primary" as const },
+        { ...panes[1]!, id: "secondary" as const },
+      ]
+  const rawFocusedPaneId = candidate.focusedPaneId
+  const focusedPaneId: WorkspacePaneId = normalizedPanes.length === 2 && rawFocusedPaneId === "secondary"
+    ? "secondary"
+    : "primary"
+
+  return {
+    version: 2,
+    panes: normalizedPanes,
+    focusedPaneId,
+    splitLayout: normalizedPanes.length === 2
+      ? normalizeSplitLayout(candidate.splitLayout) ?? { primary: 50, secondary: 50 }
+      : null,
   }
 }
 

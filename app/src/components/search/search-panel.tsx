@@ -167,7 +167,13 @@ function SearchEmptyState({ children }: { children: React.ReactNode }) {
   )
 }
 
-export function SearchPanel() {
+export function SearchPanel({
+  instanceId,
+  compact,
+}: {
+  instanceId: string
+  compact: boolean
+}) {
   const {
     currentCase,
     searchQuery,
@@ -244,13 +250,19 @@ export function SearchPanel() {
     _layout: ResizableLayout,
     meta: { isUserInteraction: boolean },
   ) => {
-    if (!meta.isUserInteraction) {
+    if (!meta.isUserInteraction || compact) {
       return
     }
 
     const width = controlsPanelRef.current?.getSize().inPixels ?? 0
     setControlsPanelWide(width >= 440)
-  }, [])
+  }, [compact])
+
+  useEffect(() => {
+    if (compact) {
+      setControlsPanelWide(false)
+    }
+  }, [compact])
 
   if (!currentCase) {
     return (
@@ -379,19 +391,20 @@ export function SearchPanel() {
 
       <div className="h-full w-full [@media(max-height:600px)]:min-h-[640px]">
         <ResizablePanelGroup
-          id="search-workspace-layout"
-          orientation="horizontal"
+          key={compact ? "compact" : "wide"}
+          id={`${instanceId}-search-workspace-layout`}
+          orientation={compact ? "vertical" : "horizontal"}
           resizeTargetMinimumSize={{ fine: 6, coarse: 24 }}
           onLayoutChanged={handleSearchLayoutChanged}
           className="min-w-0 overflow-hidden"
         >
           <ResizablePanel
-            id="search-controls"
+            id={`${instanceId}-search-controls`}
             panelRef={controlsPanelRef}
-            defaultSize={SEARCH_CONTROLS_MIN_WIDTH}
-            minSize={SEARCH_CONTROLS_MIN_WIDTH}
-            maxSize="48%"
-            groupResizeBehavior="preserve-pixel-size"
+            defaultSize={compact ? "52%" : SEARCH_CONTROLS_MIN_WIDTH}
+            minSize={compact ? 220 : SEARCH_CONTROLS_MIN_WIDTH}
+            maxSize={compact ? "70%" : "48%"}
+            groupResizeBehavior={compact ? undefined : "preserve-pixel-size"}
             className="min-w-0 overflow-hidden"
           >
             <div className="flex h-full min-w-0 flex-col gap-4 overflow-y-auto px-[11px] pt-2.5 font-normal">
@@ -524,11 +537,18 @@ export function SearchPanel() {
           </ResizablePanel>
 
           <ResizableHandle
-            aria-label="调整搜索条件栏宽度"
-            className="w-px shrink-0 cursor-default bg-[#EEEEEA] after:w-1.5"
+            aria-label={compact ? "调整搜索条件栏高度" : "调整搜索条件栏宽度"}
+            className={cn(
+              "shrink-0 cursor-default bg-[#EEEEEA]",
+              compact ? "h-px w-full after:h-1.5" : "w-px after:w-1.5",
+            )}
           />
 
-          <ResizablePanel id="search-results" minSize={232} className="min-w-0 overflow-hidden">
+          <ResizablePanel
+            id={`${instanceId}-search-results`}
+            minSize={compact ? 180 : 232}
+            className="min-w-0 overflow-hidden"
+          >
             <section className="flex h-full min-h-0 flex-col overflow-hidden">
               <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--skill-border)] px-4 py-2.5">
                 <div className="min-w-0">

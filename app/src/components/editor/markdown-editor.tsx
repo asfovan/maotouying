@@ -21,6 +21,7 @@ import { readStableTextFile } from "@/lib/editor-file-session"
 import { useAppStore } from "@/stores/app-store"
 import {
   confirmDiscardDirtyDocuments,
+  editorDocumentKey,
   useEditorSessionStore,
 } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -40,9 +41,10 @@ interface MilkdownEditorHandle {
 
 interface MarkdownEditorProps {
   filePath: string
+  editorInstanceId: string
 }
 
-export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
+export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorProps) {
   const setSelectedFile = useAppStore((s) => s.setSelectedFile)
   const currentCasePath = useAppStore((s) => s.currentCase?.path ?? null)
   const activeFileRef = useRef(filePath)
@@ -58,6 +60,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
   const [isEditing, setIsEditing] = useState(false)
   const [markdownEditMode, setMarkdownEditMode] = useState<MarkdownEditMode>("rich")
   const [isLoadingContent, setIsLoadingContent] = useState(true)
+  const [reloadToken, setReloadToken] = useState(0)
   const [showVersions, setShowVersions] = useState(false)
   const [versionRefreshKey, setVersionRefreshKey] = useState(0)
   const [diffState, setDiffState] = useState<{
@@ -73,6 +76,13 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
+  const documentSessionKey = currentCasePath
+    ? editorDocumentKey(currentCasePath, activeFilePath)
+    : null
+  const fileRevision = useEditorSessionStore((state) =>
+    documentSessionKey ? state.fileRevisions[documentSessionKey] : undefined,
+  )
+  const lastSeenRevisionRef = useRef(0)
 
   useEffect(() => {
     activeFileRef.current = activeFilePath
@@ -86,11 +96,16 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
       useEditorSessionStore.getState().markDirty({
         casePath: currentCasePath,
         filePath: activeFilePath,
+        ownerId: editorInstanceId,
       })
     } else {
-      useEditorSessionStore.getState().clearDirty(currentCasePath, activeFilePath)
+      useEditorSessionStore.getState().clearDirty(
+        currentCasePath,
+        activeFilePath,
+        editorInstanceId,
+      )
     }
-  }, [activeFilePath, currentCasePath, dirty])
+  }, [activeFilePath, currentCasePath, dirty, editorInstanceId])
 
   useEffect(() => {
     return () => {
@@ -98,8 +113,15 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
         window.clearTimeout(savedResetTimerRef.current)
       }
       milkdownHandleRef.current = null
+      if (currentCasePath) {
+        useEditorSessionStore.getState().releaseEdit(
+          currentCasePath,
+          activeFileRef.current,
+          editorInstanceId,
+        )
+      }
     }
-  }, [])
+  }, [currentCasePath, editorInstanceId])
 
   useEffect(() => {
     if (filePath === activeFileRef.current) {
@@ -137,7 +159,7 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     setMarkdownEditMode("rich")
     setMilkdownRuntimeError("")
     milkdownHandleRef.current = null
-  }, [currentCasePath, dirty, filePath, setSelectedFile])
+  }, [currentCasePath, dirty, editorInstanceId, filePath, setSelectedFile])
 
   useEffect(() => {
     let cancelled = false
@@ -169,7 +191,17 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     return () => {
       cancelled = true
     }
-  }, [activeFilePath])
+  }, [activeFilePath, reloadToken])
+
+  useEffect(() => {
+    if (!fileRevision || fileRevision.revision <= lastSeenRevisionRef.current) {
+      return
+    }
+    lastSeenRevisionRef.current = fileRevision.revision
+    if (fileRevision.publisherId !== editorInstanceId && !dirty && !isEditing) {
+      setReloadToken((value) => value + 1)
+    }
+  }, [dirty, editorInstanceId, fileRevision, isEditing])
 
   useEffect(() => {
     if (!isEditing || !isMarkdownFile || MilkdownEditorComponent || milkdownLoadError) {
@@ -227,6 +259,26 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
     setMilkdownRuntimeError("")
     if (nextMode === "preview") {
       setIsEditing(false)
+      if (!dirty && currentCasePath) {
+        useEditorSessionStore.getState().releaseEdit(
+          currentCasePath,
+          activeFilePath,
+          editorInstanceId,
+        )
+      }
+      return
+    }
+
+    if (
+      !isEditing
+      && currentCasePath
+      && !useEditorSessionStore.getState().claimEdit({
+        casePath: currentCasePath,
+        filePath: activeFilePath,
+        ownerId: editorInstanceId,
+      })
+    ) {
+      showToast("该文件正在另一分屏编辑，请先结束另一侧编辑。", "warning")
       return
     }
 
@@ -260,6 +312,11 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
       setContent(nextContent)
       setDirty(false)
       setSaved(true)
+      useEditorSessionStore.getState().publishFileRevision(
+        currentCasePath,
+        activeFilePath,
+        editorInstanceId,
+      )
       if (savedResetTimerRef.current) {
         window.clearTimeout(savedResetTimerRef.current)
       }
@@ -298,6 +355,11 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
         setContent(nextContent)
         setDirty(false)
         setSaved(true)
+        useEditorSessionStore.getState().publishFileRevision(
+          currentCasePath,
+          activeFilePath,
+          editorInstanceId,
+        )
         if (savedResetTimerRef.current) {
           window.clearTimeout(savedResetTimerRef.current)
         }
@@ -378,8 +440,8 @@ export function MarkdownEditor({ filePath }: MarkdownEditorProps) {
             isMarkdownFile && markdownEditMode === "rich" && !hasMilkdownError ? (
               MilkdownEditorComponent ? (
                 <MilkdownEditorComponent
-                  key={activeFilePath}
-                  editorKey={activeFilePath}
+                    key={`${editorInstanceId}:${activeFilePath}`}
+                    editorKey={`${editorInstanceId}:${activeFilePath}`}
                   initialValue={content}
                   flatWorkspaceSurface
                   onChange={handleContentChange}

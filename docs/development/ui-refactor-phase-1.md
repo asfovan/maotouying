@@ -25,6 +25,7 @@ AI 助手在本阶段进入中间工作区单例 Tab；该形态现已确定为�
 | --- | --- | --- | --- |
 | `shadcn` | `4.1.2`，`base-nova` | 本地 UI 源码生成 | 使用 `npx shadcn@4.1.2 add tabs resizable --overwrite -y` 同步 Tabs 与 Resizable；业务层只从 `@/components/ui/*` 导入 |
 | `bvaughn/react-resizable-panels` | `4.12.2` | Panel、Separator、键盘调整与布局回调 | 仅由 `@/components/ui/resizable` 直接导入；依赖声明固定为 `4.12.2` |
+| `dnd-kit` | `@dnd-kit/core@6.3.1`、`@dnd-kit/sortable@10.0.0` | 子 Tab 同栏排序与跨栏移动 | 复用项目既有 MIT 依赖；使用 Pointer/Keyboard Sensor、SortableContext 与 CSS transform，不增加拖拽运行时 |
 | `shadcn` Dropdown Menu | `4.1.2`，`base-nova` | 子 Tab 溢出与管理菜单 | 同步到本地 `@/components/ui/dropdown-menu`，用 Lucide 的 `Check` / `ChevronRight` 替换上游站点专用图标占位组件 |
 | Blueprint `OverflowList` | `6.17.2` | 末端折叠、活动项提升与尺寸观察算法参考 | 仅精简改造算法思路，不引入 `@blueprintjs/core` 运行时；上游 Apache-2.0 许可证 |
 | `react-pdf` | `10.4.1` | PDF 单页渲染与受控页码 | 延续现有依赖；主工作区通过共享文件标题栏把分页、指定页跳转和缩放控制合并到文件名栏，不引入第二套 PDF 查看器；上游 MIT 许可证 |
@@ -37,6 +38,7 @@ AI 助手在本阶段进入中间工作区单例 Tab；该形态现已确定为�
 
 - <https://github.com/shadcn-ui/ui>
 - <https://github.com/bvaughn/react-resizable-panels>
+- <https://github.com/clauderic/dnd-kit>
 - <https://github.com/palantir/blueprint>
 - <https://github.com/wojtekmaj/react-pdf>
 - <https://github.com/mozilla/pdf.js>
@@ -47,10 +49,20 @@ AI 助手在本阶段进入中间工作区单例 Tab；该形态现已确定为�
 | 候选 | 固定版本 | 许可证 | 维护与社区 | 兼容性与结论 |
 | --- | --- | --- | --- | --- |
 | `rc-overflow` | `1.5.0` | MIT | Ant Design / react-component 体系，维护活跃、使用面广 | 能处理响应式折叠，但引入额外运行时与其集合测量抽象；本阶段不采用 |
-| `react-overflow-list` | `0.5.0` | MIT | 包体小，但更新频率与社区规模较低 | API 简洁，活动 Tab 提升和固定案件总览仍需较多业务补丁；本阶段不采用 |
+| `react-overflow-list` | `0.5.0` | MIT | 包体小，但更新频率与社区规模较低 | API 简洁，活动 Tab 提升和固定 AI 助手仍需较多业务补丁；本阶段不采用 |
 | Blueprint `OverflowList` | `6.17.2` | Apache-2.0 | Blueprint 主仓库持续维护，组件与测试成熟 | 末端折叠、尺寸观察思路最匹配；仅参考并精简为项目内纯算法，避免引入完整 Blueprint |
 
-本地改造点：使用 `ResizeObserver` 读取左侧 90% Tab 区及自然宽度；先将全部 Tab 等比例压缩至 96px，再执行末端折叠；溢出时固定保留案件总览，并仅在渲染层提升活动 Tab，不修改 `WorkspaceSessionV1.tabs` 的持久化顺序。
+本地改造点：每个 pane 使用 `ResizeObserver` 读取 Tab 区及自然宽度；先将全部 Tab 等比例压缩至 96px，再执行末端折叠；溢出时优先保留 AI 助手，并仅在渲染层提升活动 Tab，不修改 `WorkspaceSessionV2.panes[].tabs` 的持久化顺序。
+
+### 子 Tab 拖拽方案对比
+
+| 候选 | 固定版本 | 许可证 | 维护与社区 | 兼容性与结论 |
+| --- | --- | --- | --- | --- |
+| `dnd-kit` | core `6.3.1`、sortable `10.0.0` | MIT | GitHub 约 17.4k stars，2026-07 仍有更新 | 项目已有依赖，支持 React 19、键盘排序、跨容器 data 与 transform；采用并薄封装在工作区 Tab 内 |
+| `@hello-pangea/dnd` | `18.0.1` | Apache-2.0 | GitHub 约 4.0k stars，维护活跃 | 列表拖拽体验成熟，但会增加第二套拖拽运行时，跨栏数据模型仍需业务适配；不引入 |
+| `react-dnd` | `16.0.1` | MIT | GitHub 约 21.6k stars，生态成熟 | 通用拖拽能力强，但 HTML5 Backend 和 monitor 抽象对纯横向 Tab 排序偏重，键盘排序需额外实现；不引入 |
+
+本地改造点：每个 pane 使用独立 `SortableContext`，共享一个 `DndContext` 完成同栏排序和跨栏移动；源位置保留 50% 透明占位，并使用全局 `DragOverlay` 让同样半透明的 Tab 浮层持续跟随鼠标跨越分屏；浮层不挂载业务内容，鼠标释放后才提交顺序。AI 助手保持全局单例，可跨栏移动但不可由分屏复制。
 
 ### PDF 工具栏方案对比
 
@@ -82,22 +94,26 @@ AI 助手在本阶段进入中间工作区单例 Tab；该形态现已确定为�
 
 ### 工作区 Tab
 
-- `WorkspaceTab` 分为功能单例和文件两类；案件总览固定、不可关闭。
+- `WorkspaceTab` 分为功能单例和文件两类；AI 助手为全局单例且单栏时不可关闭，其他功能 Tab 可关闭。
 - 文件使用标准化绝对路径生成稳定 id；Windows 盘符路径按不区分大小写去重。
 - 父级区高 30px，选中 Tab 高 28px 并使用 `#FAF9F5`；左栏折叠按钮移至父 Tab 左侧，按钮为 28px、左边距 8px、与父 Tab 相距 20px，使父 Tab 从 56px 起始；右侧文件栏展开/折叠按钮位于父级区最右侧；案件名称不再显示图标。左下/右下通过凹形连续曲线接入同色工作区和子 Tab 底板。
 - 子 Tab 区与主内容区组合为同一个 14px 圆角裁切容器；子区左上圆角结束后使用 14px 曲线接入父 Tab。父级曲线限制在父级区域内，不覆盖子 Tab 背景框的左上圆角。子 Tab 行固定为 40px，高度内垂直居中且不使用原生横向滚动。
 - 子级 Tab 使用 12px 字体和统一语义图标；文件 Tab 复用彩色 `FileTypeIcon`。鼠标悬停或键盘聚焦 Tab 时通过 Tooltip 显示完整文件名/菜单名。关闭按钮绝对定位，仅在鼠标悬停或键盘焦点进入 Tab 时显示；非选中透明，悬停为 `#EBEAE4`，选中为 `#EEEEEA`。
+- 每个 pane 拥有独立子 Tab 栏；全部 Tab 可在栏内自由拖动排序，也可跨栏移动。拖动中 Tab 为 50% 透明，释放鼠标后提交顺序；跨栏移动导致来源栏为空时自动关闭空栏并把存活栏提升为主栏。
+- 单栏时在 `Ellipsis` 前显示 Lucide `Columns2`。普通活动 Tab 点击后从左栏移除并移动到只包含该 Tab 的右栏，同时聚焦右栏；左栏激活被移走项的相邻 Tab，最多仅二分一次。唯一的单 Tab 状态为 AI 助手，此时按钮保留但禁用并提示“AI 助手不支持分屏，请先选择其他标签”，因此实际分屏不产生 Tab 副本。
+- 工作区分屏统一通过 `@/components/ui/resizable`，分隔线和子 Tab 底边均为 `#EEEEEA`；默认 50/50，只在用户拖动产生的 `onLayoutChanged` 中按案件保存比例。
+- 同一可编辑文件允许在两栏同时查看，但编辑锁为“单写者、双查看者”；保存后发布文件 revision，另一侧仅在未编辑且无脏内容时自动重载。
 - 子 Tab 行按 90% / 10% 分为 Tab 区和管理区。Tab 自然宽度最大 224px，空间不足时等比例压缩至最小 96px；仍不足时把末端项收入紧邻可见 Tab 的数量 Badge，右侧 `Ellipsis` 菜单提供“关闭全部”。
 - 左菜单选中项使用不占布局的 1px 中性内描边与轻阴影，避免相邻边缘叠加；全局悬停色调整为 `#EBEAE4`。
 - 文件切换和关闭沿用编辑器脏文件确认；取消后不新增、不激活或关闭 Tab。
 - 文件子 Tab 激活时同步右侧案件文件选中项，路径比较兼容 Windows 大小写和斜杠差异，并自动展开选中文件的祖先目录；文件树选中项复用菜单选中描边、阴影和字重样式。
 - 主工作区可提取正文的 PDF、DOCX、JPG/JPEG、PNG 将提取入口合并到文件名栏右侧；案件根目录 `exports/` 及其子目录只保留预览、PDF 分页缩放与关闭操作，不显示提取入口，其他同名路径不受影响。文件名与案件总览子 Tab 图标对齐，运行或失败时在下一行显示进度或错误。PDF 的上一页、下一页、指定页跳转和缩放控制也合并到同一行并紧邻提取入口；主工作区不再显示 PDF 独立控制行。主工作区移除原提取工具栏，法律工作流及编辑器内嵌预览继续保留。
-- “关闭全部”只关闭可关闭 Tab，汇总脏文件后仅确认一次；取消保持全部状态不变，确认后一次性回退并激活案件总览。
+- 单栏“关闭全部”只关闭可关闭 Tab，汇总脏文件后仅确认一次并回退 AI 助手；分屏中“关闭此屏全部”关闭当前 pane，必要时把 AI 助手迁移到存活 pane。
 - 搜索结果、生成稿、聊天卡片、脱敏结果和文件树统一调用 `openFileTab`。
 
 ### 会话与布局持久化
 
-- `WorkspaceSessionV1` 按标准化案件路径保存在 Tauri Store；恢复时去重、校验绝对路径与文件存在性，并在活动项失效时回退案件总览。
+- `WorkspaceSessionV2` 按标准化案件路径保存在 Tauri Store，保存 pane、聚焦 pane 与分屏比例；恢复时优先读取 V2，并兼容迁移 V1。恢复过程全局去重 AI 助手、校验绝对路径与文件存在性，在活动项失效时回退 AI 助手，并把唯一存活 pane 提升为主栏。
 - `PanelLayoutState` 保存三个 Panel 的百分比和左右折叠状态。
 - 拖动或键盘调整只在 `onLayoutChanged` 的 `meta.isUserInteraction` 为真时保存；显式折叠按钮单独保存状态。
 - 工作区与布局写入共享串行队列；切换案件和恢复新案件前先等待队列清空，避免旧案件的延迟写入覆盖新状态。
