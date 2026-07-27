@@ -81,6 +81,10 @@ describe("LlmModelSelector", () => {
     expect(html).toContain('data-slider-snap="on-release"')
     expect(html).toContain("px-2.5")
     expect(html.match(/data-slot="slider-thumb"/g)).toHaveLength(1)
+    const sliderThumb = html.match(/<div[^>]*data-slot="slider-thumb"[^>]*>/)?.[0]
+    expect(sliderThumb).toBeDefined()
+    expect(sliderThumb).not.toContain("scale-")
+    expect(sliderThumb).toContain("data-dragging:ring-4")
     expect(html).not.toContain("settings-thinking-enabled")
     expect(html).not.toContain("开启深度思考")
     expect(html).toContain("settings-web-search-enabled")

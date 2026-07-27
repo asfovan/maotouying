@@ -47,7 +47,9 @@ function Slider({
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"
             key={index}
-            className="relative block size-3 shrink-0 cursor-pointer rounded-full border border-[#2d4739] bg-[#2d4739] ring-[#2d4739]/35 transition-[color,box-shadow,transform] select-none after:absolute after:-inset-2 hover:scale-110 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:scale-125 active:ring-3 data-dragging:scale-125 data-dragging:cursor-grabbing data-dragging:ring-4 disabled:pointer-events-none disabled:opacity-50"
+            // Base UI measures the thumb's bounding box to calculate edge alignment.
+            // Scaling this element while dragging leaves a stale inset after release.
+            className="relative block size-3 shrink-0 cursor-pointer rounded-full border border-[#2d4739] bg-[#2d4739] ring-[#2d4739]/35 transition-[color,box-shadow] select-none after:absolute after:-inset-2 hover:ring-3 focus-visible:ring-3 focus-visible:outline-hidden active:ring-3 data-dragging:cursor-grabbing data-dragging:ring-4 disabled:pointer-events-none disabled:opacity-50"
           />
         ))}
       </SliderPrimitive.Control>
