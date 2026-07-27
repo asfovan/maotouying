@@ -46,6 +46,7 @@ interface LlmConfig {
   selectedModel: string
   effortLevel: EffortLevel
   thinkingLevel: ThinkingLevel
+  thinkingLevelsByModel?: Record<string, ThinkingLevel>
   ocrApiUrl: string
   ocrModel: string
   baiduOcr: BaiduOcrSettings
@@ -133,6 +134,7 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   selectedModel: "gpt-5.6-luna",
   effortLevel: "xhigh",
   thinkingLevel: "off",
+  thinkingLevelsByModel: {},
   ocrApiUrl: OCR_API_URL,
   ocrModel: OCR_MODEL,
   baiduOcr: { ...DEFAULT_BAIDU_OCR_SETTINGS },

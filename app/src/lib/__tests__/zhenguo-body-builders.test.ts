@@ -67,6 +67,7 @@ function makeConfig(provider: "anthropic" | "deepseek" | "glm" | "minimax" | "op
               ? "MiniMax-M2.7"
               : "glm-5.1",
     thinkingLevel: "high",
+    thinkingLevelsByModel: undefined,
   }
 }
 
@@ -221,18 +222,21 @@ describe("zhenguo body builders", () => {
     expect(body.thinking).toEqual({ type: "disabled" })
   })
 
-  it("enables MiniMax reasoning split when thinking is on", () => {
-    const provider = getProviderConfig({ ...makeConfig("minimax"), thinkingLevel: "high" })
+  it.each([
+    ["off", false],
+    ["high", true],
+  ] as const)("sets MiniMax reasoning_split explicitly for thinkingLevel=%s", (thinkingLevel, expected) => {
+    const provider = getProviderConfig({ ...makeConfig("minimax"), thinkingLevel })
     const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-    expect(body.reasoning_split).toBe(true)
+    expect(body.reasoning_split).toBe(expected)
   })
 
-  it("maps all effort levels to Claude adaptive thinking when enabled", () => {
+  it("maps all effort levels to Claude adaptive thinking independently of thinkingLevel", () => {
     for (const level of ["high", "xhigh", "max"] as const) {
       const provider = getProviderConfig({
         ...makeConfig("anthropic"),
         effortLevel: level,
-        thinkingLevel: "high",
+        thinkingLevel: "off",
       })
       const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
       expect(body.thinking).toEqual({ type: "adaptive" })
@@ -240,31 +244,16 @@ describe("zhenguo body builders", () => {
     }
   })
 
-  it("maps all effort levels to responses reasoning when enabled", () => {
+  it("maps all effort levels to responses reasoning independently of thinkingLevel", () => {
     for (const level of ["high", "xhigh", "max"] as const) {
       const provider = getProviderConfig({
         ...makeConfig("openai"),
         effortLevel: level,
-        thinkingLevel: "high",
+        thinkingLevel: "off",
       })
       const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
       expect(body.reasoning).toEqual({ effort: level, summary: "auto" })
     }
-  })
-
-  it("omits OpenAI and Claude deep-thinking parameters when disabled", () => {
-    const anthropic = getProviderConfig({
-      ...makeConfig("anthropic"),
-      thinkingLevel: "off",
-    }).buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-    const openai = getProviderConfig({
-      ...makeConfig("openai"),
-      thinkingLevel: "off",
-    }).buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
-
-    expect(anthropic.thinking).toBeUndefined()
-    expect(anthropic.output_config).toBeUndefined()
-    expect(openai.reasoning).toBeUndefined()
   })
 
   it("does not send native search fields to unsupported models when the preference is on", () => {

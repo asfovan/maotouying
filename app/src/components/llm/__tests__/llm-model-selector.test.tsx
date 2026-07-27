@@ -5,6 +5,7 @@ import {
   ModelCapabilityControls,
 } from "@/components/llm/llm-model-selector"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
+import { updateSelectedModelThinkingLevel } from "@/lib/llm-thinking-config"
 
 const mocks = vi.hoisted(() => ({
   balanceState: {
@@ -35,7 +36,7 @@ function makeConfig(
   overrides: Partial<LlmConfig> = {},
 ): LlmConfig {
   const current = useAppStore.getState().llmConfig
-  return {
+  const config = {
     ...current,
     apiKeys: {
       ...current.apiKeys,
@@ -45,6 +46,9 @@ function makeConfig(
     selectedModel: model,
     ...overrides,
   }
+  return overrides.thinkingLevel === undefined
+    ? config
+    : updateSelectedModelThinkingLevel(config, overrides.thinkingLevel)
 }
 
 describe("LlmModelSelector", () => {
@@ -58,10 +62,10 @@ describe("LlmModelSelector", () => {
     })
   })
 
-  it("shows the thinking switch and three-step effort slider for GPT", () => {
+  it("shows only the three-step effort slider for GPT", () => {
     const html = renderToStaticMarkup(
       <LlmModelSelector
-        config={makeConfig("openai", "gpt-5.6-luna", { thinkingLevel: "high" })}
+        config={makeConfig("openai", "gpt-5.6-luna", { thinkingLevel: "off" })}
         onChange={() => undefined}
         variant="settings"
       />,
@@ -75,18 +79,18 @@ describe("LlmModelSelector", () => {
     expect(html).toContain("data-horizontal:h-5")
     expect(html).toContain("bg-[#2d4739]")
     expect(html).toContain('data-slider-snap="on-release"')
-    expect(html).toContain("px-1.5")
-    expect(html).toContain("settings-thinking-enabled")
-    expect(html).toContain("提升推理、长文分析与多步骤任务的处理能力。")
-    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="开启深度思考"/)
+    expect(html).toContain("px-2.5")
+    expect(html.match(/data-slot="slider-thumb"/g)).toHaveLength(1)
+    expect(html).not.toContain("settings-thinking-enabled")
+    expect(html).not.toContain("开启深度思考")
     expect(html).toContain("settings-web-search-enabled")
   })
 
-  it("shows the thinking switch and effort slider for Claude", () => {
+  it("shows only the effort slider for Claude", () => {
     const html = renderToStaticMarkup(
       <LlmModelSelector
         config={makeConfig("anthropic", "claude-opus-4-8", {
-          thinkingLevel: "high",
+          thinkingLevel: "off",
           webSearchEnabled: true,
         })}
         onChange={() => undefined}
@@ -96,8 +100,8 @@ describe("LlmModelSelector", () => {
 
     expect(html).toContain("Anthropic")
     expect(html).toContain('data-reasoning-control="effort"')
-    expect(html).toContain("settings-thinking-enabled")
-    expect(html).toMatch(/aria-checked="true"[^>]*aria-label="开启深度思考"/)
+    expect(html).not.toContain("settings-thinking-enabled")
+    expect(html).not.toContain("开启深度思考")
     expect(html).toContain("当前模型不支持联网搜索")
     expect(html).toContain("disabled")
   })
@@ -122,13 +126,10 @@ describe("LlmModelSelector", () => {
     expect(html).not.toContain("当前模型不支持联网搜索")
   })
 
-  it.each([
-    ["minimax", "MiniMax-M2.7"],
-    ["deepseek", "deepseek-v4-pro"],
-  ] as const)("shows the thinking switch and disabled search for %s", (provider, model) => {
+  it("describes MiniMax reasoning_split as displaying the thinking process", () => {
     const html = renderToStaticMarkup(
       <ModelCapabilityControls
-        config={makeConfig(provider, model, { webSearchEnabled: true })}
+        config={makeConfig("minimax", "MiniMax-M2.7", { webSearchEnabled: true })}
         onChange={() => undefined}
         variant="settings"
       />,
@@ -136,24 +137,23 @@ describe("LlmModelSelector", () => {
 
     expect(html).toContain('data-reasoning-control="toggle"')
     expect(html).toContain("settings-thinking-enabled")
+    expect(html).toContain("展示思考过程")
+    expect(html).toContain("将模型的思考内容与最终回答分开显示。")
+    expect(html).not.toContain("开启深度思考")
     expect(html).toContain("当前模型不支持联网搜索")
   })
 
-  it("keeps the GPT effort slider independent while deep thinking is off", () => {
+  it("keeps the deep-thinking switch for DeepSeek", () => {
     const html = renderToStaticMarkup(
       <ModelCapabilityControls
-        config={makeConfig("openai", "gpt-5.6-luna", { thinkingLevel: "off" })}
+        config={makeConfig("deepseek", "deepseek-v4-pro", { thinkingLevel: "off" })}
         onChange={() => undefined}
       />,
     )
 
     expect(html).toContain("popover-thinking-enabled")
     expect(html).toMatch(/aria-checked="false"[^>]*aria-label="开启深度思考"/)
-    expect(html).toContain("独立设置模型的推理投入强度。")
-    const effortSlider = html.match(/<div[^>]*role="group"[^>]*aria-label="推理强度"[^>]*>/)?.[0]
-    expect(effortSlider).toBeDefined()
-    expect(effortSlider).not.toContain('data-disabled=""')
-    expect(effortSlider).not.toContain("aria-disabled")
+    expect(html).not.toContain('data-model-capability="effort"')
   })
 
   it("uses the same global capability values in settings and popover controls", () => {
@@ -171,7 +171,7 @@ describe("LlmModelSelector", () => {
 
     for (const html of [settingsHtml, popoverHtml]) {
       expect(html).toContain("max")
-      expect(html).toContain("开启深度思考")
+      expect(html).not.toContain("开启深度思考")
       expect(html).toContain("联网搜索")
       expect(html).toContain("允许当前模型检索公开网络信息。")
       expect(html).not.toContain("补充最新法规与资料")

@@ -253,8 +253,8 @@ describe("use-chat-send helpers", () => {
     const feedback = formatChatRequestFailure(new Error("HTTP 503 upstream failed"))
 
     expect(feedback).toEqual({
-      friendlyMessage: "LLM 服务暂时不可用,请稍后重试",
-      systemMessage: "请求失败：LLM 服务暂时不可用,请稍后重试",
+      friendlyMessage: "LLM 服务暂时不可用,请稍后重试（上游返回：HTTP 503 · upstream failed）",
+      systemMessage: "请求失败：LLM 服务暂时不可用,请稍后重试（上游返回：HTTP 503 · upstream failed）",
       showToast: true,
     })
   })

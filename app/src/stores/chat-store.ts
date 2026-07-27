@@ -2,6 +2,7 @@ import { create } from "zustand"
 import type { ChatMessage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
 import type { MessagePart } from "@/lib/message-parts"
 import type { ProviderId } from "@/lib/zhenguo-models"
+import type { EffortLevel } from "@/stores/app-store"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type {
   FolderSkillCoverageReport,
@@ -52,6 +53,7 @@ export interface SkillExecutionMeta {
 export interface MessageModelMeta {
   providerId: ProviderId
   modelId: string
+  effortLevel?: EffortLevel
 }
 
 export interface DisplayMessage {

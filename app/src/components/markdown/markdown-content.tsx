@@ -1,8 +1,10 @@
 import { lazy, Suspense } from "react"
+import { cn } from "@/lib/utils"
 
 interface MarkdownContentProps {
   content: string
   preserveSoftBreaks?: boolean
+  className?: string
 }
 
 const MarkdownContentRenderer = lazy(() =>
@@ -14,6 +16,7 @@ const MarkdownContentRenderer = lazy(() =>
 export function MarkdownContent({
   content,
   preserveSoftBreaks = false,
+  className,
 }: MarkdownContentProps) {
   return (
     <Suspense
@@ -21,12 +24,14 @@ export function MarkdownContent({
         <MarkdownContentFallback
           content={content}
           preserveSoftBreaks={preserveSoftBreaks}
+          className={className}
         />
       }
     >
       <MarkdownContentRenderer
         content={content}
         preserveSoftBreaks={preserveSoftBreaks}
+        className={className}
       />
     </Suspense>
   )
@@ -34,9 +39,13 @@ export function MarkdownContent({
 
 function MarkdownContentFallback({
   content,
-}: Required<MarkdownContentProps>) {
+  className,
+}: MarkdownContentProps) {
   return (
-    <div className="max-w-none space-y-4 text-sm leading-7 text-foreground">
+    <div className={cn(
+      "max-w-none",
+      className ?? "space-y-4 text-sm leading-7 text-foreground",
+    )}>
       <p className="whitespace-pre-wrap break-words">{content}</p>
     </div>
   )

@@ -10,12 +10,14 @@ import {
 } from "@/stores/app-store"
 import {
   createEmptyProviderApiKeys,
+  getModel,
   isProviderId,
   normalizeProviderApiKeys,
   normalizeModel,
   PROVIDERS,
   type ProviderId,
 } from "@/lib/zhenguo-models"
+import { getModelThinkingKey } from "@/lib/llm-thinking-config"
 import {
   deleteCredential,
   getCredential,
@@ -196,6 +198,7 @@ function llmConfigWithoutSecrets(config: LlmConfig) {
     selectedModel: config.selectedModel,
     effortLevel: config.effortLevel,
     thinkingLevel: config.thinkingLevel,
+    thinkingLevelsByModel: config.thinkingLevelsByModel ?? {},
     ocrApiUrl: config.ocrApiUrl,
     ocrModel: config.ocrModel,
     baiduOcr: {
@@ -301,6 +304,15 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
 
   const candidate = raw as Record<string, unknown>
   const selectedProvider = normalizeSavedProvider(candidate)
+  const selectedModel = normalizeModel(selectedProvider, getSavedModel(candidate))
+  const legacyThinkingLevel = normalizeThinkingLevel(candidate)
+  const hasSavedThinkingLevels = isThinkingLevelsByModel(candidate.thinkingLevelsByModel)
+  const thinkingLevelsByModel = normalizeThinkingLevelsByModel(candidate.thinkingLevelsByModel)
+  const reasoningControl = getModel(selectedProvider, selectedModel).reasoningControl
+  const thinkingKey = getModelThinkingKey(selectedProvider, selectedModel)
+  if (!hasSavedThinkingLevels && reasoningControl === "toggle") {
+    thinkingLevelsByModel[thinkingKey] = legacyThinkingLevel
+  }
 
   return {
     apiKeys: normalizeProviderApiKeys(candidate.apiKeys),
@@ -309,14 +321,39 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
         ? candidate.maxContextSize
         : DEFAULT_LLM_CONFIG.maxContextSize,
     selectedProvider,
-    selectedModel: normalizeModel(selectedProvider, getSavedModel(candidate)),
+    selectedModel,
     effortLevel: normalizeEffortLevel(candidate),
-    thinkingLevel: normalizeThinkingLevel(candidate),
+    thinkingLevel: reasoningControl === "toggle"
+      ? thinkingLevelsByModel[thinkingKey] ?? "off"
+      : "off",
+    thinkingLevelsByModel,
     ocrApiUrl: DEFAULT_LLM_CONFIG.ocrApiUrl,
     ocrModel: DEFAULT_LLM_CONFIG.ocrModel,
     baiduOcr: normalizeBaiduOcrSettings(candidate.baiduOcr),
     webSearchEnabled: candidate.webSearchEnabled === true,
   }
+}
+
+function isThinkingLevelsByModel(value: unknown): value is Record<string, ThinkingLevel> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false
+  return Object.values(value).every((level) => (
+    typeof level === "string"
+    && (THINKING_LEVELS as readonly string[]).includes(level)
+  ))
+}
+
+function normalizeThinkingLevelsByModel(value: unknown): Record<string, ThinkingLevel> {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return {}
+  const normalized: Record<string, ThinkingLevel> = {}
+  for (const [key, level] of Object.entries(value)) {
+    if (
+      typeof level === "string"
+      && (THINKING_LEVELS as readonly string[]).includes(level)
+    ) {
+      normalized[key] = level as ThinkingLevel
+    }
+  }
+  return normalized
 }
 
 function normalizeEffortLevel(candidate: Record<string, unknown>): EffortLevel {
@@ -393,7 +430,8 @@ function needsReasoningConfigMigration(raw: unknown): boolean {
   ) || !(
     typeof candidate.thinkingLevel === "string"
     && (THINKING_LEVELS as readonly string[]).includes(candidate.thinkingLevel)
-  ) || "thinkingEnabled" in candidate
+  ) || !isThinkingLevelsByModel(candidate.thinkingLevelsByModel)
+    || "thinkingEnabled" in candidate
 }
 
 export async function loadLlmConfig(userId: number): Promise<LlmConfig | null> {

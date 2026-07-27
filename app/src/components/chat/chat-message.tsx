@@ -2,7 +2,10 @@ import { useCallback, useState } from "react"
 import { Check, Copy, Info, Loader2, RefreshCw } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
-import { ThinkingBlock } from "@/components/chat/thinking-block"
+import {
+  getThinkingBlockLabelPrefix,
+  ThinkingBlock,
+} from "@/components/chat/thinking-block"
 import type { DisplayMessage } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore } from "@/stores/chat-store"
@@ -139,7 +142,10 @@ export function ChatMessage({
         {isAssistant ? <ChatModelMarker modelMeta={message.modelMeta} /> : null}
 
         {isAssistant && message.thinkingBlocks?.length ? (
-          <ThinkingBlock blocks={message.thinkingBlocks} />
+          <ThinkingBlock
+            blocks={message.thinkingBlocks}
+            labelPrefix={getThinkingBlockLabelPrefix(message.modelMeta?.providerId)}
+          />
         ) : null}
         {isUser && message.mentionedFiles?.length ? (
           <div className={`flex flex-wrap gap-2 ${isUser ? "justify-end" : "justify-start"}`}>
@@ -314,7 +320,12 @@ export function StreamingMessage({
     <div className="flex w-full justify-start">
       <div className={cn("w-full min-w-0 space-y-2", CHAT_MARKDOWN_SURFACE_CLASS_NAME)}>
         <ChatModelMarker modelMeta={modelMeta ?? undefined} />
-        {thinkingBlocks?.length ? <ThinkingBlock blocks={thinkingBlocks} /> : null}
+        {thinkingBlocks?.length ? (
+          <ThinkingBlock
+            blocks={thinkingBlocks}
+            labelPrefix={getThinkingBlockLabelPrefix(modelMeta?.providerId)}
+          />
+        ) : null}
         {hasContent ? (
           <div className="min-w-0 text-sm leading-7 text-foreground">
             <MarkdownContent content={content} />

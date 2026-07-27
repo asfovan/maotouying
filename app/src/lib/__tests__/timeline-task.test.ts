@@ -61,9 +61,11 @@ const LLM_CONFIG = {
   maxContextSize: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.6-luna",
+  effortLevel: "max",
   thinkingLevel: "off",
   ocrApiUrl: "",
   ocrModel: "",
+  webSearchEnabled: false,
 } as LlmConfig
 
 function createEvent(id: string): TimelineEvent {

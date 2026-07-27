@@ -966,12 +966,16 @@ export function useChatSend() {
         return
       }
 
+      const requestModelId = normalizeModel(
+        activeLlmConfig.selectedProvider,
+        activeLlmConfig.selectedModel,
+      )
       const requestModelMeta = {
         providerId: activeLlmConfig.selectedProvider,
-        modelId: normalizeModel(
-          activeLlmConfig.selectedProvider,
-          activeLlmConfig.selectedModel,
-        ),
+        modelId: requestModelId,
+        ...(getModel(activeLlmConfig.selectedProvider, requestModelId).reasoningControl === "effort"
+          ? { effortLevel: activeLlmConfig.effortLevel }
+          : {}),
       }
 
       const conversationId = useChatStore.getState().activeConversationId ?? createConversation()

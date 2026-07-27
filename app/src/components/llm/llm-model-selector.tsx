@@ -26,6 +26,10 @@ import {
 import { Slider } from "@/components/ui/slider"
 import { Switch } from "@/components/ui/switch"
 import { getLlmModelCapabilities } from "@/lib/llm-model-capabilities"
+import {
+  selectLlmModel,
+  updateSelectedModelThinkingLevel,
+} from "@/lib/llm-thinking-config"
 import { cn } from "@/lib/utils"
 import {
   EFFORT_LEVELS,
@@ -96,21 +100,13 @@ export function LlmModelSelector({
     if (!value) return
 
     const nextProvider = getProvider(value as ProviderId)
-    onChange({
-      ...config,
-      selectedProvider: nextProvider.id,
-      selectedModel: nextProvider.defaultModel,
-    })
+    onChange(selectLlmModel(config, nextProvider.id, nextProvider.defaultModel))
   }
 
   function handleModelChange(value: string | null) {
     if (!value) return
 
-    onChange({
-      ...config,
-      selectedProvider: provider.id,
-      selectedModel: value,
-    })
+    onChange(selectLlmModel(config, provider.id, value))
   }
 
   if (variant === "settings") {
@@ -250,6 +246,15 @@ export function ModelCapabilityControls({
 }: ModelCapabilityControlsProps) {
   const capabilities = getLlmModelCapabilities(config)
   const settings = variant === "settings"
+  const thinkingControlCopy = config.selectedProvider === "minimax"
+    ? {
+        description: "将模型的思考内容与最终回答分开显示。",
+        label: "展示思考过程",
+      }
+    : {
+        description: "提升推理、长文分析与多步骤任务的处理能力。",
+        label: "开启深度思考",
+      }
 
   return (
     <div
@@ -257,19 +262,19 @@ export function ModelCapabilityControls({
       data-model-capability-controls
       data-reasoning-control={capabilities.reasoningControl}
     >
-      <CapabilitySwitchRow
-        id={settings ? "settings-thinking-enabled" : "popover-thinking-enabled"}
-        checked={capabilities.thinkingEnabled}
-        description="提升推理、长文分析与多步骤任务的处理能力。"
-        label="开启深度思考"
-        onCheckedChange={(checked) => {
-          onChange({ ...config, thinkingLevel: checked ? "high" : "off" })
-        }}
-      />
-
       {capabilities.reasoningControl === "effort" ? (
         <EffortControl config={config} onChange={onChange} />
-      ) : null}
+      ) : (
+        <CapabilitySwitchRow
+          id={settings ? "settings-thinking-enabled" : "popover-thinking-enabled"}
+          checked={capabilities.thinkingEnabled}
+          description={thinkingControlCopy.description}
+          label={thinkingControlCopy.label}
+          onCheckedChange={(checked) => {
+            onChange(updateSelectedModelThinkingLevel(config, checked ? "high" : "off"))
+          }}
+        />
+      )}
 
       <CapabilitySwitchRow
         id={settings ? "settings-web-search-enabled" : "popover-web-search-enabled"}
@@ -381,7 +386,7 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
           {EFFORT_LABELS[config.effortLevel]}
         </span>
       </div>
-      <div className="px-1.5" data-slider-snap="on-release">
+      <div className="px-2.5" data-slider-snap="on-release">
         <Slider
           aria-label="推理强度"
           min={0}
@@ -389,11 +394,22 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
           step={0.01}
           value={sliderPosition}
           onKeyDownCapture={handleSliderKeyDown}
-          onValueChange={(value) => setSliderPosition(getSliderValue(value))}
-          onValueCommitted={(value) => commitEffortIndex(getSliderValue(value))}
+          onValueChange={(value, eventDetails) => {
+            const nextPosition = getSliderValue(value)
+            if (eventDetails.reason === "track-press") {
+              commitEffortIndex(nextPosition)
+              return
+            }
+            setSliderPosition(nextPosition)
+          }}
+          onValueCommitted={(value, eventDetails) => {
+            if (eventDetails.reason !== "track-press") {
+              commitEffortIndex(getSliderValue(value))
+            }
+          }}
         />
       </div>
-      <div className="grid grid-cols-3 text-[10px] text-muted-foreground" aria-hidden="true">
+      <div className="grid grid-cols-3 px-2.5 text-[10px] text-muted-foreground" aria-hidden="true">
         {EFFORT_LEVELS.map((level, index) => (
           <span
             key={level}
@@ -477,7 +493,14 @@ interface TechSelectProps {
   valueLabel: string
 }
 
-function TechSelect({ ariaLabel, children, disabled, onValueChange, value, valueLabel }: TechSelectProps) {
+function TechSelect({
+  ariaLabel,
+  children,
+  disabled,
+  onValueChange,
+  value,
+  valueLabel,
+}: TechSelectProps) {
   return (
     <Select value={value} onValueChange={onValueChange} disabled={disabled}>
       <SelectTrigger

@@ -1,5 +1,6 @@
 import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
 import { getLlmModelCapabilities } from "@/lib/llm-model-capabilities"
+import { getModelThinkingLevel } from "@/lib/llm-thinking-config"
 import {
   getModel,
   getProvider,
@@ -277,10 +278,8 @@ function buildAnthropicMessagesBody(
     messages: anthropicMessages,
   }
 
-  if (thinkingActive(config.thinkingLevel)) {
-    body.thinking = { type: "adaptive" }
-    body.output_config = { effort: config.effortLevel }
-  }
+  body.thinking = { type: "adaptive" }
+  body.output_config = { effort: config.effortLevel }
 
   if (systemParts.length > 0) {
     body.system = systemParts.join("\n\n")
@@ -572,8 +571,8 @@ function applyOpenAIChatThinkingParams(
     return
   }
 
-  if (thinkingOn && providerId === "minimax") {
-    body.reasoning_split = true
+  if (providerId === "minimax") {
+    body.reasoning_split = thinkingOn
   }
 }
 
@@ -645,7 +644,7 @@ function buildChatCompletionsBody(
     max_tokens: getMaxOutputTokens(config),
   }
 
-  applyOpenAIChatThinkingParams(body, provider.id, config.thinkingLevel)
+  applyOpenAIChatThinkingParams(body, provider.id, getModelThinkingLevel(config))
 
   const chatTools: Array<Record<string, unknown>> = []
   if (options.tools?.length) {
@@ -877,9 +876,7 @@ function buildResponsesBody(
     input,
   }
 
-  if (thinkingActive(config.thinkingLevel)) {
-    body.reasoning = { effort: config.effortLevel, summary: "auto" }
-  }
+  body.reasoning = { effort: config.effortLevel, summary: "auto" }
 
   if (systemParts.length > 0) {
     body.instructions = systemParts.join("\n\n")

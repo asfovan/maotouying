@@ -175,24 +175,22 @@ fn get_macos_credential(key: &str) -> Result<Option<String>, String> {
     Ok(Some(value))
 }
 
-#[tauri::command]
-pub fn set_secure_credential(key: String, value: String) -> Result<(), String> {
-    let key = validate_credential_key(&key)?;
+fn set_secure_credential_blocking(key: String, value: String) -> Result<(), String> {
     if value.is_empty() {
-        return delete_secure_credential(key.to_string());
+        return delete_secure_credential_blocking(key);
     }
 
     #[cfg(target_os = "windows")]
     {
-        credential_entry(key)?
+        credential_entry(&key)?
             .set_password(&value)
             .map_err(|error| format!("FILE_IO: 写入系统凭据存储失败：{}", error))
     }
 
     #[cfg(target_os = "macos")]
     {
-        write_macos_credential(key, &value)?;
-        let _ = delete_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key);
+        write_macos_credential(&key, &value)?;
+        let _ = delete_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, &key);
         Ok(())
     }
 
@@ -201,12 +199,17 @@ pub fn set_secure_credential(key: String, value: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn get_secure_credential(key: String) -> Result<Option<String>, String> {
-    let key = validate_credential_key(&key)?;
+pub async fn set_secure_credential(key: String, value: String) -> Result<(), String> {
+    let key = validate_credential_key(&key)?.to_string();
+    tauri::async_runtime::spawn_blocking(move || set_secure_credential_blocking(key, value))
+        .await
+        .map_err(|error| format!("FILE_IO: 系统凭据写入线程失败：{}", error))?
+}
 
+fn get_secure_credential_blocking(key: String) -> Result<Option<String>, String> {
     #[cfg(target_os = "windows")]
     {
-        match credential_entry(key)?.get_password() {
+        match credential_entry(&key)?.get_password() {
             Ok(value) => Ok(Some(value)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(error) => Err(format!("FILE_IO: 读取系统凭据存储失败：{}", error)),
@@ -215,7 +218,7 @@ pub fn get_secure_credential(key: String) -> Result<Option<String>, String> {
 
     #[cfg(target_os = "macos")]
     {
-        get_macos_credential(key)
+        get_macos_credential(&key)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
@@ -223,12 +226,17 @@ pub fn get_secure_credential(key: String) -> Result<Option<String>, String> {
 }
 
 #[tauri::command]
-pub fn delete_secure_credential(key: String) -> Result<(), String> {
-    let key = validate_credential_key(&key)?;
+pub async fn get_secure_credential(key: String) -> Result<Option<String>, String> {
+    let key = validate_credential_key(&key)?.to_string();
+    tauri::async_runtime::spawn_blocking(move || get_secure_credential_blocking(key))
+        .await
+        .map_err(|error| format!("FILE_IO: 系统凭据读取线程失败：{}", error))?
+}
 
+fn delete_secure_credential_blocking(key: String) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        match credential_entry(key)?.delete_credential() {
+        match credential_entry(&key)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(format!("FILE_IO: 删除系统凭据失败：{}", error)),
         }
@@ -236,12 +244,20 @@ pub fn delete_secure_credential(key: String) -> Result<(), String> {
 
     #[cfg(target_os = "macos")]
     {
-        delete_macos_credential_without_ui(MACOS_CREDENTIAL_SERVICE, key)?;
-        delete_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key)
+        delete_macos_credential_without_ui(MACOS_CREDENTIAL_SERVICE, &key)?;
+        delete_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, &key)
     }
 
     #[cfg(not(any(target_os = "windows", target_os = "macos")))]
     Err("UNSUPPORTED_PLATFORM: 当前平台尚未接入系统凭据存储".to_string())
+}
+
+#[tauri::command]
+pub async fn delete_secure_credential(key: String) -> Result<(), String> {
+    let key = validate_credential_key(&key)?.to_string();
+    tauri::async_runtime::spawn_blocking(move || delete_secure_credential_blocking(key))
+        .await
+        .map_err(|error| format!("FILE_IO: 系统凭据删除线程失败：{}", error))?
 }
 
 #[derive(Serialize)]

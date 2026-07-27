@@ -144,11 +144,11 @@ describe("system secure credential migration", () => {
   })
 
   it.each([
-    ["xhigh", "xhigh", "high"],
-    ["high", "high", "high"],
+    ["xhigh", "xhigh", "off"],
+    ["high", "high", "off"],
     ["off", "xhigh", "off"],
   ] as const)(
-    "migrates legacy thinkingLevel=%s into separate effort and toggle settings",
+    "migrates legacy OpenAI thinkingLevel=%s into effort without leaking a toggle",
     async (legacyLevel, effortLevel, thinkingLevel) => {
       mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
       mocks.values.set(USER_CONFIG_KEY, {
@@ -181,11 +181,34 @@ describe("system secure credential migration", () => {
     await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
       effortLevel: "xhigh",
       thinkingLevel: "high",
+      thinkingLevelsByModel: { "glm:glm-5.1": "high" },
     })
     expect(mocks.values.get(USER_CONFIG_KEY)).toEqual(expect.objectContaining({
       effortLevel: "xhigh",
       thinkingLevel: "high",
+      thinkingLevelsByModel: { "glm:glm-5.1": "high" },
     }))
+  })
+
+  it("loads a saved toggle for one model without applying it to the selected OpenAI model", async () => {
+    mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+    mocks.values.set(USER_CONFIG_KEY, {
+      selectedProvider: "openai",
+      selectedModel: "gpt-5.6-luna",
+      effortLevel: "xhigh",
+      thinkingLevel: "high",
+      thinkingLevelsByModel: {
+        "deepseek:deepseek-v4-pro": "high",
+      },
+      maxContextSize: 204800,
+    })
+
+    await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
+      thinkingLevel: "off",
+      thinkingLevelsByModel: {
+        "deepseek:deepseek-v4-pro": "high",
+      },
+    })
   })
 
   it("persists reasoning migration without dropping local keys when secure storage is unavailable", async () => {
@@ -230,6 +253,9 @@ describe("system secure credential migration", () => {
       selectedModel: "gpt-5.6-luna",
       effortLevel: "max",
       thinkingLevel: "off",
+      thinkingLevelsByModel: {
+        "deepseek:deepseek-v4-pro": "high",
+      },
       maxContextSize: 204800,
       ocrApiUrl: "",
       ocrModel: "",
@@ -251,6 +277,9 @@ describe("system secure credential migration", () => {
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
       effortLevel: "max",
+      thinkingLevelsByModel: {
+        "deepseek:deepseek-v4-pro": "high",
+      },
     }))
     expect(persisted).not.toHaveProperty("apiKeys")
     expect(persisted).toHaveProperty("baiduOcr", { mode: "document_parse" })

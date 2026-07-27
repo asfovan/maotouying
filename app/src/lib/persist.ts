@@ -118,6 +118,11 @@ function normalizeMessageModelMeta(
   return {
     providerId: modelMeta.providerId,
     modelId: modelMeta.modelId.trim(),
+    ...(modelMeta.effortLevel === "high"
+      || modelMeta.effortLevel === "xhigh"
+      || modelMeta.effortLevel === "max"
+      ? { effortLevel: modelMeta.effortLevel }
+      : {}),
   }
 }
 

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   auth: {
+    generation: 0,
     hydrated: false,
     status: "idle" as "idle" | "authenticating" | "authenticated" | "unauthenticated",
     user: null as null | { id: number; email: string; username: string },
@@ -36,11 +37,15 @@ vi.mock("@/hooks/use-public-settings", () => ({
   }),
 }))
 
-import { AuthGate } from "@/components/auth/auth-gate"
+import {
+  AuthGate,
+  withAuthHydrationTimeout,
+} from "@/components/auth/auth-gate"
 
 describe("AuthGate", () => {
   beforeEach(() => {
     Object.assign(mocks.auth, {
+      generation: 0,
       hydrated: false,
       status: "idle",
       user: null,
@@ -58,7 +63,21 @@ describe("AuthGate", () => {
     )
 
     expect(html).toContain("正在恢复登录状态")
+    expect(html).toContain("猫头鹰 Logo")
+    expect(html).not.toContain(">M<")
     expect(html).not.toContain("workbench")
+  })
+
+  it("stops waiting when local session recovery never settles", async () => {
+    vi.useFakeTimers()
+    const result = expect(withAuthHydrationTimeout(
+      new Promise<void>(() => undefined),
+      1_000,
+    )).rejects.toThrow("读取本机登录状态超时")
+
+    await vi.advanceTimersByTimeAsync(1_000)
+    await result
+    vi.useRealTimers()
   })
 
   it("mounts only the login surface when there is no cached session", () => {

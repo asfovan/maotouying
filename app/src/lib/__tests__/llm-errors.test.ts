@@ -25,7 +25,27 @@ describe("friendlyChatErrorMessage", () => {
     )
     expect(friendlyChatErrorMessage("Network error")).toBe("LLM 连接中断,请重试")
     const raw = "HTTP 503: Service Unavailable — gateway timeout"
-    expect(friendlyChatErrorMessage(raw)).toBe("LLM 服务暂时不可用,请稍后重试")
+    expect(friendlyChatErrorMessage(raw)).toBe(
+      "LLM 服务暂时不可用,请稍后重试（上游返回：HTTP 503 · gateway timeout）",
+    )
+  })
+
+  it("extracts structured upstream error fields for diagnostics", () => {
+    const raw = 'HTTP 500: Internal Server Error — {"error":{"message":"upstream processing failed","type":"api_error","code":"model_error"},"request_id":"req_123"}'
+
+    expect(friendlyChatErrorMessage(raw)).toBe(
+      "LLM 服务暂时不可用,请稍后重试（上游返回：HTTP 500 · upstream processing failed · type=api_error · code=model_error · request_id=req_123）",
+    )
+  })
+
+  it("redacts common credentials from upstream details", () => {
+    const raw = 'HTTP 500: Internal Server Error — {"error":{"message":"failed with Bearer secret-token and api_key=sk-abcdefghijk"}}'
+    const message = friendlyChatErrorMessage(raw)
+
+    expect(message).toContain("Bearer [已隐藏]")
+    expect(message).toContain("api_key=[已隐藏]")
+    expect(message).not.toContain("secret-token")
+    expect(message).not.toContain("sk-abcdefghijk")
   })
 
   it("maps remote key rotation messages consistently", () => {

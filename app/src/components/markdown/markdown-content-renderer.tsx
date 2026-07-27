@@ -2,18 +2,24 @@ import ReactMarkdown from "react-markdown"
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly"
 import remarkGfm from "remark-gfm"
 import { openExternalUrl } from "@/lib/open-external-url"
+import { cn } from "@/lib/utils"
 
 interface MarkdownContentRendererProps {
   content: string
   preserveSoftBreaks?: boolean
+  className?: string
 }
 
 export function MarkdownContentRenderer({
   content,
   preserveSoftBreaks = false,
+  className,
 }: MarkdownContentRendererProps) {
   return (
-    <div className="max-w-none space-y-4 text-sm leading-7 text-foreground">
+    <div className={cn(
+      "max-w-none",
+      className ?? "space-y-4 text-sm leading-7 text-foreground",
+    )}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkCjkFriendly]}
         components={{

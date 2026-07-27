@@ -14,8 +14,9 @@ export function getMessageModelDisplayName(modelMeta: MessageModelMeta): string 
     : provider.label
   const modelLabel = provider.models.find((model) => model.id === modelMeta.modelId)?.label
     ?? modelMeta.modelId
+  const effortLabel = modelMeta.effortLevel ? ` · ${modelMeta.effortLevel}` : ""
 
-  return `${providerLabel} / ${modelLabel}`
+  return `${providerLabel} / ${modelLabel}${effortLabel}`
 }
 
 export function ChatModelMarker({ modelMeta }: { modelMeta?: MessageModelMeta }) {

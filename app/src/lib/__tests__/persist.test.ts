@@ -164,6 +164,7 @@ describe("chat A/B snapshots", () => {
         modelMeta: {
           providerId: "openai" as const,
           modelId: "gpt-5.6-terra",
+          effortLevel: "xhigh" as const,
         },
       },
       {
@@ -189,6 +190,7 @@ describe("chat A/B snapshots", () => {
     expect(loaded.messages[0]?.modelMeta).toEqual({
       providerId: "openai",
       modelId: "gpt-5.6-terra",
+      effortLevel: "xhigh",
     })
     expect(loaded.messages[1]?.modelMeta).toBeUndefined()
 
@@ -199,6 +201,7 @@ describe("chat A/B snapshots", () => {
     expect(snapshot[0]?.modelMeta).toEqual({
       providerId: "openai",
       modelId: "gpt-5.6-terra",
+      effortLevel: "xhigh",
     })
     expect(snapshot[1]?.modelMeta).toBeUndefined()
   })

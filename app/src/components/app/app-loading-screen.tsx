@@ -1,4 +1,5 @@
 import { LoaderCircle, ShieldCheck } from "lucide-react"
+import brandLogoUrl from "../../../src-tauri/icons/icon.png"
 
 interface AppLoadingScreenProps {
   title: string
@@ -16,9 +17,11 @@ export function AppLoadingScreen({
       aria-live="polite"
     >
       <div className="relative flex w-full max-w-sm flex-col items-center text-center">
-        <div className="mb-8 flex size-14 items-center justify-center rounded-2xl bg-action text-lg font-semibold tracking-tight text-action-foreground shadow-sm">
-          M
-        </div>
+        <img
+          src={brandLogoUrl}
+          alt="猫头鹰 Logo"
+          className="mb-8 size-14 object-contain"
+        />
         <LoaderCircle className="mb-4 size-5 animate-spin text-emphasis" aria-hidden="true" />
         <h1 className="text-lg font-semibold tracking-tight text-foreground">{title}</h1>
         <p className="mt-2 max-w-xs text-sm leading-6 text-muted-foreground">{description}</p>

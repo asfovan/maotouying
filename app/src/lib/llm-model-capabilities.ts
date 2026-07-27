@@ -4,6 +4,7 @@ import {
   type ReasoningControl,
   type WebSearchMode,
 } from "@/lib/zhenguo-models"
+import { getModelThinkingLevel } from "@/lib/llm-thinking-config"
 
 type ModelCapabilityConfig = Pick<
   LlmConfig,
@@ -26,7 +27,8 @@ export function getLlmModelCapabilities(
 
   return {
     reasoningControl: model.reasoningControl,
-    thinkingEnabled: config.thinkingLevel !== "off",
+    thinkingEnabled:
+      model.reasoningControl === "effort" || getModelThinkingLevel(config) !== "off",
     webSearchEnabled: webSearchSupported && config.webSearchEnabled,
     webSearchMode: model.webSearch,
     webSearchSupported,

@@ -10,11 +10,14 @@ function Slider({
   max = 100,
   ...props
 }: SliderPrimitive.Root.Props) {
-  const _values = Array.isArray(value)
-    ? value
-    : Array.isArray(defaultValue)
-      ? defaultValue
-      : [min, max]
+  const thumbCount = Math.max(
+    1,
+    Array.isArray(value)
+      ? value.length
+      : Array.isArray(defaultValue)
+        ? defaultValue.length
+        : 1,
+  )
 
   return (
     <SliderPrimitive.Root
@@ -40,7 +43,7 @@ function Slider({
             className="bg-[#2d4739] select-none data-horizontal:h-full data-vertical:w-full"
           />
         </SliderPrimitive.Track>
-        {Array.from({ length: _values.length }, (_, index) => (
+        {Array.from({ length: thumbCount }, (_, index) => (
           <SliderPrimitive.Thumb
             data-slot="slider-thumb"
             key={index}

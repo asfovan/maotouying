@@ -20,22 +20,55 @@ type AuthGateProps = {
 
 let hydratePromise: Promise<void> | null = null
 const HYDRATE_RETRY_DELAYS_MS = [250, 1_000] as const
+export const AUTH_HYDRATION_TIMEOUT_MS = 10_000
 
-async function hydrateAuthSession(): Promise<void> {
-  let lastError: unknown
-  for (let attempt = 0; attempt <= HYDRATE_RETRY_DELAYS_MS.length; attempt += 1) {
-    try {
-      await useAuthStore.getState().hydrate()
-      return
-    } catch (error) {
-      lastError = error
-      const delayMs = HYDRATE_RETRY_DELAYS_MS[attempt]
-      if (delayMs !== undefined) {
-        await new Promise((resolve) => setTimeout(resolve, delayMs))
-      }
+export async function withAuthHydrationTimeout(
+  promise: Promise<void>,
+  timeoutMs = AUTH_HYDRATION_TIMEOUT_MS,
+): Promise<void> {
+  let timeoutId: ReturnType<typeof setTimeout> | null = null
+  const timeout = new Promise<never>((_, reject) => {
+    timeoutId = setTimeout(() => {
+      reject(new Error("读取本机登录状态超时，请重新打开应用或重新登录。"))
+    }, timeoutMs)
+  })
+
+  try {
+    await Promise.race([promise, timeout])
+  } finally {
+    if (timeoutId !== null) {
+      clearTimeout(timeoutId)
     }
   }
-  throw lastError
+}
+
+async function hydrateAuthSession(): Promise<void> {
+  let cancelled = false
+  const recovery = (async () => {
+    let lastError: unknown
+    for (let attempt = 0; attempt <= HYDRATE_RETRY_DELAYS_MS.length; attempt += 1) {
+      if (cancelled) return
+      try {
+        await useAuthStore.getState().hydrate()
+        return
+      } catch (error) {
+        if (cancelled) return
+        lastError = error
+        const delayMs = HYDRATE_RETRY_DELAYS_MS[attempt]
+        if (delayMs !== undefined) {
+          await new Promise((resolve) => setTimeout(resolve, delayMs))
+        }
+      }
+    }
+    throw lastError
+  })()
+
+  try {
+    await withAuthHydrationTimeout(recovery)
+  } catch (error) {
+    cancelled = true
+    throw error
+  }
 }
 
 export function AuthGate({ children }: AuthGateProps) {
@@ -86,11 +119,27 @@ export function AuthGate({ children }: AuthGateProps) {
         .catch((error) => {
           console.error("Failed to hydrate auth session:", error)
           const message = getErrorMessage(error)
+          const current = useAuthStore.getState()
           useAuthStore.setState({
+            generation: current.generation + 1,
             hydrated: true,
             status: "unauthenticated",
+            accessToken: null,
+            refreshToken: null,
+            expiresAt: null,
+            user: null,
+            profile: null,
+            balanceFreshness: "unknown",
+            balanceRefreshing: false,
+            balanceError: null,
+            balanceVerifiedAt: null,
             gateReason: "initial",
             error: message,
+            lockedUser: null,
+            preserveWorkbench: false,
+            sessionTransitioning: false,
+            managedKeySyncStatus: "idle",
+            managedKeySyncError: null,
           })
           showToast(message, "warning")
         })

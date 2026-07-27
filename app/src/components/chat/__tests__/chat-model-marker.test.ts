@@ -6,7 +6,8 @@ describe("chat model marker", () => {
     expect(getMessageModelDisplayName({
       providerId: "openai",
       modelId: "gpt-5.6-terra",
-    })).toBe("榛果API / gpt-5.6-terra")
+      effortLevel: "xhigh",
+    })).toBe("榛果API / gpt-5.6-terra · xhigh")
 
     expect(getMessageModelDisplayName({
       providerId: "anthropic",
