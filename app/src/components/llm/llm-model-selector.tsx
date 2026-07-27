@@ -257,19 +257,19 @@ export function ModelCapabilityControls({
       data-model-capability-controls
       data-reasoning-control={capabilities.reasoningControl}
     >
+      <CapabilitySwitchRow
+        id={settings ? "settings-thinking-enabled" : "popover-thinking-enabled"}
+        checked={capabilities.thinkingEnabled}
+        description="提升推理、长文分析与多步骤任务的处理能力。"
+        label="开启深度思考"
+        onCheckedChange={(checked) => {
+          onChange({ ...config, thinkingLevel: checked ? "high" : "off" })
+        }}
+      />
+
       {capabilities.reasoningControl === "effort" ? (
         <EffortControl config={config} onChange={onChange} />
-      ) : (
-        <CapabilitySwitchRow
-          id={settings ? "settings-thinking-enabled" : "popover-thinking-enabled"}
-          checked={capabilities.thinkingEnabled}
-          description="提升复杂推理、长文分析与多步骤任务的处理能力。"
-          label="开启深度思考"
-          onCheckedChange={(checked) => {
-            onChange({ ...config, thinkingLevel: checked ? "high" : "off" })
-          }}
-        />
-      )}
+      ) : null}
 
       <CapabilitySwitchRow
         id={settings ? "settings-web-search-enabled" : "popover-web-search-enabled"}
@@ -374,7 +374,7 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
         <div>
           <Label className="text-xs font-medium text-foreground">推理强度</Label>
           <p className="mt-1 text-[11px] leading-4 text-muted-foreground">
-            GPT 与 Claude 始终启用推理，可选择投入强度。
+            独立设置模型的推理投入强度。
           </p>
         </div>
         <span className="shrink-0 text-xs font-medium text-emphasis">

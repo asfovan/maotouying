@@ -70,6 +70,7 @@ export type StreamEvent =
     }
   | { type: "tool_call"; index: number; id?: string; name?: string; argumentsDelta?: string }
   | { type: "finish"; reason: "stop" | "tool_calls" | "length" }
+  | { type: "error"; message: string }
   | null
 
 export interface BuildBodyOptions {
@@ -274,8 +275,11 @@ function buildAnthropicMessagesBody(
     max_tokens: getMaxOutputTokens(config),
     stream: true,
     messages: anthropicMessages,
-    thinking: { type: "adaptive" },
-    output_config: { effort: config.effortLevel },
+  }
+
+  if (thinkingActive(config.thinkingLevel)) {
+    body.thinking = { type: "adaptive" }
+    body.output_config = { effort: config.effortLevel }
   }
 
   if (systemParts.length > 0) {
@@ -873,7 +877,9 @@ function buildResponsesBody(
     input,
   }
 
-  body.reasoning = { effort: config.effortLevel, summary: "auto" }
+  if (thinkingActive(config.thinkingLevel)) {
+    body.reasoning = { effort: config.effortLevel, summary: "auto" }
+  }
 
   if (systemParts.length > 0) {
     body.instructions = systemParts.join("\n\n")
@@ -930,6 +936,11 @@ function parseResponsesLine(line: string): StreamEvent {
       }
       response?: {
         status?: string
+        error?: {
+          code?: string
+          message?: string
+          type?: string
+        }
         reasoning?: {
           effort?: unknown
           summary?: unknown
@@ -943,6 +954,12 @@ function parseResponsesLine(line: string): StreamEvent {
           reason?: string
         }
       }
+      error?: {
+        code?: string
+        message?: string
+        type?: string
+      }
+      message?: string
     }
 
     const thinkingIndex = getResponsesThinkingIndex(parsed.output_index, parsed.summary_index)
@@ -1012,13 +1029,38 @@ function parseResponsesLine(line: string): StreamEvent {
         }
         return null
       case "response.completed":
+      case "response.done": {
+        const status = parsed.response?.status
+        if (status === "failed") {
+          return {
+            type: "error",
+            message: getResponsesFailureMessage(parsed, "LLM 服务未能完成本次响应，请重试"),
+          }
+        }
+        if (status === "cancelled" || status === "canceled") {
+          return {
+            type: "error",
+            message: getResponsesFailureMessage(parsed, "LLM 请求被上游取消，请重试"),
+          }
+        }
+        if (status === "incomplete") {
+          return responsesIncompleteEvent(parsed)
+        }
+        return { type: "finish", reason: "stop" }
+      }
+      case "response.incomplete":
+        return responsesIncompleteEvent(parsed)
+      case "response.failed":
+      case "error":
         return {
-          type: "finish",
-          reason:
-            parsed.response?.status === "incomplete" &&
-            parsed.response.incomplete_details?.reason === "max_output_tokens"
-              ? "length"
-              : "stop",
+          type: "error",
+          message: getResponsesFailureMessage(parsed, "LLM 服务未能完成本次响应，请重试"),
+        }
+      case "response.cancelled":
+      case "response.canceled":
+        return {
+          type: "error",
+          message: getResponsesFailureMessage(parsed, "LLM 请求被上游取消，请重试"),
         }
       default:
         return null
@@ -1026,6 +1068,44 @@ function parseResponsesLine(line: string): StreamEvent {
   } catch {
     return null
   }
+}
+
+function responsesIncompleteEvent(parsed: {
+  response?: {
+    incomplete_details?: { reason?: string }
+    error?: { code?: string; message?: string; type?: string }
+  }
+  error?: { code?: string; message?: string; type?: string }
+  message?: string
+}): Exclude<StreamEvent, null> {
+  const reason = parsed.response?.incomplete_details?.reason?.trim()
+  if (reason === "max_output_tokens") {
+    return { type: "finish", reason: "length" }
+  }
+  return {
+    type: "error",
+    message: getResponsesFailureMessage(
+      parsed,
+      reason ? `LLM 响应未完成（${reason}），请重试` : "LLM 响应未完成，请重试",
+    ),
+  }
+}
+
+function getResponsesFailureMessage(
+  parsed: {
+    response?: { error?: { code?: string; message?: string; type?: string } }
+    error?: { code?: string; message?: string; type?: string }
+    message?: string
+  },
+  fallback: string,
+): string {
+  const error = parsed.response?.error ?? parsed.error
+  const message = error?.message?.trim() || parsed.message?.trim() || ""
+  const code = error?.code?.trim() || error?.type?.trim() || ""
+  if (message && code && !message.toLowerCase().includes(code.toLowerCase())) {
+    return `${code}: ${message}`
+  }
+  return message || code || fallback
 }
 
 function getResponsesThinkingIndex(outputIndex: unknown, summaryIndex: unknown): number {

@@ -227,12 +227,12 @@ describe("zhenguo body builders", () => {
     expect(body.reasoning_split).toBe(true)
   })
 
-  it("maps all effort levels to Claude adaptive thinking", () => {
+  it("maps all effort levels to Claude adaptive thinking when enabled", () => {
     for (const level of ["high", "xhigh", "max"] as const) {
       const provider = getProviderConfig({
         ...makeConfig("anthropic"),
         effortLevel: level,
-        thinkingLevel: "off",
+        thinkingLevel: "high",
       })
       const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
       expect(body.thinking).toEqual({ type: "adaptive" })
@@ -240,16 +240,31 @@ describe("zhenguo body builders", () => {
     }
   })
 
-  it("maps all effort levels to responses reasoning and includes summary auto", () => {
+  it("maps all effort levels to responses reasoning when enabled", () => {
     for (const level of ["high", "xhigh", "max"] as const) {
       const provider = getProviderConfig({
         ...makeConfig("openai"),
         effortLevel: level,
-        thinkingLevel: "off",
+        thinkingLevel: "high",
       })
       const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
       expect(body.reasoning).toEqual({ effort: level, summary: "auto" })
     }
+  })
+
+  it("omits OpenAI and Claude deep-thinking parameters when disabled", () => {
+    const anthropic = getProviderConfig({
+      ...makeConfig("anthropic"),
+      thinkingLevel: "off",
+    }).buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+    const openai = getProviderConfig({
+      ...makeConfig("openai"),
+      thinkingLevel: "off",
+    }).buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+
+    expect(anthropic.thinking).toBeUndefined()
+    expect(anthropic.output_config).toBeUndefined()
+    expect(openai.reasoning).toBeUndefined()
   })
 
   it("does not send native search fields to unsupported models when the preference is on", () => {

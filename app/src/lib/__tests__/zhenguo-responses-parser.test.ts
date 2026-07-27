@@ -92,4 +92,54 @@ describe("zhenguo responses parser", () => {
       ],
     })
   })
+
+  it("surfaces failed responses events instead of treating EOF as success", () => {
+    const provider = getProviderConfig(makeOpenAiConfig())
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"response.failed\",\"error\":{\"type\":\"server_error\",\"message\":\"upstream processing failed\"}}",
+      ),
+    ).toEqual({
+      type: "error",
+      message: "server_error: upstream processing failed",
+    })
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"response.failed\",\"response\":{\"status\":\"failed\",\"error\":{\"code\":\"INSUFFICIENT_BALANCE\",\"message\":\"balance exhausted\"}}}",
+      ),
+    ).toEqual({
+      type: "error",
+      message: "INSUFFICIENT_BALANCE: balance exhausted",
+    })
+  })
+
+  it("distinguishes token limits from other incomplete or cancelled responses", () => {
+    const provider = getProviderConfig(makeOpenAiConfig())
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"max_output_tokens\"}}}",
+      ),
+    ).toEqual({ type: "finish", reason: "length" })
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"response.incomplete\",\"response\":{\"status\":\"incomplete\",\"incomplete_details\":{\"reason\":\"content_filter\"}}}",
+      ),
+    ).toEqual({
+      type: "error",
+      message: "LLM 响应未完成（content_filter），请重试",
+    })
+
+    expect(
+      provider.parseStream(
+        "data: {\"type\":\"response.cancelled\",\"response\":{\"status\":\"cancelled\"}}",
+      ),
+    ).toEqual({
+      type: "error",
+      message: "LLM 请求被上游取消，请重试",
+    })
+  })
 })

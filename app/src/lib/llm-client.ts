@@ -218,7 +218,10 @@ function emitParsedEvent(
   onContentDelta: (delta: string) => void,
   onToolCallDelta?: (call: ToolCallRequest) => void,
   onThinkingBlocks?: (blocks: ThinkingBlock[]) => void,
-): "stop" | "tool_calls" | "length" | null {
+):
+  | { type: "finish"; reason: "stop" | "tool_calls" | "length" }
+  | { type: "error"; message: string }
+  | null {
   if (!event) {
     return null
   }
@@ -243,7 +246,9 @@ function emitParsedEvent(
       }
       return null
     case "finish":
-      return event.reason
+      return event
+    case "error":
+      return event
     default:
       return null
   }
@@ -291,6 +296,8 @@ async function streamChatViaTauri(
   let jsonBuffer = ""
   let contentType = ""
   let finishReason: "stop" | "tool_calls" | "length" | null = null
+  let streamErrorMessage: string | null = null
+  let deliveredContent = false
   let nextContentToolCallIndex = 0
   let settled = false
   let resolveDone!: () => void
@@ -314,6 +321,7 @@ async function streamChatViaTauri(
   const handleContentDelta = (delta: string) => {
     const extracted = contentToolExtractor.process(delta)
     if (extracted.contentDelta) {
+      deliveredContent = true
       onToken(extracted.contentDelta)
     }
     addContentToolCalls(extracted.toolCalls)
@@ -322,9 +330,29 @@ async function streamChatViaTauri(
   const flushContentToolExtractor = () => {
     const extracted = contentToolExtractor.finish()
     if (extracted.contentDelta) {
+      deliveredContent = true
       onToken(extracted.contentDelta)
     }
     addContentToolCalls(extracted.toolCalls)
+  }
+
+  const handleParsedEvent = (event: StreamEvent) => {
+    if (streamErrorMessage) {
+      return
+    }
+    const terminal = emitParsedEvent(
+      event,
+      pendingCalls,
+      pendingThinkingBlocks,
+      handleContentDelta,
+      onToolCallDelta,
+      onThinkingBlocks,
+    )
+    if (terminal?.type === "finish") {
+      finishReason = terminal.reason
+    } else if (terminal?.type === "error") {
+      streamErrorMessage = terminal.message
+    }
   }
 
   const unlistenFns = await Promise.all([
@@ -353,14 +381,7 @@ async function streamChatViaTauri(
       for (const line of lines) {
         const trimmed = line.trim()
         if (!trimmed) continue
-        finishReason = emitParsedEvent(
-          providerConfig.parseStream(trimmed),
-          pendingCalls,
-          pendingThinkingBlocks,
-          handleContentDelta,
-          onToolCallDelta,
-          onThinkingBlocks,
-        ) ?? finishReason
+        handleParsedEvent(providerConfig.parseStream(trimmed))
       }
     }),
   ])
@@ -375,6 +396,15 @@ async function streamChatViaTauri(
     }
   }
 
+  const reportFinalError = async (message: string) => {
+    refreshBalanceAfterInsufficientResponse(providerConfig.url, message)
+    if (shouldTryRemoteKeyRotation(providerConfig.url, message) && await tryRotateKeyFromRemote()) {
+      onError(new KeyRotatedError())
+      return
+    }
+    onError(new Error(message))
+  }
+
   const finalizeSuccess = async () => {
     if (settled) {
       return
@@ -387,6 +417,7 @@ async function streamChatViaTauri(
         jsonBuffer += decoder.decode()
         const parsed = providerConfig.parseResponse(JSON.parse(jsonBuffer || "{}"))
         if (parsed.content) {
+          deliveredContent = true
           onToken(parsed.content)
         }
         if (parsed.thinkingBlocks?.length) {
@@ -396,9 +427,14 @@ async function streamChatViaTauri(
         if (toolCalls.length > 0) {
           onToolCalls?.(toolCalls)
         }
+        if (!deliveredContent && toolCalls.length === 0) {
+          await reportFinalError("LLM 未返回可用内容，请重试")
+          resolveDone()
+          return
+        }
         onDone()
       } catch (err) {
-        onError(err instanceof Error ? err : new Error(String(err)))
+        await reportFinalError(err instanceof Error ? err.message : String(err))
       }
       resolveDone()
       return
@@ -411,26 +447,18 @@ async function streamChatViaTauri(
       for (const line of lines) {
         const trimmed = line.trim()
         if (!trimmed) continue
-        finishReason = emitParsedEvent(
-          providerConfig.parseStream(trimmed),
-          pendingCalls,
-          pendingThinkingBlocks,
-          handleContentDelta,
-          onToolCallDelta,
-          onThinkingBlocks,
-        ) ?? finishReason
+        handleParsedEvent(providerConfig.parseStream(trimmed))
       }
     }
 
     if (lineBuffer.trim()) {
-      finishReason = emitParsedEvent(
-        providerConfig.parseStream(lineBuffer.trim()),
-        pendingCalls,
-        pendingThinkingBlocks,
-        handleContentDelta,
-        onToolCallDelta,
-        onThinkingBlocks,
-      ) ?? finishReason
+      handleParsedEvent(providerConfig.parseStream(lineBuffer.trim()))
+    }
+
+    if (streamErrorMessage) {
+      await reportFinalError(streamErrorMessage)
+      resolveDone()
+      return
     }
 
     flushContentToolExtractor()
@@ -439,13 +467,26 @@ async function streamChatViaTauri(
       onThinkingBlocks?.(getSortedThinkingBlocks(pendingThinkingBlocks))
     }
 
-    if ((finishReason === "tool_calls" || pendingCalls.size > 0) && pendingCalls.size > 0) {
-      const calls = filterStructuredToolCalls([...pendingCalls.entries()]
+    const calls = pendingCalls.size > 0
+      ? filterStructuredToolCalls([...pendingCalls.entries()]
         .sort((a, b) => a[0] - b[0])
         .map(([, call]) => call), options.tools)
-      if (calls.length > 0) {
-        onToolCalls?.(calls)
-      }
+      : []
+
+    if (!finishReason) {
+      await reportFinalError("LLM 连接在响应完成前结束，请重试")
+      resolveDone()
+      return
+    }
+
+    if (!deliveredContent && calls.length === 0) {
+      await reportFinalError("LLM 未返回可用内容，请重试")
+      resolveDone()
+      return
+    }
+
+    if (calls.length > 0) {
+      onToolCalls?.(calls)
     }
 
     if (finishReason) {
@@ -462,14 +503,7 @@ async function streamChatViaTauri(
     }
     settled = true
     await cleanup()
-    refreshBalanceAfterInsufficientResponse(providerConfig.url, message)
-    if (shouldTryRemoteKeyRotation(providerConfig.url, message) && await tryRotateKeyFromRemote()) {
-      onError(new KeyRotatedError())
-      resolveDone()
-      return
-    }
-
-    onError(new Error(message))
+    await reportFinalError(message)
     resolveDone()
   }
 

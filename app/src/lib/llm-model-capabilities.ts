@@ -26,8 +26,7 @@ export function getLlmModelCapabilities(
 
   return {
     reasoningControl: model.reasoningControl,
-    thinkingEnabled:
-      model.reasoningControl === "effort" || config.thinkingLevel !== "off",
+    thinkingEnabled: config.thinkingLevel !== "off",
     webSearchEnabled: webSearchSupported && config.webSearchEnabled,
     webSearchMode: model.webSearch,
     webSearchSupported,

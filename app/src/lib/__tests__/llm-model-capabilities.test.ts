@@ -23,17 +23,20 @@ describe("LLM model capabilities", () => {
     },
   )
 
-  it("keeps GPT and Claude thinking active even when the ordinary switch is off", () => {
+  it("uses the same thinking toggle for GPT, Claude, and ordinary models", () => {
     for (const [selectedProvider, selectedModel] of [
       ["openai", "gpt-5.6-luna"],
       ["anthropic", "claude-opus-4-8"],
+      ["glm", "glm-5.1"],
     ] as const) {
-      expect(getLlmModelCapabilities({
+      const config = {
         ...DEFAULT_LLM_CONFIG,
         selectedProvider,
         selectedModel,
         thinkingLevel: "off",
-      }).thinkingEnabled).toBe(true)
+      } as const
+      expect(getLlmModelCapabilities(config).thinkingEnabled).toBe(false)
+      expect(getLlmModelCapabilities({ ...config, thinkingLevel: "high" }).thinkingEnabled).toBe(true)
     }
   })
 
