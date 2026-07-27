@@ -217,7 +217,8 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
         defaultLayout={defaultLayout}
         resizeTargetMinimumSize={{ fine: 6, coarse: 24 }}
         onLayoutChanged={handleLayoutChanged}
-        className="workspace-card-panel-group min-w-0 overflow-hidden"
+        style={{ overflow: "visible" }}
+        className="workspace-card-panel-group min-w-0"
       >
         <ResizablePanel
           id="left"
@@ -225,7 +226,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           minSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : LEFT_PANEL_MIN_SIZE}
           maxSize={leftCollapsed ? LEFT_PANEL_COLLAPSED_SIZE : 320}
           groupResizeBehavior="preserve-pixel-size"
-          className="min-w-0 overflow-hidden rounded-[18px] border border-[#D3CFC6] bg-left-sidebar"
+          className="workspace-floating-panel min-w-0 overflow-hidden rounded-[18px] bg-left-sidebar"
         >
           <IconSidebar collapsed={leftCollapsed} />
         </ResizablePanel>
@@ -238,7 +239,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
         <ResizablePanel
           id="center"
           minSize={CENTER_PANEL_MIN_SIZE}
-          className="min-w-0 overflow-hidden rounded-[18px] border border-[#D3CFC6] bg-parent-tab"
+          className="workspace-floating-panel min-w-0 overflow-hidden rounded-[18px] bg-parent-tab"
         >
           <SearchViewProvider>
             <WorkspaceTabs
@@ -279,7 +280,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
           groupResizeBehavior="preserve-pixel-size"
           className={!showRightPanelContent
             ? "min-w-0 overflow-hidden rounded-[18px] border-0 bg-transparent"
-            : "min-w-0 overflow-hidden rounded-[18px] border border-[#D3CFC6] bg-file-tree"}
+            : "workspace-floating-panel min-w-0 overflow-hidden rounded-[18px] bg-file-tree"}
         >
           {showRightPanelContent ? <WorkspaceFilesPanel /> : null}
         </ResizablePanel>

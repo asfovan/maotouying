@@ -163,6 +163,26 @@
     transition: flex-grow 180ms ease-out;
   }
 
+  .workspace-floating-panel {
+    box-shadow:
+      inset 1px 1px 0 rgb(255 255 255 / 78%),
+      inset -1px -1px 0 rgb(125 112 91 / 12%),
+      0 0 0 1px rgb(108 96 76 / 16%),
+      -2px -2px 5px rgb(255 255 255 / 58%),
+      2px 3px 7px rgb(87 76 58 / 13%),
+      0 4px 8px rgb(87 76 58 / 4%);
+  }
+
+  .dark .workspace-floating-panel {
+    box-shadow:
+      inset 1px 1px 0 rgb(255 255 255 / 7%),
+      inset -1px -1px 0 rgb(0 0 0 / 26%),
+      0 0 0 1px rgb(255 255 255 / 9%),
+      -2px -2px 5px rgb(255 255 255 / 3%),
+      2px 3px 7px rgb(0 0 0 / 38%),
+      0 4px 8px rgb(0 0 0 / 20%);
+  }
+
   .workspace-card-panel-group:has(> [data-separator="active"]) > [data-panel] {
     transition: none;
   }
