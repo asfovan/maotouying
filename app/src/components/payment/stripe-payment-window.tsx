@@ -30,8 +30,8 @@ type StripePaymentSessionEnvelope = StripePaymentSession & {
 }
 
 // WebView2 can expose the native frame before its first compositor frame.
-// Keep the hidden window alive briefly after React mounts so the loading shell
-// is ready before the native window becomes visible.
+// Rust creates this window off-screen without decorations; only restore and
+// reveal it after the session-backed loading shell has mounted.
 const PAYMENT_WINDOW_FIRST_PAINT_DELAY_MS = 180
 
 export function StripePaymentWindow() {
@@ -83,7 +83,7 @@ export function StripePaymentWindow() {
   }, [windowNonce])
 
   useEffect(() => {
-    if (!bootstrapSettled) {
+    if (!bootstrapSettled || !session) {
       return
     }
     let disposed = false
@@ -92,7 +92,9 @@ export function StripePaymentWindow() {
         return
       }
       const paymentWindow = getCurrentWindow()
-      void paymentWindow.show()
+      void paymentWindow.setDecorations(true)
+        .then(() => paymentWindow.center())
+        .then(() => paymentWindow.show())
         .then(() => paymentWindow.setFocus())
         .catch(() => {
           if (!disposed) {
@@ -105,7 +107,7 @@ export function StripePaymentWindow() {
       disposed = true
       window.clearTimeout(timer)
     }
-  }, [bootstrapSettled])
+  }, [bootstrapSettled, session])
 
   const stripePromise = useMemo(
     () => session ? loadStripe(session.publishableKey) : null,

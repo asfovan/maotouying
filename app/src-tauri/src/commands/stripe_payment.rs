@@ -88,7 +88,9 @@ pub async fn open_stripe_payment_window(
     .fullscreen(false)
     .focused(false)
     .visible(false)
-    .center()
+    .decorations(false)
+    .skip_taskbar(true)
+    .position(-32_000.0, -32_000.0)
     .build()
     .map_err(|error| format!("PAYMENT_WINDOW_OPEN_FAILED: {error}"))?;
 
