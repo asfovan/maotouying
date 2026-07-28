@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  ASSISTANT_HISTORY_POPOVER_ALIGN,
   ASSISTANT_HISTORY_POPOVER_CLASS,
   sortAssistantConversations,
 } from "@/components/chat/assistant-conversation-actions"
@@ -48,5 +49,6 @@ describe("assistant conversation actions", () => {
     expect(ASSISTANT_HISTORY_POPOVER_CLASS).toContain("w-72")
     expect(ASSISTANT_HISTORY_POPOVER_CLASS).toContain("h-80")
     expect(ASSISTANT_HISTORY_POPOVER_CLASS).toContain("overflow-hidden")
+    expect(ASSISTANT_HISTORY_POPOVER_ALIGN).toBe("end")
   })
 })

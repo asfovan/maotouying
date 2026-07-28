@@ -99,6 +99,10 @@ function sortableTabId(paneId: WorkspacePaneId, tabId: string) {
   return `${paneId}:${tabId}`
 }
 
+export function workspaceTabShowsTooltip(tabId: string): boolean {
+  return tabId !== ASSISTANT_TAB_ID
+}
+
 function WorkspaceTabIcon({ tab }: { tab: WorkspaceTab }) {
   if (tab.type === "file") {
     return <FileTypeIcon filePath={tab.path} />
@@ -176,9 +180,10 @@ function SortableWorkspaceTab({
     id: sortableTabId(paneId, tab.id),
     data: { paneId, tabId: tab.id } satisfies DragTabData,
   })
+  const showTooltip = workspaceTabShowsTooltip(tab.id)
 
   return (
-    <Tooltip>
+    <Tooltip disabled={!showTooltip}>
       <TooltipTrigger
         render={<div ref={setNodeRef} />}
         className={cn(
@@ -223,9 +228,11 @@ function SortableWorkspaceTab({
           </Button>
         ) : null}
       </TooltipTrigger>
-      <TooltipContent side="bottom" className="block max-w-sm whitespace-normal break-all">
-        {tab.title}
-      </TooltipContent>
+      {showTooltip ? (
+        <TooltipContent side="bottom" className="block max-w-sm whitespace-normal break-all">
+          {tab.title}
+        </TooltipContent>
+      ) : null}
     </Tooltip>
   )
 }
@@ -393,12 +400,16 @@ function WorkspacePane({
                               onClick={() => activateWorkspaceTab(pane.id, tab.id)}
                             >
                               <WorkspaceTabIcon tab={tab} />
-                              <TruncatedTextTooltip
-                                text={tab.title}
-                                tooltipText={tab.type === "file" ? tab.path : tab.title}
-                                className="flex-1"
-                                side="left"
-                              />
+                              {workspaceTabShowsTooltip(tab.id) ? (
+                                <TruncatedTextTooltip
+                                  text={tab.title}
+                                  tooltipText={tab.type === "file" ? tab.path : tab.title}
+                                  className="flex-1"
+                                  side="left"
+                                />
+                              ) : (
+                                <span className="min-w-0 flex-1 truncate">{tab.title}</span>
+                              )}
                             </DropdownMenuItem>
                             {tab.id === ASSISTANT_TAB_ID || tab.closable || split ? (
                               <DropdownMenuItem
@@ -627,7 +638,7 @@ export function WorkspaceTabs({
           </Tooltip>
           <AssistantConversationActions />
           <Tooltip>
-            <TooltipTrigger render={<span className="ml-auto mr-2 inline-flex shrink-0" />}>
+            <TooltipTrigger render={<span className="ml-2 mr-2 inline-flex shrink-0" />}>
               <Button unstyled
                 variant="ghost"
                 type="button"

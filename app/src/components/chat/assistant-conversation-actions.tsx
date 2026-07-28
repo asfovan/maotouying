@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils"
 
 export const ASSISTANT_HISTORY_POPOVER_CLASS =
   "h-80 w-72 gap-0 overflow-hidden p-0"
+export const ASSISTANT_HISTORY_POPOVER_ALIGN = "end" as const
 
 export function sortAssistantConversations(
   conversations: Conversation[],
@@ -70,7 +71,11 @@ export function AssistantConversationActions() {
   }, [currentCase, deleteConversation])
 
   return (
-    <div className="relative z-20 ml-1 flex shrink-0 items-center gap-1">
+    <div
+      role="group"
+      aria-label="AI 会话操作"
+      className="relative z-20 ml-auto flex h-7 shrink-0 items-center rounded-full bg-workspace/70 shadow-[inset_0_0_0_1px_#D8D5CC]"
+    >
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
           <Button unstyled
@@ -85,6 +90,8 @@ export function AssistantConversationActions() {
         </TooltipTrigger>
         <TooltipContent side="bottom">新建会话</TooltipContent>
       </Tooltip>
+
+      <span className="mx-0.5 h-4 w-px shrink-0 bg-[#D8D5CC]" aria-hidden="true" />
 
       <Tooltip>
         <TooltipTrigger render={<span className="inline-flex shrink-0" />}>
@@ -104,7 +111,7 @@ export function AssistantConversationActions() {
             </PopoverTrigger>
             <PopoverContent
               side="bottom"
-              align="start"
+              align={ASSISTANT_HISTORY_POPOVER_ALIGN}
               sideOffset={6}
               className={ASSISTANT_HISTORY_POPOVER_CLASS}
             >

@@ -29,7 +29,7 @@ const LEFT_PANEL_COLLAPSED_SIZE = 52
 const RIGHT_PANEL_MIN_SIZE = 288
 const RIGHT_PANEL_COLLAPSED_SIZE = 0
 const CENTER_PANEL_MIN_SIZE = 460
-const APP_HORIZONTAL_PADDING = 20
+const APP_HORIZONTAL_PADDING = 16
 const PANEL_GAPS = 16
 const PANEL_COLLAPSE_TRANSITION_MS = 180
 const RESPONSIVE_COLLAPSE_WIDTH =
@@ -228,7 +228,7 @@ export function AppLayout({ onSwitchCase }: AppLayoutProps) {
 
   const showRightPanelContent = !rightCollapsed || keepRightPanelMounted
   return (
-    <div className="h-screen min-w-0 overflow-hidden bg-[#F2EEE6] p-[10px] text-foreground">
+    <div className="h-screen min-w-0 overflow-hidden bg-[#F2EEE6] p-2 text-foreground">
       <DocumentDesensitizationRunner />
       <AnnouncementPoller />
       <AnnouncementPopup />

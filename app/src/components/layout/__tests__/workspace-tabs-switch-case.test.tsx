@@ -1,6 +1,10 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import { WorkspaceTabs } from "@/components/layout/workspace-tabs"
+import {
+  WorkspaceTabs,
+  workspaceTabShowsTooltip,
+} from "@/components/layout/workspace-tabs"
+import { ASSISTANT_TAB_ID } from "@/lib/workspace-session"
 
 function renderWorkspaceTabs() {
   return renderToStaticMarkup(
@@ -64,6 +68,30 @@ describe("WorkspaceTabs switch-case entry", () => {
       expect(button).toContain("text-[#7E7F7E]")
       expect(button).toContain("hover:bg-[#DEDCD3]")
     }
+  })
+
+  it("groups assistant conversation actions on the right before the file-tree toggle", () => {
+    const html = renderWorkspaceTabs()
+
+    const group = html.match(
+      /<div role="group" aria-label="AI 会话操作" class="([^"]+)"/,
+    )
+    expect(group?.[1]).toContain("ml-auto")
+    expect(group?.[1]).toContain("rounded-full")
+    expect(group?.[1]).toContain("bg-workspace/70")
+    expect(html).toContain('class="mx-0.5 h-4 w-px shrink-0 bg-[#D8D5CC]"')
+    expect(html).toMatch(
+      /aria-label="AI 会话操作"[\s\S]*aria-label="新建会话"[\s\S]*aria-label="历史会话"[\s\S]*aria-label="折叠案件文件"/,
+    )
+    expect(html).toMatch(
+      /<span class="ml-2 mr-2 inline-flex shrink-0"[^>]*><button[^>]*aria-label="折叠案件文件"/,
+    )
+  })
+
+  it("does not show a tooltip for the fixed assistant tab", () => {
+    expect(workspaceTabShowsTooltip(ASSISTANT_TAB_ID)).toBe(false)
+    expect(workspaceTabShowsTooltip("file:C:/cases/contract.docx")).toBe(true)
+    expect(workspaceTabShowsTooltip("view:search")).toBe(true)
   })
 
   it("keeps the split icon visible but disabled for the singleton assistant", () => {
