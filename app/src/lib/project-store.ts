@@ -143,8 +143,6 @@ export async function addToRecentCases(
 
 const LEGACY_LLM_CONFIG_KEY = "llmConfig"
 const LLM_CONFIG_ACCOUNT_ISOLATION_MARKER = "migration.llmConfig.accountIsolation.v1"
-const LEGACY_BAIDU_OCR_API_KEY_CREDENTIAL = "ocr.baidu.api_key"
-const LEGACY_BAIDU_OCR_SECRET_KEY_CREDENTIAL = "ocr.baidu.secret_key"
 
 function assertUserId(userId: number): number {
   if (!Number.isSafeInteger(userId) || userId <= 0) {
@@ -169,23 +167,16 @@ function providerCredentialKey(userId: number, providerId: ProviderId): string {
   return `user.${assertUserId(userId)}.llm.api_key.${providerId}`
 }
 
-function legacyProviderCredentialKey(providerId: ProviderId): string {
-  return `llm.api_key.${providerId}`
-}
-
 async function ensureLegacyLlmConfigCleared(): Promise<void> {
   const store = await getStore()
   if (await store.get<boolean>(LLM_CONFIG_ACCOUNT_ISOLATION_MARKER)) {
     return
   }
 
-  if (await isCredentialStoreAvailable()) {
-    for (const provider of PROVIDERS) {
-      await deleteCredential(legacyProviderCredentialKey(provider.id))
-    }
-    await deleteCredential(LEGACY_BAIDU_OCR_API_KEY_CREDENTIAL)
-    await deleteCredential(LEGACY_BAIDU_OCR_SECRET_KEY_CREDENTIAL)
-  }
+  // Older macOS builds may own these device-level keychain items under a
+  // different ACL. Touching them during startup can display an authorization
+  // prompt or fail with errSecInvalidOwnerEdit. Account-scoped credentials use
+  // different keys, so leaving the encrypted legacy items untouched is safe.
   await store.delete(LEGACY_LLM_CONFIG_KEY)
   await store.set(LLM_CONFIG_ACCOUNT_ISOLATION_MARKER, true)
 }

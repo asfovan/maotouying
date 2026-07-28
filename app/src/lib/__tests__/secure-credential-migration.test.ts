@@ -136,10 +136,7 @@ describe("system secure credential migration", () => {
     await expect(loadLlmConfig(USER_ID)).resolves.toBeNull()
 
     expect(mocks.delete).toHaveBeenCalledWith("llmConfig")
-    expect(mocks.deleteSecure).toHaveBeenCalledWith("llm.api_key.openai")
-    expect(mocks.deleteSecure).toHaveBeenCalledWith("llm.api_key.glm")
-    expect(mocks.deleteSecure).toHaveBeenCalledWith("ocr.baidu.api_key")
-    expect(mocks.deleteSecure).toHaveBeenCalledWith("ocr.baidu.secret_key")
+    expect(mocks.deleteSecure).not.toHaveBeenCalled()
     expect(mocks.values.get("migration.llmConfig.accountIsolation.v1")).toBe(true)
   })
 
@@ -445,28 +442,5 @@ describe("system secure credential migration", () => {
         mode: "office_document",
       },
     }))
-  })
-
-  it("does not mark legacy cleanup complete when credential deletion fails", async () => {
-    const legacyConfig = {
-      selectedProvider: "openai",
-      selectedModel: "gpt-5.6-luna",
-      thinkingLevel: "off",
-      maxContextSize: 204800,
-      apiKeys: {
-        openai: "openai-secret",
-        anthropic: "",
-        glm: "",
-        minimax: "",
-        deepseek: "",
-      },
-    }
-    mocks.values.set("llmConfig", legacyConfig)
-    mocks.deleteSecure.mockRejectedValueOnce(new Error("keychain denied"))
-
-    await expect(loadLlmConfig(USER_ID)).rejects.toThrow("keychain denied")
-
-    expect(mocks.values.get("llmConfig")).toEqual(legacyConfig)
-    expect(mocks.values.has("migration.llmConfig.accountIsolation.v1")).toBe(false)
   })
 })

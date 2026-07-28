@@ -95,7 +95,7 @@ fn credential_entry(key: &str) -> Result<keyring::Entry, String> {
 
 #[cfg(target_os = "macos")]
 fn is_macos_noninteractive_miss(error: security_framework::base::Error) -> bool {
-    matches!(error.code(), -25_300 | -25_308 | -25_293 | -128)
+    matches!(error.code(), -25_300 | -25_308 | -25_293 | -25_244 | -128)
 }
 
 #[cfg(target_os = "macos")]
@@ -334,5 +334,15 @@ mod tests {
     #[test]
     fn macos_production_credentials_use_a_separate_service() {
         assert_ne!(MACOS_CREDENTIAL_SERVICE, LEGACY_MACOS_CREDENTIAL_SERVICE);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn inaccessible_macos_credentials_are_noninteractive_misses() {
+        for code in [-25_300, -25_308, -25_293, -25_244, -128] {
+            assert!(is_macos_noninteractive_miss(
+                security_framework::base::Error::from_code(code)
+            ));
+        }
     }
 }
