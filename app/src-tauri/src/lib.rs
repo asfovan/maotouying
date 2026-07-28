@@ -18,6 +18,7 @@ pub fn run() {
         .manage(commands::search::SearchCancelState::default())
         .manage(commands::fs::AuthorizedCaseRoots::default())
         .manage(commands::system::UnsavedDocumentState::default())
+        .manage(commands::stripe_payment::StripePaymentWindowState::default())
         .invoke_handler(tauri::generate_handler![
             commands::account_api::account_api_request,
             commands::documents::read_document_as_markdown,
@@ -64,6 +65,8 @@ pub fn run() {
             commands::system::delete_secure_credential,
             commands::system::import_development_keychain_credentials,
             commands::workflow_entitlement::verify_workflow_entitlement,
+            commands::stripe_payment::open_stripe_payment_window,
+            commands::stripe_payment::close_stripe_payment_window,
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,
             commands::web_search::glm_web_search,

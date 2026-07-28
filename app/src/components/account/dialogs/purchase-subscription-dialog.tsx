@@ -1,12 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import type { ReactNode } from "react"
-import { QRCodeSVG } from "qrcode.react"
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react"
 import {
   AlertTriangle,
   CheckCircle2,
-  Clock3,
   CreditCard,
   Crown,
+  ExternalLink,
   Loader2,
   RefreshCw,
   XCircle,
@@ -38,10 +36,27 @@ import {
   formatPlanPrice,
 } from "@/components/account/membership-utils"
 import * as paymentApi from "@/lib/api/payment"
-import { isPaidStatus, isTerminalFailureStatus } from "@/lib/api/payment"
-import { cn } from "@/lib/utils"
+import {
+  buildStripeConfirmationReturnUrl,
+  buildStripeOrderRequest,
+  isPaidStatus,
+  isTerminalFailureStatus,
+  validateStripePaymentAmount,
+} from "@/lib/api/payment"
+import {
+  closeActiveStripePaymentWindow,
+  getStripePaymentSessionSnapshot,
+  reopenStripePaymentSession,
+  startStripePaymentSession,
+  subscribeStripePaymentSession,
+} from "@/lib/stripe-payment-session"
+import { useAuthStore } from "@/stores/auth-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
-import type { CreateOrderResponse, PaymentPlan } from "@/lib/api/payment"
+import type {
+  CreateOrderResponse,
+  PaymentPlan,
+  StripePaymentConfiguration,
+} from "@/lib/api/payment"
 
 type Stage = "select" | "creating" | "waiting" | "success" | "timeout"
 
@@ -53,10 +68,9 @@ interface PurchaseSubscriptionDialogProps {
   onSuccess: () => string | null | undefined | Promise<string | null | undefined>
 }
 
-const VERIFY_INTERVAL_MS = 3000
+const ORDER_REFRESH_INTERVAL_MS = 3000
 const COUNTDOWN_INTERVAL_MS = 1000
-const NETWORK_WARNING_THRESHOLD = 5
-const SUCCESS_CLOSE_DELAY_MS = 2000
+const SUCCESS_CLOSE_DELAY_MS = 1800
 
 export function PurchaseSubscriptionDialog({
   open,
@@ -65,322 +79,291 @@ export function PurchaseSubscriptionDialog({
   currentExpiresAt,
   onSuccess,
 }: PurchaseSubscriptionDialogProps) {
+  const userId = useAuthStore((state) => state.user?.id ?? null)
+  const windowState = useSyncExternalStore(
+    subscribeStripePaymentSession,
+    getStripePaymentSessionSnapshot,
+    getStripePaymentSessionSnapshot,
+  )
   const [stage, setStage] = useState<Stage>("select")
+  const [paymentConfig, setPaymentConfig] = useState<StripePaymentConfiguration | null>(null)
+  const [configLoading, setConfigLoading] = useState(false)
+  const [configError, setConfigError] = useState<string | null>(null)
   const [order, setOrder] = useState<CreateOrderResponse | null>(null)
+  const [sessionId, setSessionId] = useState<string | null>(null)
   const [remainingMs, setRemainingMs] = useState(0)
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
   const [canceling, setCanceling] = useState(false)
-  const [verifying, setVerifying] = useState(false)
-
-  const pollTimerRef = useRef<number | null>(null)
-  const countdownTimerRef = useRef<number | null>(null)
-  const successTimerRef = useRef<number | null>(null)
+  const [refreshing, setRefreshing] = useState(false)
   const pollInflightRef = useRef(false)
-  const networkFailStreakRef = useRef(0)
-  const stageRef = useRef<Stage>(stage)
-  const orderRef = useRef<CreateOrderResponse | null>(order)
+  const wasOpenRef = useRef(false)
+  const successTimerRef = useRef<number | null>(null)
 
-  const canCreateOrder = stage === "select" && plan !== null
+  const amountError = plan ? validateStripePaymentAmount(plan.price, paymentConfig) : "请选择会员套餐"
+  const canCreateOrder = stage === "select"
+    && plan !== null
+    && userId !== null
+    && !configLoading
+    && !amountError
 
-  const transitionStage = useCallback((next: Stage) => {
-    stageRef.current = next
-    setStage(next)
+  const loadConfig = useCallback(async () => {
+    setConfigLoading(true)
+    setConfigError(null)
+    try {
+      const next = await paymentApi.getStripePaymentConfiguration({ force: true })
+      setPaymentConfig(next)
+      if (!next.available) {
+        setConfigError(next.unavailableReason ?? "Stripe 支付暂不可用")
+      }
+    } catch (error) {
+      setPaymentConfig(null)
+      setConfigError(error instanceof Error ? error.message : "支付配置加载失败")
+    } finally {
+      setConfigLoading(false)
+    }
   }, [])
 
-  const stopPolling = useCallback(() => {
-    if (pollTimerRef.current !== null) {
-      window.clearInterval(pollTimerRef.current)
-      pollTimerRef.current = null
-    }
-    if (countdownTimerRef.current !== null) {
-      window.clearInterval(countdownTimerRef.current)
-      countdownTimerRef.current = null
-    }
-    pollInflightRef.current = false
-  }, [])
-
-  const cleanupPaymentSession = useCallback(() => {
-    stopPolling()
-  }, [stopPolling])
-
-  const verifyCurrentOrder = useCallback(async (options: { manual?: boolean } = {}) => {
-    const manual = options.manual === true
-    const current = orderRef.current
-    if (!current || pollInflightRef.current) {
+  const refreshCurrentOrder = useCallback(async (manual = false) => {
+    if (!order || pollInflightRef.current) {
       return
     }
-
-    if (Date.now() >= new Date(current.expires_at).getTime()) {
-      stopPolling()
-      transitionStage("timeout")
+    if (Date.now() >= new Date(order.expires_at).getTime()) {
+      await closeActiveStripePaymentWindow({ clear: true })
+      setStage("timeout")
       return
     }
 
     pollInflightRef.current = true
     try {
-      const result = await paymentApi.verifyOrder(current.out_trade_no)
-      networkFailStreakRef.current = 0
-
-      if (stageRef.current !== "waiting") {
-        return
-      }
-
+      const result = await paymentApi.getOrder(order.order_id)
       if (isPaidStatus(result.status)) {
-        stopPolling()
-        transitionStage("success")
+        await closeActiveStripePaymentWindow({ clear: true })
+        setStage("success")
       } else if (isTerminalFailureStatus(result.status)) {
-        stopPolling()
-        transitionStage("timeout")
+        await closeActiveStripePaymentWindow({ clear: true })
+        setStage("timeout")
       } else if (manual) {
-        showToast("支付尚未完成,请完成支付后再试", "warning")
+        showToast("支付状态尚未更新，请完成支付后再刷新", "warning")
       }
-    } catch (err) {
+    } catch (error) {
       if (manual) {
-        showErrorToast(err)
-      } else {
-        networkFailStreakRef.current += 1
-        if (networkFailStreakRef.current >= NETWORK_WARNING_THRESHOLD) {
-          showToast("连接不稳定,可点击「立即验证」手动重试", "warning")
-          networkFailStreakRef.current = 0
-        }
+        showErrorToast(error)
       }
     } finally {
       pollInflightRef.current = false
     }
-  }, [stopPolling, transitionStage])
-
-  const handleVerifyNow = useCallback(async () => {
-    if (verifying) {
-      return
-    }
-    setVerifying(true)
-    try {
-      await verifyCurrentOrder({ manual: true })
-    } finally {
-      setVerifying(false)
-    }
-  }, [verifyCurrentOrder, verifying])
-
-  useEffect(() => {
-    stageRef.current = stage
-  }, [stage])
-
-  useEffect(() => {
-    orderRef.current = order
   }, [order])
 
   useEffect(() => {
     if (!open) {
-      cleanupPaymentSession()
+      wasOpenRef.current = false
       return
     }
-
-    transitionStage("select")
+    if (wasOpenRef.current) {
+      return
+    }
+    wasOpenRef.current = true
+    if (order && stage === "waiting") {
+      return
+    }
+    setStage("select")
     setOrder(null)
-    setRemainingMs(0)
-    setCancelConfirmOpen(false)
-    setCanceling(false)
-    setVerifying(false)
-    networkFailStreakRef.current = 0
-    pollInflightRef.current = false
-  }, [cleanupPaymentSession, open, transitionStage])
+    setSessionId(null)
+    void loadConfig()
+  }, [loadConfig, open, order, stage])
 
   useEffect(() => {
     if (!open || stage !== "waiting" || !order) {
       return
     }
-
     const expiresAt = new Date(order.expires_at).getTime()
-
-    function updateRemaining() {
-      setRemainingMs(Math.max(0, expiresAt - Date.now()))
-    }
-
+    const updateRemaining = () => setRemainingMs(Math.max(0, expiresAt - Date.now()))
     updateRemaining()
-    countdownTimerRef.current = window.setInterval(updateRemaining, COUNTDOWN_INTERVAL_MS)
-    pollTimerRef.current = window.setInterval(() => {
-      void verifyCurrentOrder()
-    }, VERIFY_INTERVAL_MS)
-
+    const countdown = window.setInterval(updateRemaining, COUNTDOWN_INTERVAL_MS)
+    const polling = window.setInterval(() => void refreshCurrentOrder(), ORDER_REFRESH_INTERVAL_MS)
     return () => {
-      stopPolling()
+      window.clearInterval(countdown)
+      window.clearInterval(polling)
     }
-  }, [open, order, stage, stopPolling, verifyCurrentOrder])
+  }, [open, order, refreshCurrentOrder, stage])
 
   useEffect(() => {
     if (!open || stage !== "success") {
       return
     }
-
     successTimerRef.current = window.setTimeout(() => {
-      cleanupPaymentSession()
       void Promise.resolve(onSuccess())
         .then((expiresAt) => {
-          const formattedExpiresAt = formatVipExpiresAt(expiresAt)
+          const formatted = formatVipExpiresAt(expiresAt)
           showToast(
-            formattedExpiresAt === "-"
-              ? "会员开通成功,会员状态稍后刷新"
-              : `会员开通成功,有效期至 ${formattedExpiresAt}`,
+            formatted === "-" ? "会员开通成功，状态稍后刷新" : `会员开通成功，有效期至 ${formatted}`,
             "success",
           )
         })
-        .catch((err) => {
-          showErrorToast(err)
-        })
-        .finally(() => {
-          onOpenChange(false)
-        })
+        .catch(showErrorToast)
+        .finally(() => onOpenChange(false))
     }, SUCCESS_CLOSE_DELAY_MS)
-
     return () => {
       if (successTimerRef.current !== null) {
         window.clearTimeout(successTimerRef.current)
-        successTimerRef.current = null
       }
     }
-  }, [cleanupPaymentSession, onOpenChange, onSuccess, open, stage])
-
-  function handleDialogOpenChange(nextOpen: boolean) {
-    if (!nextOpen) {
-      cleanupPaymentSession()
-    }
-    onOpenChange(nextOpen)
-  }
+  }, [onOpenChange, onSuccess, open, stage])
 
   async function handleCreateOrder() {
-    if (!plan) {
-      showToast("请选择会员套餐", "error")
+    if (!plan || !paymentConfig || !userId) {
+      showToast("支付配置尚未就绪", "error")
+      return
+    }
+    const validation = validateStripePaymentAmount(plan.price, paymentConfig)
+    if (validation) {
+      showToast(validation, "error")
       return
     }
 
-    transitionStage("creating")
+    setStage("creating")
+    let created: CreateOrderResponse | null = null
     try {
-      const created = await paymentApi.createOrder({
-        amount: roundAmount(plan.price),
-        payment_type: "alipay",
-        order_type: "subscription",
-        plan_id: plan.id,
-        is_mobile: false,
-      })
-      if (!created.qr_code && !created.pay_url) {
-        throw new Error("支付通道未返回二维码或支付链接,请稍后重试")
-      }
+      created = await paymentApi.createOrder(buildStripeOrderRequest({
+        amount: plan.price,
+        orderType: "subscription",
+        planId: plan.id,
+      }))
       setOrder(created)
-      transitionStage("waiting")
-    } catch (err) {
-      showErrorToast(err)
-      transitionStage("select")
+      if (created.payment_type !== "stripe" || !created.client_secret) {
+        throw new Error("Stripe 支付通道未返回支付密钥")
+      }
+      const session = await startStripePaymentSession({
+        userId,
+        orderId: created.order_id,
+        outTradeNo: created.out_trade_no,
+        publishableKey: paymentConfig.publishableKey,
+        clientSecret: created.client_secret,
+        amount: created.amount,
+        payAmount: created.pay_amount,
+        returnUrl: buildStripeConfirmationReturnUrl(created),
+      })
+      setSessionId(session.sessionId)
+      setStage("waiting")
+    } catch (error) {
+      showErrorToast(error)
+      if (created) {
+        setSessionId(null)
+        setStage("waiting")
+      } else {
+        setStage("select")
+      }
     }
   }
 
   async function handleCancelOrder() {
-    const current = orderRef.current
-    if (!current) {
+    if (!order) {
       return
     }
-
     setCanceling(true)
     try {
-      const result = await paymentApi.cancelOrder(current.order_id)
+      const result = await paymentApi.cancelOrder(order.order_id)
       setCancelConfirmOpen(false)
-
       if (result.message === "already_paid") {
-        showToast("订单已支付,正在开通会员", "success")
-        transitionStage("success")
+        await refreshCurrentOrder(true)
       } else {
+        await closeActiveStripePaymentWindow({ clear: true })
         showToast("订单已取消", "success")
-        cleanupPaymentSession()
+        setOrder(null)
+        setSessionId(null)
         onOpenChange(false)
       }
-    } catch (err) {
-      showErrorToast(err)
+    } catch (error) {
+      showErrorToast(error)
     } finally {
       setCanceling(false)
     }
   }
 
-  function handleClose() {
-    cleanupPaymentSession()
-    onOpenChange(false)
+  async function handleReopenWindow() {
+    if (!sessionId) {
+      return
+    }
+    try {
+      await reopenStripePaymentSession(sessionId)
+    } catch (error) {
+      showErrorToast(error)
+    }
+  }
+
+  function handleDialogOpenChange(nextOpen: boolean) {
+    if (!nextOpen && (stage === "creating" || stage === "success")) {
+      return
+    }
+    if (!nextOpen && stage === "waiting") {
+      void closeActiveStripePaymentWindow()
+    }
+    onOpenChange(nextOpen)
   }
 
   return (
     <>
       <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-        <DialogContent
-          size="md"
-          className="z-[90]"
-          overlayClassName="z-[90]"
-        >
+        <DialogContent size="md" className="z-[90]" overlayClassName="z-[90]">
           {stage === "select" && plan ? (
             <SelectStage
-              canCreateOrder={canCreateOrder}
-              currentExpiresAt={currentExpiresAt}
               plan={plan}
-              onClose={handleClose}
-              onCreateOrder={() => void handleCreateOrder()}
+              currentExpiresAt={currentExpiresAt}
+              configLoading={configLoading}
+              configError={configError}
+              amountError={amountError}
+              canCreateOrder={canCreateOrder}
+              onRetry={() => void loadConfig()}
+              onClose={() => onOpenChange(false)}
+              onCreate={() => void handleCreateOrder()}
             />
           ) : null}
-
           {stage === "creating" ? <CreatingStage /> : null}
-
           {stage === "waiting" && order ? (
             <WaitingStage
               order={order}
               remainingMs={remainingMs}
-              verifying={verifying}
+              refreshing={refreshing}
+              windowStatus={windowState.sessionId === sessionId ? windowState.status : "closed"}
+              windowError={windowState.sessionId === sessionId ? windowState.error : null}
+              canReopen={sessionId !== null}
               onCancel={() => setCancelConfirmOpen(true)}
-              onVerifyNow={() => void handleVerifyNow()}
+              onReopen={() => void handleReopenWindow()}
+              onRefresh={async () => {
+                setRefreshing(true)
+                try {
+                  await refreshCurrentOrder(true)
+                } finally {
+                  setRefreshing(false)
+                }
+              }}
             />
           ) : null}
-
           {stage === "success" ? (
-            <ResultStage
-              icon={<CheckCircle2 className="h-10 w-10" />}
-              iconClassName="bg-emerald-100 text-emerald-700 dark:bg-emerald-950/40 dark:text-emerald-300"
-              title="支付已确认"
-              description="正在刷新会员状态,窗口将在 2 秒后自动关闭"
-            />
+            <ResultStage success title="支付已确认" description="正在刷新会员权益，请稍候。" />
           ) : null}
-
           {stage === "timeout" ? (
             <ResultStage
-              icon={<AlertTriangle className="h-10 w-10" />}
-              iconClassName="bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
-              title="订单已过期"
-              description="如果你已完成支付,请稍后在会员页或钱包订单中手动确认。"
-              action={<Button type="button" onClick={handleClose}>关闭</Button>}
+              title="订单已结束"
+              description="订单已过期、取消或支付失败，可返回后重新创建。"
+              action={<Button onClick={() => onOpenChange(false)}>关闭</Button>}
             />
           ) : null}
         </DialogContent>
       </Dialog>
 
       <AlertDialog open={cancelConfirmOpen} onOpenChange={canceling ? undefined : setCancelConfirmOpen}>
-        <AlertDialogContent className="gap-0 bg-[#FAF9F5] p-0">
-          <AlertDialogHeader className="gap-0 px-5 pt-5">
-            <div className="flex items-center gap-2">
-              <div className="flex size-8 items-center justify-center rounded-lg bg-[#FBF4F3] text-destructive">
-                <XCircle className="size-4" />
-              </div>
-              <AlertDialogTitle className="text-sm">取消当前订单？</AlertDialogTitle>
-            </div>
-            <AlertDialogDescription className="mt-3 text-xs leading-5">
-              取消后该订单将不能继续支付。
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>取消当前订单？</AlertDialogTitle>
+            <AlertDialogDescription>
+              取消后不能继续支付；如果已经付款，请先返回并刷新状态。
             </AlertDialogDescription>
-            <div className="mt-4 rounded-lg bg-[#FBF4F3] px-3 py-2.5 text-xs leading-5 text-[#9A4F47]">
-              如果已经完成付款，请返回并点击「我已支付，立即验证」，避免重复创建订单。
-            </div>
           </AlertDialogHeader>
-          <AlertDialogFooter className="mx-0 mb-0 mt-5 border-t-0 bg-transparent px-5 pb-5 pt-0">
-            <AlertDialogCancel className="text-xs font-normal" disabled={canceling}>
-              返回
-            </AlertDialogCancel>
-            <AlertDialogAction
-              className="bg-[#FBF4F3] text-xs font-normal text-destructive hover:bg-[#F6E8E6]"
-              disabled={canceling}
-              onClick={() => void handleCancelOrder()}
-            >
-              {canceling ? <Loader2 className="size-4 animate-spin" /> : null}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={canceling}>返回</AlertDialogCancel>
+            <AlertDialogAction disabled={canceling} onClick={() => void handleCancelOrder()}>
+              {canceling ? <Loader2 className="size-4 animate-spin" /> : <XCircle className="size-4" />}
               确认取消
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -390,70 +373,75 @@ export function PurchaseSubscriptionDialog({
   )
 }
 
-interface SelectStageProps {
-  canCreateOrder: boolean
-  currentExpiresAt: string | null
-  plan: PaymentPlan
-  onClose: () => void
-  onCreateOrder: () => void
-}
-
 function SelectStage({
-  canCreateOrder,
-  currentExpiresAt,
   plan,
+  currentExpiresAt,
+  configLoading,
+  configError,
+  amountError,
+  canCreateOrder,
+  onRetry,
   onClose,
-  onCreateOrder,
-}: SelectStageProps) {
-  const nextExpiresAt = useMemo(
-    () => computeNewExpiresAt(plan.validity_days, currentExpiresAt),
-    [currentExpiresAt, plan.validity_days],
-  )
-  const isRenewal = currentExpiresAt
-    ? new Date(currentExpiresAt).getTime() > Date.now()
-    : false
-
+  onCreate,
+}: {
+  plan: PaymentPlan
+  currentExpiresAt: string | null
+  configLoading: boolean
+  configError: string | null
+  amountError: string | null
+  canCreateOrder: boolean
+  onRetry: () => void
+  onClose: () => void
+  onCreate: () => void
+}) {
+  const nextExpiresAt = computeNewExpiresAt(plan.validity_days, currentExpiresAt)
   return (
     <>
       <DialogHeader>
-        <DialogTitle>支付宝开通会员</DialogTitle>
-        <DialogDescription>确认套餐后创建订单,并在当前窗口显示支付二维码。</DialogDescription>
+        <DialogTitle>Stripe 开通会员</DialogTitle>
+        <DialogDescription>一次性购买，不会自动续费；付款后增加对应有效天数。</DialogDescription>
       </DialogHeader>
-
       <DialogBody className="space-y-4 px-0.5">
-        <div className="rounded-lg border bg-muted/20 p-4">
+        <div className="rounded-xl border bg-muted/20 p-4">
           <div className="flex items-start gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-[#F5EEDC] text-[#94651D] ring-1 ring-[#D9BE82]/60">
-              <Crown className="h-5 w-5" />
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#F5EEDC] text-[#94651D] ring-1 ring-[#D9BE82]/60">
+              <Crown className="size-5" />
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-semibold">{describePlanCycle(plan)}</div>
+            <div>
+              <div className="text-sm font-medium">{describePlanCycle(plan)}</div>
               <div className="mt-1 text-xs text-muted-foreground">{plan.name}</div>
-              {plan.description ? (
-                <p className="mt-3 text-sm leading-6 text-muted-foreground">{plan.description}</p>
-              ) : null}
             </div>
           </div>
         </div>
-
-        <div className="grid gap-3 rounded-lg border bg-card p-4 text-sm sm:grid-cols-2">
+        <div className="grid gap-3 rounded-xl border bg-card p-4 text-sm sm:grid-cols-2">
           <InfoItem label="套餐价格" value={formatPlanPrice(plan.price)} />
           <InfoItem label="有效天数" value={`${plan.validity_days} 天`} />
-          <InfoItem
-            label={isRenewal ? "续费后到期日" : "开通后到期日"}
-            value={formatVipExpiresAt(nextExpiresAt)}
-          />
-          <InfoItem label="支付方式" value="支付宝" />
+          <InfoItem label="购买后到期日" value={formatVipExpiresAt(nextExpiresAt)} />
+          <InfoItem label="支付方式" value="Stripe Payment Element" />
         </div>
+        <div className="rounded-xl bg-[#F2F1EC] px-3 py-2.5 text-xs leading-5 text-muted-foreground">
+          支付窗口会按服务端实际配置显示银行卡、Link、支付宝和微信支付。
+        </div>
+        {configLoading ? (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" />加载支付配置...
+          </div>
+        ) : configError || amountError ? (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
+              <span>{configError ?? amountError}</span>
+            </div>
+            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetry}>
+              <RefreshCw className="size-4" />重试
+            </Button>
+          </div>
+        ) : null}
       </DialogBody>
-
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>
-          取消
-        </Button>
-        <Button type="button" disabled={!canCreateOrder} onClick={onCreateOrder}>
-          <CreditCard className="h-4 w-4" />
-          支付宝支付
+        <Button type="button" variant="outline" onClick={onClose}>取消</Button>
+        <Button type="button" disabled={!canCreateOrder} onClick={onCreate}>
+          <CreditCard className="size-4" />打开安全支付窗口
         </Button>
       </DialogFooter>
     </>
@@ -463,117 +451,97 @@ function SelectStage({
 function CreatingStage() {
   return (
     <DialogBody className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
-      <Loader2 className="h-8 w-8 animate-spin text-emphasis" />
-      <div>
-        <DialogTitle>正在创建订单...</DialogTitle>
-        <DialogDescription className="mt-2">请稍候。</DialogDescription>
-      </div>
+      <Loader2 className="size-8 animate-spin text-emphasis" />
+      <div><DialogTitle>正在创建 Stripe 订单...</DialogTitle><DialogDescription className="mt-2">请稍候。</DialogDescription></div>
     </DialogBody>
   )
-}
-
-interface WaitingStageProps {
-  order: CreateOrderResponse
-  remainingMs: number
-  verifying: boolean
-  onCancel: () => void
-  onVerifyNow: () => void
 }
 
 function WaitingStage({
   order,
   remainingMs,
-  verifying,
+  refreshing,
+  windowStatus,
+  windowError,
+  canReopen,
   onCancel,
-  onVerifyNow,
-}: WaitingStageProps) {
-  const qrPayload = order.qr_code || order.pay_url
-
+  onReopen,
+  onRefresh,
+}: {
+  order: CreateOrderResponse
+  remainingMs: number
+  refreshing: boolean
+  windowStatus: string
+  windowError: string | null
+  canReopen: boolean
+  onCancel: () => void
+  onReopen: () => void
+  onRefresh: () => void
+}) {
+  const needsReopen = windowStatus === "closed" || windowStatus === "error"
   return (
     <>
       <DialogHeader>
-        <DialogTitle>请用支付宝扫码支付</DialogTitle>
-        <DialogDescription>使用手机支付宝扫描下方二维码,支付完成后将自动开通会员。</DialogDescription>
+        <DialogTitle>等待支付确认</DialogTitle>
+        <DialogDescription>主窗口仅以蜂鸟订单查询结果作为最终支付凭据。</DialogDescription>
       </DialogHeader>
-
       <DialogBody className="space-y-4 px-0.5">
-        <div className="flex flex-col items-center gap-3 rounded-lg border bg-muted/20 p-4">
-          {qrPayload ? (
-            <div className="rounded-md bg-white p-3 shadow-sm">
-              <QRCodeSVG
-                value={qrPayload}
-                size={196}
-                level="M"
-                marginSize={0}
-              />
-            </div>
-          ) : (
-            <div className="flex h-[220px] items-center justify-center text-sm text-muted-foreground">
-              未获取到支付二维码
-            </div>
-          )}
-          <div className="text-center text-xs text-muted-foreground">
-            打开手机支付宝 → 扫一扫,扫描上方二维码
-          </div>
+        <div className="grid gap-3 rounded-xl border bg-card p-4 text-sm sm:grid-cols-2">
+          <InfoItem label="订单金额" value={formatPlanPrice(order.amount)} />
+          <InfoItem label="实付金额" value={formatPlanPrice(order.pay_amount)} />
+          <InfoItem label="订单号" value={order.out_trade_no} mono />
+          <InfoItem label="剩余时间" value={formatRemaining(remainingMs)} />
         </div>
-
-        <div className="rounded-lg border bg-muted/20 p-4">
-          <div className="grid gap-3 text-sm sm:grid-cols-2">
-            <InfoItem label="订单金额" value={formatPlanPrice(order.amount)} />
-            <InfoItem label="实付金额" value={formatPlanPrice(order.pay_amount)} />
-            <InfoItem label="订单号" value={order.out_trade_no} mono />
-            <InfoItem label="剩余时间" value={formatRemaining(remainingMs)} />
-          </div>
-        </div>
-
-        <div className="flex items-start gap-2 rounded-lg border border-primary/15 bg-muted p-3 text-sm text-emphasis">
-          <Clock3 className="mt-0.5 h-4 w-4 shrink-0" />
-          <span>每 3 秒自动验证一次支付状态,也可以手动立即验证。</span>
+        <div className={needsReopen
+          ? "rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs leading-5 text-amber-900"
+          : "rounded-xl border border-[#DDE5DE] bg-[#F0F5F1] px-3 py-2.5 text-xs leading-5 text-[#41604C]"}
+        >
+          {needsReopen
+            ? windowError ?? (canReopen
+              ? "支付窗口已关闭，订单仍然保留，可重新打开后继续支付。"
+              : "支付窗口未能建立，订单仍然保留；请刷新状态或取消订单。")
+            : windowStatus === "submitted"
+              ? "支付请求已提交，正在安全刷新到账状态。"
+              : "安全支付窗口已打开，正在每 3 秒只读刷新订单状态。"}
         </div>
       </DialogBody>
-
       <DialogFooter className="sm:flex-wrap">
-        <Button type="button" variant="outline" onClick={onCancel} disabled={verifying}>
-          取消订单
-        </Button>
-        <Button type="button" onClick={onVerifyNow} disabled={verifying}>
-          {verifying ? (
-            <Loader2 className="h-4 w-4 animate-spin" />
-          ) : (
-            <RefreshCw className="h-4 w-4" />
-          )}
-          {verifying ? "验证中..." : "我已支付,立即验证"}
+        <Button type="button" variant="outline" onClick={onCancel} disabled={refreshing}>取消订单</Button>
+        {needsReopen && canReopen ? (
+          <Button type="button" variant="outline" onClick={onReopen}>
+            <ExternalLink className="size-4" />重新打开支付窗口
+          </Button>
+        ) : null}
+        <Button type="button" onClick={onRefresh} disabled={refreshing}>
+          {refreshing ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+          {refreshing ? "刷新中..." : "刷新状态"}
         </Button>
       </DialogFooter>
     </>
   )
 }
 
-interface ResultStageProps {
-  icon: ReactNode
-  iconClassName: string
-  title: string
-  description: string
-  action?: ReactNode
-}
-
 function ResultStage({
-  icon,
-  iconClassName,
+  success = false,
   title,
   description,
   action,
-}: ResultStageProps) {
+}: {
+  success?: boolean
+  title: string
+  description: string
+  action?: React.ReactNode
+}) {
   return (
     <DialogBody className="flex min-h-64 flex-col items-center justify-center gap-4 text-center">
-      <div className={cn("flex size-16 items-center justify-center rounded-full", iconClassName)}>
-        {icon}
+      <div className={success
+        ? "flex size-16 items-center justify-center rounded-full bg-emerald-100 text-emerald-700"
+        : "flex size-16 items-center justify-center rounded-full bg-amber-100 text-amber-800"}
+      >
+        {success ? <CheckCircle2 className="size-10" /> : <AlertTriangle className="size-10" />}
       </div>
-      <div>
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription className="mt-2">{description}</DialogDescription>
-      </div>
-      {action ? <div>{action}</div> : null}
+      <div><DialogTitle>{title}</DialogTitle><DialogDescription className="mt-2">{description}</DialogDescription></div>
+      {action}
     </DialogBody>
   )
 }
@@ -582,18 +550,12 @@ function InfoItem({ label, value, mono = false }: { label: string; value: string
   return (
     <div className="min-w-0">
       <div className="text-xs text-muted-foreground">{label}</div>
-      <div className={cn("mt-1 truncate font-medium", mono && "font-mono text-xs")}>{value}</div>
+      <div className={mono ? "mt-1 truncate font-mono text-xs" : "mt-1 truncate font-medium"}>{value}</div>
     </div>
   )
 }
 
-function roundAmount(value: number): number {
-  return Math.round(value * 100) / 100
-}
-
 function formatRemaining(value: number): string {
-  const totalSeconds = Math.max(0, Math.floor(value / 1000))
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  return `${minutes}:${String(seconds).padStart(2, "0")}`
+  const seconds = Math.max(0, Math.floor(value / 1000))
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`
 }

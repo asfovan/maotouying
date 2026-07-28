@@ -51,6 +51,7 @@ export function formatVipExpiresAt(value?: string | null): string {
 }
 
 export function formatPaymentType(value: string): string {
+  if (value === "stripe") return "Stripe"
   if (value === "alipay") return "支付宝"
   if (value === "wxpay") return "微信支付"
   return value || "-"

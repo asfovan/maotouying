@@ -188,6 +188,7 @@
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/payment/stripe-payment-window.tsx",
         "src/components/search/search-panel.tsx",
         "src/components/search/search-result-item.tsx",
         "src/components/settings/permissions-panel.tsx",
@@ -255,7 +256,6 @@
       "consumers": [
         "src/components/account/dialogs/purchase-subscription-dialog.tsx",
         "src/components/account/dialogs/recharge-dialog.tsx",
-        "src/components/account/tabs/wallet-tab.tsx",
         "src/components/announcements/announcement-popup.tsx",
         "src/components/case/create-case-dialog.tsx",
         "src/components/case/import-materials-dialog.tsx",
@@ -327,7 +327,6 @@
       "upstream": "shadcn@4.1.2 base-nova/input",
       "status": "已真机验证",
       "consumers": [
-        "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/account/tabs/redeem-tab.tsx",
         "src/components/account/tabs/wallet-tab.tsx",
@@ -357,7 +356,6 @@
       "upstream": "shadcn@4.1.2 base-nova/label",
       "status": "已真机验证",
       "consumers": [
-        "src/components/account/dialogs/recharge-dialog.tsx",
         "src/components/account/tabs/profile-tab.tsx",
         "src/components/account/tabs/redeem-tab.tsx",
         "src/components/auth/forgot-password-view.tsx",
@@ -691,52 +689,52 @@
       "id": "src/components/account/dialogs/purchase-subscription-dialog.tsx#AlertDialog#1",
       "file": "src/components/account/dialogs/purchase-subscription-dialog.tsx",
       "kind": "AlertDialog",
-      "status": "已真机验证",
+      "status": "已迁移",
       "checks": {
-        "normal": "已真机验证",
-        "disabled": "已真机验证",
-        "loading": "已真机验证",
-        "error": "已真机验证",
-        "longContent": "已真机验证"
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
       }
     },
     {
       "id": "src/components/account/dialogs/purchase-subscription-dialog.tsx#Dialog#1",
       "file": "src/components/account/dialogs/purchase-subscription-dialog.tsx",
       "kind": "Dialog",
-      "status": "已真机验证",
+      "status": "已迁移",
       "checks": {
-        "normal": "已真机验证",
-        "disabled": "已真机验证",
-        "loading": "已真机验证",
-        "error": "已真机验证",
-        "longContent": "已真机验证"
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
       }
     },
     {
       "id": "src/components/account/dialogs/recharge-dialog.tsx#AlertDialog#1",
       "file": "src/components/account/dialogs/recharge-dialog.tsx",
       "kind": "AlertDialog",
-      "status": "已真机验证",
+      "status": "已迁移",
       "checks": {
-        "normal": "已真机验证",
-        "disabled": "已真机验证",
-        "loading": "已真机验证",
-        "error": "已真机验证",
-        "longContent": "已真机验证"
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
       }
     },
     {
       "id": "src/components/account/dialogs/recharge-dialog.tsx#Dialog#1",
       "file": "src/components/account/dialogs/recharge-dialog.tsx",
       "kind": "Dialog",
-      "status": "已真机验证",
+      "status": "已迁移",
       "checks": {
-        "normal": "已真机验证",
-        "disabled": "已真机验证",
-        "loading": "已真机验证",
-        "error": "已真机验证",
-        "longContent": "已真机验证"
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
       }
     },
     {
@@ -750,19 +748,6 @@
         "loading": "已真机验证",
         "error": "已真机验证",
         "longContent": "已真机验证"
-      }
-    },
-    {
-      "id": "src/components/account/tabs/wallet-tab.tsx#Dialog#1",
-      "file": "src/components/account/tabs/wallet-tab.tsx",
-      "kind": "Dialog",
-      "status": "已迁移",
-      "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
       }
     },
     {
@@ -1293,9 +1278,21 @@
         "phase": "PHASE 11",
         "reason": "缺失或无权限案件错误属于最终异常回归。"
       },
-      "src/components/account/tabs/wallet-tab.tsx#Dialog#1": {
+      "src/components/account/dialogs/purchase-subscription-dialog.tsx#AlertDialog#1": {
         "phase": "PHASE 10",
-        "reason": "钱包快捷充值与自定义金额共用的二维码占位弹窗随 PHASE 10 Windows 真机验收。"
+        "reason": "Stripe 会员订单取消确认的支付中禁用、已支付竞态和嵌套遮罩随 PHASE 10 Windows 真机验收。"
+      },
+      "src/components/account/dialogs/purchase-subscription-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 10",
+        "reason": "会员一次性购买、Stripe 子窗口关闭重开、自动轮询、成功和超时阶段随 PHASE 10 Windows 真机验收。"
+      },
+      "src/components/account/dialogs/recharge-dialog.tsx#AlertDialog#1": {
+        "phase": "PHASE 10",
+        "reason": "Stripe 充值订单取消确认的支付中禁用、已支付竞态和嵌套遮罩随 PHASE 10 Windows 真机验收。"
+      },
+      "src/components/account/dialogs/recharge-dialog.tsx#Dialog#1": {
+        "phase": "PHASE 10",
+        "reason": "实时金额范围、Stripe 子窗口关闭重开、自动轮询、成功和超时阶段随 PHASE 10 Windows 真机验收。"
       },
       "src/components/announcements/announcement-popup.tsx#Dialog#1": {
         "phase": "PHASE 10",

@@ -8,6 +8,7 @@ pub mod llm;
 pub mod ocr_stats;
 pub mod pdf_processing;
 pub mod search;
+pub mod stripe_payment;
 pub mod system;
 pub mod web_search;
 pub mod workflow_entitlement;

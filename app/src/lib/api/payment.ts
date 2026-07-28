@@ -1,30 +1,59 @@
 import { apiGet, apiPost } from "@/lib/api-client"
+import { UNIFIED_ENDPOINT } from "@/lib/zhenguo-models"
+
+export type PaymentType = "stripe" | "alipay" | "wxpay" | (string & {})
+export type PaymentOrderType = "balance" | "subscription"
 
 export type PaymentMethodInfo = {
   payment_type: string
-  fee_rate: number
-  daily_limit: number
-  single_min: number
-  single_max: number
+  fee_rate: number | null
+  daily_limit: number | null
+  single_min: number | null
+  single_max: number | null
+  available?: boolean
 }
 
 export type CheckoutInfo = {
   methods: Record<string, PaymentMethodInfo>
   global_min: number
   global_max: number
-  balance_recharge_multiplier: number
-  recharge_fee_rate: number
-  balance_disabled: boolean
+  balance_recharge_multiplier: number | null
+  recharge_fee_rate: number | null
+  balance_disabled: boolean | null
   help_text?: string
   help_image_url?: string
+  stripe_publishable_key?: string
+}
+
+export type PaymentConfig = {
+  enabled: boolean | null
+  min_amount: number | null
+  max_amount: number | null
+  balance_disabled: boolean | null
+  balance_recharge_multiplier: number | null
+  recharge_fee_rate: number | null
+  stripe_publishable_key?: string
+}
+
+export type StripePaymentConfiguration = {
+  available: boolean
+  unavailableReason: string | null
+  publishableKey: string
+  minAmount: number
+  maxAmount: number | null
+  feeRate: number
+  balanceRechargeMultiplier: number
+  balanceDisabled: boolean
 }
 
 export type CreateOrderRequest = {
   amount: number
-  payment_type: "alipay"
-  order_type: "balance" | "subscription"
+  payment_type: "stripe"
+  order_type: PaymentOrderType
   plan_id?: number
   is_mobile?: boolean | null
+  return_url: string
+  payment_source: "hosted_redirect"
 }
 
 // Backend status string values are uppercase — see payment/types.go.
@@ -46,8 +75,12 @@ export type CreateOrderResponse = {
   fee_rate: number
   status: PaymentOrderStatus
   out_trade_no: string
-  pay_url: string
-  qr_code: string
+  payment_type: string
+  result_type?: "order_created" | "oauth_required" | "jsapi_ready" | (string & {})
+  pay_url?: string
+  qr_code?: string
+  client_secret?: string
+  payment_mode?: string
   expires_at: string
   resume_token?: string
 }
@@ -122,9 +155,13 @@ type QueryValue = string | number | boolean
 
 const VIP_PRODUCT_KEY = "lawyer"
 const CHECKOUT_INFO_TTL_MS = 5 * 60 * 1000
+export const STRIPE_PAYMENT_RETURN_URL = `${UNIFIED_ENDPOINT}/payment/result`
 
 let checkoutInfoCache: { data: CheckoutInfo; expiresAt: number } | null = null
 let checkoutInfoInflight: Promise<CheckoutInfo> | null = null
+let stripeConfigCache: { data: StripePaymentConfiguration; expiresAt: number } | null = null
+let stripeConfigInflight: Promise<StripePaymentConfiguration> | null = null
+let paymentConfigurationCacheGeneration = 0
 
 export function getCheckoutInfo(): Promise<CheckoutInfo> {
   if (checkoutInfoCache && checkoutInfoCache.expiresAt > Date.now()) {
@@ -135,20 +172,26 @@ export function getCheckoutInfo(): Promise<CheckoutInfo> {
     return checkoutInfoInflight
   }
 
-  checkoutInfoInflight = apiGet<unknown>("/payment/checkout-info")
+  const generation = paymentConfigurationCacheGeneration
+  const pending = apiGet<unknown>("/payment/checkout-info")
     .then((payload) => {
       const data = normalizeCheckoutInfo(payload)
-      checkoutInfoCache = {
-        data,
-        expiresAt: Date.now() + CHECKOUT_INFO_TTL_MS,
+      if (generation === paymentConfigurationCacheGeneration) {
+        checkoutInfoCache = {
+          data,
+          expiresAt: Date.now() + CHECKOUT_INFO_TTL_MS,
+        }
       }
       return data
     })
     .finally(() => {
-      checkoutInfoInflight = null
+      if (checkoutInfoInflight === pending) {
+        checkoutInfoInflight = null
+      }
     })
 
-  return checkoutInfoInflight
+  checkoutInfoInflight = pending
+  return pending
 }
 
 function normalizeCheckoutInfo(payload: unknown): CheckoutInfo {
@@ -162,34 +205,37 @@ function normalizeCheckoutInfo(payload: unknown): CheckoutInfo {
     }
   }
 
-  const alipay = methods.alipay
-  const globalMin = firstPositiveNumber(
+  const globalMin = firstNonNegativeNumber(
     source.global_min,
     source.globalMin,
     source.min_amount,
     source.minAmount,
     source.min,
-  ) ?? alipay?.single_min ?? 0
-  const globalMax = firstPositiveNumber(
+  ) ?? 0
+  const globalMax = firstNonNegativeNumber(
     source.global_max,
     source.globalMax,
     source.max_amount,
     source.maxAmount,
     source.max,
-  ) ?? alipay?.single_max ?? 0
+  ) ?? 0
 
   return {
     methods,
     global_min: globalMin,
     global_max: globalMax,
-    balance_recharge_multiplier: toNumber(
+    balance_recharge_multiplier: toOptionalFiniteNumber(
       source.balance_recharge_multiplier ?? source.balanceRechargeMultiplier,
-      1,
     ),
-    recharge_fee_rate: toNumber(source.recharge_fee_rate ?? source.rechargeFeeRate, 0),
-    balance_disabled: Boolean(source.balance_disabled ?? source.balanceDisabled),
+    recharge_fee_rate: toOptionalFiniteNumber(
+      source.recharge_fee_rate ?? source.rechargeFeeRate,
+    ),
+    balance_disabled: toOptionalBoolean(source.balance_disabled ?? source.balanceDisabled),
     help_text: toOptionalString(source.help_text ?? source.helpText),
     help_image_url: toOptionalString(source.help_image_url ?? source.helpImageUrl),
+    stripe_publishable_key: toOptionalString(
+      source.stripe_publishable_key ?? source.stripePublishableKey,
+    ),
   }
 }
 
@@ -199,23 +245,225 @@ function normalizePaymentMethod(
 ): PaymentMethodInfo {
   return {
     payment_type: toString(source.payment_type ?? source.paymentType, key),
-    fee_rate: toNumber(source.fee_rate ?? source.feeRate, 0),
-    daily_limit: toNumber(source.daily_limit ?? source.dailyLimit, 0),
-    single_min: firstPositiveNumber(
+    fee_rate: toOptionalFiniteNumber(source.fee_rate ?? source.feeRate),
+    daily_limit: toOptionalFiniteNumber(source.daily_limit ?? source.dailyLimit),
+    single_min: firstNonNegativeNumber(
       source.single_min,
       source.singleMin,
       source.min_amount,
       source.minAmount,
       source.min,
-    ) ?? 0,
-    single_max: firstPositiveNumber(
+    ) ?? null,
+    single_max: firstNonNegativeNumber(
       source.single_max,
       source.singleMax,
       source.max_amount,
       source.maxAmount,
       source.max,
-    ) ?? 0,
+    ) ?? null,
+    available: typeof source.available === "boolean" ? source.available : undefined,
   }
+}
+
+export async function getPaymentConfig(): Promise<PaymentConfig> {
+  const payload = await apiGet<unknown>("/payment/config")
+  const source = isRecord(payload) ? payload : {}
+  return {
+    enabled: toOptionalBoolean(source.enabled ?? source.payment_enabled ?? source.paymentEnabled),
+    min_amount: firstNonNegativeNumber(source.min_amount, source.minAmount) ?? null,
+    max_amount: firstNonNegativeNumber(source.max_amount, source.maxAmount) ?? null,
+    balance_disabled: toOptionalBoolean(source.balance_disabled ?? source.balanceDisabled),
+    balance_recharge_multiplier: toOptionalFiniteNumber(
+      source.balance_recharge_multiplier ?? source.balanceRechargeMultiplier,
+    ),
+    recharge_fee_rate: toOptionalFiniteNumber(
+      source.recharge_fee_rate ?? source.rechargeFeeRate,
+    ),
+    stripe_publishable_key: toOptionalString(
+      source.stripe_publishable_key ?? source.stripePublishableKey,
+    ),
+  }
+}
+
+export async function getStripePaymentConfiguration(
+  options: { force?: boolean } = {},
+): Promise<StripePaymentConfiguration> {
+  if (options.force) {
+    clearPaymentConfigurationCache()
+  }
+  if (!options.force && stripeConfigCache && stripeConfigCache.expiresAt > Date.now()) {
+    return stripeConfigCache.data
+  }
+  if (!options.force && stripeConfigInflight) {
+    return stripeConfigInflight
+  }
+
+  const generation = paymentConfigurationCacheGeneration
+  const pending = Promise.all([getPaymentConfig(), getCheckoutInfo()])
+    .then(([config, checkoutInfo]) => mergeStripePaymentConfiguration(config, checkoutInfo))
+    .then((data) => {
+      if (generation === paymentConfigurationCacheGeneration) {
+        stripeConfigCache = {
+          data,
+          expiresAt: Date.now() + CHECKOUT_INFO_TTL_MS,
+        }
+      }
+      return data
+    })
+    .finally(() => {
+      if (stripeConfigInflight === pending) {
+        stripeConfigInflight = null
+      }
+    })
+
+  stripeConfigInflight = pending
+  return pending
+}
+
+export function clearPaymentConfigurationCache(): void {
+  paymentConfigurationCacheGeneration += 1
+  checkoutInfoCache = null
+  checkoutInfoInflight = null
+  stripeConfigCache = null
+  stripeConfigInflight = null
+}
+
+export function mergeStripePaymentConfiguration(
+  config: PaymentConfig,
+  checkoutInfo: CheckoutInfo,
+): StripePaymentConfiguration {
+  const unavailable = (reason: string): StripePaymentConfiguration => ({
+    available: false,
+    unavailableReason: reason,
+    publishableKey: "",
+    minAmount: 0,
+    maxAmount: null,
+    feeRate: 0,
+    balanceRechargeMultiplier: 0,
+    balanceDisabled: config.balance_disabled === true || checkoutInfo.balance_disabled === true,
+  })
+
+  if (config.enabled !== true) {
+    return unavailable(config.enabled === false ? "支付功能暂未开放" : "支付配置缺失")
+  }
+
+  const stripe = checkoutInfo.methods.stripe
+  if (!stripe || stripe.available === false || stripe.payment_type !== "stripe") {
+    return unavailable("Stripe 支付通道暂未开放")
+  }
+
+  const checkoutKey = checkoutInfo.stripe_publishable_key?.trim() ?? ""
+  const configKey = config.stripe_publishable_key?.trim() ?? ""
+  if (!checkoutKey || !configKey) {
+    return unavailable("Stripe 支付公钥缺失")
+  }
+  if (checkoutKey !== configKey) {
+    return unavailable("Stripe 支付配置不一致")
+  }
+
+  if (
+    config.min_amount === null
+    || config.max_amount === null
+    || stripe.single_min === null
+    || stripe.single_min < 0
+    || stripe.single_max === null
+    || stripe.single_max < 0
+  ) {
+    return unavailable("Stripe 支付金额配置缺失")
+  }
+
+  const minAmount = Math.max(asMinimum(config.min_amount), asMinimum(stripe.single_min))
+  const maxAmount = intersectMaximums(config.max_amount, stripe.single_max)
+  if (maxAmount !== null && maxAmount < minAmount) {
+    return unavailable("Stripe 支付金额范围冲突")
+  }
+
+  const feeRate = config.recharge_fee_rate ?? checkoutInfo.recharge_fee_rate
+  const multiplier = config.balance_recharge_multiplier
+    ?? checkoutInfo.balance_recharge_multiplier
+  if (
+    feeRate === null
+    || !Number.isFinite(feeRate)
+    || feeRate < 0
+    || multiplier === null
+    || !Number.isFinite(multiplier)
+    || multiplier <= 0
+  ) {
+    return unavailable("Stripe 支付费率配置缺失")
+  }
+
+  return {
+    available: true,
+    unavailableReason: null,
+    publishableKey: checkoutKey,
+    minAmount,
+    maxAmount,
+    feeRate,
+    balanceRechargeMultiplier: multiplier,
+    balanceDisabled: config.balance_disabled === true || checkoutInfo.balance_disabled === true,
+  }
+}
+
+export function validateStripePaymentAmount(
+  amount: number,
+  config: StripePaymentConfiguration | null,
+): string | null {
+  if (!config) {
+    return "支付配置尚未加载"
+  }
+  if (!config.available) {
+    return config.unavailableReason ?? "Stripe 支付暂不可用"
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return "请输入有效金额"
+  }
+  if (amount < config.minAmount) {
+    return `金额不能低于 ${formatCnyAmount(config.minAmount)}`
+  }
+  if (config.maxAmount !== null && amount > config.maxAmount) {
+    return `金额不能高于 ${formatCnyAmount(config.maxAmount)}`
+  }
+  return null
+}
+
+export function formatStripeAmountLimit(config: StripePaymentConfiguration | null): string {
+  if (!config?.available) {
+    return config?.unavailableReason ?? "支付配置暂不可用"
+  }
+  if (config.maxAmount !== null) {
+    return `单笔 ${formatCnyAmount(config.minAmount)} - ${formatCnyAmount(config.maxAmount)}`
+  }
+  if (config.minAmount > 0) {
+    return `单笔最低 ${formatCnyAmount(config.minAmount)}`
+  }
+  return "单笔金额不限"
+}
+
+export function buildStripeOrderRequest(input: {
+  amount: number
+  orderType: PaymentOrderType
+  planId?: number
+}): CreateOrderRequest {
+  return {
+    amount: roundAmount(input.amount),
+    payment_type: "stripe",
+    order_type: input.orderType,
+    ...(input.planId ? { plan_id: input.planId } : {}),
+    is_mobile: false,
+    return_url: STRIPE_PAYMENT_RETURN_URL,
+    payment_source: "hosted_redirect",
+  }
+}
+
+export function buildStripeConfirmationReturnUrl(order: CreateOrderResponse): string {
+  const url = new URL(STRIPE_PAYMENT_RETURN_URL)
+  url.searchParams.set("order_id", String(order.order_id))
+  url.searchParams.set("out_trade_no", order.out_trade_no)
+  if (order.resume_token) {
+    url.searchParams.set("resume_token", order.resume_token)
+  }
+  url.searchParams.set("status", "success")
+  return url.toString()
 }
 
 export function createOrder(req: CreateOrderRequest): Promise<CreateOrderResponse> {
@@ -238,8 +486,8 @@ export async function getPaymentPlans(): Promise<PaymentPlan[]> {
     })
 }
 
-export function verifyOrder(out_trade_no: string): Promise<PaymentOrder> {
-  return apiPost<PaymentOrder>("/payment/orders/verify", { out_trade_no })
+export function getOrder(id: number): Promise<PaymentOrder> {
+  return apiGet<PaymentOrder>(`/payment/orders/${id}`)
 }
 
 export async function listOrders(
@@ -384,14 +632,23 @@ function toNumber(value: unknown, fallback: number): number {
   return fallback
 }
 
-function firstPositiveNumber(...values: unknown[]): number | undefined {
+function firstNonNegativeNumber(...values: unknown[]): number | undefined {
   for (const value of values) {
     const parsed = toNumber(value, Number.NaN)
-    if (Number.isFinite(parsed) && parsed > 0) {
+    if (Number.isFinite(parsed) && parsed >= 0) {
       return parsed
     }
   }
   return undefined
+}
+
+function toOptionalFiniteNumber(value: unknown): number | null {
+  const parsed = toNumber(value, Number.NaN)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
+function toOptionalBoolean(value: unknown): boolean | null {
+  return typeof value === "boolean" ? value : null
 }
 
 function toString(value: unknown, fallback: string): string {
@@ -415,15 +672,39 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function asMinimum(value: number): number {
+  return value > 0 ? value : 0
+}
+
+function intersectMaximums(...values: number[]): number | null {
+  const finiteBounds = values.filter((value) => value > 0)
+  return finiteBounds.length > 0 ? Math.min(...finiteBounds) : null
+}
+
+function roundAmount(value: number): number {
+  return Math.round(value * 100) / 100
+}
+
+function formatCnyAmount(value: number): string {
+  return new Intl.NumberFormat("zh-CN", {
+    style: "currency",
+    currency: "CNY",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number.isFinite(value) ? value : 0)
+}
+
 export function cancelOrder(id: number): Promise<{ message: string }> {
   return apiPost<{ message: string }>(`/payment/orders/${id}/cancel`, {})
 }
 
 export const paymentApi = {
   getCheckoutInfo,
+  getPaymentConfig,
+  getStripePaymentConfiguration,
   getPaymentPlans,
   createOrder,
-  verifyOrder,
+  getOrder,
   listOrders,
   cancelOrder,
 }

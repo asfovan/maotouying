@@ -1,16 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, CreditCard, Loader2, QrCode, RefreshCw } from "lucide-react"
+import { AlertTriangle, CreditCard, Loader2, RefreshCw } from "lucide-react"
+import { RechargeDialog } from "@/components/account/dialogs/recharge-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import {
-  Dialog,
-  DialogBody,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { LoadingState } from "@/components/ui/loading-state"
 import {
@@ -31,13 +23,17 @@ import {
   getOrderBadgeVariant,
 } from "@/components/account/format"
 import * as paymentApi from "@/lib/api/payment"
-import { isPaidStatus } from "@/lib/api/payment"
+import {
+  formatStripeAmountLimit,
+  isPaidStatus,
+  validateStripePaymentAmount,
+} from "@/lib/api/payment"
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore, useBalanceState, useProfile } from "@/stores/auth-store"
 import { showErrorToast } from "@/stores/toast-store"
-import type { PaymentOrder } from "@/lib/api/payment"
+import type { PaymentOrder, StripePaymentConfiguration } from "@/lib/api/payment"
 
-const ORDERS_PAGE_SIZE = 20
+const ORDERS_PAGE_SIZE = 10
 const QUICK_RECHARGE_AMOUNTS = [50, 100, 200, 300] as const
 
 export function WalletTab() {
@@ -46,27 +42,68 @@ export function WalletTab() {
   const [orders, setOrders] = useState<PaymentOrder[]>([])
   const [ordersTotal, setOrdersTotal] = useState(0)
   const [ordersPage, setOrdersPage] = useState(1)
+  const [ordersPageLoading, setOrdersPageLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState<"balance" | "orders">("balance")
   const [rechargeOpen, setRechargeOpen] = useState(false)
   const [customAmountDraft, setCustomAmountDraft] = useState("")
-  const [selectedRechargeAmount, setSelectedRechargeAmount] = useState<number | null>(null)
+  const [rechargeAmount, setRechargeAmount] = useState<number | null>(null)
+  const [paymentConfig, setPaymentConfig] = useState<StripePaymentConfiguration | null>(null)
+  const [paymentConfigLoading, setPaymentConfigLoading] = useState(true)
+  const [paymentConfigError, setPaymentConfigError] = useState<string | null>(null)
 
   const pageCount = useMemo(
     () => Math.max(1, Math.ceil(ordersTotal / ORDERS_PAGE_SIZE)),
     [ordersTotal],
   )
+  const paginationItems = useMemo(
+    () => buildPaginationItems(ordersPage, pageCount),
+    [ordersPage, pageCount],
+  )
+  const customAmount = useMemo(() => {
+    const value = customAmountDraft.trim()
+    if (!value) return null
+    const amount = Number(value)
+    return Number.isFinite(amount) ? Math.round(amount * 100) / 100 : Number.NaN
+  }, [customAmountDraft])
+  const customAmountError = customAmount === null
+    ? null
+    : validateStripePaymentAmount(customAmount, paymentConfig)
+
+  const reloadPaymentConfig = useCallback(async () => {
+    setPaymentConfigLoading(true)
+    setPaymentConfigError(null)
+    try {
+      const next = await paymentApi.getStripePaymentConfiguration({ force: true })
+      setPaymentConfig(next)
+      if (!next.available) {
+        setPaymentConfigError(next.unavailableReason ?? "Stripe 支付暂不可用")
+      }
+    } catch (err) {
+      setPaymentConfig(null)
+      setPaymentConfigError(getErrorMessage(err))
+    } finally {
+      setPaymentConfigLoading(false)
+    }
+  }, [])
 
   const reloadOrders = useCallback(async (page: number) => {
-    const result = await paymentApi.listOrders({
-      page,
-      page_size: ORDERS_PAGE_SIZE,
-    })
-    setOrders(result.items)
-    setOrdersTotal(result.total)
-    setOrdersPage(result.page)
+    setOrdersPageLoading(true)
+    try {
+      const result = await paymentApi.listOrders({
+        page: Math.max(1, page),
+        page_size: ORDERS_PAGE_SIZE,
+      })
+      setOrders(result.items)
+      setOrdersTotal(result.total)
+      setOrdersPage(result.page)
+    } catch (err) {
+      showErrorToast(err)
+    } finally {
+      setOrdersPageLoading(false)
+    }
   }, [])
 
   const reloadAll = useCallback(
@@ -105,31 +142,31 @@ export function WalletTab() {
 
   useEffect(() => {
     void reloadAll({ page: 1 })
+    void reloadPaymentConfig()
     // Only run once on mount; subsequent reloads go through the explicit
     // refresh / pagination handlers below.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [])
+  }, [reloadPaymentConfig])
 
   function handleQuickRechargeAmount(amount: number) {
+    if (validateStripePaymentAmount(amount, paymentConfig)) {
+      return
+    }
     setCustomAmountDraft("")
-    setSelectedRechargeAmount(amount)
+    setRechargeAmount(amount)
     setRechargeOpen(true)
   }
 
-  function commitCustomRechargeAmount() {
-    const normalized = customAmountDraft.trim()
-    if (!normalized) {
-      setSelectedRechargeAmount(null)
+  function handleCustomRecharge() {
+    if (
+      customAmount === null
+      || !Number.isFinite(customAmount)
+      || validateStripePaymentAmount(customAmount, paymentConfig)
+    ) {
       return
     }
-
-    const amount = Number(normalized)
-    if (!Number.isFinite(amount) || amount <= 0) {
-      setSelectedRechargeAmount(null)
-      return
-    }
-
-    setSelectedRechargeAmount(Math.round(amount * 100) / 100)
+    setRechargeAmount(customAmount)
+    setRechargeOpen(true)
   }
 
   return (
@@ -266,6 +303,10 @@ export function WalletTab() {
                         variant="ghost"
                         className="h-10 w-full rounded-[14px] bg-[#EEEEEA] px-4 text-xs font-normal text-[#566B5F] hover:bg-[#E5E3DD] hover:text-[#566B5F]"
                         onClick={() => handleQuickRechargeAmount(amount)}
+                        disabled={paymentConfigLoading
+                          || rechargeOpen
+                          || paymentConfig?.balanceDisabled
+                          || validateStripePaymentAmount(amount, paymentConfig) !== null}
                       >
                         ￥{amount}
                       </Button>
@@ -290,32 +331,47 @@ export function WalletTab() {
                         placeholder="输入充值金额"
                         aria-label="自定义充值金额"
                         className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] pl-8 text-xs shadow-none"
-                        onChange={(event) => {
-                          setCustomAmountDraft(event.target.value)
-                          setSelectedRechargeAmount(null)
-                        }}
-                        onBlur={commitCustomRechargeAmount}
+                        onChange={(event) => setCustomAmountDraft(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") {
                             event.preventDefault()
-                            event.currentTarget.blur()
+                            handleCustomRecharge()
                           }
                         }}
                       />
                     </div>
 
-                    {selectedRechargeAmount !== null && customAmountDraft.trim() !== "" ? (
-                      <Button
-                        type="button"
-                        className="h-10 shrink-0 bg-[#566B5F] px-5 text-xs font-normal text-white hover:bg-[#495C52]"
-                        onClick={() => setRechargeOpen(true)}
-                      >
-                        <CreditCard className="h-4 w-4" />
-                        充值
-                      </Button>
+                    <Button
+                      type="button"
+                      className="h-10 shrink-0 bg-[#566B5F] px-5 text-xs font-normal text-white hover:bg-[#495C52]"
+                      onClick={handleCustomRecharge}
+                      disabled={customAmount === null
+                        || rechargeOpen
+                        || customAmountError !== null
+                        || paymentConfig?.balanceDisabled}
+                    >
+                      <CreditCard className="h-4 w-4" />
+                      充值
+                    </Button>
+                  </div>
+                  <div className="space-y-1 text-[10px] text-muted-foreground">
+                    <p>{paymentConfigLoading ? "正在读取实时支付范围..." : formatStripeAmountLimit(paymentConfig)}</p>
+                    {customAmountError ? <p className="text-destructive">{customAmountError}</p> : null}
+                    {paymentConfigError ? (
+                      <p className="text-amber-700 dark:text-amber-300">
+                        {paymentConfigError}
+                        <Button
+                          type="button"
+                          variant="link"
+                          size="sm"
+                          className="ml-1 h-auto px-0 py-0 text-[10px]"
+                          onClick={() => void reloadPaymentConfig()}
+                        >
+                          重新加载
+                        </Button>
+                      </p>
                     ) : null}
                   </div>
-                  <p className="text-[10px] text-muted-foreground">单笔最低 xx 元</p>
                 </div>
               </div>
             </section>
@@ -376,34 +432,53 @@ export function WalletTab() {
                 </Table>
               )}
 
-              {ordersTotal > ORDERS_PAGE_SIZE ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-xs">
-                  <span className="text-muted-foreground">共 {ordersTotal} 条</span>
-                  <div className="flex items-center gap-2">
+              {ordersTotal > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E7E5DE] py-4 text-xs">
+                  <span className="text-muted-foreground">
+                    {(ordersPage - 1) * ORDERS_PAGE_SIZE + 1}–{Math.min(ordersPage * ORDERS_PAGE_SIZE, ordersTotal)} / 共 {ordersTotal} 条
+                  </span>
+                  <nav className="flex items-center gap-1.5" aria-label="订单分页">
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="text-xs"
-                      disabled={ordersPage <= 1 || refreshing}
+                      className="text-xs font-normal"
+                      disabled={ordersPage <= 1 || refreshing || ordersPageLoading}
                       onClick={() => void reloadOrders(ordersPage - 1)}
                     >
                       上一页
                     </Button>
-                    <span className="min-w-16 text-center text-xs text-muted-foreground">
-                      {ordersPage} / {pageCount}
-                    </span>
+                    {paginationItems.map((item, index) => item === "ellipsis" ? (
+                      <span key={`ellipsis-${index}`} className="flex size-8 items-center justify-center text-muted-foreground" aria-hidden="true">
+                        …
+                      </span>
+                    ) : (
+                      <Button
+                        key={item}
+                        type="button"
+                        variant={item === ordersPage ? "default" : "outline"}
+                        size="icon-sm"
+                        className="text-xs font-normal"
+                        aria-label={`第 ${item} 页`}
+                        aria-current={item === ordersPage ? "page" : undefined}
+                        disabled={refreshing || ordersPageLoading}
+                        onClick={() => void reloadOrders(item)}
+                      >
+                        {item}
+                      </Button>
+                    ))}
                     <Button
                       type="button"
                       variant="outline"
                       size="sm"
-                      className="text-xs"
-                      disabled={ordersPage >= pageCount || refreshing}
+                      className="text-xs font-normal"
+                      disabled={ordersPage >= pageCount || refreshing || ordersPageLoading}
                       onClick={() => void reloadOrders(ordersPage + 1)}
                     >
                       下一页
                     </Button>
-                  </div>
+                    {ordersPageLoading ? <Loader2 className="ml-1 size-4 animate-spin text-muted-foreground" aria-label="正在加载订单" /> : null}
+                  </nav>
                 </div>
               ) : null}
             </section>
@@ -411,40 +486,13 @@ export function WalletTab() {
         </>
       ) : null}
 
-      <Dialog open={rechargeOpen} onOpenChange={setRechargeOpen}>
-        <DialogContent
-          size="sm"
-          className="z-[90] bg-[#FAF9F5]"
-          overlayClassName="z-[90]"
-        >
-          <DialogHeader>
-            <DialogTitle className="text-sm">充值二维码</DialogTitle>
-            <DialogDescription className="text-xs">
-              {selectedRechargeAmount === null
-                ? "支付二维码将在后续版本接入"
-                : `充值金额：${formatCnyAmount(selectedRechargeAmount)}`}
-            </DialogDescription>
-          </DialogHeader>
-          <DialogBody className="flex flex-col items-center py-4">
-            <div className="flex size-40 flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-[#D8D5CC] bg-white text-muted-foreground">
-              <QrCode className="size-14 stroke-[1.25]" />
-              <span className="text-xs">二维码占位</span>
-            </div>
-            <p className="mt-3 text-center text-xs text-muted-foreground">
-              二维码支付功能将在后续版本开放
-            </p>
-          </DialogBody>
-          <DialogFooter className="border-t-0 bg-transparent">
-            <Button
-              type="button"
-              className="bg-[#566B5F] text-xs font-normal text-white hover:bg-[#495C52]"
-              onClick={() => setRechargeOpen(false)}
-            >
-              知道了
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <RechargeDialog
+        open={rechargeOpen}
+        onOpenChange={setRechargeOpen}
+        amount={rechargeAmount}
+        paymentConfig={paymentConfig}
+        onSuccess={() => reloadAll({ silent: true, page: 1 })}
+      />
     </Tabs>
   )
 }
@@ -452,4 +500,19 @@ export function WalletTab() {
 function formatCnyAmount(value: number): string {
   const amount = Number.isFinite(value) ? value : 0
   return `￥${amount.toFixed(2)}`
+}
+
+function buildPaginationItems(currentPage: number, pageCount: number): Array<number | "ellipsis"> {
+  const activePage = Math.min(Math.max(1, currentPage), pageCount)
+  if (pageCount <= 7) {
+    return Array.from({ length: pageCount }, (_, index) => index + 1)
+  }
+
+  if (activePage <= 4) {
+    return [1, 2, 3, 4, 5, "ellipsis", pageCount]
+  }
+  if (activePage >= pageCount - 3) {
+    return [1, "ellipsis", pageCount - 4, pageCount - 3, pageCount - 2, pageCount - 1, pageCount]
+  }
+  return [1, "ellipsis", activePage - 1, activePage, activePage + 1, "ellipsis", pageCount]
 }

@@ -1,10 +1,13 @@
 import React from "react"
 import ReactDOM from "react-dom/client"
+import { getCurrentWindow } from "@tauri-apps/api/window"
 import { RefreshCw, TriangleAlert } from "lucide-react"
 import App from "./App"
 import { ErrorBoundary } from "@/components/error-boundary"
 import { Button } from "@/components/ui/button"
 import { blockDisallowedAppContextMenu } from "@/lib/app-context-menu"
+import { StripePaymentWindow } from "@/components/payment/stripe-payment-window"
+import { setupStripePaymentAccountLifecycle } from "@/lib/stripe-payment-lifecycle"
 import "./index.css"
 
 document.addEventListener("contextmenu", blockDisallowedAppContextMenu, true)
@@ -40,10 +43,15 @@ if (!root) {
   throw new Error("Missing #root element")
 }
 
+const isStripePaymentWindow = getCurrentWindow().label === "stripe-payment"
+if (!isStripePaymentWindow) {
+  setupStripePaymentAccountLifecycle()
+}
+
 ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <ErrorBoundary fallback={(error) => <RootErrorFallback error={error} />}>
-      <App />
+      {isStripePaymentWindow ? <StripePaymentWindow /> : <App />}
     </ErrorBoundary>
   </React.StrictMode>
 )
