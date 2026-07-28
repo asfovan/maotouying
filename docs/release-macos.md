@@ -87,16 +87,57 @@ hdiutil detach /tmp/dmg-check
 
 期望 identifier 为 `com.maotouying.desktop`，版本为 `$VERSION`。
 
-## 6. 真实启动检查
+## 6. 真实启动与升级检查
 
-在发布机和一台干净 Mac 上分别检查：
+### 6.1 验证矩阵
+
+至少覆盖以下三种环境：
+
+1. 发布机：检查实际签名和公证后的 release 产物；
+2. 干净 Mac：验证首次安装和 Gatekeeper；
+3. 历史升级样本 Mac：由上一个已发布的正式签名版本真实创建登录、API、OCR 和钥匙串状态，再覆盖升级到候选 release。
+
+钥匙串 ACL 和条目所有权受应用签名及历史版本影响。不得只测干净 Mac，也不得用 `security add-generic-password` 等命令手工制造条目代替旧正式版本样本。
+
+### 6.2 通用验收
+
+在发布机和干净 Mac 上分别检查：
 
 - DMG 能正常挂载并拖入 Applications；
 - 首次打开不提示“文件已损坏”；
 - 不停留在启动占位页；
-- 不反复弹钥匙串授权框；
-- 登录状态、API 配置和案件数据正常；
+- 启动全程钥匙串密码或授权框为 **零次**；
+- 不出现“加载 API 配置失败”、“读取系统凭据失败”或“删除系统凭据失败”；
+- 登录状态、API 配置、OCR 凭据和案件数据正常；
 - 关于页显示 `$VERSION`。
+
+### 6.3 历史钥匙串升级回归
+
+在历史升级样本 Mac 上：
+
+1. 使用上一正式版本完成一次登录，保存一组用户自带 API/OCR 配置并正常退出；
+2. 保留其本地 Store 和钥匙串条目，通过实际 updater 或覆盖安装升级到候选版；
+3. 启动前后观察是否出现 `SecurityAgent`，并检查猫头鹰与 `SecurityAgent` 相关的系统日志；
+4. 确认启动过程无授权框、无 error/fault、无 API 配置加载错误；
+5. 确认账户级配置存在，且凭据未串号或跨账号混用；再次启动仍无弹窗和错误。
+
+已知的账户隔离迁移还应确认：
+
+- `migration.llmConfig.accountIsolation.v1` 已完成；
+- 当前用户的 `llmConfig.user.<userId>.v1` 可正常读取；
+- 遇到不同 ACL 或 `errSecInvalidOwnerEdit (-25244)` 的旧条目时，应跳过而不得在启动期间修改或删除。
+
+### 6.4 强制触发条件
+
+本次修改涉及以下任一项时，必须执行 § 6.3，通过前不得上传或发布：
+
+- macOS 凭据 service 或 key 命名；
+- 登录、API、OCR、工作流授权凭据的读写或删除逻辑；
+- 启动时 Store/钥匙串迁移；
+- Bundle ID、Developer ID 签名身份或 entitlements；
+- `keyring`/`security-framework` 依赖及 macOS 凭据存储实现。
+
+单元测试只能防止逻辑回归，不能代替正式签名 release 产物对真实钥匙串 ACL 的升级验证。
 
 ## 7. Intel Mac（按需）
 
