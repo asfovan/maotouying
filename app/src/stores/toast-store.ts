@@ -26,8 +26,12 @@ const ERROR_ICONS: Record<AppErrorCode, LucideIcon> = {
   UNKNOWN: AlertTriangle,
 }
 
-export function showToast(message: string, variant: ToastVariant = "info") {
-  return toast[variant](message, { duration: DEFAULT_DURATION_MS })
+export function showToast(
+  message: string,
+  variant: ToastVariant = "info",
+  durationMs: number = DEFAULT_DURATION_MS,
+) {
+  return toast[variant](message, { duration: durationMs })
 }
 
 export interface ShowErrorToastOptions {

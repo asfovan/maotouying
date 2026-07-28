@@ -30,6 +30,14 @@ describe("toast-store Sonner compatibility", () => {
     },
   )
 
+  it("allows important confirmations to remain visible longer", () => {
+    showToast("支付成功", "success", 8000)
+
+    expect(toastMocks.success).toHaveBeenCalledWith("支付成功", {
+      duration: 8000,
+    })
+  })
+
   it("keeps AppError title, detail, hint, category icon, and duration", () => {
     const error = createAppError("FILE_IO", "读取失败", {
       hint: "请检查权限",

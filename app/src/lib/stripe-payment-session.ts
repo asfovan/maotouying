@@ -21,6 +21,7 @@ export type StripePaymentSession = {
   amount: number
   payAmount: number
   returnUrl: string
+  customerEmail?: string
 }
 
 export type StripePaymentSessionInput = Omit<StripePaymentSession, "sessionId">

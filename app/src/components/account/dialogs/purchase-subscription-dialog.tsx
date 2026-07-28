@@ -71,6 +71,7 @@ interface PurchaseSubscriptionDialogProps {
 const ORDER_REFRESH_INTERVAL_MS = 3000
 const COUNTDOWN_INTERVAL_MS = 1000
 const SUCCESS_CLOSE_DELAY_MS = 1800
+const PAYMENT_SUCCESS_TOAST_DURATION_MS = 8000
 
 export function PurchaseSubscriptionDialog({
   open,
@@ -80,6 +81,7 @@ export function PurchaseSubscriptionDialog({
   onSuccess,
 }: PurchaseSubscriptionDialogProps) {
   const userId = useAuthStore((state) => state.user?.id ?? null)
+  const userEmail = useAuthStore((state) => state.user?.email.trim() ?? "")
   const windowState = useSyncExternalStore(
     subscribeStripePaymentSession,
     getStripePaymentSessionSnapshot,
@@ -196,8 +198,9 @@ export function PurchaseSubscriptionDialog({
         .then((expiresAt) => {
           const formatted = formatVipExpiresAt(expiresAt)
           showToast(
-            formatted === "-" ? "会员开通成功，状态稍后刷新" : `会员开通成功，有效期至 ${formatted}`,
+            formatted === "-" ? "会员支付成功，状态稍后刷新" : `会员支付成功，有效期至 ${formatted}`,
             "success",
+            PAYMENT_SUCCESS_TOAST_DURATION_MS,
           )
         })
         .catch(showErrorToast)
@@ -242,6 +245,7 @@ export function PurchaseSubscriptionDialog({
         amount: created.amount,
         payAmount: created.pay_amount,
         returnUrl: buildStripeConfirmationReturnUrl(created),
+        customerEmail: userEmail,
       })
       setSessionId(session.sessionId)
       setStage("waiting")

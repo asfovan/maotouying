@@ -247,6 +247,9 @@ function StripeCheckoutForm({ session }: { session: StripePaymentSessionEnvelope
               options={{
                 layout: "tabs",
                 paymentMethodOrder: ["card", "link", "alipay", "wechat_pay"],
+                ...(session.customerEmail
+                  ? { defaultValues: { billingDetails: { email: session.customerEmail } } }
+                  : {}),
               }}
               onReady={() => setReady(true)}
               onLoadError={(event) => setError(formatStripePaymentError(event.error, { testMode }))}

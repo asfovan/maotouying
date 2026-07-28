@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
-import { AlertTriangle, CreditCard, Loader2, RefreshCw } from "lucide-react"
+import { AlertTriangle, CheckCircle2, CreditCard, Loader2, RefreshCw } from "lucide-react"
 import { RechargeDialog } from "@/components/account/dialogs/recharge-dialog"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
@@ -53,6 +53,7 @@ export function WalletTab() {
   const [paymentConfig, setPaymentConfig] = useState<StripePaymentConfiguration | null>(null)
   const [paymentConfigLoading, setPaymentConfigLoading] = useState(true)
   const [paymentConfigError, setPaymentConfigError] = useState<string | null>(null)
+  const [rechargeSuccessMessage, setRechargeSuccessMessage] = useState<string | null>(null)
 
   const pageCount = useMemo(
     () => Math.max(1, Math.ceil(ordersTotal / ORDERS_PAGE_SIZE)),
@@ -152,6 +153,7 @@ export function WalletTab() {
     if (validateStripePaymentAmount(amount, paymentConfig)) {
       return
     }
+    setRechargeSuccessMessage(null)
     setCustomAmountDraft("")
     setRechargeAmount(amount)
     setRechargeOpen(true)
@@ -165,6 +167,7 @@ export function WalletTab() {
     ) {
       return
     }
+    setRechargeSuccessMessage(null)
     setRechargeAmount(customAmount)
     setRechargeOpen(true)
   }
@@ -242,6 +245,17 @@ export function WalletTab() {
       {!loading && !error ? (
         <>
           <TabsContent value="balance" className="flex max-w-4xl flex-col gap-10 pt-2">
+            {rechargeSuccessMessage ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="flex items-start gap-3 rounded-xl border border-[#DDE5DE] bg-[#F0F5F1] px-4 py-3 text-[#41604C]"
+              >
+                <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+                <p className="text-xs leading-5">{rechargeSuccessMessage}</p>
+              </div>
+            ) : null}
+
             <section className="space-y-4">
               <div className="flex min-w-0 items-start justify-between gap-4">
                 <div>
@@ -491,7 +505,11 @@ export function WalletTab() {
         onOpenChange={setRechargeOpen}
         amount={rechargeAmount}
         paymentConfig={paymentConfig}
-        onSuccess={() => reloadAll({ silent: true, page: 1 })}
+        onSuccess={async (order) => {
+          setActiveSection("balance")
+          setRechargeSuccessMessage(`充值成功，已到账 ${formatCurrency(order.amount)}。`)
+          await reloadAll({ silent: true, page: 1 })
+        }}
       />
     </Tabs>
   )

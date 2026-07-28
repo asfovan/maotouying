@@ -168,6 +168,7 @@ function validInput() {
     amount: 50,
     payAmount: 51.5,
     returnUrl: "https://api.zhenguo.ai/payment/result?order_id=11&status=success",
+    customerEmail: "lawyer@example.com",
   }
 }
 

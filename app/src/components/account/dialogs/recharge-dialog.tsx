@@ -56,7 +56,7 @@ type Stage = "creating" | "waiting" | "success" | "timeout"
 interface RechargeDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
-  onSuccess: () => void | Promise<void>
+  onSuccess: (order: CreateOrderResponse) => void | Promise<void>
   amount: number | null
   paymentConfig: StripePaymentConfiguration | null
 }
@@ -73,6 +73,7 @@ export function RechargeDialog({
   paymentConfig,
 }: RechargeDialogProps) {
   const userId = useAuthStore((state) => state.user?.id ?? null)
+  const userEmail = useAuthStore((state) => state.user?.email.trim() ?? "")
   const windowState = useSyncExternalStore(
     subscribeStripePaymentSession,
     getStripePaymentSessionSnapshot,
@@ -140,8 +141,7 @@ export function RechargeDialog({
       return
     }
     successTimerRef.current = window.setTimeout(() => {
-      showToast(`已到账 ${formatCurrency(order.amount)}`, "success")
-      void Promise.resolve(onSuccess())
+      void Promise.resolve(onSuccess(order))
         .catch(showErrorToast)
         .finally(() => onOpenChange(false))
     }, SUCCESS_CLOSE_DELAY_MS)
@@ -177,6 +177,7 @@ export function RechargeDialog({
         amount: created.amount,
         payAmount: created.pay_amount,
         returnUrl: buildStripeConfirmationReturnUrl(created),
+        customerEmail: userEmail,
       })
       setSessionId(session.sessionId)
       setStage("waiting")
@@ -189,7 +190,7 @@ export function RechargeDialog({
         onOpenChange(false)
       }
     }
-  }, [onOpenChange])
+  }, [onOpenChange, userEmail])
 
   useEffect(() => {
     if (!open) {
