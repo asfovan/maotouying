@@ -346,7 +346,7 @@ function PlanCard({ plan, isVip, currentExpiresAt, onSelect }: PlanCardProps) {
         <div className="mt-5 space-y-2">
           {(features.length > 0 ? features.slice(0, 4) : ["解锁 VIP 官方工作流"]).map((item) => (
             <div key={item} className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
-              <CheckCircle2 className="size-3.5 shrink-0 text-[#566B5F]" />
+              <CheckCircle2 className="mt-[3px] size-3.5 shrink-0 text-[#566B5F]" />
               <span>{item}</span>
             </div>
           ))}

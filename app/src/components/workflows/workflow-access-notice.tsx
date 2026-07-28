@@ -65,11 +65,11 @@ export function WorkflowAccessNotice({
     <div
       role="status"
       className={cn(
-        "flex shrink-0 items-start gap-2.5 border-b border-[var(--skill-border)] bg-amber-50/70 px-4 py-2.5 text-amber-950 dark:bg-amber-950/20 dark:text-amber-100 sm:px-6",
+        "flex shrink-0 items-center gap-2.5 border-b border-[var(--skill-border)] bg-amber-50/70 px-4 py-2.5 text-amber-950 dark:bg-amber-950/20 dark:text-amber-100 sm:px-6",
         className,
       )}
     >
-      <Icon className={cn("mt-0.5 size-4 shrink-0", meta.iconClassName)} aria-hidden="true" />
+      <Icon className={cn("size-4 shrink-0", meta.iconClassName)} aria-hidden="true" />
       <div className="min-w-0 flex-1 text-xs leading-5">
         <span className="font-medium">{decision.message}</span>
         <span className="ml-1 text-current/75">{decision.hint}</span>
