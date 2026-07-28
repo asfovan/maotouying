@@ -69,6 +69,13 @@ import {
 import { WORKSPACE_VIEW_ICONS } from "./workspace-view-icons"
 
 const WORKSPACE_PANE_MIN_SIZE = 240
+export const WORKSPACE_SPLIT_LABEL = "向左分屏"
+
+export function getDisplayedWorkspacePanes(
+  panes: WorkspacePaneState[],
+): WorkspacePaneState[] {
+  return panes.length === 2 ? [panes[1]!, panes[0]!] : panes
+}
 
 interface WorkspaceTabsProps {
   children: (paneId: WorkspacePaneId, tabId: string) => ReactNode
@@ -448,13 +455,13 @@ function WorkspacePane({
                     disabled={splitDisabled}
                     onClick={() => splitWorkspace()}
                     className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A6A49B]/60 disabled:opacity-40"
-                    aria-label={splitDisabled ? "AI 助手不支持分屏" : "向右分屏"}
+                    aria-label={splitDisabled ? "AI 助手不支持分屏" : WORKSPACE_SPLIT_LABEL}
                   >
                     <Columns2 className="size-4" />
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent side="bottom">
-                  {splitDisabled ? "AI 助手不支持分屏，请先选择其他标签" : "向右分屏"}
+                  {splitDisabled ? "AI 助手不支持分屏，请先选择其他标签" : WORKSPACE_SPLIT_LABEL}
                 </TooltipContent>
               </Tooltip>
             ) : null}
@@ -544,6 +551,7 @@ export function WorkspaceTabs({
     ? "窗口宽度不足，请先放大窗口"
     : rightCollapsed ? "展开案件文件" : "折叠案件文件"
   const split = panes.length === 2
+  const displayedPanes = getDisplayedWorkspacePanes(panes)
 
   const draggedPane = activeDragTab
     ? panes.find((pane) => pane.id === activeDragTab.paneId)
@@ -674,7 +682,7 @@ export function WorkspaceTabs({
                 onLayoutChanged={handleSplitLayoutChanged}
                 className="min-w-0 overflow-hidden"
               >
-                {panes.map((pane, index) => (
+                {displayedPanes.map((pane, index) => (
                   <Fragment key={pane.id}>
                     {index > 0 ? (
                       <ResizableHandle

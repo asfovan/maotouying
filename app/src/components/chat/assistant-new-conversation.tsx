@@ -131,14 +131,14 @@ export function AssistantWelcomeHeader({ conversationId }: { conversationId: str
   const greeting = greetingPool[rotationIndex % greetingPool.length]
 
   return (
-    <div className="flex min-w-0 flex-col items-center text-center">
-      <div className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[#F1F0EC] py-1 pl-1 pr-3.5 text-[13px] text-muted-foreground shadow-[0_1px_2px_rgb(37_38_34/4%)] dark:bg-muted">
+    <div className="flex w-full min-w-0 flex-col items-center text-center">
+      <div className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full bg-[#F1F0EC] py-1 pl-1 pr-3.5 text-[13px] text-muted-foreground shadow-[0_1px_2px_rgb(37_38_34/4%)] dark:bg-muted">
         <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[#DDE2DE] text-[#395446] dark:bg-[#344039] dark:text-[#B5D0BF]">
           <Lightbulb className="size-3.5" strokeWidth={1.8} aria-hidden="true" />
         </span>
-        <RotatingText text={tip} className="min-w-0 leading-5" />
+        <RotatingText text={tip} className="min-w-0 break-words leading-5" />
       </div>
-      <h2 className="mt-7 min-h-[1.25em] text-balance text-[clamp(18px,2.55vw,31.5px)] font-medium leading-[1.15] tracking-[1px] text-foreground">
+      <h2 className="mt-7 min-h-[1.25em] text-balance text-[clamp(18px,4.5cqw,31.5px)] font-medium leading-[1.15] tracking-[1px] text-foreground">
         <RotatingText text={greeting} />
       </h2>
     </div>
@@ -159,7 +159,7 @@ export function AssistantWelcomeActions() {
   }
 
   return (
-    <div className="flex flex-wrap items-center justify-center gap-2" aria-label="AI 助手快捷工作流">
+    <div className="flex w-full min-w-0 flex-wrap items-center justify-center gap-2" aria-label="AI 助手快捷工作流">
       {workflowItems.map(({ config, meta }) => {
         const Icon = meta.icon
         return (
@@ -169,7 +169,7 @@ export function AssistantWelcomeActions() {
             type="button"
             key={config.key}
             onClick={() => enterConfiguredWorkflow(meta, config)}
-            className="inline-flex h-7 items-center gap-2 rounded-full bg-[#E1E4DE] px-4 text-xs font-medium text-[#29483A] transition-[background-color,color,transform] hover:bg-[#2D4739] hover:text-white active:translate-y-px dark:bg-muted dark:text-foreground dark:hover:bg-[#2D4739] dark:hover:text-white"
+            className="inline-flex h-7 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-[#E1E4DE] px-4 text-xs font-medium text-[#29483A] transition-[background-color,color,transform] hover:bg-[#2D4739] hover:text-white active:translate-y-px dark:bg-muted dark:text-foreground dark:hover:bg-[#2D4739] dark:hover:text-white"
           >
             <Icon className="size-4" strokeWidth={1.8} aria-hidden="true" />
             <span>{meta.title}</span>
@@ -181,7 +181,7 @@ export function AssistantWelcomeActions() {
         variant="ghost"
         type="button"
         onClick={openLlmSettings}
-        className="inline-flex size-7 items-center justify-center rounded-full bg-[#E1E4DE] text-[#29483A] transition-[background-color,color,transform] hover:bg-[#2D4739] hover:text-white active:translate-y-px dark:bg-muted dark:text-foreground dark:hover:bg-[#2D4739] dark:hover:text-white"
+        className="inline-flex size-7 shrink-0 items-center justify-center rounded-full bg-[#E1E4DE] text-[#29483A] transition-[background-color,color,transform] hover:bg-[#2D4739] hover:text-white active:translate-y-px dark:bg-muted dark:text-foreground dark:hover:bg-[#2D4739] dark:hover:text-white"
         tooltip="打开 LLM 设置"
         aria-label="打开 LLM 设置"
       >

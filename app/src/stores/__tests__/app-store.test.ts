@@ -200,7 +200,7 @@ describe("app-store workspace tabs", () => {
     expect(useAppStore.getState().workspaceSplitLayout).toBeNull()
   })
 
-  it("moves the active non-assistant tab into a focused second pane only once", () => {
+  it("moves the active non-assistant tab into the focused pane used for the new left split", () => {
     expect(useAppStore.getState().openWorkspaceView("search")).toBe(true)
 
     expect(useAppStore.getState().splitWorkspace()).toBe(true)

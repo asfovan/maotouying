@@ -1,6 +1,11 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it } from "vitest"
-import { OcrSection, SettingsView } from "@/components/settings/settings-view"
+import {
+  OcrSection,
+  SettingsView,
+  ZHENGUO_MANAGED_KEY_DESCRIPTION,
+  ZHENGUO_MODEL_SCOPE_DESCRIPTION,
+} from "@/components/settings/settings-view"
 import { useAppStore } from "@/stores/app-store"
 
 const initialLlmConfig = useAppStore.getState().llmConfig
@@ -35,6 +40,13 @@ describe("SettingsView", () => {
     expect(html).toContain('data-provider-detail="zhenguo"')
     expect(html).toContain("配置指南")
     expect(html).toContain("API Key")
+    expect(ZHENGUO_MODEL_SCOPE_DESCRIPTION)
+      .toBe("榛果API 仅提供 Claude 和 GPT 文本模型服务，同一把 Key 可用于这两类模型。")
+    expect(ZHENGUO_MANAGED_KEY_DESCRIPTION)
+      .toBe("由登录账户自动同步，可用于榛果API 提供的 Claude 和 GPT 模型。")
+    expect(html).toContain(ZHENGUO_MANAGED_KEY_DESCRIPTION)
+    expect(html).not.toContain("同一把 Key 通用所有模型")
+    expect(html).not.toContain("榛果API提供的全部文本模型")
     expect(html).toContain("配置自动保存")
     expect(html.indexOf("API Base URL")).toBeLessThan(html.indexOf("配置指南"))
     expect(html).toContain("zhenguo-api.png")

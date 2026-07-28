@@ -1,10 +1,12 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
 import {
+  getDisplayedWorkspacePanes,
+  WORKSPACE_SPLIT_LABEL,
   WorkspaceTabs,
   workspaceTabShowsTooltip,
 } from "@/components/layout/workspace-tabs"
-import { ASSISTANT_TAB_ID } from "@/lib/workspace-session"
+import { ASSISTANT_TAB_ID, createWorkspaceViewTab } from "@/lib/workspace-session"
 
 function renderWorkspaceTabs() {
   return renderToStaticMarkup(
@@ -100,5 +102,24 @@ describe("WorkspaceTabs switch-case entry", () => {
     expect(html).toContain("lucide-columns-2")
     expect(html).toContain('aria-label="AI 助手不支持分屏"')
     expect(html).toMatch(/<button[^>]*disabled=""[^>]*aria-label="AI 助手不支持分屏"/)
+  })
+
+  it("labels the action as a left split and renders the new pane on the left", () => {
+    const assistantTab = createWorkspaceViewTab("assistant")
+    const searchTab = createWorkspaceViewTab("search")
+    const primaryPane = {
+      id: "primary" as const,
+      tabs: [assistantTab],
+      activeTabId: assistantTab.id,
+    }
+    const secondaryPane = {
+      id: "secondary" as const,
+      tabs: [searchTab],
+      activeTabId: searchTab.id,
+    }
+
+    expect(WORKSPACE_SPLIT_LABEL).toBe("向左分屏")
+    expect(getDisplayedWorkspacePanes([primaryPane, secondaryPane]).map((pane) => pane.id))
+      .toEqual(["secondary", "primary"])
   })
 })

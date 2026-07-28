@@ -49,11 +49,15 @@ import {
   type BaiduOcrSettings,
 } from "@/lib/ocr-providers"
 
+export const ZHENGUO_MODEL_SCOPE_DESCRIPTION =
+  "榛果API 仅提供 Claude 和 GPT 文本模型服务，同一把 Key 可用于这两类模型。"
+export const ZHENGUO_MANAGED_KEY_DESCRIPTION =
+  "由登录账户自动同步，可用于榛果API 提供的 Claude 和 GPT 模型。"
+
 const ZHENGUO_HELP = (
   <>
     <p className="mb-2">
-      榛果API 统一提供平台文本模型调用，同一把 Key 通用所有模型。
-      Key 由当前登录账户自动注入与更新。
+      {ZHENGUO_MODEL_SCOPE_DESCRIPTION} Key 由当前登录账户自动注入与更新。
     </p>
     <ol className="space-y-1.5 pl-1">
       <li>
@@ -744,7 +748,7 @@ function ProviderDetailSection({
             </Label>
             <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
               {managedByAccount
-                ? "由登录账户自动同步，可用于榛果API提供的全部文本模型。"
+                ? ZHENGUO_MANAGED_KEY_DESCRIPTION
                 : "密钥仅保存在系统凭据管理器中，输入框失焦后自动保存。"}
             </p>
           </div>
