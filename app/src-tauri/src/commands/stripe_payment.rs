@@ -86,6 +86,8 @@ pub async fn open_stripe_payment_window(
     .resizable(false)
     .maximizable(false)
     .fullscreen(false)
+    .focused(false)
+    .visible(false)
     .center()
     .build()
     .map_err(|error| format!("PAYMENT_WINDOW_OPEN_FAILED: {error}"))?;
@@ -119,9 +121,6 @@ pub async fn open_stripe_payment_window(
         );
     });
 
-    payment_window
-        .set_focus()
-        .map_err(|error| format!("PAYMENT_WINDOW_FOCUS_FAILED: {error}"))?;
     Ok(())
 }
 

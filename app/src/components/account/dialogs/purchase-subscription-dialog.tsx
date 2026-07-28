@@ -89,7 +89,7 @@ export function PurchaseSubscriptionDialog({
   )
   const [stage, setStage] = useState<Stage>("select")
   const [paymentConfig, setPaymentConfig] = useState<StripePaymentConfiguration | null>(null)
-  const [configLoading, setConfigLoading] = useState(false)
+  const [configLoading, setConfigLoading] = useState(true)
   const [configError, setConfigError] = useState<string | null>(null)
   const [order, setOrder] = useState<CreateOrderResponse | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
@@ -99,6 +99,7 @@ export function PurchaseSubscriptionDialog({
   const [refreshing, setRefreshing] = useState(false)
   const pollInflightRef = useRef(false)
   const wasOpenRef = useRef(false)
+  const configRequestRef = useRef(0)
   const successTimerRef = useRef<number | null>(null)
 
   const amountError = plan ? validateStripePaymentAmount(plan.price, paymentConfig) : "请选择会员套餐"
@@ -109,19 +110,29 @@ export function PurchaseSubscriptionDialog({
     && !amountError
 
   const loadConfig = useCallback(async () => {
+    const requestId = configRequestRef.current + 1
+    configRequestRef.current = requestId
     setConfigLoading(true)
     setConfigError(null)
     try {
       const next = await paymentApi.getStripePaymentConfiguration({ force: true })
+      if (configRequestRef.current !== requestId) {
+        return
+      }
       setPaymentConfig(next)
       if (!next.available) {
         setConfigError(next.unavailableReason ?? "Stripe 支付暂不可用")
       }
     } catch (error) {
+      if (configRequestRef.current !== requestId) {
+        return
+      }
       setPaymentConfig(null)
       setConfigError(error instanceof Error ? error.message : "支付配置加载失败")
     } finally {
-      setConfigLoading(false)
+      if (configRequestRef.current === requestId) {
+        setConfigLoading(false)
+      }
     }
   }, [])
 
@@ -159,6 +170,8 @@ export function PurchaseSubscriptionDialog({
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
+      configRequestRef.current += 1
+      setConfigLoading(true)
       return
     }
     if (wasOpenRef.current) {
@@ -308,7 +321,11 @@ export function PurchaseSubscriptionDialog({
   return (
     <>
       <Dialog open={open} onOpenChange={handleDialogOpenChange}>
-        <DialogContent size="md" className="z-[90]" overlayClassName="z-[90]">
+        <DialogContent
+          size="md"
+          className="h-[min(480px,calc(100dvh-2rem))] z-[90]"
+          overlayClassName="z-[90]"
+        >
           {stage === "select" && plan ? (
             <SelectStage
               plan={plan}
@@ -422,9 +439,6 @@ function SelectStage({
           <InfoItem label="有效天数" value={`${plan.validity_days} 天`} />
           <InfoItem label="购买后到期日" value={formatVipExpiresAt(nextExpiresAt)} />
           <InfoItem label="支付方式" value="Stripe Payment Element" />
-        </div>
-        <div className="rounded-xl bg-[#F2F1EC] px-3 py-2.5 text-xs leading-5 text-muted-foreground">
-          支付窗口会按服务端实际配置显示银行卡、Link、支付宝和微信支付。
         </div>
         {configLoading ? (
           <div className="flex items-center gap-2 text-xs text-muted-foreground">

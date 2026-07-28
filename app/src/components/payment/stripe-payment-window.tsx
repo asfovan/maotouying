@@ -29,10 +29,16 @@ type StripePaymentSessionEnvelope = StripePaymentSession & {
   windowNonce: string
 }
 
+// WebView2 can expose the native frame before its first compositor frame.
+// Keep the hidden window alive briefly after React mounts so the loading shell
+// is ready before the native window becomes visible.
+const PAYMENT_WINDOW_FIRST_PAINT_DELAY_MS = 180
+
 export function StripePaymentWindow() {
   const [windowNonce] = useState(() => crypto.randomUUID())
   const [session, setSession] = useState<StripePaymentSessionEnvelope | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
+  const [bootstrapSettled, setBootstrapSettled] = useState(false)
 
   useEffect(() => {
     let disposed = false
@@ -59,9 +65,14 @@ export function StripePaymentWindow() {
         windowLabel: STRIPE_PAYMENT_WINDOW_LABEL,
         windowNonce,
       })
+    }).then(() => {
+      if (!disposed) {
+        setBootstrapSettled(true)
+      }
     }).catch(() => {
       if (!disposed) {
         setLoadError("无法连接主窗口，请关闭支付窗口后重试")
+        setBootstrapSettled(true)
       }
     })
 
@@ -70,6 +81,31 @@ export function StripePaymentWindow() {
       unlisten?.()
     }
   }, [windowNonce])
+
+  useEffect(() => {
+    if (!bootstrapSettled) {
+      return
+    }
+    let disposed = false
+    const timer = window.setTimeout(() => {
+      if (disposed) {
+        return
+      }
+      const paymentWindow = getCurrentWindow()
+      void paymentWindow.show()
+        .then(() => paymentWindow.setFocus())
+        .catch(() => {
+          if (!disposed) {
+            setLoadError("支付窗口显示失败，请关闭后重试")
+          }
+        })
+    }, PAYMENT_WINDOW_FIRST_PAINT_DELAY_MS)
+
+    return () => {
+      disposed = true
+      window.clearTimeout(timer)
+    }
+  }, [bootstrapSettled])
 
   const stripePromise = useMemo(
     () => session ? loadStripe(session.publishableKey) : null,
@@ -185,6 +221,7 @@ function StripeCheckoutForm({ session }: { session: StripePaymentSessionEnvelope
   const testMode = isStripeTestPublishableKey(session.publishableKey)
   const submitInFlightRef = useRef(false)
   const [ready, setReady] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitted, setSubmitted] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -242,24 +279,41 @@ function StripeCheckoutForm({ session }: { session: StripePaymentSessionEnvelope
             </p>
           </div>
         ) : (
-          <>
-            <PaymentElement
-              options={{
-                layout: "tabs",
-                paymentMethodOrder: ["card", "link", "alipay", "wechat_pay"],
-                ...(session.customerEmail
-                  ? { defaultValues: { billingDetails: { email: session.customerEmail } } }
-                  : {}),
-              }}
-              onReady={() => setReady(true)}
-              onLoadError={(event) => setError(formatStripePaymentError(event.error, { testMode }))}
-            />
+          <div className="relative min-h-80">
+            {!ready && !loadFailed ? (
+              <div className="absolute inset-0 z-10 flex min-h-80 flex-col items-center justify-center rounded-2xl bg-[#FAF9F5] text-center">
+                <Loader2 className="size-7 animate-spin text-[#566B5F]" aria-hidden="true" />
+                <h2 className="mt-4 text-sm font-medium">正在加载支付方式</h2>
+                <p className="mt-2 max-w-xs text-xs leading-5 text-muted-foreground">
+                  正在安全连接 Stripe，请稍候。
+                </p>
+              </div>
+            ) : null}
+            <div className={ready || loadFailed ? undefined : "invisible"}>
+              <PaymentElement
+                options={{
+                  layout: "tabs",
+                  paymentMethodOrder: ["card", "link", "alipay", "wechat_pay"],
+                  ...(session.customerEmail
+                    ? { defaultValues: { billingDetails: { email: session.customerEmail } } }
+                    : {}),
+                }}
+                onReady={() => {
+                  setLoadFailed(false)
+                  setReady(true)
+                }}
+                onLoadError={(event) => {
+                  setLoadFailed(true)
+                  setError(formatStripePaymentError(event.error, { testMode }))
+                }}
+              />
+            </div>
             {error ? (
               <div className="mt-4 break-words rounded-xl border border-destructive/20 bg-destructive/5 px-3 py-2.5 text-xs leading-5 text-destructive">
                 {error}
               </div>
             ) : null}
-          </>
+          </div>
         )}
       </div>
 
