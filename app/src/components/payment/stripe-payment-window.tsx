@@ -29,16 +29,10 @@ type StripePaymentSessionEnvelope = StripePaymentSession & {
   windowNonce: string
 }
 
-// WebView2 can expose the native frame before its first compositor frame.
-// Rust creates this window off-screen without decorations; only restore and
-// reveal it after the session-backed loading shell has mounted.
-const PAYMENT_WINDOW_FIRST_PAINT_DELAY_MS = 180
-
 export function StripePaymentWindow() {
   const [windowNonce] = useState(() => crypto.randomUUID())
   const [session, setSession] = useState<StripePaymentSessionEnvelope | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
-  const [bootstrapSettled, setBootstrapSettled] = useState(false)
 
   useEffect(() => {
     let disposed = false
@@ -65,14 +59,9 @@ export function StripePaymentWindow() {
         windowLabel: STRIPE_PAYMENT_WINDOW_LABEL,
         windowNonce,
       })
-    }).then(() => {
-      if (!disposed) {
-        setBootstrapSettled(true)
-      }
     }).catch(() => {
       if (!disposed) {
         setLoadError("无法连接主窗口，请关闭支付窗口后重试")
-        setBootstrapSettled(true)
       }
     })
 
@@ -82,32 +71,39 @@ export function StripePaymentWindow() {
     }
   }, [windowNonce])
 
+  const revealKey = session?.sessionId ?? (loadError ? "bootstrap-error" : null)
+
   useEffect(() => {
-    if (!bootstrapSettled || !session) {
+    if (!revealKey) {
       return
     }
     let disposed = false
-    const timer = window.setTimeout(() => {
-      if (disposed) {
-        return
-      }
-      const paymentWindow = getCurrentWindow()
-      void paymentWindow.setDecorations(true)
-        .then(() => paymentWindow.center())
-        .then(() => paymentWindow.show())
-        .then(() => paymentWindow.setFocus())
-        .catch(() => {
-          if (!disposed) {
-            setLoadError("支付窗口显示失败，请关闭后重试")
-          }
-        })
-    }, PAYMENT_WINDOW_FIRST_PAINT_DELAY_MS)
+    let secondFrame = 0
+    const firstFrame = window.requestAnimationFrame(() => {
+      secondFrame = window.requestAnimationFrame(() => {
+        if (disposed) {
+          return
+        }
+        const paymentWindow = getCurrentWindow()
+        void paymentWindow.center()
+          .then(() => paymentWindow.show())
+          .then(() => paymentWindow.setFocus())
+          .catch(() => {
+            if (!disposed) {
+              setLoadError("支付窗口显示失败，请关闭后重试")
+            }
+          })
+      })
+    })
 
     return () => {
       disposed = true
-      window.clearTimeout(timer)
+      window.cancelAnimationFrame(firstFrame)
+      if (secondFrame) {
+        window.cancelAnimationFrame(secondFrame)
+      }
     }
-  }, [bootstrapSettled, session])
+  }, [revealKey])
 
   const stripePromise = useMemo(
     () => session ? loadStripe(session.publishableKey) : null,
@@ -171,15 +167,18 @@ export function StripePaymentWindow() {
   return (
     <main className="min-h-full bg-[#F2F1EC] p-4 sm:p-5">
       <div className="mx-auto flex min-h-[calc(100vh-2rem)] max-w-lg flex-col overflow-hidden rounded-[24px] border border-[#E1DED7] bg-[#FAF9F5] shadow-xl shadow-black/5 sm:min-h-[calc(100vh-2.5rem)]">
-        <header className="border-b border-[#E7E5DE] px-5 py-4">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex min-w-0 items-start gap-3">
-              <div className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#E9EEE9] text-[#566B5F]">
-                <LockKeyhole className="size-4" aria-hidden="true" />
+        <header
+          data-tauri-drag-region
+          className="select-none border-b border-[#E7E5DE] px-5 py-4"
+        >
+          <div data-tauri-drag-region className="flex items-start justify-between gap-4">
+            <div data-tauri-drag-region className="flex min-w-0 items-start gap-3">
+              <div data-tauri-drag-region className="flex size-9 shrink-0 items-center justify-center rounded-xl bg-[#E9EEE9] text-[#566B5F]">
+                <LockKeyhole data-tauri-drag-region className="size-4" aria-hidden="true" />
               </div>
-              <div className="min-w-0">
-                <h1 className="text-sm font-medium text-foreground">Stripe 安全支付</h1>
-                <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
+              <div data-tauri-drag-region className="min-w-0">
+                <h1 data-tauri-drag-region className="text-sm font-medium text-foreground">Stripe 安全支付</h1>
+                <p data-tauri-drag-region className="mt-1 text-[11px] leading-5 text-muted-foreground">
                   银行卡、Link、支付宝和微信支付以当前订单实际显示为准。
                 </p>
               </div>
@@ -361,13 +360,21 @@ function WindowMessage({
   session: StripePaymentSessionEnvelope | null
 }) {
   return (
-    <main className="flex min-h-full items-center justify-center bg-[#F2F1EC] p-6">
-      <div className="w-full max-w-sm rounded-[24px] border border-[#E1DED7] bg-[#FAF9F5] p-6 text-center shadow-xl shadow-black/5">
-        <div className="mx-auto flex size-11 items-center justify-center rounded-full bg-[#E9EEE9] text-[#566B5F]">
-          {loading ? <Loader2 className="size-5 animate-spin" /> : <LockKeyhole className="size-5" />}
+    <main
+      data-tauri-drag-region
+      className="flex min-h-full items-center justify-center bg-[#F2F1EC] p-6"
+    >
+      <div
+        data-tauri-drag-region
+        className="w-full max-w-sm select-none rounded-[24px] border border-[#E1DED7] bg-[#FAF9F5] p-6 text-center shadow-xl shadow-black/5"
+      >
+        <div data-tauri-drag-region className="mx-auto flex size-11 items-center justify-center rounded-full bg-[#E9EEE9] text-[#566B5F]">
+          {loading
+            ? <Loader2 data-tauri-drag-region className="size-5 animate-spin" />
+            : <LockKeyhole data-tauri-drag-region className="size-5" />}
         </div>
-        <h1 className="mt-4 text-sm font-medium">{title}</h1>
-        <p className="mt-2 text-xs leading-5 text-muted-foreground">{description}</p>
+        <h1 data-tauri-drag-region className="mt-4 text-sm font-medium">{title}</h1>
+        <p data-tauri-drag-region className="mt-2 text-xs leading-5 text-muted-foreground">{description}</p>
         <Button className="mt-5" variant="outline" onClick={() => void closePaymentWindow(session)}>
           关闭窗口
         </Button>

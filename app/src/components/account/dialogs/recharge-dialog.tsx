@@ -28,6 +28,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { formatCurrency } from "@/components/account/format"
+import {
+  hasRechargeDialogContent,
+} from "@/components/account/dialogs/recharge-dialog-state"
 import * as paymentApi from "@/lib/api/payment"
 import { ApiError } from "@/lib/api-client"
 import {
@@ -51,7 +54,11 @@ import type {
   StripePaymentConfiguration,
 } from "@/lib/api/payment"
 
-type Stage = "creating" | "waiting" | "success" | "timeout"
+type RechargeFlowState =
+  | { stage: "creating"; order: null; sessionId: null }
+  | { stage: "waiting"; order: CreateOrderResponse; sessionId: string | null }
+  | { stage: "success"; order: CreateOrderResponse; sessionId: null }
+  | { stage: "timeout"; order: CreateOrderResponse | null; sessionId: null }
 
 interface RechargeDialogProps {
   open: boolean
@@ -79,16 +86,20 @@ export function RechargeDialog({
     getStripePaymentSessionSnapshot,
     getStripePaymentSessionSnapshot,
   )
-  const [stage, setStage] = useState<Stage>("creating")
-  const [order, setOrder] = useState<CreateOrderResponse | null>(null)
-  const [sessionId, setSessionId] = useState<string | null>(null)
+  const [flow, setFlow] = useState<RechargeFlowState>({
+    stage: "creating",
+    order: null,
+    sessionId: null,
+  })
   const [remainingMs, setRemainingMs] = useState(0)
   const [cancelConfirmOpen, setCancelConfirmOpen] = useState(false)
   const [canceling, setCanceling] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
   const pollInflightRef = useRef(false)
-  const wasOpenRef = useRef(false)
+  const startedRef = useRef(false)
+  const attemptActiveRef = useRef(true)
   const successTimerRef = useRef<number | null>(null)
+  const { stage, order, sessionId } = flow
 
   const refreshCurrentOrder = useCallback(async (manual = false) => {
     if (!order || pollInflightRef.current) {
@@ -96,7 +107,9 @@ export function RechargeDialog({
     }
     if (Date.now() >= new Date(order.expires_at).getTime()) {
       await closeActiveStripePaymentWindow({ clear: true })
-      setStage("timeout")
+      if (attemptActiveRef.current) {
+        setFlow({ stage: "timeout", order, sessionId: null })
+      }
       return
     }
 
@@ -105,10 +118,14 @@ export function RechargeDialog({
       const result = await paymentApi.getOrder(order.order_id)
       if (isPaidStatus(result.status)) {
         await closeActiveStripePaymentWindow({ clear: true })
-        setStage("success")
+        if (attemptActiveRef.current) {
+          setFlow({ stage: "success", order, sessionId: null })
+        }
       } else if (isTerminalFailureStatus(result.status)) {
         await closeActiveStripePaymentWindow({ clear: true })
-        setStage("timeout")
+        if (attemptActiveRef.current) {
+          setFlow({ stage: "timeout", order, sessionId: null })
+        }
       } else if (manual) {
         showToast("支付状态尚未更新，请完成支付后再刷新", "warning")
       }
@@ -157,14 +174,15 @@ export function RechargeDialog({
     config: StripePaymentConfiguration,
     currentUserId: number,
   ) => {
-    setStage("creating")
     let created: CreateOrderResponse | null = null
     try {
       created = await paymentApi.createOrder(buildStripeOrderRequest({
         amount: rechargeAmount,
         orderType: "balance",
       }))
-      setOrder(created)
+      if (!attemptActiveRef.current) {
+        return
+      }
       if (created.payment_type !== "stripe" || !created.client_secret) {
         throw new Error("Stripe 支付通道未返回支付密钥")
       }
@@ -179,32 +197,29 @@ export function RechargeDialog({
         returnUrl: buildStripeConfirmationReturnUrl(created),
         customerEmail: userEmail,
       })
-      setSessionId(session.sessionId)
-      setStage("waiting")
-    } catch (error) {
-      showErrorToast(error)
-      if (created) {
-        setSessionId(null)
-        setStage("waiting")
+      if (attemptActiveRef.current) {
+        setFlow({ stage: "waiting", order: created, sessionId: session.sessionId })
       } else {
-        onOpenChange(false)
+        await closeActiveStripePaymentWindow({ clear: true })
+      }
+    } catch (error) {
+      if (attemptActiveRef.current) {
+        showErrorToast(error)
+        if (created) {
+          setFlow({ stage: "waiting", order: created, sessionId: null })
+        } else {
+          onOpenChange(false)
+        }
       }
     }
   }, [onOpenChange, userEmail])
 
   useEffect(() => {
-    if (!open) {
-      wasOpenRef.current = false
+    if (!open || startedRef.current) {
       return
     }
-    if (wasOpenRef.current) {
-      return
-    }
-    wasOpenRef.current = true
+    startedRef.current = true
 
-    setOrder(null)
-    setSessionId(null)
-    setStage("creating")
     const validation = amount === null
       ? "请输入充值金额"
       : validateStripePaymentAmount(amount, paymentConfig)
@@ -215,8 +230,21 @@ export function RechargeDialog({
     }
     void closeActiveStripePaymentWindow({ clear: true })
       .then(() => createPaymentOrder(amount, paymentConfig, userId))
-      .catch(showErrorToast)
-  }, [amount, createPaymentOrder, onOpenChange, open, order, paymentConfig, stage, userId])
+      .catch((error) => {
+        if (attemptActiveRef.current) {
+          showErrorToast(error)
+          onOpenChange(false)
+        }
+      })
+  }, [amount, createPaymentOrder, onOpenChange, open, paymentConfig, userId])
+
+  useEffect(() => {
+    attemptActiveRef.current = true
+    return () => {
+      attemptActiveRef.current = false
+      void closeActiveStripePaymentWindow({ clear: true })
+    }
+  }, [])
 
   async function handleCancelOrder() {
     if (!order) {
@@ -231,8 +259,6 @@ export function RechargeDialog({
       } else {
         await closeActiveStripePaymentWindow({ clear: true })
         showToast("订单已取消", "success")
-        setOrder(null)
-        setSessionId(null)
         onOpenChange(false)
       }
     } catch (error) {
@@ -258,13 +284,15 @@ export function RechargeDialog({
     onOpenChange(nextOpen)
   }
 
-  const needsReopen = windowState.sessionId !== sessionId
+  const needsReopen = stage === "waiting" && (windowState.sessionId !== sessionId
     || windowState.status === "closed"
-    || windowState.status === "error"
+    || windowState.status === "error")
+
+  const dialogHasContent = hasRechargeDialogContent(stage, order !== null)
 
   return (
     <>
-      <Dialog open={open && stage !== "creating"} onOpenChange={handleDialogOpenChange}>
+      <Dialog open={open && dialogHasContent} onOpenChange={handleDialogOpenChange}>
         <DialogContent size="md">
           {stage === "waiting" && order ? (
             <>

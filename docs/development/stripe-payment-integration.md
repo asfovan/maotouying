@@ -30,7 +30,8 @@
 - 子窗口的 submitted/错误事件仅用于展示；会员权益和钱包到账始终以蜂鸟订单状态为准。
 - Payment Element 打开期间只轮询只读的 `GET /payment/orders/:id`。当前蜂鸟 `/payment/orders/verify` 会在上游查询结果仍为未支付时取消 PaymentIntent，因此禁止在等待付款阶段调用该主动核验接口。
 - APP 同时读取 `/payment/config` 和 `/payment/checkout-info`：全局上下限取前者，Stripe 实例可用性和单通道上下限取后者，`0` 表示该侧不限。缺字段、公钥不一致或范围冲突时禁止创建订单。
-- Tauri 支付窗口的创建和销毁命令保持异步，避开 Windows WebView2 在同步命令中创建窗口的已知死锁（`tauri-apps/wry#583`）；子窗口只额外开放自身 `close` 权限，使支付会话尚未握手或已失效时仍可安全关闭。
+- Tauri 支付窗口的创建和销毁命令保持异步，避开 Windows WebView2 在同步命令中创建窗口的已知死锁（`tauri-apps/wry#583`）；子窗口仅开放事件通信以及居中、显示、聚焦、拖动和关闭所需的最小窗口权限。
+- Windows 支付窗口始终保持无原生装饰，由支付页 Header 提供拖动和关闭；窗口背景先设为应用底色，并在合法会话或错误界面完成两个浏览器绘制帧后再居中显示，避免 WebView2 内容合成前短暂露出原生标题栏。不要使用显示器范围外坐标隐藏窗口，也不要在显示前动态切换 `decorations`。
 - 支付页根据 `pk_test_` / `pk_live_` 明示 Stripe 运行模式；确认失败时仅提取 Stripe 的安全错误字段并转换为可操作的中文提示。
 - 确认按钮使用同步内存锁阻止同一窗口并发调用 `confirmPayment`；若 PaymentIntent 已是 `processing`、`requires_capture` 或 `succeeded`，子窗口只上报“已提交”。
 - 关闭 Stripe 子窗口只影响当前订单，可在仍打开的充值流程中重新打开；主动取消后再次充值始终创建新订单和新 PaymentIntent。

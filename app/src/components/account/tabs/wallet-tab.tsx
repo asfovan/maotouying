@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { AlertTriangle, CheckCircle2, CreditCard, Loader2, RefreshCw } from "lucide-react"
 import { RechargeDialog } from "@/components/account/dialogs/recharge-dialog"
 import { Badge } from "@/components/ui/badge"
@@ -31,10 +31,19 @@ import {
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore, useBalanceState, useProfile } from "@/stores/auth-store"
 import { showErrorToast } from "@/stores/toast-store"
-import type { PaymentOrder, StripePaymentConfiguration } from "@/lib/api/payment"
+import type {
+  CreateOrderResponse,
+  PaymentOrder,
+  StripePaymentConfiguration,
+} from "@/lib/api/payment"
 
 const ORDERS_PAGE_SIZE = 10
 const QUICK_RECHARGE_AMOUNTS = [50, 100, 200, 300] as const
+
+type RechargeAttempt = {
+  id: number
+  amount: number
+}
 
 export function WalletTab() {
   const profile = useProfile()
@@ -47,9 +56,9 @@ export function WalletTab() {
   const [refreshing, setRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [activeSection, setActiveSection] = useState<"balance" | "orders">("balance")
-  const [rechargeOpen, setRechargeOpen] = useState(false)
+  const [rechargeAttempt, setRechargeAttempt] = useState<RechargeAttempt | null>(null)
+  const rechargeAttemptIdRef = useRef(0)
   const [customAmountDraft, setCustomAmountDraft] = useState("")
-  const [rechargeAmount, setRechargeAmount] = useState<number | null>(null)
   const [paymentConfig, setPaymentConfig] = useState<StripePaymentConfiguration | null>(null)
   const [paymentConfigLoading, setPaymentConfigLoading] = useState(true)
   const [paymentConfigError, setPaymentConfigError] = useState<string | null>(null)
@@ -149,14 +158,33 @@ export function WalletTab() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reloadPaymentConfig])
 
+  const beginRecharge = useCallback((amount: number) => {
+    rechargeAttemptIdRef.current += 1
+    setRechargeAttempt({
+      id: rechargeAttemptIdRef.current,
+      amount,
+    })
+  }, [])
+
+  const handleRechargeOpenChange = useCallback((nextOpen: boolean) => {
+    if (!nextOpen) {
+      setRechargeAttempt(null)
+    }
+  }, [])
+
+  const handleRechargeSuccess = useCallback(async (order: CreateOrderResponse) => {
+    setActiveSection("balance")
+    setRechargeSuccessMessage(`充值成功，已到账 ${formatCurrency(order.amount)}。`)
+    await reloadAll({ silent: true, page: 1 })
+  }, [reloadAll])
+
   function handleQuickRechargeAmount(amount: number) {
     if (validateStripePaymentAmount(amount, paymentConfig)) {
       return
     }
     setRechargeSuccessMessage(null)
     setCustomAmountDraft("")
-    setRechargeAmount(amount)
-    setRechargeOpen(true)
+    beginRecharge(amount)
   }
 
   function handleCustomRecharge() {
@@ -168,8 +196,7 @@ export function WalletTab() {
       return
     }
     setRechargeSuccessMessage(null)
-    setRechargeAmount(customAmount)
-    setRechargeOpen(true)
+    beginRecharge(customAmount)
   }
 
   return (
@@ -318,7 +345,7 @@ export function WalletTab() {
                         className="h-10 w-full rounded-[14px] bg-[#EEEEEA] px-4 text-xs font-normal text-[#566B5F] hover:bg-[#E5E3DD] hover:text-[#566B5F]"
                         onClick={() => handleQuickRechargeAmount(amount)}
                         disabled={paymentConfigLoading
-                          || rechargeOpen
+                          || rechargeAttempt !== null
                           || paymentConfig?.balanceDisabled
                           || validateStripePaymentAmount(amount, paymentConfig) !== null}
                       >
@@ -360,7 +387,7 @@ export function WalletTab() {
                       className="h-10 shrink-0 bg-[#566B5F] px-5 text-xs font-normal text-white hover:bg-[#495C52]"
                       onClick={handleCustomRecharge}
                       disabled={customAmount === null
-                        || rechargeOpen
+                        || rechargeAttempt !== null
                         || customAmountError !== null
                         || paymentConfig?.balanceDisabled}
                     >
@@ -500,17 +527,16 @@ export function WalletTab() {
         </>
       ) : null}
 
-      <RechargeDialog
-        open={rechargeOpen}
-        onOpenChange={setRechargeOpen}
-        amount={rechargeAmount}
-        paymentConfig={paymentConfig}
-        onSuccess={async (order) => {
-          setActiveSection("balance")
-          setRechargeSuccessMessage(`充值成功，已到账 ${formatCurrency(order.amount)}。`)
-          await reloadAll({ silent: true, page: 1 })
-        }}
-      />
+      {rechargeAttempt ? (
+        <RechargeDialog
+          key={rechargeAttempt.id}
+          open
+          onOpenChange={handleRechargeOpenChange}
+          amount={rechargeAttempt.amount}
+          paymentConfig={paymentConfig}
+          onSuccess={handleRechargeSuccess}
+        />
+      ) : null}
     </Tabs>
   )
 }

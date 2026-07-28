@@ -1,7 +1,9 @@
 use std::sync::Mutex;
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{
+    webview::Color, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+};
 
 pub const STRIPE_PAYMENT_WINDOW_LABEL: &str = "stripe-payment";
 const STRIPE_PAYMENT_WINDOW_CLOSED_EVENT: &str = "stripe-payment-window-closed";
@@ -90,12 +92,11 @@ pub async fn open_stripe_payment_window(
     .visible(false)
     .decorations(false)
     .skip_taskbar(true)
-    .position(-32_000.0, -32_000.0)
+    .background_color(Color(0xF2, 0xF1, 0xEC, 0xFF))
     .build()
     .map_err(|error| format!("PAYMENT_WINDOW_OPEN_FAILED: {error}"))?;
 
-    *app
-        .state::<StripePaymentWindowState>()
+    *app.state::<StripePaymentWindowState>()
         .binding
         .lock()
         .map_err(|_| "PAYMENT_WINDOW_STATE_POISONED".to_string())? = Some(binding.clone());
