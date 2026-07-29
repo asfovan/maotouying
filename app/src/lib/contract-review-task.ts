@@ -21,6 +21,10 @@ import {
   UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
+import {
+  estimateChatRequestTokens,
+  getEffectiveInputTokenBudget,
+} from "@/lib/llm-context-budget"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { throwIfAborted } from "@/lib/ai-tools/shared/common"
@@ -125,6 +129,10 @@ function asString(value: unknown, fallback = "") {
   return typeof value === "string" ? value.trim() : fallback
 }
 
+function boundedString(value: unknown, fallback: string, maxLength: number): string {
+  return asString(value, fallback).slice(0, maxLength)
+}
+
 function asNullableString(value: unknown) {
   const normalized = asString(value)
   return normalized || null
@@ -142,15 +150,17 @@ function asStringArray(value: unknown) {
 
 function normalizeElements(payload: Record<string, unknown>): ContractElements {
   return {
-    party_a: asString(payload.party_a, "未识别"),
-    party_b: asString(payload.party_b, "未识别"),
-    contract_type: asString(payload.contract_type, "未识别"),
-    subject: asString(payload.subject, "未识别"),
+    party_a: boundedString(payload.party_a, "未识别", 2_000),
+    party_b: boundedString(payload.party_b, "未识别", 2_000),
+    contract_type: boundedString(payload.contract_type, "未识别", 1_000),
+    subject: boundedString(payload.subject, "未识别", 2_000),
     amount: asNullableString(payload.amount),
     start_date: asNullableString(payload.start_date),
     end_date: asNullableString(payload.end_date),
     jurisdiction: asNullableString(payload.jurisdiction),
-    key_obligations: asStringArray(payload.key_obligations),
+    key_obligations: asStringArray(payload.key_obligations)
+      .slice(0, 100)
+      .map((item) => item.slice(0, 1_000)),
   }
 }
 
@@ -161,10 +171,10 @@ function normalizeRisks(payload: Record<string, unknown>): PromptContractRisk[] 
     const severity = asString(risk.severity) as PromptContractRisk["severity"]
     return {
       severity: severity === "high" || severity === "low" ? severity : "medium",
-      category: asString(risk.category, "未分类"),
-      clause_reference: asString(risk.clause_reference, "条款位置未识别"),
-      description: asString(risk.description, "未给出风险说明"),
-      suggestion: asString(risk.suggestion, "未给出修改建议"),
+      category: boundedString(risk.category, "未分类", 300),
+      clause_reference: boundedString(risk.clause_reference, "条款位置未识别", 800),
+      description: boundedString(risk.description, "未给出风险说明", 3_000),
+      suggestion: boundedString(risk.suggestion, "未给出修改建议", 3_000),
     }
   })
 }
@@ -329,6 +339,31 @@ function mergeContractRisks(riskGroups: PromptContractRisk[][]): PromptContractR
     }
   }
   return [...merged.values()].slice(0, 500)
+}
+
+function selectRisksForSummary(
+  config: LlmConfig,
+  elements: ContractElements,
+  risks: PromptContractRisk[],
+): PromptContractRisk[] {
+  const severityOrder: Record<PromptContractRisk["severity"], number> = {
+    high: 0,
+    medium: 1,
+    low: 2,
+  }
+  const ordered = [...risks].sort(
+    (left, right) => severityOrder[left.severity] - severityOrder[right.severity],
+  )
+  const target = Math.floor(getEffectiveInputTokenBudget(config) * 0.65)
+  const selected: PromptContractRisk[] = []
+  for (const risk of ordered) {
+    selected.push(risk)
+    if (estimateChatRequestTokens(buildSummaryMessages(elements, selected)).total > target) {
+      selected.pop()
+      break
+    }
+  }
+  return selected
 }
 
 async function collectModelResponse(
@@ -655,6 +690,7 @@ export async function runContractReviewTask(
     }
     const elements = mergeContractElements(chunkElements)
     const risks = mergeContractRisks(chunkRisks)
+    const summaryRisks = selectRisksForSummary(llmConfig, elements, risks)
 
     updateProgress({
       phase: "analyzing_summary",
@@ -663,11 +699,19 @@ export async function runContractReviewTask(
     })
     const summaryResponse = await collectModelResponse(
       llmConfig,
-      buildSummaryMessages(elements, risks),
+      buildSummaryMessages(elements, summaryRisks, risks.length),
       signal,
     )
     assertWorkflowRunPermit(permit, "contract_review")
     const summary = normalizeSummary(parseJsonObject(summaryResponse))
+    if (risks.some((risk) => risk.severity === "high")) {
+      summary.overall_assessment = "high_risk"
+    } else if (
+      summary.overall_assessment === "low_risk"
+      && risks.some((risk) => risk.severity === "medium")
+    ) {
+      summary.overall_assessment = "medium_risk"
+    }
     const reviewedAt = new Date()
     const reviewResult: ContractReviewResult = { elements, risks, summary }
     const durationMs = getDuration(startedAt)

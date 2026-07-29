@@ -81,7 +81,7 @@ describe("zhenguo body builders", () => {
 
     expect(body.model).toBe("claude-fable-5")
     expect(body.system).toBe("System prompt A\n\nSystem prompt B")
-    expect(body.max_tokens).toBe(25600)
+    expect(body.max_tokens).toBe(32000)
     expect(body.tool_choice).toEqual({ type: "any" })
     expect(body.thinking).toEqual({ type: "adaptive" })
     expect(body.output_config).toEqual({ effort: "xhigh" })
@@ -139,7 +139,7 @@ describe("zhenguo body builders", () => {
 
     expect(body.model).toBe("deepseek-v4-pro")
     expect(body.stream).toBe(true)
-    expect(body.max_tokens).toBe(25600)
+    expect(body.max_tokens).toBe(8192)
     expect(body.thinking).toEqual({ type: "enabled" })
     expect(body.reasoning_effort).toBe("high")
     expect(body.tool_choice).toBe("required")
@@ -253,6 +253,7 @@ describe("zhenguo body builders", () => {
       })
       const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
       expect(body.reasoning).toEqual({ effort: level, summary: "auto" })
+      expect(body.max_output_tokens).toBe(32000)
     }
   })
 

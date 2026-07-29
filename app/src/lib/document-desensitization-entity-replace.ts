@@ -5,6 +5,7 @@ import {
   type DocumentDesensitizationConfig,
   type PreviouslyIdentifiedEntities,
 } from "@/lib/document-desensitization-prompts"
+import { estimateTextTokens } from "@/lib/llm-context-budget"
 
 export interface ExtractedCompanyEntity {
   fullName: string
@@ -662,17 +663,43 @@ export function createDocumentDesensitizationRegistry(): DocumentDesensitization
 
 export function snapshotDocumentDesensitizationRegistry(
   registry: DocumentDesensitizationReplacementRegistry,
+  maxEstimatedTokens = Number.POSITIVE_INFINITY,
 ): PreviouslyIdentifiedEntities {
-  const customByFieldId: Record<string, string[]> = {}
-  for (const [fieldId, values] of registry.customByFieldId) {
-    customByFieldId[fieldId] = [...values]
+  const snapshot: PreviouslyIdentifiedEntities = {
+    persons: [],
+    companies: [],
+    customByFieldId: {},
+  }
+  const fits = () => estimateTextTokens(JSON.stringify(snapshot)) <= maxEstimatedTokens
+
+  for (const company of [...registry.companyAliases.keys()].reverse()) {
+    snapshot.companies.unshift(company)
+    if (!fits()) {
+      snapshot.companies.shift()
+      break
+    }
+  }
+  for (const person of [...registry.personReplacements.keys()].reverse()) {
+    snapshot.persons.unshift(person)
+    if (!fits()) {
+      snapshot.persons.shift()
+      break
+    }
+  }
+  for (const [fieldId, values] of [...registry.customByFieldId.entries()].reverse()) {
+    const selected: string[] = []
+    snapshot.customByFieldId[fieldId] = selected
+    for (const value of [...values].reverse()) {
+      selected.unshift(value)
+      if (!fits()) {
+        selected.shift()
+        break
+      }
+    }
+    if (selected.length === 0) delete snapshot.customByFieldId[fieldId]
   }
 
-  return {
-    persons: [...registry.personReplacements.keys()],
-    companies: [...registry.companyAliases.keys()],
-    customByFieldId,
-  }
+  return snapshot
 }
 
 export function hasEntityExtractionWork(config: DocumentDesensitizationConfig): boolean {

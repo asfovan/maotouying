@@ -334,7 +334,9 @@ export function SettingsView() {
 
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
   const [baiduOcr, setBaiduOcr] = useState<BaiduOcrSettings>(() => ({ ...llmConfig.baiduOcr }))
-  const [maxContextSize, setMaxContextSize] = useState(llmConfig.maxContextSize ?? 204800)
+  const [maxInputContextTokens, setMaxInputContextTokens] = useState(
+    llmConfig.maxInputContextTokens ?? 204800,
+  )
   const [selectedModelPane, setSelectedModelPane] = useState<ModelPaneId>(() => (
     getProviderGroupId(llmConfig.selectedProvider)
   ))
@@ -343,7 +345,7 @@ export function SettingsView() {
   useEffect(() => {
     setApiKeys(normalizeProviderApiKeys(llmConfig.apiKeys))
     setBaiduOcr({ ...llmConfig.baiduOcr })
-    setMaxContextSize(llmConfig.maxContextSize ?? 204800)
+    setMaxInputContextTokens(llmConfig.maxInputContextTokens ?? 204800)
   }, [llmConfig])
 
   useEffect(() => {
@@ -357,11 +359,11 @@ export function SettingsView() {
       ...llmConfig,
       apiKeys: normalizeProviderApiKeys(apiKeys),
       baiduOcr,
-      maxContextSize,
+      maxInputContextTokens,
       ocrApiUrl: OCR_API_URL,
       ocrModel: OCR_MODEL,
     }),
-    [apiKeys, baiduOcr, llmConfig, maxContextSize],
+    [apiKeys, baiduOcr, llmConfig, maxInputContextTokens],
   )
 
   const persistLlmConfig = useCallback(
@@ -612,8 +614,8 @@ export function SettingsView() {
                 />
               ) : (
                 <AdvancedSection
-                  maxContextSize={maxContextSize}
-                  onMaxContextSizeChange={setMaxContextSize}
+                  maxInputContextTokens={maxInputContextTokens}
+                  onMaxInputContextTokensChange={setMaxInputContextTokens}
                   onCommit={commitDraft}
                 />
               )}
@@ -1029,14 +1031,14 @@ export function OcrSection({
 }
 
 interface AdvancedSectionProps {
-  maxContextSize: number
-  onMaxContextSizeChange: (value: number) => void
+  maxInputContextTokens: number
+  onMaxInputContextTokensChange: (value: number) => void
   onCommit: () => void
 }
 
 function AdvancedSection({
-  maxContextSize,
-  onMaxContextSizeChange,
+  maxInputContextTokens,
+  onMaxInputContextTokensChange,
   onCommit,
 }: AdvancedSectionProps) {
   return (
@@ -1046,21 +1048,23 @@ function AdvancedSection({
         description="配置模型调用时的上下文预算。"
       />
       <div className="max-w-sm space-y-2">
-        <Label htmlFor="maxContextSize" className="text-xs font-normal text-muted-foreground">
-          上下文字符预算
+        <Label htmlFor="maxInputContextTokens" className="text-xs font-normal text-muted-foreground">
+          输入上下文上限（估算 token）
         </Label>
         <Input
-          id="maxContextSize"
+          id="maxInputContextTokens"
           type="number"
-          min={1024}
-          step={1024}
-          value={String(maxContextSize)}
+          min={32768}
+          step={4096}
+          value={String(maxInputContextTokens)}
           onBlur={onCommit}
-          onChange={(event) => onMaxContextSizeChange(Number(event.target.value) || 204800)}
+          onChange={(event) => onMaxInputContextTokensChange(
+            Math.max(32768, Number(event.target.value) || 204800),
+          )}
           className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
         />
         <p className="text-[11px] text-muted-foreground">
-          控制单次发送给模型的最大上下文字符数。
+          应用会结合模型上限并预留安全余量；超长对话会自动压缩旧轮次，不会删除本地原文。
         </p>
       </div>
     </section>

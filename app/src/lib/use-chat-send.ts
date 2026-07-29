@@ -16,7 +16,7 @@ import type { MessagePart } from "@/lib/message-parts"
 import type { ToolProgressUpdate } from "@/lib/ai-tools/context"
 import { getRegisteredAiTool } from "@/lib/ai-tools/registry"
 import type { PermissionTag } from "@/lib/permissions"
-import { registerToolResultRef } from "@/lib/tool-result-refs"
+import { canRegisterToolResultRef, registerToolResultRef } from "@/lib/tool-result-refs"
 import { useAppStore } from "@/stores/app-store"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { showToast } from "@/stores/toast-store"
@@ -27,7 +27,6 @@ import {
   type PermissionAskContext,
 } from "@/stores/permission-store"
 import {
-  chatMessagesToLLM,
   useChatStore,
   type MessageReference,
   type AddMessageOptions,
@@ -38,9 +37,12 @@ import { getModel, getProvider, normalizeModel } from "@/lib/zhenguo-models"
 import { useAuthStore } from "@/stores/auth-store"
 import { activateMemoryScope } from "@/lib/memory-runtime"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
+import { prepareChatContext } from "@/lib/chat-context-compaction"
+import type { MessageGenerationMeta } from "@/stores/chat-store"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
+  reuseExistingUserMessage?: boolean
 }
 
 const DOCUMENT_DESENSITIZATION_TERM_PATTERN = /(?:文档)?脱敏|匿名化|去敏/
@@ -107,6 +109,21 @@ export function cancelActiveChatForAuthChange(
   if (conversationId) {
     state.addMessageToConversation(conversationId, "system", message)
   }
+}
+
+export function cancelActiveChatForConversationDeletion(conversationId: string): void {
+  const state = useChatStore.getState()
+  if (state.streamingConversationId !== conversationId) return
+
+  activeRequestId += 1
+  activeStreamBuffer = null
+  activeAbortController?.abort()
+  activeAbortController = null
+  state.failPendingToolCallsInConversation(conversationId, "conversation deleted")
+  state.clearStreamingStatusText()
+  state.clearStreamingContent()
+  state.clearStreamingThinkingBlocks()
+  state.setStreaming(false)
 }
 
 registerAuthenticationRuntimeStopHandler(cancelActiveChatForAuthChange)
@@ -894,6 +911,7 @@ export async function buildSystemMessages(params: {
 export function useChatSend() {
   const setFileTree = useAppStore((state) => state.setFileTree)
   const addMessage = useChatStore((state) => state.addMessage)
+  const addMessageToConversation = useChatStore((state) => state.addMessageToConversation)
   const setStreaming = useChatStore((state) => state.setStreaming)
   const setStreamingStatusText = useChatStore((state) => state.setStreamingStatusText)
   const clearStreamingStatusText = useChatStore((state) => state.clearStreamingStatusText)
@@ -905,7 +923,7 @@ export function useChatSend() {
   const updateMessageToolCall = useChatStore((state) => state.updateMessageToolCall)
   const updateMessageParts = useChatStore((state) => state.updateMessageParts)
   const createConversation = useChatStore((state) => state.createConversation)
-  const maxHistoryMessages = useChatStore((state) => state.maxHistoryMessages)
+  const setCompactionCheckpoint = useChatStore((state) => state.setCompactionCheckpoint)
 
   const finalizeAssistantResponse = useCallback(
     async (content: string, options: SendMessageOptions, conversationId?: string | null) => {
@@ -917,6 +935,7 @@ export function useChatSend() {
           thinkingBlocks: options.thinkingBlocks,
           parts: displayContent.trim() ? [{ type: "text", text: displayContent }] : undefined,
           modelMeta: options.modelMeta,
+          generationMeta: options.generationMeta,
         },
         conversationId,
       )
@@ -980,11 +999,13 @@ export function useChatSend() {
 
       const conversationId = useChatStore.getState().activeConversationId ?? createConversation()
 
-      addMessage("user", text, {
-        displayContent: options.displayContent,
-        mentionedFiles: mentions,
-        skillMeta: options.skillMeta,
-      })
+      if (!options.reuseExistingUserMessage) {
+        addMessageToConversation(conversationId, "user", text, {
+          displayContent: options.displayContent,
+          mentionedFiles: mentions,
+          skillMeta: options.skillMeta,
+        })
+      }
       usePermissionStore.getState().clearSessionDenied()
       clearStreamingContent()
       clearStreamingThinkingBlocks()
@@ -1000,6 +1021,7 @@ export function useChatSend() {
       let finalContent = ""
       let finalThinkingBlocks: ThinkingBlock[] = []
       let toolLimitExceeded = false
+      let generationMeta: MessageGenerationMeta = {}
       let streamBuffer = ""
       let streamFlushTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -1034,7 +1056,7 @@ export function useChatSend() {
         streamFlushTimer = setTimeout(() => {
           streamFlushTimer = null
           flushStreamBuffer()
-        }, 50)
+        }, finalContent.length >= 100_000 ? 200 : finalContent.length >= 20_000 ? 100 : 50)
       }
 
       activeStreamBuffer = {
@@ -1049,7 +1071,9 @@ export function useChatSend() {
       try {
         setStreamingStatusText("正在整理案件上下文...")
         const timelineWriteAllowed = getWorkflowActionDecision("timeline", "execute").allowed
-        const history = useChatStore.getState().getActiveMessages().slice(-maxHistoryMessages)
+        const history = useChatStore.getState().messages.filter(
+          (message) => message.conversationId === conversationId,
+        )
         const systemMessages = await buildSystemMessages({
           currentCase,
           userId: requestUserId,
@@ -1085,11 +1109,6 @@ export function useChatSend() {
           return
         }
 
-        const llmMessages = [
-          ...systemMessages,
-          ...chatMessagesToLLM(history),
-        ]
-
         const availableTools = getAiToolDefinitions("general_chat", {
           providerId: activeLlmConfig.selectedProvider,
           selectedModel: activeLlmConfig.selectedModel,
@@ -1101,9 +1120,32 @@ export function useChatSend() {
           ? availableTools.filter((tool) => tool.function.name === "run_document_desensitization")
           : availableTools
 
-        await runConversation({
+        const preparedContext = await prepareChatContext({
           config: activeLlmConfig,
-          messages: llmMessages,
+          systemMessages,
+          displayMessages: history,
+          tools: requestTools,
+          checkpoint: useChatStore.getState().compactionCheckpoints[conversationId],
+          signal: controller.signal,
+          onProgress: (message) => {
+            if (shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+              setStreamingStatusText(message)
+            }
+          },
+        })
+        generationMeta = preparedContext.generationMeta
+        if (preparedContext.checkpoint) {
+          setCompactionCheckpoint(conversationId, preparedContext.checkpoint)
+        }
+
+        if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+          discardStreamBuffer()
+          return
+        }
+
+        const conversationResult = await runConversation({
+          config: activeLlmConfig,
+          messages: preparedContext.messages,
           tools: requestTools,
           initialToolChoice: directDocumentDesensitization ? "required" : undefined,
           signal: controller.signal,
@@ -1210,7 +1252,7 @@ export function useChatSend() {
 
             const toolCalls = createToolCallRecords(calls)
             const filteredThinkingBlocks = thinkingEnabled ? thinkingBlocks : undefined
-            const messageId = addMessage("assistant", content, {
+            const messageId = addMessageToConversation(conversationId, "assistant", content, {
               toolCalls,
               thinkingBlocks: filteredThinkingBlocks,
               skillMeta: options.skillMeta,
@@ -1241,7 +1283,7 @@ export function useChatSend() {
                 options.skillMeta.folderCoverage = coverage as FolderSkillCoverageReport
               }
             }
-            const refIdPromise = resultHasError(result)
+            const refIdPromise = resultHasError(result) || !canRegisterToolResultRef(call.function.name)
               ? Promise.resolve<string | undefined>(undefined)
               : registerToolResultRef({
                 conversationId,
@@ -1250,7 +1292,14 @@ export function useChatSend() {
                 toolName: call.function.name,
                 args,
                 result,
-              }).then((ref) => ref.refId)
+              })
+                .then((ref) => ref.refId)
+                .catch((error) => {
+                  if (!(error instanceof Error && error.message === "REF_REGISTRY_RESET")) {
+                    console.warn("Failed to register tool result ref:", error)
+                  }
+                  return undefined
+                })
             updateMessageToolCall(messageId, call.id, {
               result,
               endedAt: Date.now(),
@@ -1289,6 +1338,11 @@ export function useChatSend() {
             finalThinkingBlocks = []
             notifyToolCallLimitExceeded(hardLimit)
           },
+          onOutputContinuation: () => {
+            if (shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+              setStreamingStatusText("输出较长，正在自动续写…")
+            }
+          },
           onRoundComplete: (round, hardLimit) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
@@ -1296,6 +1350,11 @@ export function useChatSend() {
             setStreamingStatusText(`已用 ${Math.min(round, hardLimit)} / ${hardLimit} 轮工具调用`)
           },
         })
+        generationMeta = {
+          ...generationMeta,
+          autoContinued: conversationResult.autoContinued,
+          incomplete: conversationResult.incomplete,
+        }
 
         if (!isCurrentChatRequest(requestId, activeRequestId)) {
           discardStreamBuffer()
@@ -1311,6 +1370,7 @@ export function useChatSend() {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
                 modelMeta: requestModelMeta,
+                generationMeta,
               },
               conversationId,
             )
@@ -1330,6 +1390,7 @@ export function useChatSend() {
               ...options,
               thinkingBlocks: finalThinkingBlocks,
               modelMeta: requestModelMeta,
+              generationMeta,
             },
             conversationId,
           )
@@ -1337,7 +1398,11 @@ export function useChatSend() {
           clearStreamingContent()
           setStreaming(false)
           if (toolLimitExceeded) {
-            addMessage("system", "已达到工具硬预算，但模型未返回最终文本；当前任务未完整完成。")
+            addMessageToConversation(
+              conversationId,
+              "system",
+              "已达到工具硬预算，但模型未返回最终文本；当前任务未完整完成。",
+            )
           }
         }
       } catch (error) {
@@ -1355,6 +1420,7 @@ export function useChatSend() {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
                 modelMeta: requestModelMeta,
+                generationMeta,
               },
               conversationId,
             )
@@ -1380,6 +1446,7 @@ export function useChatSend() {
               ...options,
               thinkingBlocks: finalThinkingBlocks,
               modelMeta: requestModelMeta,
+              generationMeta,
             },
             conversationId,
           )
@@ -1392,7 +1459,7 @@ export function useChatSend() {
           showToast(friendlyMessage, "error")
         }
         if (failure.systemMessage) {
-          addMessage("system", failure.systemMessage)
+          addMessageToConversation(conversationId, "system", failure.systemMessage)
         }
       } finally {
         discardStreamBuffer()
@@ -1406,13 +1473,14 @@ export function useChatSend() {
     },
     [
       addMessage,
+      addMessageToConversation,
       appendStreamToken,
       clearStreamingContent,
       clearStreamingStatusText,
       createConversation,
       finalizeAssistantResponse,
       finalizeStream,
-      maxHistoryMessages,
+      setCompactionCheckpoint,
       setStreaming,
       setStreamingStatusText,
       updateMessageToolCall,
@@ -1467,13 +1535,22 @@ export function useChatSend() {
         ? lastUserMessage.skillMeta.systemAddon
           ?? getSkill(lastUserMessage.skillMeta.skillId)?.systemAddon
         : undefined,
+      reuseExistingUserMessage: true,
     })
+  }, [sendMessage])
+
+  const continueMessage = useCallback(async () => {
+    await sendMessage(
+      "请从上一条回答的断点继续，只补充未完成的内容，不要重复已经输出的部分。",
+      { displayContent: "继续生成" },
+    )
   }, [sendMessage])
 
   return {
     sendMessage,
     stopMessage,
     regenerateMessage,
+    continueMessage,
     refreshFileTree,
   }
 }

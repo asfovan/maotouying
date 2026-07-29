@@ -33,6 +33,19 @@ export function setupAutoSave(): () => void {
     const revision = state.persistenceRevision
     const conversations = [...state.conversations]
     const messages = [...state.messages]
+    const conversationRevisions = { ...state.conversationRevisions }
+    const manifestRevision = state.manifestRevision
+    const conversationIdsToWrite = state.loadedConversationIds.filter(
+      (conversationId) =>
+        (conversationRevisions[conversationId] ?? 0)
+        > (state.persistedConversationRevisions[conversationId] ?? 0),
+    )
+    const savedConversationRevisions = Object.fromEntries(
+      conversationIdsToWrite.map((conversationId) => [
+        conversationId,
+        conversationRevisions[conversationId] ?? 0,
+      ]),
+    )
     const existingTimer = timersByCase.get(casePath)
     if (existingTimer) clearTimeout(existingTimer)
 
@@ -41,9 +54,22 @@ export function setupAutoSave(): () => void {
       const previous = writeQueuesByCase.get(casePath) ?? Promise.resolve()
       const next = previous
         .catch(() => {})
-        .then(() => saveChatHistory(casePath, conversations, messages))
+        .then(() => saveChatHistory(casePath, conversations, messages, {
+          activeConversationId: state.activeConversationId ?? null,
+          compactionCheckpoints: { ...(state.compactionCheckpoints ?? {}) },
+          loadedConversationIds: state.loadedConversationIds
+            ? [...state.loadedConversationIds]
+            : conversations.map((conversation) => conversation.id),
+          conversationIdsToWrite,
+        }))
         .then(() => {
-          useChatStore.getState().markPersistenceSaved(casePath, generation, revision)
+          useChatStore.getState().markPersistenceSaved(
+            casePath,
+            generation,
+            revision,
+            savedConversationRevisions,
+            manifestRevision,
+          )
         })
         .catch((error) => {
           console.warn(`Failed to auto-save chat for ${casePath}:`, error)

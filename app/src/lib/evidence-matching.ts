@@ -7,6 +7,7 @@ import {
 import { normalizePath } from "@/lib/path-utils"
 import type { LlmConfig } from "@/stores/app-store"
 import type { EvidenceBook, EvidenceGroup, ProofItem } from "@/types/evidence"
+import { createAppError } from "@/lib/app-error"
 
 export interface EvidenceMatchDocument {
   filePath: string
@@ -236,6 +237,7 @@ export async function matchProofItem({
   let assistantContent = ""
   let toolCalls: ToolCallRequest[] = []
   let streamError: Error | null = null
+  let finishReason: "stop" | "tool_calls" | "length" | null = null
 
   await streamChat(
     llmConfig,
@@ -251,6 +253,9 @@ export async function matchProofItem({
       onError: (error) => {
         streamError = error
       },
+      onFinishReason: (reason) => {
+        finishReason = reason
+      },
     },
     {
       signal,
@@ -262,6 +267,13 @@ export async function matchProofItem({
 
   if (streamError) {
     throw streamError
+  }
+  if (finishReason === "length") {
+    throw createAppError(
+      "INPUT_TOO_HEAVY",
+      "证据匹配结果达到模型输出上限，当前证明条目未写入，避免保存不完整匹配。",
+      { hint: "请减少单次候选材料数量或改用输出上限更高的模型后重试。" },
+    )
   }
 
   const payload = parseToolPayload(toolCalls) ?? parseJsonObject(assistantContent)

@@ -4,6 +4,7 @@ import type { Conversation, DisplayMessage } from "@/stores/chat-store"
 const mocks = vi.hoisted(() => ({
   createDirectory: vi.fn(),
   deleteFile: vi.fn(),
+  listDirectory: vi.fn(),
   readJsonFile: vi.fn(),
   writeJsonFile: vi.fn(),
 }))
@@ -11,6 +12,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("@/commands/fs", () => ({
   createDirectory: mocks.createDirectory,
   deleteFile: mocks.deleteFile,
+  listDirectory: mocks.listDirectory,
 }))
 
 vi.mock("@/lib/json-file-store", () => ({
@@ -34,65 +36,134 @@ const messages: DisplayMessage[] = [
   },
 ]
 
-describe("chat A/B snapshots", () => {
+describe("chat v3 persistence", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.createDirectory.mockResolvedValue(undefined)
     mocks.deleteFile.mockResolvedValue(undefined)
+    mocks.listDirectory.mockResolvedValue([])
     mocks.writeJsonFile.mockResolvedValue(undefined)
   })
 
   it("writes the message snapshot before committing the manifest", async () => {
-    mocks.readJsonFile.mockResolvedValue(null)
-
     await saveChatHistory("E:\\cases\\demo", conversations, messages)
 
-    expect(mocks.deleteFile).toHaveBeenCalledWith("E:/cases/demo/.zhenguo/chats/a")
-    expect(mocks.createDirectory).toHaveBeenCalledWith("E:/cases/demo/.zhenguo/chats/a")
+    expect(mocks.createDirectory).toHaveBeenCalledWith("E:/cases/demo/.zhenguo/chats/v3")
     expect(mocks.writeJsonFile.mock.calls).toEqual([
-      ["E:/cases/demo/.zhenguo/chats/a/conv-1.json", messages],
+      [
+        "E:/cases/demo/.zhenguo/chats/v3/conv-1.json",
+        {
+          schemaVersion: 3,
+          conversationId: "conv-1",
+          messages,
+        },
+      ],
       [
         "E:/cases/demo/.zhenguo/conversations.json",
         {
-          schemaVersion: 2,
-          revision: "a",
+          schemaVersion: 3,
           conversations,
+          activeConversationId: "conv-1",
         },
       ],
     ])
   })
 
-  it("alternates revisions so the prior complete snapshot remains available", async () => {
-    mocks.readJsonFile.mockResolvedValue({
-      schemaVersion: 2,
-      revision: "a",
-      conversations,
+  it("does not overwrite conversation files that have not been loaded", async () => {
+    const allConversations = [
+      ...conversations,
+      { id: "conv-2", title: "会话二", createdAt: 4, updatedAt: 5 },
+    ]
+    await saveChatHistory("/cases/demo", allConversations, messages, {
+      loadedConversationIds: ["conv-1"],
+      activeConversationId: "conv-1",
     })
 
-    await saveChatHistory("/cases/demo", conversations, messages)
-
-    expect(mocks.deleteFile).toHaveBeenCalledWith("/cases/demo/.zhenguo/chats/b")
-    expect(mocks.writeJsonFile).toHaveBeenLastCalledWith(
-      "/cases/demo/.zhenguo/conversations.json",
-      expect.objectContaining({ revision: "b" }),
+    expect(mocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/chats/v3/conv-1.json",
+      expect.any(Object),
+    )
+    expect(mocks.writeJsonFile).not.toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/chats/v3/conv-2.json",
+      expect.anything(),
     )
   })
 
-  it("loads only the revision referenced by the committed manifest", async () => {
+  it("prunes unreferenced v3 conversation files only after committing the manifest", async () => {
+    mocks.listDirectory.mockResolvedValue([
+      {
+        name: "conv-1.json",
+        path: "/cases/demo/.zhenguo/chats/v3/conv-1.json",
+        is_dir: false,
+      },
+      {
+        name: "deleted-conversation.json",
+        path: "/cases/demo/.zhenguo/chats/v3/deleted-conversation.json",
+        is_dir: false,
+      },
+      {
+        name: "deleted-conversation.json.bak",
+        path: "/cases/demo/.zhenguo/chats/v3/deleted-conversation.json.bak",
+        is_dir: false,
+      },
+    ])
+
+    await saveChatHistory("/cases/demo", conversations, messages)
+
+    expect(mocks.deleteFile).toHaveBeenCalledOnce()
+    expect(mocks.deleteFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/chats/v3/deleted-conversation.json",
+    )
+    const manifestWriteOrder = mocks.writeJsonFile.mock.invocationCallOrder[1]!
+    expect(mocks.deleteFile.mock.invocationCallOrder[0]).toBeGreaterThan(manifestWriteOrder)
+  })
+
+  it("loads only the active conversation referenced by the v3 manifest", async () => {
     mocks.readJsonFile.mockImplementation(async (path: string) => {
       if (path.endsWith("conversations.json")) {
-        return { schemaVersion: 2, revision: "b", conversations }
+        return { schemaVersion: 3, activeConversationId: "conv-1", conversations }
       }
-      if (path.endsWith("chats/b/conv-1.json")) {
-        return messages
+      if (path.endsWith("chats/v3/conv-1.json")) {
+        return { schemaVersion: 3, conversationId: "conv-1", messages }
       }
       throw new Error(`Unexpected path: ${path}`)
     })
 
-    await expect(loadChatHistory("/cases/demo")).resolves.toEqual({
+    await expect(loadChatHistory("/cases/demo")).resolves.toMatchObject({
       conversations,
       messages,
+      activeConversationId: "conv-1",
+      compactionCheckpoints: {},
+      loadedConversationIds: ["conv-1"],
     })
+  })
+
+  it("rejects a v3 manifest whose committed conversation file is missing", async () => {
+    mocks.readJsonFile.mockImplementation(async (path: string) => {
+      if (path.endsWith("conversations.json")) {
+        return { schemaVersion: 3, activeConversationId: "conv-1", conversations }
+      }
+      return null
+    })
+
+    await expect(loadChatHistory("/cases/demo"))
+      .rejects.toThrow("聊天快照不完整")
+  })
+
+  it("rejects messages stored under the wrong v3 conversation file", async () => {
+    mocks.readJsonFile.mockImplementation(async (path: string) => {
+      if (path.endsWith("conversations.json")) {
+        return { schemaVersion: 3, activeConversationId: "conv-1", conversations }
+      }
+      return {
+        schemaVersion: 3,
+        conversationId: "conv-1",
+        messages: [{ ...messages[0], conversationId: "conv-other" }],
+      }
+    })
+
+    await expect(loadChatHistory("/cases/demo"))
+      .rejects.toThrow("不属于会话 conv-1")
   })
 
   it("keeps custom skill snapshots while remaining compatible with old skill history", async () => {
@@ -197,7 +268,7 @@ describe("chat A/B snapshots", () => {
     mocks.readJsonFile.mockResolvedValue(null)
     await saveChatHistory("/cases/demo", conversations, modelMessages)
 
-    const snapshot = mocks.writeJsonFile.mock.calls[0]?.[1] as DisplayMessage[]
+    const snapshot = (mocks.writeJsonFile.mock.calls[0]?.[1] as { messages: DisplayMessage[] }).messages
     expect(snapshot[0]?.modelMeta).toEqual({
       providerId: "openai",
       modelId: "gpt-5.6-terra",
@@ -244,7 +315,7 @@ describe("chat A/B snapshots", () => {
 
     await saveChatHistory("/cases/demo", conversations, withAnalysis)
 
-    const snapshot = mocks.writeJsonFile.mock.calls[0]?.[1] as DisplayMessage[]
+    const snapshot = (mocks.writeJsonFile.mock.calls[0]?.[1] as { messages: DisplayMessage[] }).messages
     expect(snapshot[0]?.parts?.[0]).toEqual(expect.objectContaining({
       resultId: "small",
       payload: expect.objectContaining({ type: "contract_review" }),
@@ -255,5 +326,57 @@ describe("chat A/B snapshots", () => {
       analysisType: "timeline_extraction",
       summary: "large",
     })
+  })
+
+  it("persists complete histories without the legacy 100-message truncation", async () => {
+    const longHistory = Array.from({ length: 150 }, (_, index) => ({
+      ...messages[0]!,
+      id: `message-${index + 1}`,
+      timestamp: index + 1,
+    }))
+
+    await saveChatHistory("/cases/demo", conversations, longHistory)
+
+    const file = mocks.writeJsonFile.mock.calls[0]?.[1] as { messages: DisplayMessage[] }
+    expect(file.messages).toHaveLength(150)
+  })
+
+  it("stores compaction checkpoints but drops ephemeral tool-result refs", async () => {
+    const checkpoint = {
+      schemaVersion: 1 as const,
+      summary: "历史摘要",
+      summarizedThroughMessageId: "message-1",
+      summarizedThroughTimestamp: 3,
+      sourceMessageCount: 1,
+      createdAt: 10,
+      updatedAt: 11,
+      providerId: "openai" as const,
+      modelId: "gpt-5.6-luna",
+      strategy: "model" as const,
+    }
+    const withRef: DisplayMessage[] = [{
+      ...messages[0]!,
+      role: "assistant",
+      toolCalls: [{
+        id: "call-1",
+        name: "read_file",
+        arguments: { path: "materials/a.md" },
+        refId: "ref-ephemeral",
+        result: "content",
+        startedAt: 1,
+        endedAt: 2,
+      }],
+    }]
+
+    await saveChatHistory("/cases/demo", conversations, withRef, {
+      compactionCheckpoints: { "conv-1": checkpoint },
+    })
+
+    const file = mocks.writeJsonFile.mock.calls[0]?.[1] as {
+      compactionCheckpoint?: typeof checkpoint
+      messages: DisplayMessage[]
+    }
+    expect(file.compactionCheckpoint).toEqual(checkpoint)
+    expect(file.messages[0]?.toolCalls?.[0]?.refId).toBeUndefined()
   })
 })

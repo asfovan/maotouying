@@ -118,7 +118,7 @@ describe("system secure credential migration", () => {
       selectedProvider: "openai",
       selectedModel: "gpt-5.6-luna",
       thinkingLevel: "off",
-      maxContextSize: 204800,
+      maxInputContextTokens: 204800,
       apiKeys: {
         openai: "openai-secret",
         anthropic: "",
@@ -172,7 +172,7 @@ describe("system secure credential migration", () => {
       selectedProvider: "glm",
       selectedModel: "glm-5.1",
       thinkingEnabled: true,
-      maxContextSize: 204800,
+      maxInputContextTokens: 204800,
     })
 
     await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
@@ -253,7 +253,7 @@ describe("system secure credential migration", () => {
       thinkingLevelsByModel: {
         "deepseek:deepseek-v4-pro": "high",
       },
-      maxContextSize: 204800,
+      maxInputContextTokens: 204800,
       ocrApiUrl: "",
       ocrModel: "",
       baiduOcr: {
@@ -359,7 +359,7 @@ describe("system secure credential migration", () => {
       selectedModel: "gpt-5.6-luna",
       effortLevel: "xhigh",
       thinkingLevel: "off",
-      maxContextSize: 204800,
+      maxInputContextTokens: 204800,
       ocrApiUrl: "",
       ocrModel: "",
       baiduOcr: {

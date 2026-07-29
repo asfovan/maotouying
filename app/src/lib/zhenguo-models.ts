@@ -45,6 +45,8 @@ export interface ModelDef {
   label: string
   reasoningControl: ReasoningControl
   webSearch: WebSearchMode
+  maxInputTokens: number
+  maxOutputTokens: number
 }
 
 export const PROVIDERS: readonly ProviderDef[] = [
@@ -60,18 +62,24 @@ export const PROVIDERS: readonly ProviderDef[] = [
         label: "gpt-5.6-luna",
         reasoningControl: "effort",
         webSearch: "native",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 32_000,
       },
       {
         id: "gpt-5.6-terra",
         label: "gpt-5.6-terra",
         reasoningControl: "effort",
         webSearch: "native",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 32_000,
       },
       {
         id: "gpt-5.6-sol",
         label: "gpt-5.6-sol",
         reasoningControl: "effort",
         webSearch: "native",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 32_000,
       },
     ],
     defaultModel: "gpt-5.6-luna",
@@ -88,12 +96,16 @@ export const PROVIDERS: readonly ProviderDef[] = [
         label: "Opus 4.8",
         reasoningControl: "effort",
         webSearch: "unsupported",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 32_000,
       },
       {
         id: "claude-fable-5",
         label: "Fable 5",
         reasoningControl: "effort",
         webSearch: "unsupported",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 32_000,
       },
     ],
     defaultModel: "claude-opus-4-8",
@@ -111,12 +123,16 @@ export const PROVIDERS: readonly ProviderDef[] = [
         label: "glm-5.1",
         reasoningControl: "toggle",
         webSearch: "application",
+        maxInputTokens: 200_000,
+        maxOutputTokens: 32_000,
       },
       {
         id: "glm-5.2",
         label: "glm-5.2",
         reasoningControl: "toggle",
         webSearch: "application",
+        maxInputTokens: 200_000,
+        maxOutputTokens: 32_000,
       },
     ],
     defaultModel: "glm-5.1",
@@ -134,12 +150,16 @@ export const PROVIDERS: readonly ProviderDef[] = [
         label: "M2.7",
         reasoningControl: "toggle",
         webSearch: "unsupported",
+        maxInputTokens: 196_608,
+        maxOutputTokens: 32_000,
       },
       {
         id: "MiniMax-M3",
         label: "M3",
         reasoningControl: "toggle",
         webSearch: "unsupported",
+        maxInputTokens: 512_000,
+        maxOutputTokens: 32_000,
       },
     ],
     defaultModel: "MiniMax-M2.7",
@@ -157,12 +177,16 @@ export const PROVIDERS: readonly ProviderDef[] = [
         label: "V4-pro",
         reasoningControl: "toggle",
         webSearch: "unsupported",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 8_192,
       },
       {
         id: "deepseek-v4-flash",
         label: "V4-flash",
         reasoningControl: "toggle",
         webSearch: "unsupported",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 8_192,
       },
     ],
     defaultModel: "deepseek-v4-pro",

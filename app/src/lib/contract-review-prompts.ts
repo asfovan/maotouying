@@ -243,6 +243,7 @@ export function buildContractChunkMessages(
 export function buildSummaryMessages(
   elements: ContractElements,
   risks: ContractRisk[],
+  totalRiskCount = risks.length,
 ): ChatMessage[] {
   return [
     {
@@ -266,6 +267,9 @@ export function buildSummaryMessages(
         JSON.stringify(elements, null, 2),
         "风险扫描结果：",
         JSON.stringify({ risks }, null, 2),
+        ...(totalRiskCount > risks.length
+          ? [`风险总数为 ${totalRiskCount}，以上按严重程度优先纳入 ${risks.length} 条；不得据此降低整体风险等级。`]
+          : []),
         "请仅基于以上已分块提取并去重的结构化结果生成综合评估。",
       ].join("\n\n"),
     },

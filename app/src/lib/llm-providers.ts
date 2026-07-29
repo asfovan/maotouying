@@ -13,6 +13,7 @@ import {
   parseContentToolCallsFromText,
   stripContentToolCallBlocks,
 } from "@/lib/content-tool-call-parser"
+import { getMaxOutputTokens } from "@/lib/llm-context-budget"
 
 function thinkingActive(level: ThinkingLevel): boolean {
   return level !== "off"
@@ -77,6 +78,7 @@ export type StreamEvent =
 export interface BuildBodyOptions {
   toolChoice?: "auto" | "none" | "required"
   tools?: ToolDefinition[]
+  maxOutputTokens?: number
 }
 
 interface ResponseChoice {
@@ -116,10 +118,6 @@ function safeParseJsonObject(input: string): Record<string, unknown> {
   } catch {
     return {}
   }
-}
-
-function getMaxOutputTokens(config: LlmConfig): number {
-  return Math.min(Math.max(Math.floor(config.maxContextSize / 8), 4096), 32000)
 }
 
 function getSelectedApiKey(config: LlmConfig): string {
@@ -273,7 +271,7 @@ function buildAnthropicMessagesBody(
 
   const body: Record<string, unknown> = {
     model,
-    max_tokens: getMaxOutputTokens(config),
+    max_tokens: getMaxOutputTokens(config, options.maxOutputTokens),
     stream: true,
     messages: anthropicMessages,
   }
@@ -641,7 +639,7 @@ function buildChatCompletionsBody(
     model,
     messages: chatMessages,
     stream: true,
-    max_tokens: getMaxOutputTokens(config),
+    max_tokens: getMaxOutputTokens(config, options.maxOutputTokens),
   }
 
   applyOpenAIChatThinkingParams(body, provider.id, getModelThinkingLevel(config))
@@ -873,6 +871,7 @@ function buildResponsesBody(
     model,
     stream: true,
     store: false,
+    max_output_tokens: getMaxOutputTokens(config, options.maxOutputTokens),
     input,
   }
 

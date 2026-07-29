@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LlmConfig } from "@/stores/app-store"
 import type { StreamCallbacks } from "@/lib/llm-client"
 import { runConversation } from "@/lib/ai-tool-runner"
+import { LlmContextBudgetExceededError } from "@/lib/llm-context-budget"
 
 const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
@@ -23,7 +24,7 @@ const config = {
     minimax: "",
     deepseek: "",
   },
-  maxContextSize: 100000,
+  maxInputContextTokens: 100000,
   selectedProvider: "openai",
   selectedModel: "gpt-5.6-luna",
   thinkingLevel: "off",
@@ -73,6 +74,90 @@ describe("ai-tool-runner", () => {
     })
 
     expect(toolChoices).toEqual(["required", undefined])
+  })
+
+  it("automatically continues one truncated final answer and reports completion metadata", async () => {
+    let request = 0
+    const content: string[] = []
+    const toolChoices: Array<unknown> = []
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks, options?: { toolChoice?: string }) => {
+        request += 1
+        toolChoices.push(options?.toolChoice)
+        callbacks.onToken(request === 1 ? "前半段" : "后半段")
+        callbacks.onFinishReason?.(request === 1 ? "length" : "stop")
+        callbacks.onDone()
+      },
+    )
+
+    const result = await runConversation({
+      config,
+      messages: [{ role: "user", content: "生成长回答" }],
+      tools: [],
+      executeToolCall: vi.fn(async () => ""),
+      onAssistantContent: (token) => content.push(token),
+    })
+
+    expect(content.join("")).toBe("前半段后半段")
+    expect(toolChoices).toEqual([undefined, "none"])
+    expect(result).toEqual({
+      finishReason: "stop",
+      autoContinued: true,
+      incomplete: false,
+    })
+  })
+
+  it("marks an answer incomplete when the single automatic continuation is also truncated", async () => {
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onToken("partial")
+        callbacks.onFinishReason?.("length")
+        callbacks.onDone()
+      },
+    )
+
+    const result = await runConversation({
+      config,
+      messages: [{ role: "user", content: "生成超长回答" }],
+      tools: [],
+      executeToolCall: vi.fn(async () => ""),
+    })
+
+    expect(mocks.streamChat).toHaveBeenCalledTimes(2)
+    expect(result).toMatchObject({ autoContinued: true, incomplete: true })
+  })
+
+  it("keeps the partial answer available when continuation context no longer fits", async () => {
+    let request = 0
+    const content: string[] = []
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        request += 1
+        if (request === 1) {
+          callbacks.onToken("已生成的前半段")
+          callbacks.onFinishReason?.("length")
+        } else {
+          callbacks.onError(new LlmContextBudgetExceededError(40_000, 30_000))
+        }
+        callbacks.onDone()
+      },
+    )
+
+    const result = await runConversation({
+      config,
+      messages: [{ role: "user", content: "生成超长回答" }],
+      tools: [],
+      executeToolCall: vi.fn(async () => ""),
+      onAssistantContent: (token) => content.push(token),
+    })
+
+    expect(content.join("")).toBe("已生成的前半段")
+    expect(result).toEqual({
+      finishReason: "length",
+      autoContinued: true,
+      incomplete: true,
+    })
   })
 
   it("returns a DOOM_LOOP tool result on the third identical tool call", async () => {

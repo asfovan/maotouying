@@ -37,6 +37,10 @@ describe("chat-store", () => {
       persistenceReady: true,
       persistenceRevision: 0,
       persistedRevision: 0,
+      conversationRevisions: {},
+      persistedConversationRevisions: {},
+      manifestRevision: 0,
+      persistedManifestRevision: 0,
     })
   })
 
@@ -108,6 +112,8 @@ describe("chat-store", () => {
       "已有内容",
     )
 
+    const revisionBeforeSwitch = useChatStore.getState().persistenceRevision
+    const manifestRevisionBeforeSwitch = useChatStore.getState().manifestRevision
     const result = useChatStore.getState().startNewConversation()
 
     expect(result).toEqual({
@@ -116,6 +122,42 @@ describe("chat-store", () => {
     })
     expect(useChatStore.getState().activeConversationId).toBe(emptyConversationId)
     expect(useChatStore.getState().conversations).toHaveLength(2)
+    expect(useChatStore.getState().persistenceRevision).toBe(revisionBeforeSwitch + 1)
+    expect(useChatStore.getState().manifestRevision).toBe(manifestRevisionBeforeSwitch + 1)
+  })
+
+  it("tracks saved conversation and manifest revisions without hiding later edits", () => {
+    useChatStore.getState().hydrateCaseHistory(
+      "E:/cases/demo",
+      [{ id: "conv", title: "会话", createdAt: 1, updatedAt: 1 }],
+      [],
+      "conv",
+      {},
+      ["conv"],
+    )
+    useChatStore.getState().addMessage("user", "第一版")
+    const savedRevision = useChatStore.getState().persistenceRevision
+    const savedConversationRevision = useChatStore.getState().conversationRevisions.conv
+    const savedManifestRevision = useChatStore.getState().manifestRevision
+
+    useChatStore.getState().addMessage("assistant", "第二版")
+    useChatStore.getState().markPersistenceSaved(
+      "E:/cases/demo",
+      useChatStore.getState().persistenceGeneration,
+      savedRevision,
+      { conv: savedConversationRevision },
+      savedManifestRevision,
+    )
+
+    expect(useChatStore.getState()).toMatchObject({
+      persistedRevision: savedRevision,
+      persistedConversationRevisions: { conv: savedConversationRevision },
+      persistedManifestRevision: savedManifestRevision,
+    })
+    expect(useChatStore.getState().conversationRevisions.conv)
+      .toBeGreaterThan(savedConversationRevision)
+    expect(useChatStore.getState().manifestRevision)
+      .toBeGreaterThan(savedManifestRevision)
   })
 
   it("adds a message to a specific conversation without depending on the active conversation", () => {
@@ -576,5 +618,36 @@ describe("chat-store", () => {
         expect(toolResultIds.has(toolCall.id)).toBe(true)
       }
     }
+  })
+
+  it("does not resend display-only system notices as privileged LLM messages", () => {
+    const messages = chatMessagesToLLM([
+      {
+        id: "system-1",
+        role: "system",
+        content: "请求失败：网络错误",
+        timestamp: 1,
+        conversationId: "conv",
+      },
+      {
+        id: "user-1",
+        role: "user",
+        content: "继续分析",
+        timestamp: 2,
+        conversationId: "conv",
+      },
+    ])
+
+    expect(messages).toEqual([{ role: "user", content: "继续分析" }])
+  })
+
+  it("does not create an orphan assistant message after its streaming conversation is deleted", () => {
+    const conversationId = useChatStore.getState().createConversation()
+    useChatStore.getState().setStreaming(true, conversationId)
+    useChatStore.getState().deleteConversation(conversationId)
+    useChatStore.getState().finalizeStream("迟到的流式内容", undefined, conversationId)
+
+    expect(useChatStore.getState().messages).toEqual([])
+    expect(useChatStore.getState().isStreaming).toBe(false)
   })
 })

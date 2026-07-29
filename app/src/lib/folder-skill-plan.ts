@@ -9,6 +9,10 @@ import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import type { Skill } from "@/lib/skill-types"
 import {
+  estimateTextTokens,
+  getEffectiveInputTokenBudget,
+} from "@/lib/llm-context-budget"
+import {
   FOLDER_SKILL_BATCH_SIZE,
   FOLDER_SKILL_CONFIRM_FILE_COUNT,
   FOLDER_SKILL_CONFIRM_PDF_PAGES,
@@ -82,14 +86,51 @@ function parsePlannerResponse(content: string): FolderSkillStrategyDecision | nu
   }
 }
 
-function plannerMessages(input: PlannerInput): ChatMessage[] {
+function truncateTextToTokens(text: string, maxTokens: number): string {
+  if (estimateTextTokens(text) <= maxTokens) return text
+  let low = 0
+  let high = text.length
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (estimateTextTokens(text.slice(0, middle)) <= maxTokens) low = middle
+    else high = middle - 1
+  }
+  return `${text.slice(0, low)}\n[内容已按规划器 token 预算截断]`
+}
+
+function plannerMessages(input: PlannerInput, config: LlmConfig): ChatMessage[] {
   const extensions = new Map<string, number>()
   for (const file of input.workload.files) {
     extensions.set(file.extension || "无扩展名", (extensions.get(file.extension || "无扩展名") ?? 0) + 1)
   }
-  const paths = input.workload.files
-    .slice(0, MAX_PLANNER_PATHS)
-    .map((file) => file.relativePath)
+  const effectiveBudget = getEffectiveInputTokenBudget(config)
+  const perTextBudget = Math.max(2_000, Math.floor(effectiveBudget * 0.18))
+  const payload = {
+    skillName: input.skillName,
+    skillDescription: truncateTextToTokens(input.skillDescription, perTextBudget),
+    renderedWorkflow: truncateTextToTokens(input.renderedWorkflow, perTextBudget),
+    statistics: {
+      totalFiles: input.workload.totalFiles,
+      supportedFiles: input.workload.supportedFiles,
+      unsupportedFiles: input.workload.unsupportedFiles,
+      unreadableFiles: input.workload.unreadableFiles,
+      totalBytes: input.workload.totalBytes,
+      pdfFiles: input.workload.pdfFiles,
+      pdfTotalPages: input.workload.pdfTotalPages,
+      extensions: Object.fromEntries(extensions),
+    },
+    paths: [] as string[],
+    pathsTruncated: false,
+  }
+  const payloadBudget = Math.max(4_000, Math.floor(effectiveBudget * 0.65))
+  for (const file of input.workload.files.slice(0, MAX_PLANNER_PATHS)) {
+    payload.paths.push(file.relativePath)
+    if (estimateTextTokens(JSON.stringify(payload)) > payloadBudget) {
+      payload.paths.pop()
+      break
+    }
+  }
+  payload.pathsTruncated = input.workload.files.length > payload.paths.length
 
   return [
     {
@@ -103,23 +144,7 @@ function plannerMessages(input: PlannerInput): ChatMessage[] {
     },
     {
       role: "user",
-      content: JSON.stringify({
-        skillName: input.skillName,
-        skillDescription: input.skillDescription,
-        renderedWorkflow: input.renderedWorkflow,
-        statistics: {
-          totalFiles: input.workload.totalFiles,
-          supportedFiles: input.workload.supportedFiles,
-          unsupportedFiles: input.workload.unsupportedFiles,
-          unreadableFiles: input.workload.unreadableFiles,
-          totalBytes: input.workload.totalBytes,
-          pdfFiles: input.workload.pdfFiles,
-          pdfTotalPages: input.workload.pdfTotalPages,
-          extensions: Object.fromEntries(extensions),
-        },
-        paths,
-        pathsTruncated: input.workload.files.length > paths.length,
-      }),
+      content: JSON.stringify(payload),
     },
   ]
 }
@@ -134,9 +159,10 @@ async function callMetadataPlanner(
   }
   let response = ""
   let streamError: Error | null = null
+  let finishReason: "stop" | "tool_calls" | "length" | null = null
   await streamChat(
     config,
-    plannerMessages(input),
+    plannerMessages(input, config),
     {
       onToken: (token) => {
         response += token
@@ -145,12 +171,16 @@ async function callMetadataPlanner(
       onError: (error) => {
         streamError = error
       },
+      onFinishReason: (reason) => {
+        finishReason = reason
+      },
     },
     { signal },
   )
   if (streamError) {
     throw streamError
   }
+  if (finishReason === "length") return null
   return parsePlannerResponse(response)
 }
 

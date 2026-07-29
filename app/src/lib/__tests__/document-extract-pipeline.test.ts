@@ -49,7 +49,7 @@ const llmConfig = {
     minimax: "",
     deepseek: "",
   },
-  maxContextSize: 204800,
+  maxInputContextTokens: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.6-luna",
   thinkingLevel: "off",

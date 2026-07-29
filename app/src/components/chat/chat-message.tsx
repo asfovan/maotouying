@@ -1,5 +1,5 @@
-import { useCallback, useState } from "react"
-import { Check, Copy, Info, Loader2, RefreshCw } from "lucide-react"
+import { memo, useCallback, useState } from "react"
+import { Check, Copy, Info, Loader2, RefreshCw, TextSelect } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
 import {
@@ -40,6 +40,7 @@ interface ChatMessageProps {
   message: DisplayMessage
   isLastAssistant?: boolean
   onRegenerate?: () => void
+  onContinue?: () => void
   onSaved?: (savedPath: string) => void
 }
 
@@ -79,10 +80,11 @@ function shouldRenderToolCallMessage(message: DisplayMessage): boolean {
   )
 }
 
-export function ChatMessage({
+export const ChatMessage = memo(function ChatMessage({
   message,
   isLastAssistant = false,
   onRegenerate,
+  onContinue,
   onSaved,
 }: ChatMessageProps) {
   const isUser = message.role === "user"
@@ -139,7 +141,12 @@ export function ChatMessage({
           isUser ? "max-w-[90%] sm:max-w-[75%]" : "w-full",
         )}
       >
-        {isAssistant ? <ChatModelMarker modelMeta={message.modelMeta} /> : null}
+        {isAssistant ? (
+          <div className="flex flex-wrap items-center gap-2">
+            <ChatModelMarker modelMeta={message.modelMeta} />
+            <ChatContextMarker message={message} />
+          </div>
+        ) : null}
 
         {isAssistant && message.thinkingBlocks?.length ? (
           <ThinkingBlock
@@ -208,6 +215,13 @@ export function ChatMessage({
                 ariaHidden={!hovered}
               />
             )}
+            {isFinalTextOutput && isLastAssistant && message.generationMeta?.incomplete && onContinue ? (
+              <ChatMessageActionButton
+                icon={TextSelect}
+                label="继续生成"
+                onClick={onContinue}
+              />
+            ) : null}
             {isFinalTextOutput ? (
               <AssistantMessageTimestamp timestamp={message.timestamp} />
             ) : null}
@@ -232,6 +246,45 @@ export function ChatMessage({
         />
       )}
     </div>
+  )
+})
+
+function ChatContextMarker({ message }: { message: DisplayMessage }) {
+  const meta = message.generationMeta
+  if (!meta?.contextCompacted && !meta?.autoContinued) {
+    return null
+  }
+
+  const label = meta.compactionFallback
+    ? "已裁剪旧轮次"
+    : meta.contextCompacted
+      ? "已压缩上下文"
+      : "已自动续写"
+  const before = meta.estimatedInputTokensBefore?.toLocaleString()
+  const after = meta.estimatedInputTokensAfter?.toLocaleString()
+
+  return (
+    <Tooltip>
+      <TooltipTrigger
+        render={
+          <Marker className="w-fit cursor-default gap-1.5 text-xs text-muted-foreground/80 outline-none focus-visible:ring-2 focus-visible:ring-ring" />
+        }
+      >
+        <MarkerIcon className="size-3.5">
+          <TextSelect className="size-3.5" />
+        </MarkerIcon>
+        <MarkerContent>{label}</MarkerContent>
+      </TooltipTrigger>
+      <TooltipContent className="max-w-72 leading-5">
+        {meta.compactionFallback
+          ? "自动摘要未成功，本次请求按完整对话轮次省略了较早内容；本地原消息仍完整保留。"
+          : meta.contextCompacted
+            ? "较早轮次已整理为低可信历史摘要；本地原消息仍完整保留。"
+            : "回答达到单次输出上限后，应用已自动续写一次。"}
+        {before && after ? ` 估算输入从 ${before} 降至 ${after} tokens。` : ""}
+        {meta.incomplete ? " 自动续写后仍达到输出上限，可点击“继续生成”。" : ""}
+      </TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -328,7 +381,11 @@ export function StreamingMessage({
         ) : null}
         {hasContent ? (
           <div className="min-w-0 text-sm leading-7 text-foreground">
-            <MarkdownContent content={content} />
+            {content.length >= 20_000 ? (
+              <p className="whitespace-pre-wrap break-words">{content}</p>
+            ) : (
+              <MarkdownContent content={content} />
+            )}
           </div>
         ) : (
           <Marker

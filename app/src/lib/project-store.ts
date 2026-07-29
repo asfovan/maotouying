@@ -184,7 +184,7 @@ async function ensureLegacyLlmConfigCleared(): Promise<void> {
 function llmConfigWithoutSecrets(config: LlmConfig) {
   const baiduOcr = normalizeBaiduOcrSettings(config.baiduOcr)
   return {
-    maxContextSize: config.maxContextSize,
+    maxInputContextTokens: config.maxInputContextTokens,
     selectedProvider: config.selectedProvider,
     selectedModel: config.selectedModel,
     effortLevel: config.effortLevel,
@@ -307,10 +307,7 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
 
   return {
     apiKeys: normalizeProviderApiKeys(candidate.apiKeys),
-    maxContextSize:
-      typeof candidate.maxContextSize === "number" && Number.isFinite(candidate.maxContextSize)
-        ? candidate.maxContextSize
-        : DEFAULT_LLM_CONFIG.maxContextSize,
+    maxInputContextTokens: normalizeMaxInputContextTokens(candidate),
     selectedProvider,
     selectedModel,
     effortLevel: normalizeEffortLevel(candidate),
@@ -323,6 +320,24 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
     baiduOcr: normalizeBaiduOcrSettings(candidate.baiduOcr),
     webSearchEnabled: candidate.webSearchEnabled === true,
   }
+}
+
+function normalizeMaxInputContextTokens(candidate: Record<string, unknown>): number {
+  const current = candidate.maxInputContextTokens
+  if (typeof current === "number" && Number.isFinite(current)) {
+    return Math.max(32_768, Math.floor(current))
+  }
+
+  // Legacy builds described this value as a character budget, but the default
+  // and user-entered values were already sized like context-token ceilings.
+  // Preserve the numeric value during migration to avoid unexpectedly shrinking
+  // existing users' usable context.
+  const legacy = candidate.maxContextSize
+  if (typeof legacy === "number" && Number.isFinite(legacy)) {
+    return Math.max(32_768, Math.floor(legacy))
+  }
+
+  return DEFAULT_LLM_CONFIG.maxInputContextTokens
 }
 
 function isThinkingLevelsByModel(value: unknown): value is Record<string, ThinkingLevel> {

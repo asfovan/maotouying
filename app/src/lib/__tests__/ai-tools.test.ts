@@ -1000,6 +1000,7 @@ describe("ai-tools", () => {
         },
       },
       "/cases/demo",
+      { conversationId: "conv" },
     )
 
     expect(JSON.parse(result)).toMatchObject({
@@ -1008,6 +1009,44 @@ describe("ai-tools", () => {
       result: "hello",
       stale: false,
     })
+  })
+
+  it("rejects tool-result refs from another conversation", async () => {
+    const ref = await registerToolResultRef({
+      conversationId: "conv-a",
+      messageId: "msg",
+      casePath: "/cases/demo",
+      toolName: "read_file",
+      args: { path: "notes/sample.md" },
+      result: "hello",
+    })
+
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "read_by_ref",
+          arguments: JSON.stringify({ ref: ref.refId }),
+        },
+      },
+      "/cases/demo",
+      { conversationId: "conv-b" },
+    )
+
+    expect(JSON.parse(result)).toMatchObject({
+      ok: false,
+      error: { code: "REF_SCOPE_MISMATCH" },
+    })
+  })
+
+  it("does not create replay refs for side-effecting tools", async () => {
+    await expect(registerToolResultRef({
+      conversationId: "conv",
+      messageId: "msg",
+      casePath: "/cases/demo",
+      toolName: "write_text_file",
+      args: { path: "drafts/output.md" },
+      result: "ok",
+    })).rejects.toThrow("REF_TOOL_NOT_REPLAYABLE")
   })
 
   it("returns REF_NOT_FOUND for unknown refs", async () => {

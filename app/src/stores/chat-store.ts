@@ -15,12 +15,35 @@ import {
   TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
   TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES,
 } from "@/lib/tool-result-budget"
+import { clearToolResultRefs } from "@/lib/tool-result-refs"
 
 export interface Conversation {
   id: string
   title: string
   createdAt: number
   updatedAt: number
+}
+
+export interface ChatCompactionCheckpoint {
+  schemaVersion: 1
+  summary: string
+  summarizedThroughMessageId: string
+  summarizedThroughTimestamp: number
+  sourceMessageCount: number
+  createdAt: number
+  updatedAt: number
+  providerId: ProviderId
+  modelId: string
+  strategy: "model" | "deterministic"
+}
+
+export interface MessageGenerationMeta {
+  contextCompacted?: boolean
+  compactionFallback?: boolean
+  estimatedInputTokensBefore?: number
+  estimatedInputTokensAfter?: number
+  autoContinued?: boolean
+  incomplete?: boolean
 }
 
 export interface MessageReference {
@@ -70,6 +93,7 @@ export interface DisplayMessage {
   skillMeta?: SkillExecutionMeta
   parts?: MessagePart[]
   modelMeta?: MessageModelMeta
+  generationMeta?: MessageGenerationMeta
 }
 
 export interface AddMessageOptions {
@@ -81,6 +105,7 @@ export interface AddMessageOptions {
   skillMeta?: SkillExecutionMeta
   parts?: MessagePart[]
   modelMeta?: MessageModelMeta
+  generationMeta?: MessageGenerationMeta
 }
 
 export interface StartNewConversationResult {
@@ -92,11 +117,17 @@ interface ChatState {
   conversations: Conversation[]
   activeConversationId: string | null
   messages: DisplayMessage[]
+  compactionCheckpoints: Record<string, ChatCompactionCheckpoint>
+  loadedConversationIds: string[]
   persistenceCasePath: string | null
   persistenceReady: boolean
   persistenceGeneration: number
   persistenceRevision: number
   persistedRevision: number
+  conversationRevisions: Record<string, number>
+  persistedConversationRevisions: Record<string, number>
+  manifestRevision: number
+  persistedManifestRevision: number
   isStreaming: boolean
   streamingConversationId: string | null
   streamingStartedAt: number | null
@@ -111,6 +142,15 @@ interface ChatState {
   startNewConversation: () => StartNewConversationResult
   deleteConversation: (id: string) => void
   setActiveConversation: (id: string | null) => void
+  hydrateConversationMessages: (
+    conversationId: string,
+    messages: DisplayMessage[],
+    checkpoint?: ChatCompactionCheckpoint,
+  ) => void
+  setCompactionCheckpoint: (
+    conversationId: string,
+    checkpoint: ChatCompactionCheckpoint,
+  ) => void
   renameConversation: (id: string, title: string) => void
 
   addMessageToConversation: (
@@ -131,11 +171,15 @@ interface ChatState {
     conversations: Conversation[],
     messages: DisplayMessage[],
     activeConversationId?: string | null,
+    compactionCheckpoints?: Record<string, ChatCompactionCheckpoint>,
+    loadedConversationIds?: string[],
   ) => void
   markPersistenceSaved: (
     casePath: string,
     generation: number,
     revision: number,
+    conversationRevisions?: Record<string, number>,
+    manifestRevision?: number,
   ) => void
   setStreaming: (
     streaming: boolean,
@@ -194,6 +238,16 @@ function generateConversationId(): string {
   return `conv_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
 }
 
+function bumpConversationRevision(
+  revisions: Record<string, number>,
+  conversationId: string,
+): Record<string, number> {
+  return {
+    ...revisions,
+    [conversationId]: (revisions[conversationId] ?? 0) + 1,
+  }
+}
+
 function createDisplayMessage(
   conversationId: string,
   role: DisplayMessage["role"],
@@ -214,6 +268,7 @@ function createDisplayMessage(
     skillMeta: options?.skillMeta,
     parts: options?.parts,
     modelMeta: options?.modelMeta,
+    generationMeta: options?.generationMeta,
   }
 }
 
@@ -221,11 +276,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
   conversations: [],
   activeConversationId: null,
   messages: [],
+  compactionCheckpoints: {},
+  loadedConversationIds: [],
   persistenceCasePath: null,
   persistenceReady: false,
   persistenceGeneration: 0,
   persistenceRevision: 0,
   persistedRevision: 0,
+  conversationRevisions: {},
+  persistedConversationRevisions: {},
+  manifestRevision: 0,
+  persistedManifestRevision: 0,
   isStreaming: false,
   streamingConversationId: null,
   streamingStartedAt: null,
@@ -248,6 +309,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => ({
       conversations: [newConversation, ...state.conversations],
       activeConversationId: id,
+      loadedConversationIds: state.loadedConversationIds.includes(id)
+        ? state.loadedConversationIds
+        : [...state.loadedConversationIds, id],
+      conversationRevisions: bumpConversationRevision(state.conversationRevisions, id),
+      manifestRevision: state.manifestRevision + 1,
       persistenceRevision: state.persistenceRevision + 1,
     }))
     return id
@@ -259,12 +325,17 @@ export const useChatStore = create<ChatState>((set, get) => ({
       state.messages.map((message) => message.conversationId),
     )
     const reusableConversation = state.conversations.find(
-      (conversation) => !conversationIdsWithMessages.has(conversation.id),
+      (conversation) => state.loadedConversationIds.includes(conversation.id)
+        && !conversationIdsWithMessages.has(conversation.id),
     )
 
     if (reusableConversation) {
       if (state.activeConversationId !== reusableConversation.id) {
-        set({ activeConversationId: reusableConversation.id })
+        set((currentState) => ({
+          activeConversationId: reusableConversation.id,
+          manifestRevision: currentState.manifestRevision + 1,
+          persistenceRevision: currentState.persistenceRevision + 1,
+        }))
       }
       return {
         conversationId: reusableConversation.id,
@@ -279,6 +350,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   },
 
   deleteConversation: (id) => {
+    clearToolResultRefs(id)
     useAnalysisResultStore.getState().removeConversation(id)
     set((state) => {
       const remaining = state.conversations.filter((conversation) => conversation.id !== id)
@@ -289,13 +361,65 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return {
         conversations: remaining,
         messages: state.messages.filter((message) => message.conversationId !== id),
+        compactionCheckpoints: Object.fromEntries(
+          Object.entries(state.compactionCheckpoints).filter(([conversationId]) => conversationId !== id),
+        ),
+        loadedConversationIds: state.loadedConversationIds.filter((conversationId) => conversationId !== id),
+        conversationRevisions: Object.fromEntries(
+          Object.entries(state.conversationRevisions).filter(([conversationId]) => conversationId !== id),
+        ),
+        persistedConversationRevisions: Object.fromEntries(
+          Object.entries(state.persistedConversationRevisions).filter(([conversationId]) => conversationId !== id),
+        ),
         activeConversationId: newActiveId,
+        manifestRevision: state.manifestRevision + 1,
         persistenceRevision: state.persistenceRevision + 1,
       }
     })
   },
 
-  setActiveConversation: (id) => set({ activeConversationId: id }),
+  setActiveConversation: (id) => set((state) => state.activeConversationId === id
+    ? state
+    : {
+        activeConversationId: id,
+        manifestRevision: state.manifestRevision + 1,
+        persistenceRevision: state.persistenceRevision + 1,
+      }),
+
+  hydrateConversationMessages: (conversationId, messages, checkpoint) => {
+    syncMessageCounter(messages)
+    set((state) => ({
+      messages: [
+        ...state.messages.filter((message) => message.conversationId !== conversationId),
+        ...messages,
+      ],
+      loadedConversationIds: state.loadedConversationIds.includes(conversationId)
+        ? state.loadedConversationIds
+        : [...state.loadedConversationIds, conversationId],
+      compactionCheckpoints: checkpoint
+        ? { ...state.compactionCheckpoints, [conversationId]: checkpoint }
+        : state.compactionCheckpoints,
+      conversationRevisions: state.conversationRevisions[conversationId] === undefined
+        ? { ...state.conversationRevisions, [conversationId]: 0 }
+        : state.conversationRevisions,
+      persistedConversationRevisions: state.persistedConversationRevisions[conversationId] === undefined
+        ? { ...state.persistedConversationRevisions, [conversationId]: 0 }
+        : state.persistedConversationRevisions,
+    }))
+  },
+
+  setCompactionCheckpoint: (conversationId, checkpoint) =>
+    set((state) => ({
+      compactionCheckpoints: {
+        ...state.compactionCheckpoints,
+        [conversationId]: checkpoint,
+      },
+      conversationRevisions: bumpConversationRevision(
+        state.conversationRevisions,
+        conversationId,
+      ),
+      persistenceRevision: state.persistenceRevision + 1,
+    })),
 
   renameConversation: (id, title) =>
     set((state) => ({
@@ -304,6 +428,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           ? { ...conversation, title, updatedAt: Date.now() }
           : conversation,
       ),
+      manifestRevision: state.manifestRevision + 1,
       persistenceRevision: state.persistenceRevision + 1,
     })),
 
@@ -341,6 +466,11 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return {
         messages: [...state.messages, newMessage],
         conversations: updatedConversations,
+        conversationRevisions: bumpConversationRevision(
+          state.conversationRevisions,
+          conversationId,
+        ),
+        manifestRevision: state.manifestRevision + 1,
         persistenceRevision: state.persistenceRevision + 1,
       }
     })
@@ -357,18 +487,33 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
   setMessages: (messages) => {
     syncMessageCounter(messages)
-    set((state) => ({
-      messages,
-      persistenceRevision: state.persistenceRevision + 1,
-    }))
+    set((state) => {
+      let conversationRevisions = state.conversationRevisions
+      for (const conversationId of new Set(messages.map((message) => message.conversationId))) {
+        conversationRevisions = bumpConversationRevision(conversationRevisions, conversationId)
+      }
+      return {
+        messages,
+        conversationRevisions,
+        persistenceRevision: state.persistenceRevision + 1,
+      }
+    })
   },
 
   setConversations: (conversations) => set((state) => ({
     conversations,
+    manifestRevision: state.manifestRevision + 1,
     persistenceRevision: state.persistenceRevision + 1,
   })),
 
-  hydrateCaseHistory: (casePath, conversations, messages, activeConversationId = null) => {
+  hydrateCaseHistory: (
+    casePath,
+    conversations,
+    messages,
+    activeConversationId = null,
+    compactionCheckpoints = {},
+    loadedConversationIds = [],
+  ) => {
     syncMessageCounter(messages)
     const resolvedActiveConversationId = activeConversationId
       && conversations.some((conversation) => conversation.id === activeConversationId)
@@ -379,11 +524,21 @@ export const useChatStore = create<ChatState>((set, get) => ({
       conversations,
       activeConversationId: resolvedActiveConversationId,
       messages,
+      compactionCheckpoints,
+      loadedConversationIds,
       persistenceCasePath: casePath,
       persistenceReady: true,
       persistenceGeneration: state.persistenceGeneration + 1,
       persistenceRevision: 0,
       persistedRevision: 0,
+      conversationRevisions: Object.fromEntries(
+        loadedConversationIds.map((conversationId) => [conversationId, 0]),
+      ),
+      persistedConversationRevisions: Object.fromEntries(
+        loadedConversationIds.map((conversationId) => [conversationId, 0]),
+      ),
+      manifestRevision: 0,
+      persistedManifestRevision: 0,
       isStreaming: false,
       streamingConversationId: null,
       streamingStartedAt: null,
@@ -395,7 +550,13 @@ export const useChatStore = create<ChatState>((set, get) => ({
     }))
   },
 
-  markPersistenceSaved: (casePath, generation, revision) =>
+  markPersistenceSaved: (
+    casePath,
+    generation,
+    revision,
+    savedConversationRevisions = {},
+    savedManifestRevision = 0,
+  ) =>
     set((state) => {
       if (
         !state.persistenceReady
@@ -407,7 +568,23 @@ export const useChatStore = create<ChatState>((set, get) => ({
         return state
       }
 
-      return { persistedRevision: revision }
+      const persistedConversationRevisions = { ...state.persistedConversationRevisions }
+      for (const [conversationId, savedRevision] of Object.entries(savedConversationRevisions)) {
+        if (
+          savedRevision <= (state.conversationRevisions[conversationId] ?? 0)
+          && savedRevision > (persistedConversationRevisions[conversationId] ?? 0)
+        ) {
+          persistedConversationRevisions[conversationId] = savedRevision
+        }
+      }
+      return {
+        persistedRevision: revision,
+        persistedConversationRevisions,
+        persistedManifestRevision: Math.max(
+          state.persistedManifestRevision,
+          Math.min(savedManifestRevision, state.manifestRevision),
+        ),
+      }
     }),
 
   setStreaming: (isStreaming, conversationId = null, modelMeta = null) =>
@@ -442,7 +619,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
     set((state) => {
       const targetConversationId = conversationId ?? state.streamingConversationId ?? state.activeConversationId
       const { conversations } = state
-      if (!targetConversationId) {
+      if (
+        !targetConversationId
+        || !conversations.some((conversation) => conversation.id === targetConversationId)
+      ) {
         return {
           isStreaming: false,
           streamingConversationId: null,
@@ -488,41 +668,68 @@ export const useChatStore = create<ChatState>((set, get) => ({
             ? { ...conversation, updatedAt: Date.now() }
             : conversation,
         ),
+        conversationRevisions: bumpConversationRevision(
+          state.conversationRevisions,
+          targetConversationId,
+        ),
+        manifestRevision: state.manifestRevision + 1,
         persistenceRevision: state.persistenceRevision + 1,
       }
     }),
 
   updateMessageToolCall: (messageId, toolCallId, patch) =>
-    set((state) => ({
-      messages: state.messages.map((message) => {
-        if (message.id !== messageId || !message.toolCalls?.length) {
-          return message
-        }
+    set((state) => {
+      const conversationId = state.messages.find((message) => message.id === messageId)?.conversationId
+      return {
+        messages: state.messages.map((message) => {
+          if (message.id !== messageId || !message.toolCalls?.length) {
+            return message
+          }
 
-        return {
-          ...message,
-          toolCalls: message.toolCalls.map((toolCall) =>
-            toolCall.id === toolCallId
-              ? { ...toolCall, ...patch }
-              : toolCall,
-          ),
-        }
-      }),
-      persistenceRevision: state.persistenceRevision + 1,
-    })),
+          return {
+            ...message,
+            toolCalls: message.toolCalls.map((toolCall) =>
+              toolCall.id === toolCallId
+                ? { ...toolCall, ...patch }
+                : toolCall,
+            ),
+          }
+        }),
+        ...(conversationId
+          ? {
+              conversationRevisions: bumpConversationRevision(
+                state.conversationRevisions,
+                conversationId,
+              ),
+            }
+          : {}),
+        persistenceRevision: state.persistenceRevision + 1,
+      }
+    }),
 
   updateMessageParts: (messageId, updater) =>
-    set((state) => ({
-      messages: state.messages.map((message) =>
-        message.id === messageId
+    set((state) => {
+      const conversationId = state.messages.find((message) => message.id === messageId)?.conversationId
+      return {
+        messages: state.messages.map((message) =>
+          message.id === messageId
+            ? {
+                ...message,
+                parts: updater(message.parts),
+              }
+            : message,
+        ),
+        ...(conversationId
           ? {
-              ...message,
-              parts: updater(message.parts),
+              conversationRevisions: bumpConversationRevision(
+                state.conversationRevisions,
+                conversationId,
+              ),
             }
-          : message,
-      ),
-      persistenceRevision: state.persistenceRevision + 1,
-    })),
+          : {}),
+        persistenceRevision: state.persistenceRevision + 1,
+      }
+    }),
 
   failPendingToolCallsInConversation: (conversationId, error) =>
     set((state) => {
@@ -567,6 +774,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
             }),
           }
         }),
+        conversationRevisions: bumpConversationRevision(
+          state.conversationRevisions,
+          conversationId,
+        ),
         persistenceRevision: state.persistenceRevision + 1,
       }
     }),
@@ -580,6 +791,15 @@ export const useChatStore = create<ChatState>((set, get) => ({
       messages: state.messages.filter(
         (message) => message.conversationId !== state.activeConversationId,
       ),
+      compactionCheckpoints: activeConversationId
+        ? Object.fromEntries(
+            Object.entries(state.compactionCheckpoints)
+              .filter(([conversationId]) => conversationId !== activeConversationId),
+          )
+        : state.compactionCheckpoints,
+      ...(activeConversationId
+        ? { conversationRevisions: bumpConversationRevision(state.conversationRevisions, activeConversationId) }
+        : {}),
       persistenceRevision: state.persistenceRevision + 1,
     }))
   },
@@ -608,20 +828,31 @@ export const useChatStore = create<ChatState>((set, get) => ({
 
       return {
         messages: state.messages.filter((message) => !trailingAssistantIds.includes(message.id)),
+        conversationRevisions: bumpConversationRevision(
+          state.conversationRevisions,
+          activeConversationId,
+        ),
         persistenceRevision: state.persistenceRevision + 1,
       }
     }),
 
-  reset: () =>
+  reset: () => {
+    clearToolResultRefs()
     set((state) => ({
       conversations: [],
       activeConversationId: null,
       messages: [],
+      compactionCheckpoints: {},
+      loadedConversationIds: [],
       persistenceCasePath: null,
       persistenceReady: false,
       persistenceGeneration: state.persistenceGeneration + 1,
       persistenceRevision: 0,
       persistedRevision: 0,
+      conversationRevisions: {},
+      persistedConversationRevisions: {},
+      manifestRevision: 0,
+      persistedManifestRevision: 0,
       isStreaming: false,
       streamingConversationId: null,
       streamingStartedAt: null,
@@ -630,7 +861,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingStatusText: "",
       streamingModelMeta: null,
       ocrCachingFile: null,
-    })),
+    }))
+  },
 
   getActiveMessages: () => {
     const { messages, activeConversationId } = get()
@@ -775,10 +1007,12 @@ export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
       continue
     }
 
-    llmMessages.push({
-      role: message.role,
-      content: message.content,
-    })
+    if (message.role === "user") {
+      llmMessages.push({
+        role: "user",
+        content: message.content,
+      })
+    }
   }
 
   return llmMessages

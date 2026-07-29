@@ -41,7 +41,7 @@ const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high"]
 
 interface LlmConfig {
   apiKeys: ProviderApiKeys
-  maxContextSize: number // max context window in characters
+  maxInputContextTokens: number // advanced ceiling for estimated request input tokens
   selectedProvider: ProviderId
   selectedModel: string
   effortLevel: EffortLevel
@@ -129,7 +129,7 @@ interface AppState {
 
 const DEFAULT_LLM_CONFIG: LlmConfig = {
   apiKeys: createEmptyProviderApiKeys(),
-  maxContextSize: 204800,
+  maxInputContextTokens: 204800,
   selectedProvider: "openai",
   selectedModel: "gpt-5.6-luna",
   effortLevel: "xhigh",

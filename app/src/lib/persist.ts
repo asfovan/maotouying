@@ -1,5 +1,5 @@
-import { createDirectory, deleteFile } from "@/commands/fs"
-import { createAppError, toAppError } from "@/lib/app-error"
+import { createDirectory, deleteFile, listDirectory } from "@/commands/fs"
+import { createAppError } from "@/lib/app-error"
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import type {
   DisplayMessage,
@@ -17,22 +17,14 @@ import {
   TOOL_RESULT_PERSIST_MAX_BYTES,
 } from "@/lib/tool-result-budget"
 
-async function prepareSnapshotDir(casePath: string, revision: ChatSnapshotRevision): Promise<string> {
-  const snapshotDir = `${casePath}/.zhenguo/chats/${revision}`
-  try {
-    await deleteFile(snapshotDir)
-  } catch (error) {
-    if (toAppError(error).code !== "FILE_NOT_FOUND") {
-      throw error
-    }
-  }
-  await createDirectory(snapshotDir)
-  return snapshotDir
-}
+import type { ChatCompactionCheckpoint } from "@/stores/chat-store"
 
-interface PersistedChatData {
+export interface PersistedChatData {
   conversations: Conversation[]
   messages: DisplayMessage[]
+  activeConversationId: string | null
+  compactionCheckpoints: Record<string, ChatCompactionCheckpoint>
+  loadedConversationIds: string[]
 }
 
 const ANALYSIS_PAYLOAD_MAX_BYTES = 256 * 1024
@@ -46,6 +38,26 @@ interface ChatManifestV2 {
   conversations: Conversation[]
 }
 
+interface ChatManifestV3 {
+  schemaVersion: 3
+  conversations: Conversation[]
+  activeConversationId: string | null
+}
+
+interface ChatConversationFileV3 {
+  schemaVersion: 3
+  conversationId: string
+  messages: DisplayMessage[]
+  compactionCheckpoint?: ChatCompactionCheckpoint
+}
+
+export interface SaveChatHistoryOptions {
+  activeConversationId?: string | null
+  compactionCheckpoints?: Record<string, ChatCompactionCheckpoint>
+  loadedConversationIds?: readonly string[]
+  conversationIdsToWrite?: readonly string[]
+}
+
 function isChatManifestV2(value: unknown): value is ChatManifestV2 {
   const manifest = value as Partial<ChatManifestV2> | null
   return Boolean(
@@ -54,6 +66,59 @@ function isChatManifestV2(value: unknown): value is ChatManifestV2 {
     && (manifest.revision === "a" || manifest.revision === "b")
     && Array.isArray(manifest.conversations),
   )
+}
+
+function isChatManifestV3(value: unknown): value is ChatManifestV3 {
+  const manifest = value as Partial<ChatManifestV3> | null
+  return Boolean(
+    manifest
+    && manifest.schemaVersion === 3
+    && Array.isArray(manifest.conversations)
+    && (manifest.activeConversationId === null || typeof manifest.activeConversationId === "string"),
+  )
+}
+
+function conversationFileName(conversationId: string): string {
+  return `${encodeURIComponent(conversationId)}.json`
+}
+
+function conversationV3Path(casePath: string, conversationId: string): string {
+  return `${casePath}/.zhenguo/chats/v3/${conversationFileName(conversationId)}`
+}
+
+async function pruneUnreferencedV3ConversationFiles(
+  chatsDirectory: string,
+  conversations: readonly Conversation[],
+): Promise<void> {
+  const referencedNames = new Set(
+    conversations.map((conversation) => conversationFileName(conversation.id)),
+  )
+  try {
+    const entries = await listDirectory(chatsDirectory)
+    for (const entry of entries) {
+      if (
+        !entry.is_dir
+        && entry.name.endsWith(".json")
+        && !referencedNames.has(entry.name)
+      ) {
+        await deleteFile(entry.path).catch((error) => {
+          console.warn(`Failed to remove unreferenced chat file ${entry.path}:`, error)
+        })
+      }
+    }
+  } catch (error) {
+    console.warn(`Failed to inspect chat files for cleanup in ${chatsDirectory}:`, error)
+  }
+}
+
+function resolveActiveConversationId(
+  conversations: readonly Conversation[],
+  requested?: string | null,
+): string | null {
+  if (requested && conversations.some((conversation) => conversation.id === requested)) {
+    return requested
+  }
+  return [...conversations].sort((left, right) => right.updatedAt - left.updatedAt)[0]?.id ?? null
 }
 
 function normalizeReference(reference: MessageReference): MessageReference {
@@ -65,8 +130,9 @@ function normalizeReference(reference: MessageReference): MessageReference {
 }
 
 function normalizeToolCall(toolCall: ToolCallRecord): ToolCallRecord {
+  const { refId: _ephemeralRefId, ...persistableToolCall } = toolCall
   return {
-    ...toolCall,
+    ...persistableToolCall,
     arguments:
       toolCall.arguments && typeof toolCall.arguments === "object" && !Array.isArray(toolCall.arguments)
         ? toolCall.arguments
@@ -166,19 +232,13 @@ function normalizeMessage(message: DisplayMessage): DisplayMessage {
 export async function saveChatHistory(
   casePath: string,
   conversations: Conversation[],
-  messages: DisplayMessage[]
+  messages: DisplayMessage[],
+  options: SaveChatHistoryOptions = {},
 ): Promise<void> {
   const pp = normalizePath(casePath)
   const manifestPath = `${pp}/.zhenguo/conversations.json`
-  const currentManifest = await readJsonFile<Conversation[] | ChatManifestV2 | null>(
-    manifestPath,
-    null,
-  )
-  const currentRevision = isChatManifestV2(currentManifest)
-    ? currentManifest.revision
-    : null
-  const revision: ChatSnapshotRevision = currentRevision === "a" ? "b" : "a"
-  const snapshotDir = await prepareSnapshotDir(pp, revision)
+  const chatsDirectory = `${pp}/.zhenguo/chats/v3`
+  await createDirectory(chatsDirectory)
 
   const byConversation = new Map<string, DisplayMessage[]>()
   for (const msg of messages) {
@@ -187,29 +247,119 @@ export async function saveChatHistory(
     byConversation.set(msg.conversationId, list)
   }
 
+  const loadedConversationIds = new Set(
+    options.loadedConversationIds ?? conversations.map((conversation) => conversation.id),
+  )
+  const idsToWrite = new Set(
+    options.conversationIdsToWrite ?? loadedConversationIds,
+  )
+
+  // Conversation files are committed first. The manifest is the transaction
+  // boundary, so a crash can only leave harmless unreferenced/newer files.
   for (const conversation of conversations) {
-    const toSave = (byConversation.get(conversation.id) ?? [])
-      .slice(-100)
-      .map(normalizeMessage)
-    await writeJsonFile(`${snapshotDir}/${conversation.id}.json`, toSave)
+    if (!loadedConversationIds.has(conversation.id) || !idsToWrite.has(conversation.id)) {
+      continue
+    }
+    const file: ChatConversationFileV3 = {
+      schemaVersion: 3,
+      conversationId: conversation.id,
+      messages: (byConversation.get(conversation.id) ?? []).map(normalizeMessage),
+      ...(options.compactionCheckpoints?.[conversation.id]
+        ? { compactionCheckpoint: options.compactionCheckpoints[conversation.id] }
+        : {}),
+    }
+    await writeJsonFile(conversationV3Path(pp, conversation.id), file)
   }
 
-  const nextManifest: ChatManifestV2 = {
-    schemaVersion: 2,
-    revision,
+  const nextManifest: ChatManifestV3 = {
+    schemaVersion: 3,
     conversations,
+    activeConversationId: resolveActiveConversationId(
+      conversations,
+      options.activeConversationId,
+    ),
   }
   await writeJsonFile(manifestPath, nextManifest)
+  await pruneUnreferencedV3ConversationFiles(chatsDirectory, conversations)
+}
+
+export async function loadChatConversation(
+  casePath: string,
+  conversationId: string,
+): Promise<{ messages: DisplayMessage[]; checkpoint?: ChatCompactionCheckpoint }> {
+  const pp = normalizePath(casePath)
+  const path = conversationV3Path(pp, conversationId)
+  const file = await readJsonFile<ChatConversationFileV3 | null>(path, null)
+  if (file === null) {
+    throw createAppError(
+      "FILE_IO",
+      `聊天快照不完整：缺少会话 ${conversationId} 的消息文件。`,
+      { hint: "请停止继续编辑聊天，并从备份恢复或联系技术支持。" },
+    )
+  }
+  if (
+    file.schemaVersion !== 3
+    || file.conversationId !== conversationId
+    || !Array.isArray(file.messages)
+  ) {
+    throw createAppError("JSON_PARSE", `聊天消息文件结构无效：${path}`)
+  }
+  if (file.messages.some((message) => (
+    !message
+    || typeof message !== "object"
+    || message.conversationId !== conversationId
+  ))) {
+    throw createAppError(
+      "JSON_PARSE",
+      `聊天消息文件包含不属于会话 ${conversationId} 的消息：${path}`,
+    )
+  }
+  return {
+    messages: file.messages.map(normalizeMessage),
+    ...(file.compactionCheckpoint ? { checkpoint: file.compactionCheckpoint } : {}),
+  }
 }
 
 export async function loadChatHistory(casePath: string): Promise<PersistedChatData> {
   const pp = normalizePath(casePath)
-  const manifest = await readJsonFile<Conversation[] | ChatManifestV2 | null>(
+  const manifest = await readJsonFile<Conversation[] | ChatManifestV2 | ChatManifestV3 | null>(
     `${pp}/.zhenguo/conversations.json`,
     null,
   )
   if (manifest === null) {
-    return { conversations: [], messages: [] }
+    return {
+      conversations: [],
+      messages: [],
+      activeConversationId: null,
+      compactionCheckpoints: {},
+      loadedConversationIds: [],
+    }
+  }
+
+  if (isChatManifestV3(manifest)) {
+    const activeConversationId = resolveActiveConversationId(
+      manifest.conversations,
+      manifest.activeConversationId,
+    )
+    if (!activeConversationId) {
+      return {
+        conversations: manifest.conversations,
+        messages: [],
+        activeConversationId: null,
+        compactionCheckpoints: {},
+        loadedConversationIds: [],
+      }
+    }
+    const loaded = await loadChatConversation(pp, activeConversationId)
+    return {
+      conversations: manifest.conversations,
+      messages: loaded.messages,
+      activeConversationId,
+      compactionCheckpoints: loaded.checkpoint
+        ? { [activeConversationId]: loaded.checkpoint }
+        : {},
+      loadedConversationIds: [activeConversationId],
+    }
   }
 
   const isV2 = isChatManifestV2(manifest)
@@ -244,5 +394,23 @@ export async function loadChatHistory(casePath: string): Promise<PersistedChatDa
     allMessages.push(...messages.map(normalizeMessage))
   }
 
-  return { conversations, messages: allMessages }
+  const activeConversationId = resolveActiveConversationId(conversations)
+  try {
+    await saveChatHistory(pp, conversations, allMessages, {
+      activeConversationId,
+      loadedConversationIds: conversations.map((conversation) => conversation.id),
+    })
+  } catch (error) {
+    console.warn("Failed to migrate chat history to schema v3; legacy data remains intact:", error)
+  }
+  const activeMessages = activeConversationId
+    ? allMessages.filter((message) => message.conversationId === activeConversationId)
+    : []
+  return {
+    conversations,
+    messages: activeMessages,
+    activeConversationId,
+    compactionCheckpoints: {},
+    loadedConversationIds: activeConversationId ? [activeConversationId] : [],
+  }
 }

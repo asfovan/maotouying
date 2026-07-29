@@ -8,8 +8,15 @@ const mocks = vi.hoisted(() => ({
     persistenceGeneration: number
     persistenceRevision: number
     persistedRevision: number
+    conversationRevisions: Record<string, number>
+    persistedConversationRevisions: Record<string, number>
+    manifestRevision: number
+    persistedManifestRevision: number
     conversations: Array<{ id: string }>
     messages: Array<{ id: string }>
+    activeConversationId: string | null
+    compactionCheckpoints: Record<string, unknown>
+    loadedConversationIds: string[]
   }) => void) | undefined,
   unsubscribe: vi.fn(),
   currentCase: { path: "/cases/a" } as { path: string } | null,
@@ -48,8 +55,15 @@ describe("setupAutoSave", () => {
       persistenceGeneration: 3,
       persistenceRevision: 1,
       persistedRevision: 0,
+      conversationRevisions: { "conv-a": 1 },
+      persistedConversationRevisions: { "conv-a": 0 },
+      manifestRevision: 1,
+      persistedManifestRevision: 0,
       conversations: [{ id: "conv-a" }],
       messages: [{ id: "message-a" }],
+      activeConversationId: "conv-a",
+      compactionCheckpoints: {},
+      loadedConversationIds: ["conv-a"],
       ...overrides,
     }
   }
@@ -76,8 +90,20 @@ describe("setupAutoSave", () => {
       "/cases/a",
       [{ id: "conv-a" }],
       [{ id: "message-a" }],
+      {
+        activeConversationId: "conv-a",
+        compactionCheckpoints: {},
+        loadedConversationIds: ["conv-a"],
+        conversationIdsToWrite: ["conv-a"],
+      },
     )
-    expect(mocks.markPersistenceSaved).toHaveBeenCalledWith("/cases/a", 3, 1)
+    expect(mocks.markPersistenceSaved).toHaveBeenCalledWith(
+      "/cases/a",
+      3,
+      1,
+      { "conv-a": 1 },
+      1,
+    )
     dispose()
     expect(mocks.unsubscribe).toHaveBeenCalledTimes(1)
   })
@@ -137,11 +163,90 @@ describe("setupAutoSave", () => {
       persistedRevision: 1,
       conversations: [],
       messages: [],
+      loadedConversationIds: [],
+      conversationRevisions: {},
+      persistedConversationRevisions: {},
+      manifestRevision: 2,
+      persistedManifestRevision: 1,
     }))
     await vi.advanceTimersByTimeAsync(2000)
 
-    expect(mocks.saveChatHistory).toHaveBeenCalledWith("/cases/a", [], [])
-    expect(mocks.markPersistenceSaved).toHaveBeenCalledWith("/cases/a", 3, 2)
+    expect(mocks.saveChatHistory).toHaveBeenCalledWith("/cases/a", [], [], {
+      activeConversationId: "conv-a",
+      compactionCheckpoints: {},
+      loadedConversationIds: [],
+      conversationIdsToWrite: [],
+    })
+    expect(mocks.markPersistenceSaved).toHaveBeenCalledWith(
+      "/cases/a",
+      3,
+      2,
+      {},
+      2,
+    )
+    dispose()
+  })
+
+  it("writes only loaded conversations whose content revision changed", async () => {
+    const dispose = setupAutoSave()
+
+    mocks.listener?.(chatState({
+      persistenceRevision: 7,
+      persistedRevision: 6,
+      conversations: [{ id: "conv-a" }, { id: "conv-b" }, { id: "conv-c" }],
+      loadedConversationIds: ["conv-a", "conv-b"],
+      conversationRevisions: { "conv-a": 4, "conv-b": 2, "conv-c": 8 },
+      persistedConversationRevisions: { "conv-a": 3, "conv-b": 2, "conv-c": 0 },
+      manifestRevision: 5,
+      persistedManifestRevision: 4,
+    }))
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(mocks.saveChatHistory).toHaveBeenCalledWith(
+      "/cases/a",
+      [{ id: "conv-a" }, { id: "conv-b" }, { id: "conv-c" }],
+      [{ id: "message-a" }],
+      expect.objectContaining({
+        loadedConversationIds: ["conv-a", "conv-b"],
+        conversationIdsToWrite: ["conv-a"],
+      }),
+    )
+    expect(mocks.markPersistenceSaved).toHaveBeenCalledWith(
+      "/cases/a",
+      3,
+      7,
+      { "conv-a": 4 },
+      5,
+    )
+    dispose()
+  })
+
+  it("can persist a manifest-only change without rewriting conversation files", async () => {
+    const dispose = setupAutoSave()
+
+    mocks.listener?.(chatState({
+      persistenceRevision: 2,
+      persistedRevision: 1,
+      conversationRevisions: { "conv-a": 1 },
+      persistedConversationRevisions: { "conv-a": 1 },
+      manifestRevision: 2,
+      persistedManifestRevision: 1,
+    }))
+    await vi.advanceTimersByTimeAsync(2000)
+
+    expect(mocks.saveChatHistory).toHaveBeenCalledWith(
+      "/cases/a",
+      [{ id: "conv-a" }],
+      [{ id: "message-a" }],
+      expect.objectContaining({ conversationIdsToWrite: [] }),
+    )
+    expect(mocks.markPersistenceSaved).toHaveBeenCalledWith(
+      "/cases/a",
+      3,
+      2,
+      {},
+      2,
+    )
     dispose()
   })
 

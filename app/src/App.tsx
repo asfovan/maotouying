@@ -323,6 +323,9 @@ function AuthenticatedApp() {
         nextCase.path,
         savedChat.conversations,
         savedChat.messages,
+        savedChat.activeConversationId,
+        savedChat.compactionCheckpoints,
+        savedChat.loadedConversationIds,
       )
     } catch (error) {
       if (isCurrentRequest()) {

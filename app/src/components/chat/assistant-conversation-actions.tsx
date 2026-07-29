@@ -1,6 +1,5 @@
-import { useCallback, useMemo, useState } from "react"
+import { useCallback, useMemo, useRef, useState } from "react"
 import { Clock, MessageSquarePlus, Trash2 } from "lucide-react"
-import { deleteFile } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
 import {
   Popover,
@@ -11,10 +10,12 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { workspaceParentTabIconActionClass } from "@/components/layout/workspace-parent-tab-action"
 import { useAssistantConversationStarter } from "@/hooks/use-assistant-conversation-starter"
-import { normalizePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useChatStore, type Conversation } from "@/stores/chat-store"
 import { cn } from "@/lib/utils"
+import { loadChatConversation } from "@/lib/persist"
+import { cancelActiveChatForConversationDeletion } from "@/lib/use-chat-send"
+import { showErrorToast } from "@/stores/toast-store"
 
 export const ASSISTANT_HISTORY_POPOVER_CLASS =
   "h-80 w-72 gap-0 overflow-hidden p-0"
@@ -35,6 +36,7 @@ export function AssistantConversationActions() {
   const setActiveConversation = useChatStore((state) => state.setActiveConversation)
   const { historyReady, startAssistantConversation } = useAssistantConversationStarter()
   const [historyOpen, setHistoryOpen] = useState(false)
+  const selectionGenerationRef = useRef(0)
 
   const sortedConversations = useMemo(
     () => sortAssistantConversations(conversations),
@@ -52,23 +54,60 @@ export function AssistantConversationActions() {
     }
   }, [openWorkspaceView])
 
+  const ensureConversationLoaded = useCallback(async (conversationId: string) => {
+    const state = useChatStore.getState()
+    if (state.loadedConversationIds.includes(conversationId)) {
+      return true
+    }
+    if (!currentCase) {
+      return false
+    }
+    const loaded = await loadChatConversation(currentCase.path, conversationId)
+    const latest = useChatStore.getState()
+    if (
+      useAppStore.getState().currentCase?.path !== currentCase.path
+      || !latest.conversations.some((conversation) => conversation.id === conversationId)
+    ) {
+      return false
+    }
+    latest.hydrateConversationMessages(conversationId, loaded.messages, loaded.checkpoint)
+    return true
+  }, [currentCase])
+
   const handleSelectConversation = useCallback((conversationId: string) => {
     if (!openWorkspaceView("assistant")) {
       return
     }
-    setActiveConversation(conversationId)
     setHistoryOpen(false)
-  }, [openWorkspaceView, setActiveConversation])
+    const selectionGeneration = ++selectionGenerationRef.current
+    void ensureConversationLoaded(conversationId)
+      .then((loaded) => {
+        if (loaded && selectionGenerationRef.current === selectionGeneration) {
+          setActiveConversation(conversationId)
+        }
+      })
+      .catch((error) => {
+        if (selectionGenerationRef.current === selectionGeneration) {
+          showErrorToast(error, { operation: "加载聊天会话" })
+        }
+      })
+  }, [ensureConversationLoaded, openWorkspaceView, setActiveConversation])
 
   const handleDeleteConversation = useCallback(async (conversationId: string) => {
+    selectionGenerationRef.current += 1
+    cancelActiveChatForConversationDeletion(conversationId)
     deleteConversation(conversationId)
     if (!currentCase) {
       return
     }
 
-    const root = normalizePath(currentCase.path)
-    await deleteFile(`${root}/.zhenguo/chats/${conversationId}.json`).catch(() => {})
-  }, [currentCase, deleteConversation])
+    const nextActiveId = useChatStore.getState().activeConversationId
+    if (nextActiveId) {
+      await ensureConversationLoaded(nextActiveId).catch((error) => {
+        showErrorToast(error, { operation: "加载聊天会话" })
+      })
+    }
+  }, [currentCase, deleteConversation, ensureConversationLoaded])
 
   return (
     <div

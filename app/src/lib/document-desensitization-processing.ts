@@ -26,14 +26,14 @@ export function isLlmLengthLimitError(error: unknown): boolean {
 }
 
 export function getDocumentDesensitizationChunkSize(
-  maxContextSize: number,
+  maxInputContextTokens: number,
   text = "",
 ): number {
-  if (!Number.isFinite(maxContextSize) || maxContextSize <= 0) {
+  if (!Number.isFinite(maxInputContextTokens) || maxInputContextTokens <= 0) {
     return DEFAULT_MAX_CHUNK_CHARS
   }
 
-  const targetTokens = Math.max(2000, Math.floor(maxContextSize * TARGET_CONTEXT_RATIO))
+  const targetTokens = Math.max(2000, Math.floor(maxInputContextTokens * TARGET_CONTEXT_RATIO))
   if (!text) {
     return Math.max(MIN_CHUNK_CHARS, Math.floor(targetTokens / 0.8))
   }

@@ -42,6 +42,7 @@ import {
 import { sanitizeFilename } from "@/lib/file-name"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
+import { getEffectiveInputTokenBudget } from "@/lib/llm-context-budget"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { createUnifiedDiffPreview, sha256Text, type ReviewNote, type TextReplacement } from "@/lib/text-artifacts"
 import {
@@ -371,7 +372,7 @@ async function desensitizeDocumentText({
   applyFieldStatUpdates(fieldStats, regexResult.fieldStats)
 
   const chunkSize = getDocumentDesensitizationChunkSize(
-    llmConfig.maxContextSize,
+    getEffectiveInputTokenBudget(llmConfig),
     regexResult.text,
   )
   const shouldExtractEntities = hasEntityExtractionWork(config)
@@ -402,7 +403,10 @@ async function desensitizeDocumentText({
       buildDocumentDesensitizationEntityMessages(fileLabel, chunk, config, {
         chunkIndex,
         chunkTotal,
-        previouslyIdentified: snapshotDocumentDesensitizationRegistry(registry),
+        previouslyIdentified: snapshotDocumentDesensitizationRegistry(
+          registry,
+          Math.max(1_000, Math.floor(getEffectiveInputTokenBudget(llmConfig) * 0.15)),
+        ),
       }),
       signal,
     )

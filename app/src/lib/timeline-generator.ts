@@ -300,6 +300,7 @@ async function extractEventsFromChunk(
   throwIfAborted(signal, permit)
   let toolCalls: ToolCallRequest[] = []
   let streamError: Error | null = null
+  let finishReason: "stop" | "tool_calls" | "length" | null = null
 
   await streamChat(
     config,
@@ -313,6 +314,9 @@ async function extractEventsFromChunk(
       onError: (error) => {
         streamError = error
       },
+      onFinishReason: (reason) => {
+        finishReason = reason
+      },
     },
     {
       signal,
@@ -325,6 +329,13 @@ async function extractEventsFromChunk(
 
   if (streamError) {
     throw streamError
+  }
+  if (finishReason === "length") {
+    throw createAppError(
+      "INPUT_TOO_HEAVY",
+      "时间线提取结果达到模型输出上限，当前分块未写入，避免保存不完整事件。",
+      { hint: "请缩小材料范围或改用输出上限更高的模型后重试。" },
+    )
   }
 
   return parseTimelineToolPayload(toolCalls, relativeFilePath, chunk)

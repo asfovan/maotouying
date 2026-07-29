@@ -13,6 +13,7 @@ import {
   getToolResultByteLength,
   TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
 } from "@/lib/tool-result-budget"
+import { LlmContextBudgetExceededError } from "@/lib/llm-context-budget"
 
 const DOOM_LOOP_THRESHOLD = 3
 const TOOL_CONCURRENCY_PER_NAME = 4
@@ -48,6 +49,13 @@ interface RunConversationParams {
     hardLimit: number
     reason: "hard_limit"
   }) => void
+  onOutputContinuation?: (attempt: number) => void
+}
+
+export interface RunConversationResult {
+  finishReason: "stop" | "tool_calls" | "length" | null
+  autoContinued: boolean
+  incomplete: boolean
 }
 
 function canonicalJson(value: unknown): string {
@@ -124,6 +132,20 @@ function createToolLimitFinalAnswerPrompt(limit: number): ChatMessage {
   }
 }
 
+function createOutputContinuationPrompt(): ChatMessage {
+  return {
+    role: "system",
+    content: [
+      "上一段回答因输出 token 上限被截断。",
+      "请从断点处无缝继续，只输出尚未完成的正文；不要重复已经输出的内容，不要解释续写原因，也不要调用工具。",
+    ].join("\n"),
+  }
+}
+
+function isContextBudgetExceeded(error: unknown): boolean {
+  return error instanceof LlmContextBudgetExceededError
+}
+
 function parseToolArguments(argumentsText: string): Record<string, unknown> | undefined {
   try {
     const parsed = JSON.parse(argumentsText) as unknown
@@ -151,7 +173,8 @@ export async function runConversation({
   onToolError,
   onRoundComplete,
   onToolCallLimitExceeded,
-}: RunConversationParams): Promise<void> {
+  onOutputContinuation,
+}: RunConversationParams): Promise<RunConversationResult> {
   const conversationMessages = [...messages]
   const repeatedToolCalls = new Map<string, number>()
   const failedToolCallSignatures = new Set<string>()
@@ -164,6 +187,7 @@ export async function runConversation({
     let assistantContent = ""
     let thinkingBlocks: ThinkingBlock[] = []
     let toolCalls: ToolCallRequest[] = []
+    let finishReason: "stop" | "tool_calls" | "length" | null = null
     let streamError: Error | null = null
     const crossedSoftBoundary = round > 1 && (round - 1) % SOFT_TOOL_ROUND_LIMIT === 0
 
@@ -191,6 +215,9 @@ export async function runConversation({
         onToolCalls: (calls) => {
           toolCalls = calls
         },
+        onFinishReason: (reason) => {
+          finishReason = reason
+        },
         onDone: () => {},
         onError: (error) => {
           streamError = error
@@ -207,7 +234,7 @@ export async function runConversation({
       throw streamError
     }
     if (signal?.aborted) {
-      return
+      return { finishReason, autoContinued: false, incomplete: false }
     }
 
     if (thinkingBlocks.length > 0) {
@@ -216,7 +243,58 @@ export async function runConversation({
 
     if (toolCalls.length === 0) {
       onRoundComplete?.(round, HARD_TOOL_ROUND_LIMIT)
-      return
+      if (finishReason !== "length") {
+        return { finishReason: finishReason ?? "stop", autoContinued: false, incomplete: false }
+      }
+
+      conversationMessages.push({
+        role: "assistant",
+        content: assistantContent,
+        thinkingBlocks,
+      })
+      conversationMessages.push(createOutputContinuationPrompt())
+      onOutputContinuation?.(1)
+
+      let continuationError: Error | null = null
+      let continuationFinishReason: "stop" | "tool_calls" | "length" | null = null
+      await streamChat(
+        config,
+        conversationMessages,
+        {
+          onToken: (token) => onAssistantContent?.(token, round),
+          onThinkingBlocks: (blocks) => {
+            if (blocks.length > 0) {
+              onAssistantThinkingBlocks?.(blocks, round)
+            }
+          },
+          onToolCallDelta: () => {},
+          onToolCalls: () => {},
+          onFinishReason: (reason) => {
+            continuationFinishReason = reason
+          },
+          onDone: () => {},
+          onError: (error) => {
+            continuationError = error
+          },
+        },
+        {
+          signal,
+          tools,
+          toolChoice: "none",
+        },
+      )
+
+      if (continuationError) {
+        if (isContextBudgetExceeded(continuationError)) {
+          return { finishReason: "length", autoContinued: true, incomplete: true }
+        }
+        throw continuationError
+      }
+      return {
+        finishReason: continuationFinishReason ?? "stop",
+        autoContinued: true,
+        incomplete: continuationFinishReason === "length",
+      }
     }
 
     lastToolCalls = toolCalls
@@ -311,7 +389,7 @@ export async function runConversation({
     }
 
     if (signal?.aborted) {
-      return
+      return { finishReason, autoContinued: false, incomplete: false }
     }
 
     onRoundComplete?.(round, HARD_TOOL_ROUND_LIMIT)
@@ -328,11 +406,14 @@ export async function runConversation({
 
   let finalStreamError: Error | null = null
   let finalThinkingBlocks: ThinkingBlock[] = []
+  let finalFinishReason: "stop" | "tool_calls" | "length" | null = null
+  let finalContent = ""
   await streamChat(
     config,
     conversationMessages,
     {
       onToken: (token) => {
+        finalContent += token
         onAssistantContent?.(token, HARD_TOOL_ROUND_LIMIT + 1)
       },
       onThinkingBlocks: (blocks) => {
@@ -343,6 +424,9 @@ export async function runConversation({
       },
       onToolCallDelta: () => {},
       onToolCalls: () => {},
+      onFinishReason: (reason) => {
+        finalFinishReason = reason
+      },
       onDone: () => {},
       onError: (error) => {
         finalStreamError = error
@@ -359,9 +443,56 @@ export async function runConversation({
     throw finalStreamError
   }
   if (signal?.aborted) {
-    return
+    return { finishReason: finalFinishReason, autoContinued: false, incomplete: false }
   }
   if (finalThinkingBlocks.length > 0) {
     onAssistantThinkingBlocks?.(finalThinkingBlocks, HARD_TOOL_ROUND_LIMIT + 1)
+  }
+
+  if (finalFinishReason !== "length") {
+    return {
+      finishReason: finalFinishReason ?? "stop",
+      autoContinued: false,
+      incomplete: false,
+    }
+  }
+
+  conversationMessages.push({ role: "assistant", content: finalContent, thinkingBlocks: finalThinkingBlocks })
+  conversationMessages.push(createOutputContinuationPrompt())
+  onOutputContinuation?.(1)
+  let continuationError: Error | null = null
+  let continuationFinishReason: "stop" | "tool_calls" | "length" | null = null
+  await streamChat(
+    config,
+    conversationMessages,
+    {
+      onToken: (token) => onAssistantContent?.(token, HARD_TOOL_ROUND_LIMIT + 1),
+      onThinkingBlocks: (blocks) => {
+        if (blocks.length > 0) {
+          onAssistantThinkingBlocks?.(blocks, HARD_TOOL_ROUND_LIMIT + 1)
+        }
+      },
+      onToolCallDelta: () => {},
+      onToolCalls: () => {},
+      onFinishReason: (reason) => {
+        continuationFinishReason = reason
+      },
+      onDone: () => {},
+      onError: (error) => {
+        continuationError = error
+      },
+    },
+    { signal, tools, toolChoice: "none" },
+  )
+  if (continuationError) {
+    if (isContextBudgetExceeded(continuationError)) {
+      return { finishReason: "length", autoContinued: true, incomplete: true }
+    }
+    throw continuationError
+  }
+  return {
+    finishReason: continuationFinishReason ?? "stop",
+    autoContinued: true,
+    incomplete: continuationFinishReason === "length",
   }
 }

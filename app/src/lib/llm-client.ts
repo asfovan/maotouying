@@ -16,6 +16,7 @@ import {
   StreamingContentToolCallExtractor,
   type ParsedContentToolCall,
 } from "@/lib/content-tool-call-parser"
+import { assertChatRequestFitsContext } from "@/lib/llm-context-budget"
 
 export type { ChatMessage, ThinkingBlock, ToolCallRequest, ToolDefinition } from "./llm-providers"
 
@@ -568,6 +569,13 @@ export async function streamChat(
   callbacks: StreamCallbacks,
   options: StreamChatOptions = {},
 ): Promise<void> {
+  try {
+    assertChatRequestFitsContext(config, messages, options.tools)
+  } catch (error) {
+    callbacks.onError(error instanceof Error ? error : new Error(String(error)))
+    callbacks.onDone()
+    return
+  }
   const providerConfig = getProviderConfig(config)
   await streamChatViaTauri(providerConfig, messages, callbacks, options)
 }
