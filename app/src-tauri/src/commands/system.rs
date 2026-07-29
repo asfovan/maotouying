@@ -1,6 +1,6 @@
 use dirs::home_dir;
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 #[cfg(target_os = "windows")]
@@ -9,18 +9,7 @@ const WINDOWS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
 const MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop.credentials.v2";
 #[cfg(target_os = "macos")]
 const LEGACY_MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
-#[cfg(all(target_os = "macos", debug_assertions))]
-const DEVELOPMENT_IMPORT_KEYS: [&str; 9] = [
-    "auth.tokens",
-    "auth.workflow_entitlement",
-    "llm.api_key.openai",
-    "llm.api_key.anthropic",
-    "llm.api_key.glm",
-    "llm.api_key.minimax",
-    "llm.api_key.deepseek",
-    "ocr.baidu.api_key",
-    "ocr.baidu.secret_key",
-];
+const DEVELOPMENT_IMPORT_MAX_KEYS: usize = 32;
 
 #[derive(Default)]
 pub struct UnsavedDocumentState {
@@ -64,6 +53,18 @@ fn validate_credential_key(key: &str) -> Result<&str, String> {
         return Err("MISSING_CONFIG: 凭据键无效".to_string());
     }
     Ok(trimmed)
+}
+
+fn normalize_development_import_keys(keys: Vec<String>) -> Result<Vec<String>, String> {
+    if keys.is_empty() || keys.len() > DEVELOPMENT_IMPORT_MAX_KEYS {
+        return Err("MISSING_CONFIG: 开发凭据导入范围无效".to_string());
+    }
+
+    let mut normalized = BTreeSet::new();
+    for key in keys {
+        normalized.insert(validate_credential_key(&key)?.to_string());
+    }
+    Ok(normalized.into_iter().collect())
 }
 
 #[tauri::command]
@@ -123,6 +124,53 @@ fn read_macos_credential_without_ui(service: &str, key: &str) -> Result<Option<S
         Err(error) if is_macos_noninteractive_miss(error) => Ok(None),
         Err(error) => Err(format!("FILE_IO: 读取系统凭据存储失败：{}", error)),
     }
+}
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+fn read_macos_credential_with_ui(service: &str, key: &str) -> Result<Option<String>, String> {
+    use security_framework::item::{ItemClass, ItemSearchOptions, SearchResult};
+
+    let mut search = ItemSearchOptions::new();
+    search
+        .class(ItemClass::generic_password())
+        .service(service)
+        .account(key)
+        .load_data(true);
+
+    match search.search() {
+        Ok(results) => results
+            .into_iter()
+            .find_map(|result| match result {
+                SearchResult::Data(value) => Some(value),
+                _ => None,
+            })
+            .map(String::from_utf8)
+            .transpose()
+            .map_err(|error| format!("FILE_IO: 系统凭据内容不是有效 UTF-8：{}", error)),
+        Err(error) if error.code() == -25_300 => Ok(None),
+        Err(error) => Err(format!("FILE_IO: 未获系统钥匙串读取授权：{}", error)),
+    }
+}
+
+#[cfg(all(target_os = "macos", debug_assertions))]
+fn import_macos_development_credential(
+    key: &str,
+    allow_ui: bool,
+) -> Result<Option<String>, String> {
+    if let Some(value) = read_macos_credential_without_ui(MACOS_CREDENTIAL_SERVICE, key)? {
+        return Ok(Some(value));
+    }
+    if let Some(value) = read_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key)? {
+        return Ok(Some(value));
+    }
+    if !allow_ui {
+        return Ok(None);
+    }
+
+    if let Some(value) = read_macos_credential_with_ui(MACOS_CREDENTIAL_SERVICE, key)? {
+        return Ok(Some(value));
+    }
+    read_macos_credential_with_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key)
 }
 
 #[cfg(target_os = "macos")]
@@ -268,24 +316,26 @@ pub struct DevelopmentCredentialImport {
 }
 
 #[tauri::command]
-pub fn import_development_keychain_credentials() -> Result<DevelopmentCredentialImport, String> {
+pub fn import_development_keychain_credentials(
+    keys: Vec<String>,
+    allow_ui: bool,
+) -> Result<DevelopmentCredentialImport, String> {
     #[cfg(all(target_os = "macos", debug_assertions))]
     {
         if credential_storage_mode() != "development_local" {
             return Err("UNSUPPORTED_PLATFORM: 当前开发进程未启用本地凭据回退".to_string());
         }
 
+        let keys = normalize_development_import_keys(keys)?;
         let mut values = BTreeMap::new();
         let mut failed_keys = Vec::new();
-        for key in DEVELOPMENT_IMPORT_KEYS {
-            let current = read_macos_credential_without_ui(MACOS_CREDENTIAL_SERVICE, key);
-            let legacy = || read_macos_credential_without_ui(LEGACY_MACOS_CREDENTIAL_SERVICE, key);
-            match current.and_then(|value| value.map_or_else(legacy, |value| Ok(Some(value)))) {
+        for key in keys {
+            match import_macos_development_credential(&key, allow_ui) {
                 Ok(Some(value)) => {
-                    values.insert(key.to_string(), value);
+                    values.insert(key, value);
                 }
                 Ok(None) => {}
-                Err(_) => failed_keys.push(key.to_string()),
+                Err(_) => failed_keys.push(key),
             }
         }
         Ok(DevelopmentCredentialImport {
@@ -295,7 +345,10 @@ pub fn import_development_keychain_credentials() -> Result<DevelopmentCredential
     }
 
     #[cfg(not(all(target_os = "macos", debug_assertions)))]
-    Err("UNSUPPORTED_PLATFORM: 仅 macOS debug 构建支持开发凭据导入".to_string())
+    {
+        let _ = (keys, allow_ui);
+        Err("UNSUPPORTED_PLATFORM: 仅 macOS debug 构建支持开发凭据导入".to_string())
+    }
 }
 
 #[cfg(test)]
@@ -328,6 +381,32 @@ mod tests {
         assert!(validate_credential_key("llm.api_key.openai").is_ok());
         assert!(validate_credential_key("").is_err());
         assert!(validate_credential_key("contains spaces").is_err());
+    }
+
+    #[test]
+    fn validates_and_deduplicates_development_import_keys() {
+        let keys = normalize_development_import_keys(vec![
+            "auth.tokens".to_string(),
+            "user.7.llm.api_key.glm".to_string(),
+            "auth.tokens".to_string(),
+        ])
+        .expect("development import keys should be valid");
+
+        assert_eq!(
+            keys,
+            vec![
+                "auth.tokens".to_string(),
+                "user.7.llm.api_key.glm".to_string(),
+            ]
+        );
+        assert!(normalize_development_import_keys(Vec::new()).is_err());
+        assert!(normalize_development_import_keys(vec!["invalid key".to_string()]).is_err());
+        assert!(normalize_development_import_keys(
+            (0..=DEVELOPMENT_IMPORT_MAX_KEYS)
+                .map(|index| format!("key.{index}"))
+                .collect(),
+        )
+        .is_err());
     }
 
     #[cfg(target_os = "macos")]

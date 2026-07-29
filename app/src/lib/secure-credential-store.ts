@@ -2,7 +2,6 @@ import { invoke } from "@tauri-apps/api/core"
 import { load, type Store } from "@tauri-apps/plugin-store"
 
 const DEVELOPMENT_STORE_NAME = "development-credentials.json"
-const DEVELOPMENT_IMPORT_MARKER_KEY = "migration.keychain.v1"
 const STORAGE_MODE_RETRY_DELAYS_MS = [50, 150] as const
 
 export type CredentialStorageMode = "secure" | "development_local" | "local"
@@ -103,28 +102,37 @@ export async function deleteCredential(key: string): Promise<void> {
   await invoke<void>("delete_secure_credential", { key })
 }
 
-export async function getDevelopmentCredentialImportMarker(): Promise<string | null> {
+export async function getDevelopmentCredentialImportMarker(
+  markerKey: string,
+): Promise<string | null> {
   if ((await getCredentialStorageMode()) !== "development_local") {
     return null
   }
-  return (await getDevelopmentStore()).get<string>(DEVELOPMENT_IMPORT_MARKER_KEY)
+  return (await getDevelopmentStore()).get<string>(markerKey)
     .then((value) => value ?? null)
 }
 
-export async function setDevelopmentCredentialImportMarker(value: string): Promise<void> {
+export async function setDevelopmentCredentialImportMarker(
+  markerKey: string,
+  value: string,
+): Promise<void> {
   if ((await getCredentialStorageMode()) !== "development_local") {
     return
   }
-  await (await getDevelopmentStore()).set(DEVELOPMENT_IMPORT_MARKER_KEY, value)
+  await (await getDevelopmentStore()).set(markerKey, value)
 }
 
-export async function importDevelopmentKeychainCredentials(): Promise<DevelopmentCredentialImport> {
+export async function importDevelopmentKeychainCredentials(
+  keys: readonly string[],
+  options: { allowUi: boolean },
+): Promise<DevelopmentCredentialImport> {
   if ((await getCredentialStorageMode()) !== "development_local") {
     return { values: {}, failedKeys: [] }
   }
 
   const imported = await invoke<DevelopmentCredentialImport>(
     "import_development_keychain_credentials",
+    { keys, allowUi: options.allowUi },
   )
   const store = await getDevelopmentStore()
   for (const [key, value] of Object.entries(imported.values)) {

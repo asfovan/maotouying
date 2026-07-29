@@ -471,11 +471,18 @@ function App() {
       .then((result) => {
         if (cancelled) return
         if (result.kind === "restored") {
-          if (result.failedCount === 0) {
-            showToast(`已恢复 ${result.restoredCount} 项开发凭据`, "success")
+          if (result.restoredCount === 0) {
+            showToast(
+              result.failedCount > 0
+                ? `未能同步开发凭据，${result.failedCount} 项未获钥匙串授权`
+                : "未找到可同步的正式版凭据",
+              "warning",
+            )
+          } else if (result.failedCount === 0) {
+            showToast(`已同步 ${result.restoredCount} 项开发凭据`, "success")
           } else {
             showToast(
-              `已恢复 ${result.restoredCount} 项开发凭据，${result.failedCount} 项未获钥匙串授权`,
+              `已同步 ${result.restoredCount} 项开发凭据，${result.failedCount} 项未获钥匙串授权`,
               "warning",
             )
           }

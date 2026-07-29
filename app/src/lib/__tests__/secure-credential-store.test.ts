@@ -42,4 +42,46 @@ describe("secure credential storage mode", () => {
     ])).resolves.toEqual(["development_local", "development_local"])
     expect(mocks.invoke).toHaveBeenCalledTimes(1)
   })
+
+  it("imports selected production credentials into the isolated development store", async () => {
+    const store = {
+      get: vi.fn(),
+      set: vi.fn().mockResolvedValue(undefined),
+    }
+    mocks.load.mockResolvedValue(store)
+    mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "credential_storage_mode") {
+        return "development_local"
+      }
+      if (command === "import_development_keychain_credentials") {
+        return {
+          values: {
+            "auth.tokens": "stored-auth",
+            "user.7.llm.api_key.glm": "stored-glm",
+          },
+          failedKeys: [],
+        }
+      }
+      throw new Error(`unexpected command: ${command}`)
+    })
+
+    const { importDevelopmentKeychainCredentials } = await import(
+      "@/lib/secure-credential-store"
+    )
+    const keys = ["auth.tokens", "user.7.llm.api_key.glm"]
+
+    await expect(importDevelopmentKeychainCredentials(keys, { allowUi: true })).resolves.toEqual({
+      values: {
+        "auth.tokens": "stored-auth",
+        "user.7.llm.api_key.glm": "stored-glm",
+      },
+      failedKeys: [],
+    })
+    expect(mocks.invoke).toHaveBeenCalledWith(
+      "import_development_keychain_credentials",
+      { keys, allowUi: true },
+    )
+    expect(store.set).toHaveBeenCalledWith("auth.tokens", "stored-auth")
+    expect(store.set).toHaveBeenCalledWith("user.7.llm.api_key.glm", "stored-glm")
+  })
 })
