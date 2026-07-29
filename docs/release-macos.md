@@ -95,9 +95,11 @@ hdiutil detach /tmp/dmg-check
 
 1. 发布机：检查实际签名和公证后的 release 产物；
 2. 干净 Mac：验证首次安装和 Gatekeeper；
-3. 历史升级样本 Mac：由上一个已发布的正式签名版本真实创建登录、API、OCR 和钥匙串状态，再覆盖升级到候选 release。
+3. 历史升级样本 Mac：由上一个已发布的正式签名版本真实创建登录、API、OCR 和钥匙串状态；生产发布成功后，由用户通过真实 updater 手动升级。
 
 钥匙串 ACL 和条目所有权受应用签名及历史版本影响。不得只测干净 Mac，也不得用 `security add-generic-password` 等命令手工制造条目代替旧正式版本样本。
+
+自动发版流程不得覆盖、替换或删除发布机 `/Applications` 中的上一正式版本。候选 release 只能从构建产物路径直接启动验证，上一版本必须保留给发布后的手动 updater 回归。
 
 ### 6.2 通用验收
 
@@ -116,7 +118,7 @@ hdiutil detach /tmp/dmg-check
 在历史升级样本 Mac 上：
 
 1. 使用上一正式版本完成一次登录，保存一组用户自带 API/OCR 配置并正常退出；
-2. 保留其本地 Store 和钥匙串条目，通过实际 updater 或覆盖安装升级到候选版；
+2. 保留其本地 Store、钥匙串条目和上一正式版安装；生产发布成功后，由用户通过实际 updater 手动升级，禁止自动覆盖安装候选版；
 3. 启动前后观察是否出现 `SecurityAgent`，并检查猫头鹰与 `SecurityAgent` 相关的系统日志；
 4. 确认启动过程无授权框、无 error/fault、无 API 配置加载错误；
 5. 确认账户级配置存在，且凭据未串号或跨账号混用；再次启动仍无弹窗和错误。
@@ -129,7 +131,7 @@ hdiutil detach /tmp/dmg-check
 
 ### 6.4 强制触发条件
 
-本次修改涉及以下任一项时，必须执行 § 6.3，通过前不得上传或发布：
+本次修改涉及以下任一项时，自动发版代理必须在上传前完成候选 release 的签名、公证、直接启动和零 `SecurityAgent`/凭据错误检查；生产发布成功后，用户必须立即执行 § 6.3：
 
 - macOS 凭据 service 或 key 命名；
 - 登录、API、OCR、工作流授权凭据的读写或删除逻辑；
@@ -137,7 +139,7 @@ hdiutil detach /tmp/dmg-check
 - Bundle ID、Developer ID 签名身份或 entitlements；
 - `keyring`/`security-framework` 依赖及 macOS 凭据存储实现。
 
-单元测试只能防止逻辑回归，不能代替正式签名 release 产物对真实钥匙串 ACL 的升级验证。
+单元测试和构建目录直接启动只能防止部分逻辑回归，不能代替正式签名 release 产物通过真实 updater 对历史钥匙串 ACL 的升级验证。§ 6.3 失败时应立即停发该 target，并提升 patch 修复，禁止覆盖已发布产物。
 
 ## 7. Intel Mac（按需）
 
