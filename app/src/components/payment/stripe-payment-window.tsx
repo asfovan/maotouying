@@ -78,30 +78,27 @@ export function StripePaymentWindow() {
       return
     }
     let disposed = false
-    let secondFrame = 0
-    const firstFrame = window.requestAnimationFrame(() => {
-      secondFrame = window.requestAnimationFrame(() => {
-        if (disposed) {
-          return
+    const paymentWindow = getCurrentWindow()
+
+    // Hidden WKWebViews can suspend requestAnimationFrame on macOS. This effect
+    // already runs after React committed the session-backed shell, so reveal it
+    // directly instead of waiting for a frame that may never arrive.
+    void (async () => {
+      try {
+        await paymentWindow.center()
+        if (disposed) return
+        await paymentWindow.show()
+        if (disposed) return
+        await paymentWindow.setFocus()
+      } catch {
+        if (!disposed) {
+          setLoadError("支付窗口显示失败，请关闭后重试")
         }
-        const paymentWindow = getCurrentWindow()
-        void paymentWindow.center()
-          .then(() => paymentWindow.show())
-          .then(() => paymentWindow.setFocus())
-          .catch(() => {
-            if (!disposed) {
-              setLoadError("支付窗口显示失败，请关闭后重试")
-            }
-          })
-      })
-    })
+      }
+    })()
 
     return () => {
       disposed = true
-      window.cancelAnimationFrame(firstFrame)
-      if (secondFrame) {
-        window.cancelAnimationFrame(secondFrame)
-      }
     }
   }, [revealKey])
 

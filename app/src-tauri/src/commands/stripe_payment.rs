@@ -2,7 +2,8 @@ use std::sync::Mutex;
 
 use serde::Serialize;
 use tauri::{
-    webview::Color, AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
+    webview::{Color, NewWindowResponse},
+    AppHandle, Emitter, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
 
 pub const STRIPE_PAYMENT_WINDOW_LABEL: &str = "stripe-payment";
@@ -49,6 +50,12 @@ fn ensure_allowed_caller(window: &WebviewWindow, allow_payment_window: bool) -> 
     }
 }
 
+fn is_allowed_payment_popup_url(url: &Url) -> bool {
+    // Stripe may hand 3DS verification to any issuer-owned HTTPS origin. Some
+    // flows first create about:blank and navigate it after the popup exists.
+    url.scheme() == "https" || url.as_str() == "about:blank"
+}
+
 #[tauri::command]
 // Must stay async: WebView2 can deadlock when a webview window is built from a
 // synchronous Tauri command on Windows (tauri-apps/wry#583).
@@ -93,6 +100,13 @@ pub async fn open_stripe_payment_window(
     .decorations(false)
     .skip_taskbar(true)
     .background_color(Color(0xF2, 0xF1, 0xEC, 0xFF))
+    .on_new_window(|url, _features| {
+        if is_allowed_payment_popup_url(&url) {
+            NewWindowResponse::Allow
+        } else {
+            NewWindowResponse::Deny
+        }
+    })
     .build()
     .map_err(|error| format!("PAYMENT_WINDOW_OPEN_FAILED: {error}"))?;
 
@@ -164,12 +178,32 @@ pub async fn close_stripe_payment_window(
 
 #[cfg(test)]
 mod tests {
-    use super::validate_identifier;
+    use super::{is_allowed_payment_popup_url, validate_identifier};
+    use tauri::Url;
 
     #[test]
     fn payment_session_identifiers_are_strict_and_log_safe() {
         assert!(validate_identifier("12345678-1234-1234-1234-123456789abc", "id").is_ok());
         assert!(validate_identifier("short", "id").is_err());
         assert!(validate_identifier("1234567890123456?client_secret=secret", "id").is_err());
+    }
+
+    #[test]
+    fn payment_popups_only_allow_safe_web_urls() {
+        assert!(is_allowed_payment_popup_url(
+            &Url::parse("https://hooks.stripe.com/redirect/authenticate").unwrap()
+        ));
+        assert!(is_allowed_payment_popup_url(
+            &Url::parse("https://issuer.example/3ds/challenge").unwrap()
+        ));
+        assert!(is_allowed_payment_popup_url(
+            &Url::parse("about:blank").unwrap()
+        ));
+        assert!(!is_allowed_payment_popup_url(
+            &Url::parse("http://hooks.stripe.com/redirect/authenticate").unwrap()
+        ));
+        assert!(!is_allowed_payment_popup_url(
+            &Url::parse("javascript:alert(1)").unwrap()
+        ));
     }
 }

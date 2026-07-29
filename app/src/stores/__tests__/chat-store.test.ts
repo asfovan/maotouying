@@ -1,6 +1,10 @@
 import { beforeEach, describe, expect, it } from "vitest"
 
-import { chatMessagesToLLM, useChatStore } from "@/stores/chat-store"
+import {
+  chatMessagesToLLM,
+  NEW_CONVERSATION_DRAFT_KEY,
+  useChatStore,
+} from "@/stores/chat-store"
 import {
   getToolResultByteLength,
   TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
@@ -101,6 +105,48 @@ describe("chat-store", () => {
     expect(second.created).toBe(true)
     expect(second.conversationId).not.toBe(first.conversationId)
     expect(useChatStore.getState().conversations).toHaveLength(2)
+  })
+
+  it("keeps unsent drafts isolated by conversation until the case is reset", () => {
+    const firstConversationId = useChatStore.getState().createConversation()
+    const secondConversationId = useChatStore.getState().createConversation()
+
+    useChatStore.getState().setConversationDraft(firstConversationId, "第一份未发送正文")
+    useChatStore.getState().setConversationDraft(secondConversationId, "第二份未发送正文")
+
+    expect(useChatStore.getState().conversationDrafts).toEqual({
+      [firstConversationId]: "第一份未发送正文",
+      [secondConversationId]: "第二份未发送正文",
+    })
+
+    useChatStore.getState().setConversationDraft(firstConversationId, "")
+    expect(useChatStore.getState().conversationDrafts).toEqual({
+      [secondConversationId]: "第二份未发送正文",
+    })
+
+    useChatStore.getState().reset()
+    expect(useChatStore.getState().conversationDrafts).toEqual({})
+  })
+
+  it("keeps a draft before the first conversation is created", () => {
+    useChatStore.getState().setConversationDraft(null, "首次对话草稿")
+
+    expect(useChatStore.getState().conversationDrafts).toEqual({
+      [NEW_CONVERSATION_DRAFT_KEY]: "首次对话草稿",
+    })
+
+    useChatStore.getState().setConversationDraft(null, "")
+    expect(useChatStore.getState().conversationDrafts).toEqual({})
+  })
+
+  it("does not reuse an empty conversation that still has an unsent draft", () => {
+    const firstConversationId = useChatStore.getState().createConversation()
+    useChatStore.getState().setConversationDraft(firstConversationId, "保留这份草稿")
+
+    const next = useChatStore.getState().startNewConversation()
+
+    expect(next.created).toBe(true)
+    expect(next.conversationId).not.toBe(firstConversationId)
   })
 
   it("returns to an existing empty conversation before creating another one", () => {

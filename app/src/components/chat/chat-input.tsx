@@ -1,11 +1,15 @@
 import { Textarea } from "@/components/ui/textarea"
-import { useCallback, useEffect, useRef, useState } from "react"
+import { useCallback, useEffect, useRef } from "react"
 import { Send, Square, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ChatModelToolbar } from "@/components/chat/chat-model-toolbar"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
-import type { MessageReference } from "@/stores/chat-store"
+import {
+  NEW_CONVERSATION_DRAFT_KEY,
+  useChatStore,
+  type MessageReference,
+} from "@/stores/chat-store"
 import { saveLlmConfig } from "@/lib/project-store"
 import { useAuthStore, useBalanceState } from "@/stores/auth-store"
 import { getProviderAccessState } from "@/lib/zhenguo-models"
@@ -30,8 +34,12 @@ export function ChatInput({
   placeholder,
   presentation = "docked",
 }: ChatInputProps) {
-  const [value, setValue] = useState("")
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const activeConversationId = useChatStore((state) => state.activeConversationId)
+  const value = useChatStore((state) => (
+    state.conversationDrafts[state.activeConversationId ?? NEW_CONVERSATION_DRAFT_KEY] ?? ""
+  ))
+  const setConversationDraft = useChatStore((state) => state.setConversationDraft)
   const llmConfig = useAppStore((state) => state.llmConfig)
   const userId = useAuthStore((state) => state.user?.id ?? null)
   const authenticated = useAuthStore((state) => state.status === "authenticated" && state.user !== null)
@@ -59,14 +67,19 @@ export function ChatInput({
   const resolvedPlaceholder = placeholder ?? "请输入案件问题"
   const welcome = presentation === "welcome"
 
-  useEffect(() => {
-    if (!isStreaming) return
+  const setValue = useCallback((nextValue: string) => {
+    setConversationDraft(activeConversationId, nextValue)
+  }, [activeConversationId, setConversationDraft])
 
-    setValue("")
-    if (textareaRef.current) {
-      textareaRef.current.style.height = "auto"
+  useEffect(() => {
+    const textarea = textareaRef.current
+    if (!textarea) return
+
+    textarea.style.height = "auto"
+    if (value) {
+      textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`
     }
-  }, [isStreaming])
+  }, [value])
 
   const persistLlmConfig = useCallback(
     (nextConfig: LlmConfig) => {
@@ -84,7 +97,7 @@ export function ChatInput({
     const textarea = event.target
     textarea.style.height = "auto"
     textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`
-  }, [])
+  }, [setValue])
 
   const handleSend = useCallback(() => {
     const trimmed = value.trim()
@@ -104,7 +117,7 @@ export function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto"
     }
-  }, [isStreaming, onSend, pendingChatMentions, providerBlockedMessage, value])
+  }, [isStreaming, onSend, pendingChatMentions, providerBlockedMessage, setValue, value])
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {

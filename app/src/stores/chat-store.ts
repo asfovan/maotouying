@@ -113,10 +113,13 @@ export interface StartNewConversationResult {
   created: boolean
 }
 
+export const NEW_CONVERSATION_DRAFT_KEY = "__new_conversation__"
+
 interface ChatState {
   conversations: Conversation[]
   activeConversationId: string | null
   messages: DisplayMessage[]
+  conversationDrafts: Record<string, string>
   compactionCheckpoints: Record<string, ChatCompactionCheckpoint>
   loadedConversationIds: string[]
   persistenceCasePath: string | null
@@ -142,6 +145,7 @@ interface ChatState {
   startNewConversation: () => StartNewConversationResult
   deleteConversation: (id: string) => void
   setActiveConversation: (id: string | null) => void
+  setConversationDraft: (conversationId: string | null, draft: string) => void
   hydrateConversationMessages: (
     conversationId: string,
     messages: DisplayMessage[],
@@ -276,6 +280,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   conversations: [],
   activeConversationId: null,
   messages: [],
+  conversationDrafts: {},
   compactionCheckpoints: {},
   loadedConversationIds: [],
   persistenceCasePath: null,
@@ -326,7 +331,8 @@ export const useChatStore = create<ChatState>((set, get) => ({
     )
     const reusableConversation = state.conversations.find(
       (conversation) => state.loadedConversationIds.includes(conversation.id)
-        && !conversationIdsWithMessages.has(conversation.id),
+        && !conversationIdsWithMessages.has(conversation.id)
+        && !state.conversationDrafts[conversation.id]?.trim(),
     )
 
     if (reusableConversation) {
@@ -361,6 +367,9 @@ export const useChatStore = create<ChatState>((set, get) => ({
       return {
         conversations: remaining,
         messages: state.messages.filter((message) => message.conversationId !== id),
+        conversationDrafts: Object.fromEntries(
+          Object.entries(state.conversationDrafts).filter(([conversationId]) => conversationId !== id),
+        ),
         compactionCheckpoints: Object.fromEntries(
           Object.entries(state.compactionCheckpoints).filter(([conversationId]) => conversationId !== id),
         ),
@@ -385,6 +394,28 @@ export const useChatStore = create<ChatState>((set, get) => ({
         manifestRevision: state.manifestRevision + 1,
         persistenceRevision: state.persistenceRevision + 1,
       }),
+
+  setConversationDraft: (conversationId, draft) => set((state) => {
+    const draftKey = conversationId ?? NEW_CONVERSATION_DRAFT_KEY
+    const currentDraft = state.conversationDrafts[draftKey] ?? ""
+    if (currentDraft === draft) {
+      return state
+    }
+    if (!draft) {
+      return {
+        conversationDrafts: Object.fromEntries(
+          Object.entries(state.conversationDrafts)
+            .filter(([draftConversationId]) => draftConversationId !== draftKey),
+        ),
+      }
+    }
+    return {
+      conversationDrafts: {
+        ...state.conversationDrafts,
+        [draftKey]: draft,
+      },
+    }
+  }),
 
   hydrateConversationMessages: (conversationId, messages, checkpoint) => {
     syncMessageCounter(messages)
@@ -524,6 +555,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       conversations,
       activeConversationId: resolvedActiveConversationId,
       messages,
+      conversationDrafts: {},
       compactionCheckpoints,
       loadedConversationIds,
       persistenceCasePath: casePath,
@@ -842,6 +874,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       conversations: [],
       activeConversationId: null,
       messages: [],
+      conversationDrafts: {},
       compactionCheckpoints: {},
       loadedConversationIds: [],
       persistenceCasePath: null,
