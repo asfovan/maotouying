@@ -1,6 +1,8 @@
 use dirs::home_dir;
 use serde::Serialize;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
+#[cfg(any(test, all(target_os = "macos", debug_assertions)))]
+use std::collections::BTreeSet;
 use std::sync::Mutex;
 
 #[cfg(target_os = "windows")]
@@ -9,6 +11,7 @@ const WINDOWS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
 const MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop.credentials.v2";
 #[cfg(target_os = "macos")]
 const LEGACY_MACOS_CREDENTIAL_SERVICE: &str = "com.maotouying.desktop";
+#[cfg(any(test, all(target_os = "macos", debug_assertions)))]
 const DEVELOPMENT_IMPORT_MAX_KEYS: usize = 32;
 
 #[derive(Default)]
@@ -55,6 +58,7 @@ fn validate_credential_key(key: &str) -> Result<&str, String> {
     Ok(trimmed)
 }
 
+#[cfg(any(test, all(target_os = "macos", debug_assertions)))]
 fn normalize_development_import_keys(keys: Vec<String>) -> Result<Vec<String>, String> {
     if keys.is_empty() || keys.len() > DEVELOPMENT_IMPORT_MAX_KEYS {
         return Err("MISSING_CONFIG: 开发凭据导入范围无效".to_string());
