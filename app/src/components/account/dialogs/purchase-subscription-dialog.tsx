@@ -2,8 +2,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import {
   AlertTriangle,
   CheckCircle2,
-  CreditCard,
-  Crown,
   ExternalLink,
   Loader2,
   RefreshCw,
@@ -30,11 +28,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { formatVipExpiresAt } from "@/components/account/format"
-import {
-  computeNewExpiresAt,
-  describePlanCycle,
-  formatPlanPrice,
-} from "@/components/account/membership-utils"
+import { formatPlanPrice } from "@/components/account/membership-utils"
 import * as paymentApi from "@/lib/api/payment"
 import {
   buildStripeConfirmationReturnUrl,
@@ -55,16 +49,14 @@ import { showErrorToast, showToast } from "@/stores/toast-store"
 import type {
   CreateOrderResponse,
   PaymentPlan,
-  StripePaymentConfiguration,
 } from "@/lib/api/payment"
 
-type Stage = "select" | "creating" | "waiting" | "success" | "timeout"
+type Stage = "creating" | "waiting" | "success" | "timeout"
 
 interface PurchaseSubscriptionDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   plan: PaymentPlan | null
-  currentExpiresAt: string | null
   onSuccess: () => string | null | undefined | Promise<string | null | undefined>
 }
 
@@ -77,7 +69,6 @@ export function PurchaseSubscriptionDialog({
   open,
   onOpenChange,
   plan,
-  currentExpiresAt,
   onSuccess,
 }: PurchaseSubscriptionDialogProps) {
   const userId = useAuthStore((state) => state.user?.id ?? null)
@@ -87,10 +78,7 @@ export function PurchaseSubscriptionDialog({
     getStripePaymentSessionSnapshot,
     getStripePaymentSessionSnapshot,
   )
-  const [stage, setStage] = useState<Stage>("select")
-  const [paymentConfig, setPaymentConfig] = useState<StripePaymentConfiguration | null>(null)
-  const [configLoading, setConfigLoading] = useState(true)
-  const [configError, setConfigError] = useState<string | null>(null)
+  const [stage, setStage] = useState<Stage>("creating")
   const [order, setOrder] = useState<CreateOrderResponse | null>(null)
   const [sessionId, setSessionId] = useState<string | null>(null)
   const [remainingMs, setRemainingMs] = useState(0)
@@ -99,42 +87,7 @@ export function PurchaseSubscriptionDialog({
   const [refreshing, setRefreshing] = useState(false)
   const pollInflightRef = useRef(false)
   const wasOpenRef = useRef(false)
-  const configRequestRef = useRef(0)
   const successTimerRef = useRef<number | null>(null)
-
-  const amountError = plan ? validateStripePaymentAmount(plan.price, paymentConfig) : "请选择会员套餐"
-  const canCreateOrder = stage === "select"
-    && plan !== null
-    && userId !== null
-    && !configLoading
-    && !amountError
-
-  const loadConfig = useCallback(async () => {
-    const requestId = configRequestRef.current + 1
-    configRequestRef.current = requestId
-    setConfigLoading(true)
-    setConfigError(null)
-    try {
-      const next = await paymentApi.getStripePaymentConfiguration({ force: true })
-      if (configRequestRef.current !== requestId) {
-        return
-      }
-      setPaymentConfig(next)
-      if (!next.available) {
-        setConfigError(next.unavailableReason ?? "Stripe 支付暂不可用")
-      }
-    } catch (error) {
-      if (configRequestRef.current !== requestId) {
-        return
-      }
-      setPaymentConfig(null)
-      setConfigError(error instanceof Error ? error.message : "支付配置加载失败")
-    } finally {
-      if (configRequestRef.current === requestId) {
-        setConfigLoading(false)
-      }
-    }
-  }, [])
 
   const refreshCurrentOrder = useCallback(async (manual = false) => {
     if (!order || pollInflightRef.current) {
@@ -167,11 +120,64 @@ export function PurchaseSubscriptionDialog({
     }
   }, [order])
 
+  const createAndOpenPayment = useCallback(async () => {
+    if (!plan || !userId) {
+      showToast("支付信息不完整，请重新选择套餐", "error")
+      onOpenChange(false)
+      return
+    }
+
+    setStage("creating")
+    setOrder(null)
+    setSessionId(null)
+    setCancelConfirmOpen(false)
+    let created: CreateOrderResponse | null = null
+    try {
+      const paymentConfig = await paymentApi.getStripePaymentConfiguration({ force: true })
+      if (!paymentConfig.available) {
+        throw new Error(paymentConfig.unavailableReason ?? "Stripe 支付暂不可用")
+      }
+      const validation = validateStripePaymentAmount(plan.price, paymentConfig)
+      if (validation) {
+        throw new Error(validation)
+      }
+
+      created = await paymentApi.createOrder(buildStripeOrderRequest({
+        amount: plan.price,
+        orderType: "subscription",
+        planId: plan.id,
+      }))
+      setOrder(created)
+      if (created.payment_type !== "stripe" || !created.client_secret) {
+        throw new Error("Stripe 支付通道未返回支付密钥")
+      }
+      const session = await startStripePaymentSession({
+        userId,
+        orderId: created.order_id,
+        outTradeNo: created.out_trade_no,
+        publishableKey: paymentConfig.publishableKey,
+        clientSecret: created.client_secret,
+        amount: created.amount,
+        payAmount: created.pay_amount,
+        returnUrl: buildStripeConfirmationReturnUrl(created),
+        customerEmail: userEmail,
+      })
+      setSessionId(session.sessionId)
+      setStage("waiting")
+    } catch (error) {
+      showErrorToast(error)
+      if (created) {
+        setSessionId(null)
+        setStage("waiting")
+      } else {
+        onOpenChange(false)
+      }
+    }
+  }, [onOpenChange, plan, userEmail, userId])
+
   useEffect(() => {
     if (!open) {
       wasOpenRef.current = false
-      configRequestRef.current += 1
-      setConfigLoading(true)
       return
     }
     if (wasOpenRef.current) {
@@ -181,11 +187,8 @@ export function PurchaseSubscriptionDialog({
     if (order && stage === "waiting") {
       return
     }
-    setStage("select")
-    setOrder(null)
-    setSessionId(null)
-    void loadConfig()
-  }, [loadConfig, open, order, stage])
+    void createAndOpenPayment()
+  }, [createAndOpenPayment, open, order, stage])
 
   useEffect(() => {
     if (!open || stage !== "waiting" || !order) {
@@ -225,53 +228,6 @@ export function PurchaseSubscriptionDialog({
       }
     }
   }, [onOpenChange, onSuccess, open, stage])
-
-  async function handleCreateOrder() {
-    if (!plan || !paymentConfig || !userId) {
-      showToast("支付配置尚未就绪", "error")
-      return
-    }
-    const validation = validateStripePaymentAmount(plan.price, paymentConfig)
-    if (validation) {
-      showToast(validation, "error")
-      return
-    }
-
-    setStage("creating")
-    let created: CreateOrderResponse | null = null
-    try {
-      created = await paymentApi.createOrder(buildStripeOrderRequest({
-        amount: plan.price,
-        orderType: "subscription",
-        planId: plan.id,
-      }))
-      setOrder(created)
-      if (created.payment_type !== "stripe" || !created.client_secret) {
-        throw new Error("Stripe 支付通道未返回支付密钥")
-      }
-      const session = await startStripePaymentSession({
-        userId,
-        orderId: created.order_id,
-        outTradeNo: created.out_trade_no,
-        publishableKey: paymentConfig.publishableKey,
-        clientSecret: created.client_secret,
-        amount: created.amount,
-        payAmount: created.pay_amount,
-        returnUrl: buildStripeConfirmationReturnUrl(created),
-        customerEmail: userEmail,
-      })
-      setSessionId(session.sessionId)
-      setStage("waiting")
-    } catch (error) {
-      showErrorToast(error)
-      if (created) {
-        setSessionId(null)
-        setStage("waiting")
-      } else {
-        setStage("select")
-      }
-    }
-  }
 
   async function handleCancelOrder() {
     if (!order) {
@@ -326,19 +282,6 @@ export function PurchaseSubscriptionDialog({
           className="h-[min(480px,calc(100dvh-2rem))] z-[90]"
           overlayClassName="z-[90]"
         >
-          {stage === "select" && plan ? (
-            <SelectStage
-              plan={plan}
-              currentExpiresAt={currentExpiresAt}
-              configLoading={configLoading}
-              configError={configError}
-              amountError={amountError}
-              canCreateOrder={canCreateOrder}
-              onRetry={() => void loadConfig()}
-              onClose={() => onOpenChange(false)}
-              onCreate={() => void handleCreateOrder()}
-            />
-          ) : null}
           {stage === "creating" ? <CreatingStage /> : null}
           {stage === "waiting" && order ? (
             <WaitingStage
@@ -394,83 +337,14 @@ export function PurchaseSubscriptionDialog({
   )
 }
 
-function SelectStage({
-  plan,
-  currentExpiresAt,
-  configLoading,
-  configError,
-  amountError,
-  canCreateOrder,
-  onRetry,
-  onClose,
-  onCreate,
-}: {
-  plan: PaymentPlan
-  currentExpiresAt: string | null
-  configLoading: boolean
-  configError: string | null
-  amountError: string | null
-  canCreateOrder: boolean
-  onRetry: () => void
-  onClose: () => void
-  onCreate: () => void
-}) {
-  const nextExpiresAt = computeNewExpiresAt(plan.validity_days, currentExpiresAt)
-  return (
-    <>
-      <DialogHeader>
-        <DialogTitle>Stripe 开通会员</DialogTitle>
-        <DialogDescription>一次性购买，不会自动续费；付款后增加对应有效天数。</DialogDescription>
-      </DialogHeader>
-      <DialogBody className="space-y-4 px-0.5">
-        <div className="rounded-xl border bg-muted/20 p-4">
-          <div className="flex items-start gap-3">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#F5EEDC] text-[#94651D] ring-1 ring-[#D9BE82]/60">
-              <Crown className="size-5" />
-            </div>
-            <div>
-              <div className="text-sm font-medium">{describePlanCycle(plan)}</div>
-              <div className="mt-1 text-xs text-muted-foreground">{plan.name}</div>
-            </div>
-          </div>
-        </div>
-        <div className="grid gap-3 rounded-xl border bg-card p-4 text-sm sm:grid-cols-2">
-          <InfoItem label="套餐价格" value={formatPlanPrice(plan.price)} />
-          <InfoItem label="有效天数" value={`${plan.validity_days} 天`} />
-          <InfoItem label="购买后到期日" value={formatVipExpiresAt(nextExpiresAt)} />
-          <InfoItem label="支付方式" value="Stripe Payment Element" />
-        </div>
-        {configLoading ? (
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Loader2 className="size-4 animate-spin" />加载支付配置...
-          </div>
-        ) : configError || amountError ? (
-          <div className="rounded-xl border border-amber-200 bg-amber-50 px-3 py-2.5 text-xs text-amber-900">
-            <div className="flex items-start gap-2">
-              <AlertTriangle className="mt-0.5 size-4 shrink-0" />
-              <span>{configError ?? amountError}</span>
-            </div>
-            <Button type="button" variant="outline" size="sm" className="mt-3" onClick={onRetry}>
-              <RefreshCw className="size-4" />重试
-            </Button>
-          </div>
-        ) : null}
-      </DialogBody>
-      <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>取消</Button>
-        <Button type="button" disabled={!canCreateOrder} onClick={onCreate}>
-          <CreditCard className="size-4" />打开安全支付窗口
-        </Button>
-      </DialogFooter>
-    </>
-  )
-}
-
 function CreatingStage() {
   return (
     <DialogBody className="flex min-h-64 flex-col items-center justify-center gap-3 text-center">
       <Loader2 className="size-8 animate-spin text-emphasis" />
-      <div><DialogTitle>正在创建 Stripe 订单...</DialogTitle><DialogDescription className="mt-2">请稍候。</DialogDescription></div>
+      <div>
+        <DialogTitle>正在打开安全支付窗口...</DialogTitle>
+        <DialogDescription className="mt-2">正在创建订单并连接 Stripe，请稍候。</DialogDescription>
+      </div>
     </DialogBody>
   )
 }

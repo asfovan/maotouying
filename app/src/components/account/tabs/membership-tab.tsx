@@ -212,7 +212,6 @@ export function MembershipTab() {
         open={purchaseOpen}
         onOpenChange={setPurchaseOpen}
         plan={selectedPlan}
-        currentExpiresAt={vipExpiresAt}
         onSuccess={handlePurchaseSuccess}
       />
     </Tabs>
@@ -286,7 +285,9 @@ function PlanGrid({
     <section className="pt-6">
       <h3 className="text-sm font-medium">选择套餐</h3>
       <p className="mt-1.5 text-xs text-muted-foreground/70">
-        {isVip ? "续费有效期会在当前到期日后继续累加" : "选择适合的套餐开通 VIP 律师会员"}
+        {isVip
+          ? "续费有效期会在当前到期日后继续累加，一次性购买，不会自动续费"
+          : "选择适合的套餐开通 VIP 律师会员，一次性购买，不会自动续费"}
       </p>
 
       <div className="mt-4 overflow-x-auto pb-1">
