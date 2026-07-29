@@ -92,24 +92,23 @@ app/src-tauri/target/release/zhenguo.exe
 
 `tauri dev` 成功不能替代该步骤。
 
-## 6. 最终 NSIS 覆盖安装
+## 6. 保留已安装正式版，等待手动 updater 回归
 
-至少在发布机覆盖安装一次。自动验证可使用：
+自动发版过程中禁止运行本次 NSIS 安装包，包括静默安装；也禁止触发已安装应用的 updater、卸载或覆盖现有安装。发布机上的上一正式版本及其登录凭据、API 配置、案件数据和本地 Store 必须原样保留。
 
-```powershell
-$Version = "<x.y.z>"
-$Installer = "E:\zhenguo\maotouying\app\src-tauri\target\release\bundle\nsis\maotouying_${Version}_x64-setup.exe"
-$Process = Start-Process $Installer -ArgumentList "/S" -Wait -PassThru
-if ($Process.ExitCode -ne 0) { exit $Process.ExitCode }
-```
+代理在发布前只允许：
 
-安装后检查：
+- 直接启动 `src-tauri/target/release/zhenguo.exe` 验证候选 release；
+- 对 NSIS `.exe` 和 `.sig` 做格式、哈希、签名及产物完整性检查；
+- 上传并发布 updater 产物。
 
-- 安装目录沿用用户原选择；默认应为当前用户目录，不是 `Program Files`；
-- 不弹 UAC；
-- 注册表和安装目录版本为 `$VERSION`；
-- 从实际安装目录启动正常；
-- 再次刷新或重启仍能进入应用；
-- 登录凭据、API 配置与案件数据未丢失。
+生产发布成功后，由用户从已安装的上一正式版本手动检查更新并完成真实升级回归，确认：
 
-验证完成后进入 `release-publishing.md`。
+- 能发现并下载 `$VERSION`；
+- updater 签名验证通过并自动重启；
+- 关于页、注册表和安装目录版本为 `$VERSION`；
+- 安装目录保持不变且不弹 UAC；
+- 登录凭据、API 配置、案件数据和编辑状态未丢失；
+- 新版本再次检查时显示已是最新版本。
+
+发布前完成候选应用与安装包静态验证后，即可进入 `release-publishing.md`；安装升级验证留给用户在生产发布后手动执行。
