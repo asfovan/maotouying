@@ -214,7 +214,7 @@ export function PurchaseSubscriptionDialog({
         .then((expiresAt) => {
           const formatted = formatVipExpiresAt(expiresAt)
           showToast(
-            formatted === "-" ? "会员支付成功，状态稍后刷新" : `会员支付成功，有效期至 ${formatted}`,
+            formatted === "-" ? "猫头鹰会员支付成功，状态稍后刷新" : `猫头鹰会员支付成功，有效期至 ${formatted}`,
             "success",
             PAYMENT_SUCCESS_TOAST_DURATION_MS,
           )
@@ -304,7 +304,7 @@ export function PurchaseSubscriptionDialog({
             />
           ) : null}
           {stage === "success" ? (
-            <ResultStage success title="支付已确认" description="正在刷新会员权益，请稍候。" />
+            <ResultStage success title="支付已确认" description="正在刷新猫头鹰会员权益，请稍候。" />
           ) : null}
           {stage === "timeout" ? (
             <ResultStage

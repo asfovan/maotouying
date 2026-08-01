@@ -548,6 +548,9 @@ function buildRiskList(risks: PromptContractRisk[]): ContractRisk[] {
 }
 
 function classifyTaskError(message: string): string {
+  if (message.includes("MEMBERSHIP_REQUIRED")) {
+    return "MEMBERSHIP_REQUIRED"
+  }
   if (message.includes("PERMISSION_DENIED")) {
     return "WORKFLOW_NOT_AUTHORIZED"
   }

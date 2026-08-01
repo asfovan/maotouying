@@ -16,6 +16,9 @@ import {
 } from "./assistant-new-conversation"
 import { PermissionInlinePrompt } from "./permission-inline-prompt"
 import { formatChatRoundDate, getChatDateMarkerVisibility } from "@/lib/chat-time"
+import { useLlmAccessDecision } from "@/lib/llm-access"
+import { useAppStore } from "@/stores/app-store"
+import { useAuthStore } from "@/stores/auth-store"
 
 const SCROLL_BOTTOM_THRESHOLD_PX = 48
 const SMOOTH_SCROLL_MAX_VIEWPORTS = 3
@@ -33,6 +36,9 @@ export function isChatViewportAwayFromBottom(
 }
 
 export function ChatPanel() {
+  const llmAccess = useLlmAccessDecision()
+  const setActiveView = useAppStore((state) => state.setActiveView)
+  const setAccountTab = useAppStore((state) => state.setAccountTab)
   const activeConversationId = useChatStore((state) => state.activeConversationId)
   const allMessages = useChatStore((state) => state.messages)
   const isStreaming = useChatStore((state) => state.isStreaming)
@@ -185,6 +191,17 @@ export function ChatPanel() {
   const handleSaved = useCallback(() => {
     void refreshFileTree()
   }, [refreshFileTree])
+  const handleAccessAction = useCallback(() => {
+    if (llmAccess.allowed) return
+    if (llmAccess.action === "membership") {
+      setAccountTab("membership")
+      setActiveView("account")
+      return
+    }
+    if (llmAccess.action === "refresh") {
+      void useAuthStore.getState().refreshUser()
+    }
+  }, [llmAccess, setAccountTab, setActiveView])
 
   const renderVirtualItem = useCallback((_index: number, item: VirtualChatItem) => {
     if (item.kind === "streaming") {
@@ -218,8 +235,8 @@ export function ChatPanel() {
           <ChatMessage
             message={message}
             isLastAssistant={message.id === lastAssistantId}
-            onRegenerate={handleRegenerate}
-            onContinue={handleContinue}
+            onRegenerate={llmAccess.allowed ? handleRegenerate : undefined}
+            onContinue={llmAccess.allowed ? handleContinue : undefined}
             onSaved={handleSaved}
           />
         </div>
@@ -230,6 +247,7 @@ export function ChatPanel() {
     handleRegenerate,
     handleSaved,
     lastAssistantId,
+    llmAccess.allowed,
     roundDateMarkerVisibility,
     statusContent,
     streamingContent,
@@ -263,6 +281,10 @@ export function ChatPanel() {
                   isStreaming={isStreaming}
                   placeholder="描述案件问题，或从文件树引用材料"
                   presentation="welcome"
+                  accessDecision={llmAccess}
+                  onAccessAction={llmAccess.allowed || llmAccess.action === null
+                    ? undefined
+                    : handleAccessAction}
                 />
               </div>
               <AssistantWelcomeActions />
@@ -329,6 +351,10 @@ export function ChatPanel() {
               isStreaming={isStreaming}
               placeholder="请输入案件问题"
               presentation="docked"
+              accessDecision={llmAccess}
+              onAccessAction={llmAccess.allowed || llmAccess.action === null
+                ? undefined
+                : handleAccessAction}
             />
           </motion.div>
         </div>

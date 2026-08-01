@@ -42,6 +42,7 @@ import {
   scanFolderSkillWorkload,
 } from "@/lib/folder-skill-plan"
 import type { Skill } from "@/lib/skill-types"
+import { createAppError } from "@/lib/app-error"
 
 const CASE_PATH = "/cases/demo"
 const TARGET_PATH = `${CASE_PATH}/materials`
@@ -195,6 +196,24 @@ describe("folder skill planning", () => {
 
     expect(decision.strategy).toBe("comprehensive")
     expect(decision.reason).toContain("避免遗漏")
+  })
+
+  it("does not fall back when membership access is rejected", async () => {
+    const workload = (await scanFolderSkillWorkload({
+      casePath: CASE_PATH,
+      targetDirectory: TARGET_PATH,
+    })).workload
+
+    await expect(decideFolderSkillStrategy({
+      skillName: "核对付款",
+      skillDescription: "寻找付款材料",
+      renderedWorkflow: "核对付款。",
+      workload,
+    }, {
+      planner: async () => {
+        throw createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。")
+      },
+    })).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
   })
 
   it("requires confirmation for each workload budget and statistics risk", async () => {

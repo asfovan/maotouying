@@ -1,8 +1,7 @@
-import { CircleOff, Crown, Loader2, LogIn, RefreshCw, WifiOff } from "lucide-react"
+import { CircleOff, Loader2, LogIn, RefreshCw, WifiOff } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { WorkflowActionDecision } from "@/lib/workflow-authorization"
-import { useAppStore } from "@/stores/app-store"
 import { useAuthStore } from "@/stores/auth-store"
 
 interface WorkflowAccessNoticeProps {
@@ -14,9 +13,6 @@ export function WorkflowAccessNotice({
   decision,
   className,
 }: WorkflowAccessNoticeProps) {
-  const setActiveView = useAppStore((state) => state.setActiveView)
-  const setAccountTab = useAppStore((state) => state.setAccountTab)
-
   if (decision.allowed) {
     return null
   }
@@ -27,16 +23,6 @@ export function WorkflowAccessNotice({
         return {
           icon: LogIn,
           iconClassName: "text-muted-foreground",
-        }
-      case "vip-required":
-        return {
-          icon: Crown,
-          iconClassName: "text-amber-700 dark:text-amber-300",
-          actionLabel: "查看会员",
-          onAction: () => {
-            setActiveView("account")
-            setAccountTab("membership")
-          },
         }
       case "verification-required":
         return {

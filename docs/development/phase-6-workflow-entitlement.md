@@ -1,4 +1,4 @@
-# PHASE 6：工作流中心、合同审查与签名 VIP 租约
+# PHASE 6：工作流中心、合同审查与签名会员租约
 
 > 本文是 PHASE 6 的实施说明和发布检查表，不替代仓库根目录 `AGENTS.md`。
 
@@ -9,7 +9,7 @@
 - `account.json` 仅保存脱敏用户展示字段，不保存 `subscription` 或任何可作为工作流授权依据的字段。
 - 工作流目录按“内置四项 → Tauri Store 缓存 → 后台远端更新”加载；目录失败不清空页面。
 - 工作流中心改为技能中心同类单页画布；合同审查收口配置、三阶段进度、取消、失败重试、历史删除确认、结果保存和 DOCX 导出。
-- 不新增数据库迁移，不修改合同审查历史文件格式。
+- 蜂鸟通过 `141_global_llm_membership.sql` 收口工作流兼容字段、废弃 `vip_enabled` 门禁语义并统一猫头鹰会员套餐文案；不修改合同审查历史文件格式。
 
 ## 2. 开源方案对比与选型
 
@@ -47,24 +47,24 @@ Claims：
 | --- | --- |
 | `user_id` / `sub` | 当前用户 ID；`sub` 固定为 `user:<id>` |
 | `product` | 固定为 `lawyer` |
-| `is_vip` | 服务端聚合后的会员状态，仅用于展示 |
+| `is_vip` | 服务端聚合后的猫头鹰会员状态，同时作为 LLM 内核授权依据 |
 | `vip_expires_at` | 本产品会员最远到期时间 |
 | `enabled_workflows` | 当前启用的工作流 |
-| `allowed_workflows` | 租约有效期内允许新启动的工作流 |
-| `free_workflows` | 租约过期后仍可离线启动的真正免费工作流 |
+| `allowed_workflows` | 兼容字段，与 `enabled_workflows` 保持相同内容 |
+| `free_workflows` | 兼容字段，与 `enabled_workflows` 保持相同内容 |
 | `iss` / `aud` | `https://api.zhenguo.ai` / `maotouying-desktop` |
 | `iat` / `nbf` / `exp` | 签发、生效和截止时间 |
 
-授权只信任验签后的 `enabled_workflows`、`allowed_workflows` 和 `free_workflows`。本地 `user.subscription`、公开 `vip_enabled`、目录中的 `vip_only/is_free` 均不参与最终放行。
+工作流授权只信任验签后的 `enabled_workflows`；工作流不再区分会员与免费。每次调用统一 `streamChat()` 时，LLM 内核另行检查当前用户的有效租约及 `is_vip`。本地 `user.subscription`、公开 `vip_enabled`、目录中的 `vip_only/is_free` 均不参与最终放行。
 
 租约截止时间：
 
 ```text
-VIP：min(iat + 24h, vip_expires_at)
-非 VIP：iat + 24h
+已开通会员：min(iat + 24h, vip_expires_at)
+未开通会员：iat + 24h
 ```
 
-服务端统一应用以下顺序：停用工作流先剔除；`is_free || !vip_only` 认定为真正免费；`vip_enabled=false` 只在有效租约的 `allowed_workflows` 中临时放行全部启用项，不写入 `free_workflows`。
+服务端先剔除停用工作流，再将全部启用项同时写入 `enabled_workflows`、`allowed_workflows` 和 `free_workflows`。`vip_enabled` 保留为兼容字段，但不再参与工作流或 LLM 授权。
 
 ## 4. 桌面校验与存储边界
 
@@ -78,7 +78,7 @@ Rust command `verify_workflow_entitlement` 执行：
 - 最长 24 小时租约时长；
 - 工作流 key 归一化。
 
-验签成功后才写入系统钥匙串键 `auth.workflow_entitlement`。过期令牌会再次执行完整签名和声明校验，只返回 `status=expired`，供前端继续判断签名确认过的 `free_workflows`。
+验签成功后才写入系统钥匙串键 `auth.workflow_entitlement`。过期令牌会再次执行完整签名和声明校验，只返回 `status=expired`；新工作流任务和新的 `streamChat()` 调用均要求重新联网验证。
 
 `account.json` 会在读取和写入时删除 `subscription`，只保留用户 ID、邮箱、用户名、展示名和律师标记。Access/Refresh Token 与租约使用系统钥匙串；不支持系统钥匙串的平台不以普通文件降级保存租约。
 
@@ -89,7 +89,7 @@ Rust command `verify_workflow_entitlement` 执行：
 - 失败重试：1、5、15、60 分钟退避，不修改原 `exp`。
 - 聚焦：仅 `expiring`、`expired`、`missing` 或 `invalid` 状态触发刷新。
 - 页面：打开工作流中心、点击卡片和有效租约下执行工作流不做授权请求。
-- 过期：VIP 工作流禁止新启动并提示“会员状态需要联网验证”；真正免费工作流继续使用；已运行任务不被中断。
+- 过期：需要执行或修改的工作流以及新的 LLM 调用提示“猫头鹰会员状态需要联网验证”；已签发的工作流运行许可和已开始的单次模型流不被中断。
 - 会话续期：Access Token 刷新响应同时提交新 token、最新用户和新租约；缺失或坏租约不会延长旧租约，也不会因一次坏响应删除仍有效的已验签租约。
 - 单窗口：主窗口统一负责远端刷新、401 会话续期和租约状态更新，不再维护助手 Webview 的共享鉴权事件。
 
@@ -100,7 +100,7 @@ Rust command `verify_workflow_entitlement` 执行：
 - 内置：合同审查、证据册、时间线、文档脱敏四项立即显示。
 - 缓存：`workflow-catalog.json` 保存最后一次成功目录和更新时间。
 - 远端：后台读取 `/workflows/config`；失败时保留当前目录并展示非阻塞提示。
-- 授权状态：卡片显示免费、VIP、已授权、停用、待验证或需联网验证；状态来自租约，不来自可编辑缓存。
+- 授权状态：卡片只显示可用、停用、待验证或需联网验证；状态来自租约，不来自可编辑缓存。
 - 工作流中心：移除重复左侧导航，使用单页画布、紧凑工具栏和卡片网格。
 - 合同审查：保留历史侧栏；新增 Checkbox 重点关注、三阶段进度、取消、删除确认、失败直接重试和统一结果操作条。
 
@@ -134,7 +134,7 @@ mode: 0640
 1. 生成独立生产 Ed25519 密钥并按权限安装；
 2. 部署向后兼容的蜂鸟后端；
 3. 验证登录、注册、OAuth、`/auth/me`、`/auth/refresh` 的 `user` 和 `workflow_entitlement`；
-4. 用目标用户验证 VIP/非 VIP、免费优先、总开关、停用和 VIP 到期封顶；
+4. 用已开通和未开通猫头鹰会员的目标用户验证工作流可用性、LLM 内核拒绝、停用配置和会员到期封顶；
 5. 替换桌面测试占位公钥后构建猫头鹰；
 6. Windows 真机验证断网、慢网、租约临近到期、超过 24 小时未验证、购买/兑换刷新和主窗口状态同步。
 

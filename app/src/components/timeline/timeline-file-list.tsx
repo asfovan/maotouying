@@ -232,7 +232,7 @@ export function TimelineFileList({
           <AlertDialogHeader>
             <AlertDialogTitle>删除这个时间线文件？</AlertDialogTitle>
             <AlertDialogDescription className="text-xs leading-5">
-              只会删除 timeline/ 中的副本。非 VIP 状态下，已有时间线中的来源引用不会被改写。
+              只会删除 timeline/ 中的副本，并同步清理可安全移除的来源引用。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter className="bg-[#F2EEE6]">

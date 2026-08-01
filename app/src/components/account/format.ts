@@ -59,7 +59,7 @@ export function formatPaymentType(value: string): string {
 
 export function formatOrderType(value: string): string {
   if (value === "balance") return "余额充值"
-  if (value === "subscription") return "会员订阅"
+  if (value === "subscription") return "猫头鹰会员订阅"
   return value || "-"
 }
 

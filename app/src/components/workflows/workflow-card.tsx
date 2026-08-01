@@ -4,8 +4,6 @@ import type { WorkflowConfig } from "@/lib/api/workflows"
 import type { WorkflowMeta } from "@/lib/workflow-meta"
 
 export type WorkflowCardState =
-  | "free"
-  | "vip"
   | "available"
   | "disabled"
   | "pending"
@@ -18,19 +16,15 @@ interface WorkflowCardProps {
   onEnter: () => void
 }
 
-const STATE_LABELS: Record<WorkflowCardState, string> = {
-  free: "免费",
-  vip: "VIP",
-  available: "已授权",
+type RestrictedWorkflowCardState = Exclude<WorkflowCardState, "available">
+
+const STATE_LABELS: Record<RestrictedWorkflowCardState, string> = {
   disabled: "已停用",
   pending: "待验证",
   expired: "需联网验证",
 }
 
-const STATE_STYLES: Record<WorkflowCardState, string> = {
-  free: "bg-emerald-100 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400",
-  vip: "bg-amber-100 text-amber-700 dark:bg-amber-500/10 dark:text-amber-400",
-  available: "bg-sky-100 text-sky-700 dark:bg-sky-500/10 dark:text-sky-300",
+const STATE_STYLES: Record<RestrictedWorkflowCardState, string> = {
   disabled: "bg-muted text-muted-foreground",
   pending: "bg-muted text-muted-foreground",
   expired: "bg-orange-100 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
@@ -55,9 +49,11 @@ export function WorkflowCard({ meta, config, state, onEnter }: WorkflowCardProps
             <h3 className="min-w-0 flex-1 truncate text-[15px] font-semibold leading-6 text-[var(--skill-foreground)]">
               {meta.title}
             </h3>
-            <span className={cn("shrink-0 rounded-lg px-2 py-1 text-[9px] font-medium leading-4", STATE_STYLES[state])}>
-              {STATE_LABELS[state]}
-            </span>
+            {state !== "available" ? (
+              <span className={cn("shrink-0 rounded-lg px-2 py-1 text-[9px] font-medium leading-4", STATE_STYLES[state])}>
+                {STATE_LABELS[state]}
+              </span>
+            ) : null}
           </div>
           <p className="mt-1.5 line-clamp-2 text-xs leading-5 text-[var(--skill-muted-foreground)]">
             {meta.description}

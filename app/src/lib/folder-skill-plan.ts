@@ -2,6 +2,7 @@ import PQueue from "p-queue"
 import { listDirectoryEntries } from "@/commands/fs"
 import { getPdfPageCount } from "@/commands/documents"
 import { createAppError } from "@/lib/app-error"
+import { isLlmAccessError } from "@/lib/llm-access"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getExtension } from "@/lib/ai-tools/shared/common"
@@ -209,7 +210,8 @@ export async function decideFolderSkillStrategy(
     if (decision?.strategy === "retrieval" && decision.searchTerms.length > 0) {
       return decision
     }
-  } catch {
+  } catch (error) {
+    if (isLlmAccessError(error)) throw error
     // 规划失败按安全默认值回退，不阻断技能运行。
   }
 

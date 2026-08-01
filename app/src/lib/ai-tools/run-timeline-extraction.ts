@@ -10,6 +10,7 @@ import {
 import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 import type { TimelineEvent } from "@/types/timeline"
 
 const TIMELINE_SCOPES = new Set<TimelineExtractionScope>(["file", "case"])
@@ -70,6 +71,8 @@ function getRetryable(code: string) {
 
 function getHint(code: string) {
   switch (code) {
+    case "MEMBERSHIP_REQUIRED":
+      return "请开通猫头鹰会员后重试。"
     case "PATH_NOT_FOUND":
       return "请确认文件路径存在，或先将所需文件加入时间线文件。"
     case "PATH_OUT_OF_CASE":
@@ -102,6 +105,9 @@ function buildErrorResult(code: string, message: string) {
 }
 
 function classifyThrownError(message: string) {
+  if (message.includes("MEMBERSHIP_REQUIRED")) {
+    return "MEMBERSHIP_REQUIRED"
+  }
   if (message === "aborted") {
     return "ABORTED"
   }
@@ -214,7 +220,13 @@ async function executeRunTimelineExtraction(
 
     if (result.status === "failed") {
       const code = result.error?.code ?? "LLM_FAILURE"
-      return buildErrorResult(code, result.error?.message ?? "timeline extraction failed")
+      const message = result.error?.message ?? "timeline extraction failed"
+      if (code === "MEMBERSHIP_REQUIRED") {
+        throw normalizeLlmAccessError(new Error(
+          message.includes("MEMBERSHIP_REQUIRED") ? message : `MEMBERSHIP_REQUIRED: ${message}`,
+        ))!
+      }
+      return buildErrorResult(code, message)
     }
 
     const resultId = crypto.randomUUID()
@@ -234,6 +246,10 @@ async function executeRunTimelineExtraction(
 
     return buildSuccessToolResult(result, resultId)
   } catch (error) {
+    const accessError = normalizeLlmAccessError(error)
+    if (accessError) {
+      throw accessError
+    }
     const message = error instanceof Error ? error.message : String(error)
     return buildErrorResult(classifyThrownError(message), message)
   }

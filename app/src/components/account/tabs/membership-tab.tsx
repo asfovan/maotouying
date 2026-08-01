@@ -119,7 +119,7 @@ export function MembershipTab() {
   }
 
   if (settingsBlocking) {
-    return <LoadingState text="加载会员设置..." />
+    return <LoadingState text="加载猫头鹰会员设置..." />
   }
 
   if (!membershipEnabled) {
@@ -139,7 +139,7 @@ export function MembershipTab() {
       <div className="flex min-w-0 items-center justify-between gap-3">
         <TabsList
           className="relative h-9 rounded-full bg-[#EFEEE9] p-1"
-          aria-label="会员内容"
+          aria-label="猫头鹰会员内容"
         >
           <TabsIndicator className="rounded-full bg-white shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
           <TabsTrigger
@@ -160,7 +160,7 @@ export function MembershipTab() {
           type="button"
           variant="ghost"
           size="icon-sm"
-          tooltip={activeSection === "plans" ? "刷新会员套餐" : "刷新最近订单"}
+          tooltip={activeSection === "plans" ? "刷新猫头鹰会员套餐" : "刷新最近订单"}
           className="shrink-0 text-[#969791] hover:bg-[#EFEEE9] hover:text-foreground"
           onClick={() => {
             if (activeSection === "plans") {
@@ -191,7 +191,7 @@ export function MembershipTab() {
         ) : null}
 
         {plansLoading && plans.length === 0 ? (
-          <LoadingState text="加载会员套餐..." />
+          <LoadingState text="加载猫头鹰会员套餐..." />
         ) : plans.length === 0 ? (
           <EmptyPlanState onRetry={() => void handleRetry()} />
         ) : (
@@ -230,7 +230,7 @@ function MembershipStatusSection({
   return (
     <section className="border-b border-[#E7E5DE] pb-[14px]">
       <div className="mb-3 flex items-center justify-between gap-3">
-        <h3 className="text-sm font-medium">会员状态</h3>
+        <h3 className="text-sm font-medium">猫头鹰会员状态</h3>
         <Badge
           variant={isVip ? undefined : "muted"}
           size="xs"
@@ -252,15 +252,15 @@ function MembershipStatusSection({
         <div className="min-w-0">
           <div className="text-sm font-normal text-muted-foreground">
             {isVip
-              ? `有效期至 ${formatVipExpiresAt(expiresAt)}`
-              : "暂未开通 VIP 律师会员"}
+              ? `猫头鹰会员有效期至 ${formatVipExpiresAt(expiresAt)}`
+              : "尚未开通猫头鹰会员"}
           </div>
           <p className="mt-1.5 text-xs leading-5 text-muted-foreground/70">
             {isVip
               ? remainingDays === null
                 ? "续费后会按套餐有效期累加。"
                 : `剩余 ${remainingDays} 天，续费后有效期继续累加。`
-              : "开通后可使用合同审查、证据册与时间线等官方工作流。"}
+              : "开通后可使用猫头鹰全部 AI 能力。"}
           </p>
         </div>
       </div>
@@ -287,7 +287,7 @@ function PlanGrid({
       <p className="mt-1.5 text-xs text-muted-foreground/70">
         {isVip
           ? "续费有效期会在当前到期日后继续累加，一次性购买，不会自动续费"
-          : "选择适合的套餐开通 VIP 律师会员，一次性购买，不会自动续费"}
+          : "选择适合的猫头鹰会员套餐，一次性购买，不会自动续费"}
       </p>
 
       <div className="mt-4 overflow-x-auto pb-1">
@@ -330,7 +330,7 @@ function PlanCard({ plan, isVip, currentExpiresAt, onSelect }: PlanCardProps) {
             size="xs"
             className="border-[#79AA88] bg-[#EEF5F0] font-normal text-[#287D46]"
           >
-            {isVip ? "续费" : "VIP"}
+            {isVip ? "续费" : "猫头鹰会员"}
           </Badge>
         </div>
         <p className="mt-1 text-xs text-muted-foreground/70">{plan.name}</p>
@@ -345,7 +345,7 @@ function PlanCard({ plan, isVip, currentExpiresAt, onSelect }: PlanCardProps) {
         </div>
 
         <div className="mt-5 space-y-2">
-          {(features.length > 0 ? features.slice(0, 4) : ["解锁 VIP 官方工作流"]).map((item) => (
+          {(features.length > 0 ? features.slice(0, 4) : ["使用猫头鹰全部 AI 能力"]).map((item) => (
             <div key={item} className="flex items-start gap-2 text-xs leading-5 text-muted-foreground">
               <CheckCircle2 className="mt-[3px] size-3.5 shrink-0 text-[#566B5F]" />
               <span>{item}</span>
@@ -394,7 +394,7 @@ function RecentSubscriptionOrders({
 
   return (
     <section className="min-w-0">
-      <p className="mb-5 text-xs text-muted-foreground/70">仅展示最近 5 条会员订阅订单</p>
+      <p className="mb-5 text-xs text-muted-foreground/70">仅展示最近 5 条猫头鹰会员订阅订单</p>
       <div>
         <Table className="min-w-[520px]">
           <TableHeader className="text-xs text-muted-foreground">
@@ -440,13 +440,13 @@ function MembershipDisabledState() {
   return (
     <div className="mx-auto w-full max-w-5xl px-8 pb-10">
       <section className="border-b border-[#E7E5DE] pb-[14px] pt-6">
-        <h3 className="text-sm font-medium">会员状态</h3>
+        <h3 className="text-sm font-medium">猫头鹰会员状态</h3>
         <div className="mt-3 flex items-start gap-3">
           <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[#EFEEE9] text-muted-foreground">
             <Crown className="size-4" />
           </div>
           <div>
-            <p className="text-sm font-normal text-muted-foreground">会员功能暂未开放</p>
+            <p className="text-sm font-normal text-muted-foreground">猫头鹰会员功能暂未开放</p>
             <p className="mt-1.5 text-xs text-muted-foreground/70">请联系管理员。</p>
           </div>
         </div>
@@ -459,7 +459,7 @@ function EmptyPlanState({ onRetry }: { onRetry: () => void }) {
   return (
     <section className="border-b border-[#E7E5DE] py-10 text-center">
       <CalendarDays className="mx-auto size-7 text-muted-foreground" />
-      <h3 className="mt-3 text-sm font-medium">暂无可购买的会员套餐</h3>
+      <h3 className="mt-3 text-sm font-medium">暂无可购买的猫头鹰会员套餐</h3>
       <p className="mt-1.5 text-xs text-muted-foreground/70">请稍后再试。</p>
       <Button
         type="button"

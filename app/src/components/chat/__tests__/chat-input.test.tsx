@@ -62,4 +62,26 @@ describe("ChatInput", () => {
     expect(html).toContain('rows="3"')
     expect(html).toContain("描述案件问题，或从文件树引用材料")
   })
+
+  it("renders a clickable membership lock instead of an editable textarea", () => {
+    const html = renderToStaticMarkup(
+      <ChatInput
+        isStreaming={false}
+        onSend={() => undefined}
+        onStop={() => undefined}
+        onAccessAction={() => undefined}
+        accessDecision={{
+          allowed: false,
+          reason: "membership-required",
+          message: "当前账号尚未开通猫头鹰会员。",
+          hint: "开通猫头鹰会员后即可使用 AI 能力。",
+          action: "membership",
+        }}
+      />,
+    )
+
+    expect(html).toContain("开通猫头鹰会员后即可使用 AI 能力")
+    expect(html).not.toContain("<textarea")
+    expect(html).toContain("lucide-lock")
+  })
 })

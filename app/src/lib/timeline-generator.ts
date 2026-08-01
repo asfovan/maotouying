@@ -12,6 +12,7 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import {
   readTimelineEvents,
@@ -65,6 +66,7 @@ export interface TimelineGenerationProgress {
   currentFileChunks?: number
   detail?: string
   status: "scanning" | "extracting" | "done" | "error"
+  errorTitle?: string
   error?: string
 }
 
@@ -657,6 +659,11 @@ export async function generateTimeline(params: {
         } catch (error) {
           if (isTimelineAbortError(error, signal)) {
             throw error
+          }
+
+          const accessError = normalizeLlmAccessError(error)
+          if (accessError) {
+            throw accessError
           }
 
           if (file) {

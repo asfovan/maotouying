@@ -10,6 +10,7 @@ import { buildMemoryPrompt } from "@/lib/memory-context"
 import { getFileName } from "@/lib/path-utils"
 import { SKILL_SYSTEM_PROMPT_BASE } from "@/lib/skill-runner"
 import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
+import { getLlmAccessDecision } from "@/lib/llm-access"
 import type { ChatMessage as LLMMessage, ThinkingBlock } from "@/lib/llm-client"
 import { getSkill } from "@/lib/skills-registry"
 import type { MessagePart } from "@/lib/message-parts"
@@ -739,7 +740,6 @@ export async function buildSystemMessages(params: {
           "- 用户要求梳理、生成、整理或提取时间线时，按普通 Prompt 处理：正常读取相关材料并直接在聊天中返回完整结果，不要声称功能受限，也不要修改案件时间线数据。",
           "- 可以读取 timeline/ 文件和已有时间线 JSON；不得尝试写入、覆盖或生成 .zhenguo/timeline-events.json。",
         ]),
-    "- 如果 run_contract_review 返回 VIP_REQUIRED，不要再次调用同一工作流；改用当前引用范围内可用的普通读取工具做问答降级，并明确说明未运行 VIP 结构化工作流。",
     "- 如果工具返回 PERMISSION_DENIED，不要在同一会话里自动重试，应向用户确认意图。",
   ]
 
@@ -945,6 +945,12 @@ export function useChatSend() {
 
   const sendMessage = useCallback(
     async (text: string, options: SendMessageOptions = {}) => {
+      const llmAccess = getLlmAccessDecision()
+      if (!llmAccess.allowed) {
+        showToast(`${llmAccess.message} ${llmAccess.hint}`, "warning")
+        return
+      }
+
       const mentions = options.mentionedFiles ?? []
       const requestId = ++activeRequestId
       const appState = useAppStore.getState()

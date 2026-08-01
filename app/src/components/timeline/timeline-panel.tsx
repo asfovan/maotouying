@@ -510,7 +510,7 @@ export function TimelinePanel({
     const target = pendingGenerationTarget
     setPendingGenerationTarget(null)
     if (!canWrite) {
-      showToast(writeTooltip || "VIP 会员可提取时间线。", "warning")
+      showToast(writeTooltip || "当前无法提取时间线。", "warning")
       return
     }
     void triggerGeneration("file", target)
@@ -631,7 +631,7 @@ export function TimelinePanel({
     if (progress.status === "done") {
       return `更新完成 · ${progress.processedFiles} 个文件 · ${progress.extractedEvents} 条事件`
     }
-    return "时间线更新失败"
+    return progress.errorTitle ?? "时间线更新失败"
   })()
   const generationActionLabel = events.length === 0 ? "生成时间线" : "更新时间线"
   const generationActionTooltip = !canWrite
@@ -867,7 +867,7 @@ export function TimelinePanel({
                 <p className="mt-1 max-w-md text-xs leading-5 text-[var(--skill-muted-foreground)]">
                   {canWrite
                     ? "先在左侧添加时间线文件，再使用顶部按钮生成；也可以手动新增事件。"
-                    : "可以继续准备和预览时间线文件；恢复 VIP 后可生成或新增事件。"}
+                    : "可以继续准备和预览时间线文件；完成工作流授权验证后可生成或新增事件。"}
                 </p>
               </div>
             ) : visibleEvents.length === 0 ? (

@@ -4,7 +4,12 @@ import { isTimelineEventsRelativePath } from "@/lib/timeline-config"
 import { useAuthStore } from "@/stores/auth-store"
 import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 
-function setLease(options: { isVip: boolean; allowed?: boolean; expired?: boolean }) {
+function setLease(options: {
+  isVip: boolean
+  allowed?: boolean
+  enabled?: boolean
+  expired?: boolean
+}) {
   const now = Date.now()
   useWorkflowEntitlementStore.setState({
     status: options.expired ? "expired" : "valid",
@@ -15,7 +20,7 @@ function setLease(options: { isVip: boolean; allowed?: boolean; expired?: boolea
       product: "lawyer",
       isVip: options.isVip,
       vipExpiresAt: null,
-      enabledWorkflows: ["timeline"],
+      enabledWorkflows: options.enabled === false ? [] : ["timeline"],
       allowedWorkflows: options.allowed === false ? [] : ["timeline"],
       freeWorkflows: ["timeline"],
       issuedAtMs: now,
@@ -44,18 +49,23 @@ describe("timeline write access", () => {
     useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
-  it("allows a valid VIP lease explicitly authorized for timeline", () => {
+  it("allows a valid lease with the timeline workflow enabled", () => {
     setLease({ isVip: true })
     expect(() => assertTimelineWriteAccess()).not.toThrow()
   })
 
-  it("uses the signed allowed workflow list instead of the local isVip snapshot", () => {
+  it("does not use membership state as timeline write authority", () => {
     setLease({ isVip: false })
     expect(() => assertTimelineWriteAccess()).not.toThrow()
   })
 
-  it("rejects timeline writes when the signed lease does not allow the workflow", () => {
+  it("ignores the legacy allowed workflow list", () => {
     setLease({ isVip: true, allowed: false })
+    expect(() => assertTimelineWriteAccess()).not.toThrow()
+  })
+
+  it("rejects timeline writes when the signed lease disables the workflow", () => {
+    setLease({ isVip: true, enabled: false })
     expect(() => assertTimelineWriteAccess()).toThrow("PERMISSION_DENIED")
   })
 

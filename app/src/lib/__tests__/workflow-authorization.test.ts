@@ -97,7 +97,7 @@ describe("workflow authorization", () => {
     }
   })
 
-  it("uses signed enabled and allowed workflow lists as the VIP authority", () => {
+  it("uses only the signed enabled workflow list as workflow authority", () => {
     setLease({ workflowKey: "timeline", isVip: false })
     expect(getWorkflowActionDecision("timeline", "execute")).toEqual({
       allowed: true,
@@ -109,9 +109,9 @@ describe("workflow authorization", () => {
     })
 
     setLease({ workflowKey: "timeline", allowed: false, isVip: true })
-    expect(getWorkflowActionDecision("timeline", "execute")).toMatchObject({
-      allowed: false,
-      reason: "vip-required",
+    expect(getWorkflowActionDecision("timeline", "execute")).toEqual({
+      allowed: true,
+      reason: "lease",
     })
 
     setLease({ workflowKey: "timeline", enabled: false, isVip: true })
@@ -147,7 +147,7 @@ describe("workflow authorization", () => {
     })
   })
 
-  it("keeps the currently free desensitization workflow available from signed leases", () => {
+  it("ignores legacy free and allowed lists for enabled workflows", () => {
     setLease({
       workflowKey: "document_desensitization",
       allowed: false,
@@ -155,7 +155,7 @@ describe("workflow authorization", () => {
     })
     expect(getWorkflowActionDecision("document_desensitization", "execute")).toEqual({
       allowed: true,
-      reason: "free-lease",
+      reason: "lease",
     })
 
     setLease({

@@ -38,7 +38,6 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("不要误用 run_contract_review")
     expect(systemMessage?.content).toContain("run_timeline_extraction")
     expect(systemMessage?.content).toContain("不要误用 run_timeline_extraction")
-    expect(systemMessage?.content).toContain("VIP_REQUIRED")
     expect(systemMessage?.content).toContain("PERMISSION_DENIED")
     expect(systemMessage?.content).toContain("默认从 materials/ 开始按需")
     expect(systemMessage?.content).toContain("不要在每轮自动读取全部材料")
@@ -46,7 +45,7 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("写入后应用会用聊天卡片告知用户")
   })
 
-  it("handles non-VIP timeline requests as ordinary prompts without persistence tools", async () => {
+  it("handles disabled timeline persistence as an ordinary prompt", async () => {
     const [systemMessage] = await buildSystemMessages({
       currentCase: null,
       timelineWriteAllowed: false,

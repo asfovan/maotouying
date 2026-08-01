@@ -19,6 +19,7 @@ export type AppErrorCode =
   | "UPSTREAM_FAILURE"
   | "FILE_NOT_FOUND"
   | "PERMISSION_DENIED"
+  | "MEMBERSHIP_REQUIRED"
   | "FILE_EXISTS"
   | "FILE_CONFLICT"
   | "JSON_PARSE"
@@ -50,6 +51,7 @@ const DEFAULT_TITLES: Record<AppErrorCode, string> = {
   UPSTREAM_FAILURE: "外部服务暂时不可用",
   FILE_NOT_FOUND: "文件不存在",
   PERMISSION_DENIED: "没有文件权限",
+  MEMBERSHIP_REQUIRED: "需要猫头鹰会员",
   FILE_EXISTS: "目标已存在",
   FILE_CONFLICT: "文件已在外部修改",
   JSON_PARSE: "案件数据已损坏",
@@ -68,6 +70,7 @@ const KNOWN_CODES: Set<AppErrorCode> = new Set([
   "UPSTREAM_FAILURE",
   "FILE_NOT_FOUND",
   "PERMISSION_DENIED",
+  "MEMBERSHIP_REQUIRED",
   "FILE_EXISTS",
   "FILE_CONFLICT",
   "JSON_PARSE",

@@ -1,5 +1,5 @@
 import { createElement } from "react"
-import { AlertTriangle, FileQuestion, Info, Settings, Wifi, type LucideIcon } from "lucide-react"
+import { AlertTriangle, FileQuestion, Info, Lock, Settings, Wifi, type LucideIcon } from "lucide-react"
 import { toast } from "sonner"
 
 import { toAppError, type AppError, type AppErrorCode } from "@/lib/app-error"
@@ -16,6 +16,7 @@ const ERROR_ICONS: Record<AppErrorCode, LucideIcon> = {
   UPSTREAM_FAILURE: Wifi,
   FILE_NOT_FOUND: FileQuestion,
   PERMISSION_DENIED: FileQuestion,
+  MEMBERSHIP_REQUIRED: Lock,
   FILE_EXISTS: AlertTriangle,
   FILE_CONFLICT: AlertTriangle,
   JSON_PARSE: AlertTriangle,

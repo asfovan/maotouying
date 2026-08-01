@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { WorkflowRunPermit } from "@/lib/workflow-authorization"
 import type { EvidenceBook } from "@/types/evidence"
+import { createAppError } from "@/lib/app-error"
 
 const TEST_PERMIT = {} as WorkflowRunPermit
 
@@ -28,6 +29,7 @@ const ocrCacheMocks = vi.hoisted(() => ({
 const bookStoreMocks = vi.hoisted(() => ({
   addTableEntry: vi.fn(),
   applyPageMap: vi.fn(),
+  checkpointEvidenceMatchBatch: vi.fn(),
   cleanupStaleEvidenceReferences: vi.fn(),
   deleteGroup: vi.fn(),
   deleteProofItem: vi.fn(),
@@ -126,6 +128,7 @@ vi.mock("@/lib/ocr-cache", () => ({
 vi.mock("@/lib/evidence-book-store", () => ({
   addTableEntry: bookStoreMocks.addTableEntry,
   applyPageMap: bookStoreMocks.applyPageMap,
+  checkpointEvidenceMatchBatch: bookStoreMocks.checkpointEvidenceMatchBatch,
   cleanupStaleEvidenceReferences: bookStoreMocks.cleanupStaleEvidenceReferences,
   deleteGroup: bookStoreMocks.deleteGroup,
   deleteProofItem: bookStoreMocks.deleteProofItem,
@@ -484,6 +487,58 @@ describe("evidence-book-store", () => {
         cachedFiles: 1,
         uncachedFiles: 1,
       },
+    })
+  })
+
+  it("stops matching without checkpointing placeholders when membership is required", async () => {
+    const bookNeedingMatch: EvidenceBook = {
+      groups: [
+        {
+          id: "group-1",
+          groupNumber: 1,
+          proves: "证明付款事实",
+          proofItems: [
+            {
+              id: "proof-1",
+              sequence: 1,
+              content: "证明付款事实",
+              status: "pending",
+            },
+          ],
+          tableEntries: [],
+        },
+      ],
+      updatedAt: "2026-04-24T00:00:00.000Z",
+    }
+    const evidenceFile = {
+      absolutePath: "/cases/demo/evidence/付款记录.pdf",
+      relativePath: "evidence/付款记录.pdf",
+      name: "付款记录.pdf",
+      sizeBytes: 1,
+    }
+
+    useEvidenceBookStore.setState({ book: bookNeedingMatch, casePath: "/cases/demo" })
+    bookStoreMocks.readEvidenceBook.mockResolvedValue(bookNeedingMatch)
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([evidenceFile])
+    ocrCacheMocks.filterUncachedFiles.mockResolvedValue([])
+    ocrCacheMocks.readGlobalOcrCache.mockResolvedValue("付款 OCR 文本")
+    matchingMocks.matchProofItem.mockRejectedValue(
+      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+    )
+
+    await expect(
+      useEvidenceBookStore.getState().startMatching("/cases/demo", { groupId: "group-1", force: true }),
+    ).rejects.toMatchObject({
+      code: "MEMBERSHIP_REQUIRED",
+      title: "需要猫头鹰会员",
+    })
+
+    expect(bookStoreMocks.checkpointEvidenceMatchBatch).not.toHaveBeenCalled()
+    expect(bookStoreMocks.applyPageMap).not.toHaveBeenCalled()
+    expect(useEvidenceBookStore.getState()).toMatchObject({
+      phase: "error",
+      error: "当前账号尚未开通猫头鹰会员。（开通猫头鹰会员后即可使用 AI 能力。）",
+      book: bookNeedingMatch,
     })
   })
 

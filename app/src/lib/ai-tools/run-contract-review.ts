@@ -8,8 +8,8 @@ import {
   type ContractReviewTaskResult,
   type ContractRisk,
 } from "@/lib/contract-review-task"
-import { buildVipWorkflowBlockResult } from "@/lib/workflow-vip-access"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 
 type ReviewProfile = NonNullable<ContractReviewTaskInput["reviewProfile"]>
 
@@ -81,6 +81,8 @@ function getRetryable(code: string) {
 
 function getHint(code: string) {
   switch (code) {
+    case "MEMBERSHIP_REQUIRED":
+      return "请开通猫头鹰会员后重试。"
     case "FILE_NOT_FOUND":
       return "请确认合同文件路径存在，或先用 list_directory 查找文件。"
     case "PATH_OUT_OF_CASE":
@@ -95,6 +97,9 @@ function getHint(code: string) {
 }
 
 function classifyThrownError(message: string) {
+  if (message.includes("MEMBERSHIP_REQUIRED")) {
+    return "MEMBERSHIP_REQUIRED"
+  }
   if (message === "aborted") {
     return "ABORTED"
   }
@@ -152,15 +157,6 @@ async function executeRunContractReview(
   ctx: { signal?: AbortSignal; onProgress?: (message: string) => void; conversationId?: string; messageId?: string },
 ): Promise<string> {
   try {
-    const accessBlock = await buildVipWorkflowBlockResult({
-      workflowKey: "contract_review",
-      workflowTitle: "合同审查",
-      fallbackInstruction: "不要再次调用 run_contract_review。请改用 read_file 读取合同内容,然后以普通聊天回答形式给出合同风险提示和审查建议,并说明未运行 VIP 结构化合同审查工作流。",
-    })
-    if (accessBlock) {
-      return accessBlock
-    }
-
     const path = await assertWithinCase(input.path, casePath)
     const taskInput: ContractReviewTaskInput = { ...input, path }
     const result = await runContractReviewTask(taskInput, {
@@ -171,7 +167,13 @@ async function executeRunContractReview(
 
     if (result.status === "failed") {
       const code = result.error?.code ?? "LLM_FAILURE"
-      return buildErrorResult(code, result.error?.message ?? "contract review failed")
+      const message = result.error?.message ?? "contract review failed"
+      if (code === "MEMBERSHIP_REQUIRED") {
+        throw normalizeLlmAccessError(new Error(
+          message.includes("MEMBERSHIP_REQUIRED") ? message : `MEMBERSHIP_REQUIRED: ${message}`,
+        ))!
+      }
+      return buildErrorResult(code, message)
     }
 
     const resultId = crypto.randomUUID()
@@ -191,6 +193,10 @@ async function executeRunContractReview(
 
     return buildSuccessToolResult(result, resultId)
   } catch (error) {
+    const accessError = normalizeLlmAccessError(error)
+    if (accessError) {
+      throw accessError
+    }
     const message = error instanceof Error ? error.message : String(error)
     return buildErrorResult(classifyThrownError(message), message)
   }

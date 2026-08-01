@@ -31,8 +31,8 @@ const CACHE_VERSION = 1
 export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
   {
     key: "contract_review",
-    vip_only: true,
-    is_free: false,
+    vip_only: false,
+    is_free: true,
     triggerable_in_chat: true,
     official: true,
     sort_order: 10,
@@ -40,8 +40,8 @@ export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
   },
   {
     key: "evidence_book",
-    vip_only: true,
-    is_free: false,
+    vip_only: false,
+    is_free: true,
     triggerable_in_chat: false,
     official: true,
     sort_order: 20,
@@ -49,8 +49,8 @@ export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
   },
   {
     key: "timeline",
-    vip_only: true,
-    is_free: false,
+    vip_only: false,
+    is_free: true,
     triggerable_in_chat: true,
     official: true,
     sort_order: 30,

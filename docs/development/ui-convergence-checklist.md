@@ -5,7 +5,7 @@
 
 - 当前状态：批次 1-5 已真机验收；PHASE 5、PHASE 6、PHASE 7、PHASE 8 与 PHASE 9 代码已迁移，等待 Windows 真机验收
 - UI 组件：19/32 已真机验证
-- Dialog/AlertDialog：9/40 已真机验证
+- Dialog/AlertDialog：9/39 已真机验证
 - 已验收批次：1、2、3、4、5
 - 当前门禁范围用户明确验收：是
 
@@ -24,11 +24,11 @@
 | alert-dialog | shadcn@4.1.2 base-nova/alert-dialog | 已真机验证 | — | 14 | 同步 Base UI 结构，增加视口高度保护与 size 数据属性；遮罩复用全局 ui-modal-overlay 视觉；嵌套确认框强制渲染 Backdrop 并提升至 z-90，确保覆盖父级 Dialog。 |
 | avatar | shadcn@4.1.2 base-nova/avatar | 已同步 | PHASE 10：主左侧栏底部账户头像、真实图片加载、fallback 首字、折叠态提示与统一设置入口随 PHASE 10 Windows 真机验收。 | 2 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | badge | shadcn@4.1.2 base-nova/badge | 已真机验证 | — | 29 | 保留 success/warning/pending/neutral 等法律业务状态与 xs/sm/md 尺寸。 |
-| button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 101 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
+| button | shadcn@4.1.2 base-nova/button | 已真机验证 | — | 100 | 保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。 |
 | carousel | shadcn@4.14.0 base-nova/carousel + embla-carousel-react@8.6.0 | 已同步 | PHASE 7：共享 PDF 预览的按钮、拖拽/触控翻页、页码跳转、边界禁用及放大后滚动等待 PHASE 7 Windows 真机验收。 | 1 | 通过 shadcn CLI 同步上游结构，使用项目 Button、路径别名与 Lucide 图标，并将无障碍标签本地化为中文；PDF 消费者采用上一页/当前页/下一页三页窗口，避免整本 PDF 同时渲染。 |
 | checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | PHASE 6：合同审查重点关注项 Checkbox 随 PHASE 6 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| dialog | shadcn@4.1.2 base-nova/dialog | 已同步 | PHASE 10：钱包快捷充值与会员续费属于设置窗口内的嵌套 Dialog；强制 Backdrop、遮罩层级、关闭行为与支付阶段切换随 PHASE 10 Windows 真机复验。 | 24 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer；遮罩复用全局 ui-modal-overlay 视觉，并强制渲染嵌套 Dialog Backdrop。 |
+| dialog | shadcn@4.1.2 base-nova/dialog | 已同步 | PHASE 10：钱包快捷充值与会员续费属于设置窗口内的嵌套 Dialog；强制 Backdrop、遮罩层级、关闭行为与支付阶段切换随 PHASE 10 Windows 真机复验。 | 23 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer；遮罩复用全局 ui-modal-overlay 视觉，并强制渲染嵌套 Dialog Backdrop。 |
 | drawer | shadcn@4.1.2 base-nova/drawer | 已同步 | PHASE 8：全文搜索、证据文件与时间线来源 Drawer 的右侧弹出、Esc/遮罩/侧滑关闭、宽度回退、多格式预览及在标签页打开等待 PHASE 8 Windows 真机验收。 | 3 | 同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索、证据与时间线来源文件预览统一使用右向侧滑、全局 ui-modal-overlay 遮罩、65%/960px 宽度和窄窗口全宽回退。 |
 | dropdown-menu | shadcn@4.1.2 base-nova/dropdown-menu | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | file-type-icon | 本地扩展 | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
@@ -48,7 +48,7 @@
 | sonner | shadcn@4.1.2 base-nova/sonner | 已真机验证 | — | 1 | 不引入 next-themes；使用 system 主题、Lucide 图标和项目 toast class。 |
 | switch | shadcn@4.1.2 base-nova/switch | 已真机验证 | — | 2 | 同步 Base UI 状态属性；默认关闭轨道使用 #e7e4db，开启轨道使用 #2d4739。 |
 | table | shadcn@4.1.2 base-nova/table | 已同步 | PHASE 10：钱包订单列表的表头、横向滚动、空状态、订单操作与分页布局随 PHASE 10 Windows 真机验收。 | 4 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 17 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
+| tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 16 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
 | textarea | shadcn@4.1.2 base-nova/textarea | 已真机验证 | — | 12 | 保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
 | toggle | shadcn@4.1.2 base-nova/toggle | 已同步 | PHASE 11：模型能力入口已迁移到 Switch/Slider，当前无业务消费者；PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 20 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示；提示浮层禁用 pointer events，避免碰撞位移后遮挡触发按钮。 |
@@ -94,10 +94,9 @@
 | src/components/skills/skill-editor-panel.tsx | Dialog | 已迁移 | PHASE 3：技能编辑页的上下文类型、会话标题和系统约束帮助弹窗随 PHASE 3 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/skills/skill-material-dialog.tsx | Dialog | 已迁移 | PHASE 3：文件/文件夹技能的材料单选与大文件夹风险状态随 PHASE 3 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/timeline/timeline-event-edit-dialog.tsx | Dialog | 已迁移 | PHASE 8：时间线事件编辑随 PHASE 8 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/timeline/timeline-file-list.tsx | AlertDialog | 已迁移 | PHASE 8：时间线文件副本删除确认、删除中禁用与非 VIP 来源保留提示随 PHASE 8 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
+| src/components/timeline/timeline-file-list.tsx | AlertDialog | 已迁移 | PHASE 8：时间线文件副本删除确认、删除中禁用与来源引用清理提示随 PHASE 8 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/timeline/timeline-panel.tsx | AlertDialog | 已迁移 | PHASE 8：时间线事件删除确认随 PHASE 8 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/timeline/timeline-panel.tsx | AlertDialog | 已迁移 | PHASE 8：时间线清空的连续两次确认、清空中禁用与取消行为随 PHASE 8 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
-| src/components/workflows/vip-required-dialog.tsx | Dialog | 已迁移 | PHASE 6：工作流 VIP 守卫随 PHASE 6 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 
 ## 显式例外
 

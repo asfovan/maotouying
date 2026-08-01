@@ -132,7 +132,33 @@ describe("run_contract_review tool", () => {
     expect(mocks.runContractReviewTask).not.toHaveBeenCalled()
   })
 
-  it("blocks non-VIP chat execution before running the workflow task", async () => {
+  it("throws membership failures so the conversation stops immediately", async () => {
+    mocks.runContractReviewTask.mockResolvedValue({
+      taskId: "contract-review-membership",
+      status: "failed",
+      riskList: [],
+      keyTerms: [],
+      summary: "",
+      reviewedAt: Date.now(),
+      durationMs: 1,
+      sourceFilePath: "/cases/demo/materials/合同.md",
+      fileLabel: "materials/合同.md",
+      error: {
+        code: "MEMBERSHIP_REQUIRED",
+        message: "MEMBERSHIP_REQUIRED: 当前账号尚未开通猫头鹰会员。",
+      },
+    })
+
+    await expect(runContractReviewTool.execute(
+      { path: "materials/合同.md" },
+      { casePath: "/cases/demo" },
+    )).rejects.toMatchObject({
+      code: "MEMBERSHIP_REQUIRED",
+      title: "需要猫头鹰会员",
+    })
+  })
+
+  it("allows an enabled workflow for non-members and defers LLM access to the kernel", async () => {
     useAuthStore.setState({
       status: "authenticated",
       user: {
@@ -149,16 +175,10 @@ describe("run_contract_review tool", () => {
     )
 
     expect(JSON.parse(result)).toMatchObject({
-      ok: false,
-      error: {
-        code: "VIP_REQUIRED",
-        retryable: false,
-      },
-      fallback: {
-        recommendedTool: "read_file",
-      },
+      taskId: "contract-review-1",
+      summary: "整体中风险。",
     })
-    expect(mocks.canonicalizePath).not.toHaveBeenCalled()
-    expect(mocks.runContractReviewTask).not.toHaveBeenCalled()
+    expect(mocks.canonicalizePath).toHaveBeenCalled()
+    expect(mocks.runContractReviewTask).toHaveBeenCalledOnce()
   })
 })

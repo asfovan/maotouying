@@ -1,11 +1,15 @@
 import { create } from "zustand"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import { createAppError, toAppError } from "@/lib/app-error"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 import type {
   TimelineGenerationMode,
   TimelineGenerationProgress,
 } from "@/lib/timeline-generator"
-import { runTimelineExtractionTask } from "@/lib/timeline-task"
+import {
+  runTimelineExtractionTask,
+  type TimelineExtractionTaskResult,
+} from "@/lib/timeline-task"
 import type { LlmConfig } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 
@@ -25,6 +29,19 @@ interface TimelineGenerationStore {
   }) => Promise<boolean>
   cancelGeneration: () => void
   clearProgress: () => void
+}
+
+function createTimelineGenerationError(error: TimelineExtractionTaskResult["error"]) {
+  const message = error?.message ?? "时间线生成失败。"
+  if (error?.code === "MEMBERSHIP_REQUIRED") {
+    const prefixedMessage = message.includes("MEMBERSHIP_REQUIRED")
+      ? message
+      : `MEMBERSHIP_REQUIRED: ${message}`
+    return normalizeLlmAccessError(new Error(prefixedMessage))
+      ?? createAppError("MEMBERSHIP_REQUIRED", message)
+  }
+
+  return createAppError("UPSTREAM_FAILURE", message)
 }
 
 export const useTimelineGenerationStore = create<TimelineGenerationStore>((set, get) => ({
@@ -110,7 +127,7 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set, 
       }
 
       if (result.status === "failed") {
-        throw createAppError("UPSTREAM_FAILURE", result.error?.message ?? "时间线生成失败。")
+        throw createTimelineGenerationError(result.error)
       }
 
       const finalProgress = useTimelineGenerationStore.getState().progress
@@ -147,6 +164,7 @@ export const useTimelineGenerationStore = create<TimelineGenerationStore>((set, 
             currentFile: "",
             extractedEvents: 0,
             status: "error",
+            errorTitle: appError.title,
             error: inlineMessage,
           },
         })

@@ -86,6 +86,7 @@ vi.mock("@/stores/background-task-store", () => ({
 }))
 
 import { runBatchAnalysisTool } from "@/lib/ai-tools/run-batch-analysis"
+import { createAppError } from "@/lib/app-error"
 import { fingerprintFolderWorkload } from "@/lib/folder-skill-plan"
 import type {
   FolderSkillExecutionPlan,
@@ -414,6 +415,34 @@ describe("run_batch_analysis", () => {
         },
       },
     })
+  })
+
+  it("keeps files pending and aborts the batch when membership is required", async () => {
+    const paths = ["materials/a.txt"]
+    setFiles(paths)
+    const plan = createFolderPlan(paths)
+    mocks.streamChat.mockRejectedValue(
+      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+    )
+
+    await expect(runBatchAnalysisTool.execute(
+      {
+        scope: "directory",
+        path: plan.targetDirectory,
+        folder_plan_id: plan.planId,
+      },
+      { casePath: CASE_PATH, folderSkillPlan: plan },
+    )).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
+
+    const checkpoint = [...checkpoints.values()][0] as {
+      status: string
+      files: Array<{ status: string; error?: string }>
+    }
+    expect(checkpoint.status).toBe("partial")
+    expect(checkpoint.files).toEqual([
+      expect.objectContaining({ status: "pending" }),
+    ])
+    expect(checkpoint.files[0]?.error).toBeUndefined()
   })
 
   it("reads only retrieval hits and labels the result as non-comprehensive", async () => {

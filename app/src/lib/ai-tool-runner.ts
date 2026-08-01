@@ -6,6 +6,7 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { Semaphore } from "@/lib/concurrency"
 import {
   compactToolResultForBudget,
@@ -354,6 +355,10 @@ export async function runConversation({
             content: result,
           }
         } catch (error) {
+          const accessError = normalizeLlmAccessError(error)
+          if (accessError) {
+            throw accessError
+          }
           const message = error instanceof Error ? error.message : String(error)
           failedToolCallSignatures.add(signature)
           onToolError?.(call, message, round)

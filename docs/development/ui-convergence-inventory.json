@@ -208,7 +208,6 @@
         "src/components/ui/dialog.tsx",
         "src/components/ui/sheet.tsx",
         "src/components/update/mandatory-update-dialog.tsx",
-        "src/components/workflows/vip-required-dialog.tsx",
         "src/components/workflows/workflow-access-notice.tsx",
         "src/components/workflows/workflow-card.tsx",
         "src/components/workflows/workflows-view.tsx",
@@ -276,8 +275,7 @@
         "src/components/skills/skill-editor-panel.tsx",
         "src/components/skills/skill-material-dialog.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx",
-        "src/components/ui/__tests__/dialog.test.tsx",
-        "src/components/workflows/vip-required-dialog.tsx"
+        "src/components/ui/__tests__/dialog.test.tsx"
       ],
       "modifications": "新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer；遮罩复用全局 ui-modal-overlay 视觉，并强制渲染嵌套 Dialog Backdrop。"
     },
@@ -587,8 +585,7 @@
         "src/components/memory/memory-panel.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skills-panel.tsx",
-        "src/components/timeline/timeline-panel.tsx",
-        "src/components/workflows/workflows-view.tsx"
+        "src/components/timeline/timeline-panel.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。"
     },
@@ -1178,19 +1175,6 @@
         "error": "待处理",
         "longContent": "待处理"
       }
-    },
-    {
-      "id": "src/components/workflows/vip-required-dialog.tsx#Dialog#1",
-      "file": "src/components/workflows/vip-required-dialog.tsx",
-      "kind": "Dialog",
-      "status": "已迁移",
-      "checks": {
-        "normal": "待处理",
-        "disabled": "待处理",
-        "loading": "待处理",
-        "error": "待处理",
-        "longContent": "待处理"
-      }
     }
   ],
   "exceptions": {
@@ -1384,7 +1368,7 @@
       },
       "src/components/timeline/timeline-file-list.tsx#AlertDialog#1": {
         "phase": "PHASE 8",
-        "reason": "时间线文件副本删除确认、删除中禁用与非 VIP 来源保留提示随 PHASE 8 Windows 真机验收。"
+        "reason": "时间线文件副本删除确认、删除中禁用与来源引用清理提示随 PHASE 8 Windows 真机验收。"
       },
       "src/components/timeline/timeline-panel.tsx#AlertDialog#1": {
         "phase": "PHASE 8",
@@ -1393,10 +1377,6 @@
       "src/components/timeline/timeline-panel.tsx#AlertDialog#2": {
         "phase": "PHASE 8",
         "reason": "时间线清空的连续两次确认、清空中禁用与取消行为随 PHASE 8 Windows 真机验收。"
-      },
-      "src/components/workflows/vip-required-dialog.tsx#Dialog#1": {
-        "phase": "PHASE 6",
-        "reason": "工作流 VIP 守卫随 PHASE 6 验收。"
       }
     },
     "exceptions": {

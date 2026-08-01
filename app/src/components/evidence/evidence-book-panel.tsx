@@ -374,6 +374,14 @@ export function EvidenceBookPanel({
     }
   }
 
+  async function handleRetryLastAction() {
+    try {
+      await retryLastAction()
+    } catch (error) {
+      showErrorToast(error, { operation: "证据匹配" })
+    }
+  }
+
   async function handleUpdateEntry(
     groupId: string,
     entryId: string,
@@ -492,7 +500,7 @@ export function EvidenceBookPanel({
                   type="button"
                   size="sm"
                   className="rounded-full bg-[var(--skill-accent)] px-4 text-[var(--skill-accent-foreground)] shadow-none hover:bg-[var(--skill-accent-hover)] hover:text-[var(--skill-accent-foreground)]"
-                  onClick={() => void retryLastAction()}
+                  onClick={() => void handleRetryLastAction()}
                   disabled={lastProcessing === "matching" && !canMutate}
                   tooltip={lastProcessing === "matching" && !canMutate
                     ? mutationDisabledReason

@@ -153,7 +153,7 @@ export type PaginatedResponse<T> = {
 
 type QueryValue = string | number | boolean
 
-const VIP_PRODUCT_KEY = "lawyer"
+const MEMBERSHIP_PRODUCT_KEY = "lawyer"
 const CHECKOUT_INFO_TTL_MS = 5 * 60 * 1000
 export const STRIPE_PAYMENT_RETURN_URL = `${UNIFIED_ENDPOINT}/payment/result`
 
@@ -475,7 +475,7 @@ export async function getPaymentPlans(): Promise<PaymentPlan[]> {
   const list = normalizePlansResponse(payload)
 
   return list
-    .filter(isLawyerVipPlan)
+    .filter(isMaotouyingMembershipPlan)
     .sort((a, b) => {
       const aOrder = a.display_order ?? a.sort_order
       const bOrder = b.display_order ?? b.sort_order
@@ -593,9 +593,9 @@ function normalizePaymentPlan(payload: unknown): PaymentPlan | null {
   }
 }
 
-function isLawyerVipPlan(plan: PaymentPlan): boolean {
+function isMaotouyingMembershipPlan(plan: PaymentPlan): boolean {
   if (plan.membership_product_key) {
-    return plan.membership_product_key === VIP_PRODUCT_KEY
+    return plan.membership_product_key === MEMBERSHIP_PRODUCT_KEY
   }
   const productName = (plan.product_name ?? "").toUpperCase()
   if (productName.startsWith("VIP-LAWYER")) {

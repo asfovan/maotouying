@@ -1,6 +1,6 @@
 import { Textarea } from "@/components/ui/textarea"
 import { useCallback, useEffect, useRef } from "react"
-import { Send, Square, Trash2, X } from "lucide-react"
+import { Lock, Send, Square, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ChatModelToolbar } from "@/components/chat/chat-model-toolbar"
 import { useAppStore } from "@/stores/app-store"
@@ -16,6 +16,7 @@ import { getProviderAccessState } from "@/lib/zhenguo-models"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { showToast } from "@/stores/toast-store"
 import { cn } from "@/lib/utils"
+import type { LlmAccessDecision } from "@/lib/llm-access"
 
 export type ChatInputPresentation = "docked" | "welcome"
 
@@ -25,6 +26,8 @@ interface ChatInputProps {
   isStreaming: boolean
   placeholder?: string
   presentation?: ChatInputPresentation
+  accessDecision?: LlmAccessDecision
+  onAccessAction?: () => void
 }
 
 export function ChatInput({
@@ -33,6 +36,8 @@ export function ChatInput({
   isStreaming,
   placeholder,
   presentation = "docked",
+  accessDecision = { allowed: true, reason: "verified-membership" },
+  onAccessAction,
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const activeConversationId = useChatStore((state) => state.activeConversationId)
@@ -66,6 +71,10 @@ export function ChatInput({
     : null
   const resolvedPlaceholder = placeholder ?? "请输入案件问题"
   const welcome = presentation === "welcome"
+  const locked = !accessDecision.allowed
+  const lockedLabel = locked && accessDecision.reason === "membership-required"
+    ? "开通猫头鹰会员后即可使用 AI 能力"
+    : locked ? accessDecision.message : null
 
   const setValue = useCallback((nextValue: string) => {
     setConversationDraft(activeConversationId, nextValue)
@@ -101,7 +110,7 @@ export function ChatInput({
 
   const handleSend = useCallback(() => {
     const trimmed = value.trim()
-    if (!trimmed || isStreaming) return
+    if (!trimmed || isStreaming || locked) return
     if (providerBlockedMessage) {
       showToast(providerBlockedMessage, "warning")
       return
@@ -117,7 +126,7 @@ export function ChatInput({
     if (textareaRef.current) {
       textareaRef.current.style.height = "auto"
     }
-  }, [isStreaming, onSend, pendingChatMentions, providerBlockedMessage, setValue, value])
+  }, [isStreaming, locked, onSend, pendingChatMentions, providerBlockedMessage, setValue, value])
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -178,35 +187,65 @@ export function ChatInput({
           </div>
         )}
         <div className={cn("relative", welcome && "flex-1")}>
-          {!value.trim() ? (
-            <span
-              data-slot="chat-input-placeholder"
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 z-10 text-sm leading-6 text-muted-foreground/70"
+          {locked ? (
+            <Button
+              unstyled
+              type="button"
+              onClick={onAccessAction}
+              disabled={!onAccessAction}
+              className={cn(
+                "flex w-full items-start gap-2 rounded-lg text-left text-sm leading-6 text-muted-foreground transition-colors enabled:hover:text-foreground disabled:cursor-default disabled:opacity-100",
+                welcome ? "min-h-[60px]" : "min-h-6",
+              )}
+              aria-label={lockedLabel ?? undefined}
             >
-              {resolvedPlaceholder}
-            </span>
-          ) : null}
-          <Textarea
-            ref={textareaRef}
-            value={value}
-            onChange={handleInput}
-            onKeyDown={handleKeyDown}
-            placeholder={resolvedPlaceholder}
-            aria-label={resolvedPlaceholder}
-            readOnly={isStreaming}
-            aria-disabled={isStreaming}
-            rows={welcome ? 3 : 1}
-            className={cn(
-              "relative z-20 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm leading-6 placeholder:text-transparent focus-visible:ring-0 read-only:cursor-not-allowed dark:bg-transparent",
-              welcome ? "min-h-[60px]" : "min-h-6",
-            )}
-            style={{ maxHeight: "120px", overflowY: "auto" }}
-          />
+              <Lock className="mt-1 size-4 shrink-0 text-amber-600" aria-hidden="true" />
+              <span>{lockedLabel}</span>
+            </Button>
+          ) : (
+            <>
+              {!value.trim() ? (
+                <span
+                  data-slot="chat-input-placeholder"
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 top-0 z-10 text-sm leading-6 text-muted-foreground/70"
+                >
+                  {resolvedPlaceholder}
+                </span>
+              ) : null}
+              <Textarea
+                ref={textareaRef}
+                value={value}
+                onChange={handleInput}
+                onKeyDown={handleKeyDown}
+                placeholder={resolvedPlaceholder}
+                aria-label={resolvedPlaceholder}
+                readOnly={isStreaming}
+                aria-disabled={isStreaming}
+                rows={welcome ? 3 : 1}
+                className={cn(
+                  "relative z-20 w-full resize-none rounded-none border-0 bg-transparent p-0 text-sm leading-6 placeholder:text-transparent focus-visible:ring-0 read-only:cursor-not-allowed dark:bg-transparent",
+                  welcome ? "min-h-[60px]" : "min-h-6",
+                )}
+                style={{ maxHeight: "120px", overflowY: "auto" }}
+              />
+            </>
+          )}
         </div>
         <div className={welcome ? "mt-auto" : undefined}>
           <ChatModelToolbar
-            action={isStreaming ? (
+            action={locked ? (
+              <Button
+                size="icon"
+                type="button"
+                onClick={onAccessAction}
+                disabled={!onAccessAction}
+                className="size-8 shrink-0 rounded-full bg-[#EEEEEA] text-muted-foreground hover:bg-[#E2E0DA] hover:text-foreground disabled:opacity-100"
+                tooltip={lockedLabel ?? undefined}
+              >
+                <Lock className="h-3.5 w-3.5" />
+              </Button>
+            ) : isStreaming ? (
               <Button
                 variant="destructive"
                 size="icon"

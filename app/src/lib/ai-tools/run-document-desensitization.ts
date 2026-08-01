@@ -7,6 +7,7 @@ import {
   type DesensitizationTaskInput,
 } from "@/lib/document-desensitization-task"
 import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { useAuthStore } from "@/stores/auth-store"
 import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 import type {
@@ -101,9 +102,7 @@ async function executeRunDocumentDesensitization(
         error: {
           code: accessDecision.reason === "disabled"
             ? "WORKFLOW_DISABLED"
-            : accessDecision.reason === "vip-required"
-              ? "VIP_REQUIRED"
-              : "WORKFLOW_ENTITLEMENT_REQUIRED",
+            : "WORKFLOW_ENTITLEMENT_REQUIRED",
           message: accessDecision.message,
           retryable: accessDecision.reason === "verification-required"
             || accessDecision.reason === "pending-verification",
@@ -172,12 +171,19 @@ async function executeRunDocumentDesensitization(
   )
 
   if (result.status === "failed") {
+    const code = result.error?.code ?? "DOCUMENT_DESENSITIZATION_FAILED"
+    const message = result.error?.message ?? "document desensitization failed"
+    if (code === "MEMBERSHIP_REQUIRED") {
+      throw normalizeLlmAccessError(new Error(
+        message.includes("MEMBERSHIP_REQUIRED") ? message : `MEMBERSHIP_REQUIRED: ${message}`,
+      ))!
+    }
     return JSON.stringify(
       {
         ok: false,
         error: {
-          code: result.error?.code ?? "DOCUMENT_DESENSITIZATION_FAILED",
-          message: result.error?.message ?? "document desensitization failed",
+          code,
+          message,
           retryable: false,
         },
       },

@@ -98,6 +98,9 @@ function classifyTaskError(message: string): string {
   if (message.includes("PERMISSION_DENIED")) {
     return "TIMELINE_WRITE_DISABLED"
   }
+  if (message.includes("MEMBERSHIP_REQUIRED")) {
+    return "MEMBERSHIP_REQUIRED"
+  }
   if (message.includes("路径越权")) {
     return "PATH_OUT_OF_CASE"
   }

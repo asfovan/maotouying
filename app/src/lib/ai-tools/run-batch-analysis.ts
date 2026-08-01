@@ -24,6 +24,7 @@ import {
 } from "@/lib/document-text"
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
@@ -1322,10 +1323,12 @@ async function executeBatchAnalysis(
   }
   const signal = controller.signal
   let activeTaskId: string | null = null
+  let activeCheckpoint: BatchCheckpoint | null = null
   try {
     const checkpoint = args.resumeTaskId
       ? await loadCheckpoint(args.resumeTaskId, casePath, args.retryFailed, args, ctx, signal)
       : await createCheckpoint(args, casePath, ctx, signal)
+    activeCheckpoint = checkpoint
     if (args.resumeTaskId && args.allowSkipped) {
       checkpoint.allowSkipped = true
     }
@@ -1415,6 +1418,12 @@ async function executeBatchAnalysis(
             if (signal.aborted) {
               file.status = "pending"
               throw error
+            }
+            const accessError = normalizeLlmAccessError(error)
+            if (accessError) {
+              file.status = "pending"
+              delete file.error
+              throw accessError
             }
             file.status = "failed"
             file.error = normalizeString(error instanceof Error ? error.message : String(error))
@@ -1571,6 +1580,14 @@ async function executeBatchAnalysis(
       2,
     )
   } catch (error) {
+    if (activeCheckpoint && normalizeLlmAccessError(error)) {
+      activeCheckpoint.status = "partial"
+      try {
+        await persistCheckpoint(activeCheckpoint)
+      } catch (checkpointError) {
+        console.warn("Failed to persist the membership-interrupted batch checkpoint:", checkpointError)
+      }
+    }
     if (activeTaskId) {
       useBackgroundTaskStore.getState().updateTask(activeTaskId, {
         status: "error",

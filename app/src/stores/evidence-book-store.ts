@@ -40,6 +40,7 @@ import {
 } from "@/lib/evidence-pagination"
 import { getOcrAvailability, getOcrCacheExpectation } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
+import { normalizeLlmAccessError } from "@/lib/llm-access"
 import {
   beginSharedOcrBatch,
   ensureSharedOcrText,
@@ -1047,6 +1048,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
             throw new DOMException("Matching cancelled", "AbortError")
           }
 
+          for (const result of batchResults) {
+            if (result.status !== "rejected") continue
+            const accessError = normalizeLlmAccessError(result.reason)
+            if (accessError) {
+              throw accessError
+            }
+          }
+
           // 收集结果：写入 nextEntries，记录最终状态
           const batchStatusUpdates: Array<{ itemId: string; status: ProofItem["status"] }> = []
 
@@ -1141,14 +1150,21 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         return
       }
 
+      const accessError = normalizeLlmAccessError(error)
+      const book = await readEvidenceBook(casePath).catch(() => currentBook)
+      const appError = toAppError(accessError ?? error)
+
       set({
+        casePath,
+        book,
         abortController: null,
         phase: "error",
-        error: (() => {
-          const appError = toAppError(error)
-          return appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail
-        })(),
+        matchReport: buildMatchReportOrNull(book),
+        error: appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail,
       })
+      if (accessError) {
+        throw accessError
+      }
     } finally {
       releasePermitAbortBinding()
       finishWorkflowRun(permit)

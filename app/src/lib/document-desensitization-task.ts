@@ -997,6 +997,8 @@ export async function runDocumentDesensitizationTask(
       error: {
         code: aborted || message === "aborted"
           ? "ABORTED"
+          : message.includes("MEMBERSHIP_REQUIRED")
+            ? "MEMBERSHIP_REQUIRED"
           : message.includes("PERMISSION_DENIED")
             ? "WORKFLOW_NOT_AUTHORIZED"
             : "DOCUMENT_DESENSITIZATION_FAILED",

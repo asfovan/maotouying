@@ -177,7 +177,30 @@ describe("run_timeline_extraction tool", () => {
     })
   })
 
-  it("defensively blocks non-VIP persistence without restricting ordinary chat", async () => {
+  it("throws membership failures so the conversation stops immediately", async () => {
+    mocks.runTimelineExtractionTask.mockResolvedValue({
+      ...createResult(),
+      status: "failed",
+      extractedCount: 0,
+      mergedCount: 0,
+      sampleEvents: [],
+      sourceFiles: [],
+      error: {
+        code: "MEMBERSHIP_REQUIRED",
+        message: "MEMBERSHIP_REQUIRED: 当前账号尚未开通猫头鹰会员。",
+      },
+    })
+
+    await expect(runTimelineExtractionTool.execute(
+      { scope: "file", path: "materials/笔录.md" },
+      { casePath: "/cases/demo" },
+    )).rejects.toMatchObject({
+      code: "MEMBERSHIP_REQUIRED",
+      title: "需要猫头鹰会员",
+    })
+  })
+
+  it("allows an enabled workflow for non-members and defers LLM access to the kernel", async () => {
     useAuthStore.setState({
       status: "authenticated",
       user: {
@@ -194,12 +217,9 @@ describe("run_timeline_extraction tool", () => {
     )
 
     expect(JSON.parse(result)).toMatchObject({
-      ok: false,
-      error: {
-        code: "TIMELINE_WRITE_DISABLED",
-        retryable: false,
-      },
+      taskId: "timeline-extraction-1",
+      extractedCount: 12,
     })
-    expect(mocks.runTimelineExtractionTask).not.toHaveBeenCalled()
+    expect(mocks.runTimelineExtractionTask).toHaveBeenCalledOnce()
   })
 })

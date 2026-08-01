@@ -1,4 +1,5 @@
 import { streamChat, type ChatMessage, type ToolDefinition } from "@/lib/llm-client"
+import { isLlmAccessError } from "@/lib/llm-access"
 import {
   CHAT_COMPACTION_TARGET_RATIO,
   CHAT_COMPACTION_TRIGGER_RATIO,
@@ -366,6 +367,7 @@ export async function prepareChatContext({
     }
   } catch (error) {
     if (signal?.aborted) throw error
+    if (isLlmAccessError(error)) throw error
     console.warn("Failed to compact chat context; falling back to turn trimming:", error)
     retainedTurns = trimTurnsToBudget(
       systemMessages,

@@ -19,14 +19,13 @@ export type WorkflowCapability = "view" | "prepare" | "execute" | "mutate" | "ex
 export type WorkflowActionDenialReason =
   | "login-required"
   | "disabled"
-  | "vip-required"
   | "verification-required"
   | "pending-verification"
 
 export type WorkflowActionDecision =
   | {
       allowed: true
-      reason: "local-data" | "lease" | "free-lease"
+      reason: "local-data" | "lease"
     }
   | {
       allowed: false
@@ -41,12 +40,6 @@ interface WorkflowAuthorizationSnapshot {
   entitlementStatus: WorkflowEntitlementStatus
   lease: WorkflowEntitlementVerification | null
 }
-
-const VIP_WORKFLOWS = new Set([
-  "contract_review",
-  "evidence_book",
-  "timeline",
-])
 
 const WORKFLOW_TITLES: Record<string, string> = {
   contract_review: "合同审查",
@@ -89,13 +82,6 @@ function denied(
         reason,
         message: `${title}当前已停用，不能开始新的处理或结构化修改。`,
         hint: "已有数据仍可查看、预览、保存和导出。",
-      }
-    case "vip-required":
-      return {
-        allowed: false,
-        reason,
-        message: `当前账号尚未开通${title}所需的 VIP 权限。`,
-        hint: "已有数据仍可查看和导出；开通 VIP 后可新建、重试或修改。",
       }
     case "verification-required":
       return {
@@ -145,27 +131,11 @@ function decideWorkflowAction(
     return denied("disabled", workflowKey)
   }
 
-  const expired = lease.status === "expired" || lease.expiresAtMs <= Date.now()
-  if (VIP_WORKFLOWS.has(workflowKey)) {
-    if (expired) {
-      return denied("verification-required", workflowKey)
-    }
-    if (lease.allowedWorkflows.includes(workflowKey)) {
-      return { allowed: true, reason: "lease" }
-    }
-    return denied("vip-required", workflowKey)
+  if (lease.status === "expired" || lease.expiresAtMs <= Date.now()) {
+    return denied("verification-required", workflowKey)
   }
 
-  if (expired) return denied("verification-required", workflowKey)
-
-  if (lease.allowedWorkflows.includes(workflowKey)) {
-    return { allowed: true, reason: "lease" }
-  }
-  if (lease.freeWorkflows.includes(workflowKey)) {
-    return { allowed: true, reason: "free-lease" }
-  }
-
-  return denied("vip-required", workflowKey)
+  return { allowed: true, reason: "lease" }
 }
 
 export function getWorkflowActionDecision(

@@ -17,6 +17,7 @@ import {
   type ParsedContentToolCall,
 } from "@/lib/content-tool-call-parser"
 import { assertChatRequestFitsContext } from "@/lib/llm-context-budget"
+import { assertLlmAccess, normalizeLlmAccessError } from "@/lib/llm-access"
 
 export type { ChatMessage, ThinkingBlock, ToolCallRequest, ToolDefinition } from "./llm-providers"
 
@@ -403,7 +404,8 @@ async function streamChatViaTauri(
       onError(new KeyRotatedError())
       return
     }
-    onError(new Error(message))
+    const error = new Error(message)
+    onError(normalizeLlmAccessError(error) ?? error)
   }
 
   const finalizeSuccess = async () => {
@@ -569,13 +571,8 @@ export async function streamChat(
   callbacks: StreamCallbacks,
   options: StreamChatOptions = {},
 ): Promise<void> {
-  try {
-    assertChatRequestFitsContext(config, messages, options.tools)
-  } catch (error) {
-    callbacks.onError(error instanceof Error ? error : new Error(String(error)))
-    callbacks.onDone()
-    return
-  }
+  assertLlmAccess()
+  assertChatRequestFitsContext(config, messages, options.tools)
   const providerConfig = getProviderConfig(config)
   await streamChatViaTauri(providerConfig, messages, callbacks, options)
 }

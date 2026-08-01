@@ -59,6 +59,7 @@ vi.mock("@/lib/workflow-authorization", () => ({
 }))
 
 import { generateTimeline, type TimelineGenerationProgress } from "@/lib/timeline-generator"
+import { createAppError } from "@/lib/app-error"
 
 const CONFIG = {} as LlmConfig
 const FINGERPRINT = {
@@ -206,6 +207,32 @@ describe("timeline generation execution", () => {
         status: "failed",
         error: "chunk failed",
       }),
+    )
+  })
+
+  it("stops the whole run when the LLM membership gate rejects a chunk", async () => {
+    const file = timelineFile("member-only.md")
+    mocks.listTimelineWorkspaceFiles.mockResolvedValue([file])
+    mocks.readFile.mockResolvedValue("2024年1月1日签订合同")
+    mocks.streamChat.mockRejectedValue(
+      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+    )
+
+    await expect(generateTimeline({
+      casePath: "/cases/demo",
+      mode: "generate",
+      config: CONFIG,
+      permit: TEST_PERMIT,
+      onProgress: () => {},
+    })).rejects.toMatchObject({
+      code: "MEMBERSHIP_REQUIRED",
+      title: "需要猫头鹰会员",
+    })
+
+    expect(mocks.replaceGeneratedTimelineEventsForSource).not.toHaveBeenCalled()
+    expect(mocks.upsertTimelineRecord).not.toHaveBeenCalledWith(
+      "/cases/demo",
+      expect.objectContaining({ status: "failed" }),
     )
   })
 

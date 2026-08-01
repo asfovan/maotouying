@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
+import { startLlmStream } from "@/commands/llm"
 import { streamChat } from "@/lib/llm-client"
+import type { WorkflowEntitlementVerification } from "@/lib/workflow-entitlement"
 import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
+import { useAuthStore } from "@/stores/auth-store"
+import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 
 type EventHandler = (event: { payload: Record<string, unknown> }) => void
 
@@ -46,10 +50,40 @@ function makeOpenAiConfig(): LlmConfig {
   }
 }
 
+function setLlmAccess(isVip = true) {
+  const now = Date.now()
+  const lease: WorkflowEntitlementVerification = {
+    status: "valid",
+    kid: "test-key",
+    userId: 1,
+    product: "lawyer",
+    isVip,
+    vipExpiresAt: null,
+    enabledWorkflows: [],
+    allowedWorkflows: [],
+    freeWorkflows: [],
+    issuedAtMs: now - 1_000,
+    notBeforeMs: now - 1_000,
+    expiresAtMs: now + 60_000,
+  }
+  useAuthStore.setState({
+    status: "authenticated",
+    user: { id: 1, email: "member@example.com", username: "member" },
+  })
+  useWorkflowEntitlementStore.setState({
+    status: "valid",
+    lease,
+    error: null,
+    refreshError: null,
+  })
+}
+
 describe("llm-client streaming terminal handling", () => {
   beforeEach(() => {
+    vi.clearAllMocks()
     mocks.listeners.clear()
     mocks.lines = []
+    setLlmAccess()
   })
 
   it("reports response.failed after reasoning instead of completing silently", async () => {
@@ -75,6 +109,28 @@ describe("llm-client streaming terminal handling", () => {
     expect(onDone).not.toHaveBeenCalled()
     expect(onError).toHaveBeenCalledOnce()
     expect(onError.mock.calls[0]?.[0]).toMatchObject({ message: "upstream processing failed" })
+  })
+
+  it("normalizes a gateway membership rejection into a structured access error", async () => {
+    mocks.lines = [
+      "data: {\"type\":\"response.failed\",\"error\":{\"message\":\"MEMBERSHIP_REQUIRED: 当前账号尚未开通猫头鹰会员。\"}}",
+    ]
+    const onDone = vi.fn()
+    const onError = vi.fn()
+
+    await streamChat(
+      makeOpenAiConfig(),
+      [{ role: "user", content: "测试" }],
+      { onToken: vi.fn(), onDone, onError },
+    )
+
+    expect(onDone).not.toHaveBeenCalled()
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({
+      code: "MEMBERSHIP_REQUIRED",
+      title: "需要猫头鹰会员",
+      detail: "当前账号尚未开通猫头鹰会员。",
+      hint: "开通猫头鹰会员后即可使用 AI 能力。",
+    }))
   })
 
   it("rejects a completed reasoning-only response with no usable output", async () => {
@@ -135,5 +191,23 @@ describe("llm-client streaming terminal handling", () => {
     expect(onToken).toHaveBeenCalledWith("正常回答")
     expect(onDone).toHaveBeenCalledOnce()
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  it("rejects non-members before starting the native LLM stream", async () => {
+    setLlmAccess(false)
+    const onDone = vi.fn()
+    const onError = vi.fn()
+
+    await expect(streamChat(
+      makeOpenAiConfig(),
+      [{ role: "user", content: "测试" }],
+      { onToken: vi.fn(), onDone, onError },
+    )).rejects.toMatchObject({
+      code: "MEMBERSHIP_REQUIRED",
+      title: "需要猫头鹰会员",
+    })
+    expect(startLlmStream).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+    expect(onDone).not.toHaveBeenCalled()
   })
 })

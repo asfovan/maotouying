@@ -4,10 +4,10 @@ const DAY_MS = 24 * 60 * 60 * 1000
 
 export function describePlanCycle(plan: PaymentPlan): string {
   const days = plan.validity_days ?? 0
-  if (days >= 360 && days <= 370) return "年度会员"
-  if (days >= 88 && days <= 95) return "季度会员"
-  if (days >= 28 && days <= 32) return "月度会员"
-  return `${days} 天会员`
+  if (days >= 360 && days <= 370) return "猫头鹰年度会员"
+  if (days >= 88 && days <= 95) return "猫头鹰季度会员"
+  if (days >= 28 && days <= 32) return "猫头鹰月度会员"
+  return `${days} 天猫头鹰会员`
 }
 
 export function computeNewExpiresAt(

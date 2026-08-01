@@ -142,7 +142,7 @@ export function RedeemTab() {
           <div>
             <h3 className="text-sm font-medium">使用兑换码</h3>
             <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-              输入有效兑换码，为当前账户兑换余额或会员权益。
+              输入有效兑换码，为当前账户兑换余额或猫头鹰会员权益。
             </p>
           </div>
 

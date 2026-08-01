@@ -32,11 +32,11 @@ describe("payment api helpers", () => {
     clearPaymentConfigurationCache()
   })
 
-  it("filters live VIP lawyer plans by product_name when membership_product_key is absent", async () => {
+  it("filters 猫头鹰会员 plans by the legacy product key when membership_product_key is absent", async () => {
     mocks.apiGet.mockResolvedValue([
       {
         id: 2,
-        name: "VIP 季卡",
+        name: "猫头鹰会员季卡",
         price: 149,
         validity_days: 90,
         product_name: "VIP-LAWYER-QUARTERLY",
@@ -44,7 +44,7 @@ describe("payment api helpers", () => {
       },
       {
         id: 1,
-        name: "VIP 月卡",
+        name: "猫头鹰会员月卡",
         price: 59,
         validity_days: 30,
         product_name: "VIP-LAWYER-MONTHLY",

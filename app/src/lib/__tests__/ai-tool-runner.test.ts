@@ -3,6 +3,7 @@ import type { LlmConfig } from "@/stores/app-store"
 import type { StreamCallbacks } from "@/lib/llm-client"
 import { runConversation } from "@/lib/ai-tool-runner"
 import { LlmContextBudgetExceededError } from "@/lib/llm-context-budget"
+import { createAppError } from "@/lib/app-error"
 
 const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
@@ -230,6 +231,29 @@ describe("ai-tool-runner", () => {
     expect(JSON.parse(toolResults[0] ?? "{}")).toMatchObject({
       error: "REPEATED_TOOL_FAILURE",
     })
+  })
+
+  it("stops the conversation immediately when a tool hits the membership gate", async () => {
+    mocks.streamChat.mockImplementationOnce(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onToolCalls?.([readCall("membership-call")])
+        callbacks.onDone()
+      },
+    )
+    const onToolError = vi.fn()
+
+    await expect(runConversation({
+      config,
+      messages: [{ role: "user", content: "读取文件" }],
+      tools: [],
+      executeToolCall: async () => {
+        throw createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。")
+      },
+      onToolError,
+    })).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
+
+    expect(mocks.streamChat).toHaveBeenCalledOnce()
+    expect(onToolError).not.toHaveBeenCalled()
   })
 
   it("limits concurrent calls with the same tool name to four", async () => {

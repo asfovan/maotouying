@@ -106,4 +106,43 @@ describe("timeline-generation-store", () => {
     expect(useTimelineGenerationStore.getState().progress).toBeNull()
     expect(mocks.showToast).toHaveBeenCalledTimes(1)
   })
+
+  it("preserves membership errors instead of reporting a generic upstream failure", async () => {
+    mocks.runTimelineExtractionTask.mockResolvedValue({
+      taskId: "timeline-extraction-test",
+      status: "failed",
+      extractedCount: 0,
+      mergedCount: 0,
+      timeRange: null,
+      sampleEvents: [],
+      sourceFiles: [],
+      failedFiles: [],
+      durationMs: 10,
+      error: {
+        code: "MEMBERSHIP_REQUIRED",
+        message: "MEMBERSHIP_REQUIRED: 当前账号尚未开通猫头鹰会员。",
+      },
+    } satisfies TimelineExtractionTaskResult)
+
+    await expect(useTimelineGenerationStore.getState().startGeneration({
+      casePath: "/cases/demo",
+      mode: "generate",
+      config: LLM_CONFIG,
+    })).resolves.toBe(false)
+
+    expect(mocks.showErrorToast).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: "MEMBERSHIP_REQUIRED",
+        title: "需要猫头鹰会员",
+        detail: "当前账号尚未开通猫头鹰会员。",
+      }),
+      { operation: "生成时间线" },
+    )
+    expect(useTimelineGenerationStore.getState().progress).toMatchObject({
+      status: "error",
+      errorTitle: "需要猫头鹰会员",
+      error: expect.stringContaining("开通猫头鹰会员后即可使用 AI 能力"),
+    })
+    expect(mocks.showToast).not.toHaveBeenCalled()
+  })
 })

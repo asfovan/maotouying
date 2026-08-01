@@ -3,6 +3,7 @@ import type { StreamCallbacks } from "@/lib/llm-client"
 import { prepareChatContext } from "@/lib/chat-context-compaction"
 import { DEFAULT_LLM_CONFIG } from "@/stores/app-store"
 import type { DisplayMessage } from "@/stores/chat-store"
+import { createAppError } from "@/lib/app-error"
 
 const mocks = vi.hoisted(() => ({ streamChat: vi.fn() }))
 
@@ -100,6 +101,19 @@ describe("chat-context-compaction", () => {
     expect(result.generationMeta.compactionFallback).toBe(true)
     expect(result.messages.some((item) => item.content.includes("自动上下文摘要本次生成失败"))).toBe(true)
     expect(result.messages.map((item) => item.content).join("\n")).not.toContain("问题1：")
+  })
+
+  it("does not silently fall back when membership access is rejected", async () => {
+    mocks.streamChat.mockRejectedValue(
+      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+    )
+
+    await expect(prepareChatContext({
+      config: { ...DEFAULT_LLM_CONFIG, maxInputContextTokens: 32_768 },
+      systemMessages: [{ role: "system", content: "系统提示" }],
+      displayMessages: longConversation(),
+      tools: [],
+    })).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
   })
 
   it("ignores a checkpoint whose boundary message is no longer present", async () => {
