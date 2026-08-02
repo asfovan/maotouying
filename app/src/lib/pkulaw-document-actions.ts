@@ -12,6 +12,7 @@ import {
   stripPkulawCodeFence,
 } from "@/lib/pkulaw-llm"
 import { extractPkulawMarkdown } from "@/lib/pkulaw-result"
+import { saveVersionContent } from "@/lib/draft-versions"
 import { dirname, getFileStem, joinPath } from "@/lib/path-utils"
 import { getEditorDocumentSnapshot } from "@/stores/editor-session-store"
 import type { LlmConfig } from "@/stores/app-store"
@@ -27,12 +28,15 @@ export interface PkulawMarkdownSelection {
 
 export interface PkulawDocumentActionResult {
   action: PkulawDocumentAction
-  outputPath: string
+  outputPath: string | null
   usedSelection: boolean
+  changed: boolean
+  savedToVersionHistory: boolean
 }
 
 const MAX_TOOL_INPUT_BYTES = 1_750_000
 const ADJUST_CHUNK_CHARS = 48_000
+const PKULAW_MARKDOWN_LINK_PATTERN = /\[[^\]\n]+\]\(https?:\/\/(?:[a-z0-9-]+\.)*pkulaw\.com\/[^)\s]+\)/gi
 
 function throwIfAborted(signal: AbortSignal) {
   if (signal.aborted) throw new Error("操作已取消")
@@ -64,6 +68,16 @@ function uniqueIndexOf(content: string, candidate: string) {
   const first = content.indexOf(candidate)
   if (first < 0 || content.indexOf(candidate, first + candidate.length) >= 0) return -1
   return first
+}
+
+function collectPkulawMarkdownLinks(content: string) {
+  return new Set(content.match(PKULAW_MARKDOWN_LINK_PATTERN) ?? [])
+}
+
+export function hasNewPkulawMarkdownLinks(source: string, transformed: string) {
+  const sourceLinks = collectPkulawMarkdownLinks(source)
+  return [...collectPkulawMarkdownLinks(transformed)]
+    .some((link) => !sourceLinks.has(link))
 }
 
 export function resolvePkulawMarkdownSelection(
@@ -299,11 +313,32 @@ export async function runPkulawDocumentAction(options: {
     ? await addPkulawLinks(target, signal, onStatus)
     : await adjustMarkdown(target, config, signal, onStatus)
   throwIfAborted(signal)
+  if (action === "get_linked_content" && !hasNewPkulawMarkdownLinks(target, transformed)) {
+    return {
+      action,
+      outputPath: null,
+      usedSelection: Boolean(selection),
+      changed: false,
+      savedToVersionHistory: false,
+    }
+  }
   const output = selection
     ? `${content.slice(0, selection.start)}${transformed}${content.slice(selection.end)}`
     : transformed
   const suffix = action === "get_linked_content" ? "法宝超链" : "法条修正"
   onStatus?.("正在保存新 Markdown 文件...")
   const outputPath = await writeNewOutputFile(casePath, safeFilePath, suffix, output)
-  return { action, outputPath, usedSelection: Boolean(selection) }
+  const savedToVersionHistory = action === "get_linked_content"
+  if (savedToVersionHistory) {
+    onStatus?.("正在保存转换前后版本...")
+    await saveVersionContent(outputPath, "法宝超链 · 转换前", content)
+    await saveVersionContent(outputPath, "法宝超链 · 转换后", output)
+  }
+  return {
+    action,
+    outputPath,
+    usedSelection: Boolean(selection),
+    changed: true,
+    savedToVersionHistory,
+  }
 }

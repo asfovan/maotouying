@@ -32,6 +32,7 @@ interface EditorSessionState {
   editOwners: Record<string, string>
   fileRevisions: Record<string, FileRevision>
   documentSnapshots: Record<string, EditorDocumentSnapshot>
+  versionHistoryRequests: Record<string, number>
   markDirty: (document: DirtyDocument) => void
   clearDirty: (casePath: string, filePath: string, ownerId?: string) => void
   clearMatching: (filter?: DirtyDocumentFilter) => void
@@ -40,6 +41,12 @@ interface EditorSessionState {
   publishFileRevision: (casePath: string, filePath: string, publisherId: string) => void
   publishDocumentSnapshot: (snapshot: EditorDocumentSnapshot) => void
   clearDocumentSnapshot: (casePath: string, filePath: string, ownerId?: string) => void
+  requestVersionHistory: (casePath: string, filePath: string) => void
+  consumeVersionHistoryRequest: (
+    casePath: string,
+    filePath: string,
+    request: number,
+  ) => void
 }
 
 export function editorDocumentKey(casePath: string, filePath: string): string {
@@ -97,6 +104,7 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
   editOwners: {},
   fileRevisions: {},
   documentSnapshots: {},
+  versionHistoryRequests: {},
   markDirty: (document) => {
     const key = editorDocumentKey(document.casePath, document.filePath)
     const ownerId = document.ownerId ?? "legacy"
@@ -230,6 +238,26 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
       const documentSnapshots = { ...state.documentSnapshots }
       delete documentSnapshots[key]
       return { documentSnapshots }
+    })
+  },
+  requestVersionHistory: (casePath, filePath) => {
+    const key = editorDocumentKey(casePath, filePath)
+    set((state) => ({
+      versionHistoryRequests: {
+        ...state.versionHistoryRequests,
+        [key]: (state.versionHistoryRequests[key] ?? 0) + 1,
+      },
+    }))
+  },
+  consumeVersionHistoryRequest: (casePath, filePath, request) => {
+    const key = editorDocumentKey(casePath, filePath)
+    if (get().versionHistoryRequests[key] !== request) {
+      return
+    }
+    set((state) => {
+      const versionHistoryRequests = { ...state.versionHistoryRequests }
+      delete versionHistoryRequests[key]
+      return { versionHistoryRequests }
     })
   },
 }))

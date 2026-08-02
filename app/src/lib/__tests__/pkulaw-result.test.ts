@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest"
 
 import {
+  extractPkulawMarkdown,
   formatPkulawResultMarkdown,
   normalizePkulawResult,
 } from "@/lib/pkulaw-result"
@@ -119,5 +120,27 @@ describe("PKULAW result normalization", () => {
     expect(markdown).toContain("## 1. [民法典第二条](https://example.com/article/2)")
     expect(markdown).toContain("- 时效性：现行有效")
     expect(markdown).toContain("法条正文")
+  })
+
+  it("extracts linked Markdown from official MCP text blocks", () => {
+    const markdown = "根据《[中华人民共和国民法典](https://www.pkulaw.com/chl/example.html)》的规定"
+
+    expect(extractPkulawMarkdown({
+      data: {
+        content: [
+          { type: "text", text: markdown },
+        ],
+      },
+      text: null,
+    })).toBe(markdown)
+  })
+
+  it("extracts linked Markdown from JSON-encoded text blocks", () => {
+    const markdown = "第[五百零九条](https://www.pkulaw.com/chl/example.html?tiao=509#tiao_509)"
+
+    expect(extractPkulawMarkdown({
+      data: { status: "success" },
+      text: JSON.stringify({ type: "text", text: markdown }),
+    })).toBe(markdown)
   })
 })

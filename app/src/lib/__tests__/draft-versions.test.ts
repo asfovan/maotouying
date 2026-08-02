@@ -14,7 +14,7 @@ vi.mock("@/commands/fs", () => ({
   writeFile: mocks.writeFile,
 }))
 
-import { deleteVersion, saveVersion } from "@/lib/draft-versions"
+import { deleteVersion, saveVersion, saveVersionContent } from "@/lib/draft-versions"
 
 describe("draft-versions", () => {
   beforeEach(() => {
@@ -75,6 +75,22 @@ describe("draft-versions", () => {
     expect(mocks.writeFile).toHaveBeenCalledWith(
       "/cases/demo/notes/.versions/会议纪要.txt/v1.txt",
       "plain text note",
+    )
+  })
+
+  it("stores generated content directly in version history", async () => {
+    const filePath = "/cases/demo/drafts/起诉状-法宝超链.md"
+    const versionsMetaPath = "/cases/demo/drafts/.versions/起诉状-法宝超链.md/versions.json"
+    mocks.readFile.mockImplementation(async (path: string) => {
+      if (path === versionsMetaPath) return "[]"
+      throw new Error(`Unexpected path: ${path}`)
+    })
+
+    await saveVersionContent(filePath, "法宝超链 · 转换前", "转换前正文")
+
+    expect(mocks.writeFile).toHaveBeenCalledWith(
+      "/cases/demo/drafts/.versions/起诉状-法宝超链.md/v1.md",
+      "转换前正文",
     )
   })
 

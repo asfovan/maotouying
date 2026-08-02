@@ -16,7 +16,11 @@ vi.mock("@tauri-apps/api/core", () => ({
 }))
 
 import { readStableTextFile } from "@/lib/editor-file-session"
-import { getDirtyDocuments, useEditorSessionStore } from "@/stores/editor-session-store"
+import {
+  editorDocumentKey,
+  getDirtyDocuments,
+  useEditorSessionStore,
+} from "@/stores/editor-session-store"
 
 function fingerprint(version: number) {
   return {
@@ -35,6 +39,8 @@ describe("editor file sessions", () => {
       dirtyOwners: {},
       editOwners: {},
       fileRevisions: {},
+      documentSnapshots: {},
+      versionHistoryRequests: {},
     })
   })
 
@@ -175,5 +181,41 @@ describe("editor file sessions", () => {
       revision: 2,
       publisherId: "secondary:file-a",
     }])
+  })
+
+  it("requests and consumes version history for a normalized document path", () => {
+    const store = useEditorSessionStore.getState()
+    const casePath = "E:\\cases\\demo\\"
+    const filePath = "E:\\cases\\demo\\drafts\\a.md"
+    const key = editorDocumentKey("E:/cases/demo", "E:/cases/demo/drafts/a.md")
+
+    store.requestVersionHistory(casePath, filePath)
+    const request = useEditorSessionStore.getState().versionHistoryRequests[key]
+
+    expect(request).toBe(1)
+    useEditorSessionStore.getState().consumeVersionHistoryRequest(
+      "E:/cases/demo",
+      "E:/cases/demo/drafts/a.md",
+      request,
+    )
+    expect(useEditorSessionStore.getState().versionHistoryRequests[key]).toBeUndefined()
+  })
+
+  it("does not consume a newer version history request with a stale token", () => {
+    const store = useEditorSessionStore.getState()
+    const casePath = "/cases/demo"
+    const filePath = "/cases/demo/drafts/a.md"
+    const key = editorDocumentKey(casePath, filePath)
+
+    store.requestVersionHistory(casePath, filePath)
+    const staleRequest = useEditorSessionStore.getState().versionHistoryRequests[key]
+    useEditorSessionStore.getState().requestVersionHistory(casePath, filePath)
+    useEditorSessionStore.getState().consumeVersionHistoryRequest(
+      casePath,
+      filePath,
+      staleRequest,
+    )
+
+    expect(useEditorSessionStore.getState().versionHistoryRequests[key]).toBe(2)
   })
 })

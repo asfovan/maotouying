@@ -299,6 +299,7 @@
         "src/components/chat/save-assistant-message-dialog.tsx",
         "src/components/chat/tool-budget-dialog.tsx",
         "src/components/editor/markdown-document-actions.tsx",
+        "src/components/editor/pkulaw-markdown-actions.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/evidence/evidence-entry-edit-dialog.tsx",
@@ -688,6 +689,7 @@
         "src/components/chat/chat-panel.tsx",
         "src/components/editor/markdown-document-actions.tsx",
         "src/components/editor/markdown-editor-toolbar.tsx",
+        "src/components/editor/pkulaw-markdown-actions.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/evidence/evidence-workflow-bar.tsx",
@@ -922,6 +924,19 @@
         "loading": "已真机验证",
         "error": "已真机验证",
         "longContent": "已真机验证"
+      }
+    },
+    {
+      "id": "src/components/editor/pkulaw-markdown-actions.tsx#Dialog#1",
+      "file": "src/components/editor/pkulaw-markdown-actions.tsx",
+      "kind": "Dialog",
+      "status": "已迁移",
+      "checks": {
+        "normal": "待处理",
+        "disabled": "待处理",
+        "loading": "待处理",
+        "error": "待处理",
+        "longContent": "待处理"
       }
     },
     {

@@ -9,6 +9,7 @@ import {
 } from "@/lib/pkulaw-document-actions"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import { useAppStore } from "@/stores/app-store"
+import { useEditorSessionStore } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 
 export function usePkulawDocumentAction() {
@@ -73,6 +74,15 @@ export function usePkulawDocumentAction() {
       })
       if (controller.signal.aborted) return null
       if (useAppStore.getState().currentCase?.path !== currentCase.path) return result
+      if (!result.changed || !result.outputPath) {
+        showToast(
+          result.usedSelection
+            ? "所选内容中未识别到可转换的法规名称与条号，未生成新文档"
+            : "当前文档中未识别到可转换的法规名称与条号，未生成新文档",
+          "info",
+        )
+        return result
+      }
       try {
         const tree = await listDirectory(currentCase.path)
         if (!controller.signal.aborted && useAppStore.getState().currentCase?.path === currentCase.path) {
@@ -84,11 +94,21 @@ export function usePkulawDocumentAction() {
       if (controller.signal.aborted || useAppStore.getState().currentCase?.path !== currentCase.path) {
         return result
       }
+      if (result.savedToVersionHistory) {
+        useEditorSessionStore.getState().requestVersionHistory(
+          currentCase.path,
+          result.outputPath,
+        )
+      }
       useAppStore.getState().openFileTab(result.outputPath)
       showToast(
-        result.usedSelection
-          ? "已基于选区生成新 Markdown 文件"
-          : "已生成新 Markdown 文件",
+        result.savedToVersionHistory
+          ? result.usedSelection
+            ? "已基于选区生成法宝超链文档，并保存转换前后版本"
+            : "已生成法宝超链文档，并保存转换前后版本"
+          : result.usedSelection
+            ? "已基于选区生成新 Markdown 文件"
+            : "已生成新 Markdown 文件",
         "success",
       )
       return result

@@ -50,7 +50,11 @@ async function removeVersionFile(filePath: string, versionId: string): Promise<v
   }
 }
 
-export async function saveVersion(filePath: string, label: string): Promise<SavedVersion> {
+export async function saveVersionContent(
+  filePath: string,
+  label: string,
+  content: string,
+): Promise<SavedVersion> {
   const dir = versionsDir(filePath)
   await createDirectory(dir)
 
@@ -64,7 +68,7 @@ export async function saveVersion(filePath: string, label: string): Promise<Save
   const version: SavedVersion = { id, label, createdAt: new Date().toISOString() }
 
   const savedVersionPath = versionFilePath(filePath, id)
-  await writeFile(savedVersionPath, await readFile(filePath))
+  await writeFile(savedVersionPath, content)
 
   const updated = [...versions, version].slice(-MAX_VERSIONS)
   try {
@@ -79,6 +83,10 @@ export async function saveVersion(filePath: string, label: string): Promise<Save
     await removeVersionFile(filePath, removed.id)
   }
   return version
+}
+
+export async function saveVersion(filePath: string, label: string): Promise<SavedVersion> {
+  return saveVersionContent(filePath, label, await readFile(filePath))
 }
 
 export async function readVersion(filePath: string, versionId: string): Promise<string> {

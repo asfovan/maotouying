@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest"
-import { resolvePkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
+import {
+  hasNewPkulawMarkdownLinks,
+  resolvePkulawMarkdownSelection,
+} from "@/lib/pkulaw-document-actions"
 
 describe("pkulaw document actions", () => {
   it("uses exact source-editor offsets when available", () => {
@@ -26,5 +29,14 @@ describe("pkulaw document actions", () => {
   it("rejects an ambiguous rich-editor selection", () => {
     expect(() => resolvePkulawMarkdownSelection("相同\n相同", { text: "相同" }))
       .toThrow("无法在当前 Markdown 中唯一定位选区")
+  })
+
+  it("only treats newly added PKULAW Markdown links as a conversion", () => {
+    const source = "根据《中华人民共和国民法典》第五百零九条的规定"
+    const transformed = "根据《[中华人民共和国民法典](https://www.pkulaw.com/chl/example.html)》第[五百零九条](https://www.pkulaw.com/chl/example.html?tiao=509#tiao_509)的规定"
+
+    expect(hasNewPkulawMarkdownLinks(source, transformed)).toBe(true)
+    expect(hasNewPkulawMarkdownLinks(transformed, transformed)).toBe(false)
+    expect(hasNewPkulawMarkdownLinks(source, `${source}\n`)).toBe(false)
   })
 })

@@ -90,6 +90,9 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   const fileRevision = useEditorSessionStore((state) =>
     documentSessionKey ? state.fileRevisions[documentSessionKey] : undefined,
   )
+  const versionHistoryRequest = useEditorSessionStore((state) =>
+    documentSessionKey ? state.versionHistoryRequests[documentSessionKey] : undefined,
+  )
   const lastSeenRevisionRef = useRef(0)
 
   useEffect(() => {
@@ -192,6 +195,19 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
     setMilkdownRuntimeError("")
     milkdownHandleRef.current = null
   }, [currentCasePath, dirty, editorInstanceId, filePath, setSelectedFile])
+
+  useEffect(() => {
+    if (!currentCasePath || !versionHistoryRequest || !isMarkdownFile) {
+      return
+    }
+    setVersionRefreshKey((value) => value + 1)
+    setShowVersions(true)
+    useEditorSessionStore.getState().consumeVersionHistoryRequest(
+      currentCasePath,
+      activeFilePath,
+      versionHistoryRequest,
+    )
+  }, [activeFilePath, currentCasePath, isMarkdownFile, versionHistoryRequest])
 
   useEffect(() => {
     let cancelled = false

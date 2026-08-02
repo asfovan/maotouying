@@ -83,6 +83,8 @@ describe("app-store workspace tabs", () => {
       dirtyOwners: {},
       editOwners: {},
       fileRevisions: {},
+      documentSnapshots: {},
+      versionHistoryRequests: {},
     })
     useAppStore.getState().setCurrentCase(caseA)
     useAppStore.getState().resetWorkspaceSession(caseA.path)
@@ -94,6 +96,8 @@ describe("app-store workspace tabs", () => {
       dirtyOwners: {},
       editOwners: {},
       fileRevisions: {},
+      documentSnapshots: {},
+      versionHistoryRequests: {},
     })
     vi.unstubAllGlobals()
   })

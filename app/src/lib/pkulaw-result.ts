@@ -495,19 +495,56 @@ export function formatPkulawResultMarkdown(options: {
   ].filter((line): line is string => line !== undefined).join("\n")
 }
 
-export function extractPkulawMarkdown(result: Pick<PkulawMcpCallResult, "data" | "text">): string {
-  if (typeof result.text === "string" && result.text.trim()) return result.text.trim()
-  const parsedData = parseEmbeddedJson(result.data)
-  const record = asRecord(parsedData)
-  if (record) {
-    const direct = firstString(record, ["message", "content", "markdown", "linked_content", "linkedContent", "text"])
-    if (direct) return direct
-    const nested = asRecord(parseEmbeddedJson(record.data)) ?? asRecord(parseEmbeddedJson(record.result))
-    if (nested) {
-      const nestedText = firstString(nested, ["message", "content", "markdown", "linked_content", "linkedContent", "text"])
-      if (nestedText) return nestedText
-    }
+const PKULAW_MARKDOWN_KEYS = [
+  "linked_content",
+  "linkedContent",
+  "markdown",
+  "text",
+  "content",
+  "output",
+  "answer",
+  "value",
+  "data",
+  "result",
+  "response",
+  "payload",
+  "structuredContent",
+  "structured_content",
+  "message",
+] as const
+
+function findPkulawMarkdown(value: unknown, depth = 0): string | undefined {
+  if (depth > 8) return undefined
+  const parsed = parseEmbeddedJson(value)
+  if (typeof parsed === "string") return parsed.trim() || undefined
+  if (Array.isArray(parsed)) {
+    const parts = parsed
+      .map((item) => findPkulawMarkdown(item, depth + 1))
+      .filter((item): item is string => Boolean(item))
+    return parts.length > 0 ? parts.join("\n") : undefined
   }
-  if (typeof parsedData === "string" && parsedData.trim()) return parsedData.trim()
+  const record = asRecord(parsed)
+  if (!record) return undefined
+
+  const blockType = asDisplayString(record.type)?.toLowerCase()
+  if (blockType === "text") {
+    const textBlock = findPkulawMarkdown(record.text, depth + 1)
+    if (textBlock) return textBlock
+  }
+  if (blockType) return undefined
+
+  for (const key of PKULAW_MARKDOWN_KEYS) {
+    if (!(key in record)) continue
+    const candidate = findPkulawMarkdown(record[key], depth + 1)
+    if (candidate) return candidate
+  }
+  return undefined
+}
+
+export function extractPkulawMarkdown(result: Pick<PkulawMcpCallResult, "data" | "text">): string {
+  const text = findPkulawMarkdown(result.text)
+  if (text) return text
+  const data = findPkulawMarkdown(result.data)
+  if (data) return data
   throw new Error("北大法宝未返回可用的 Markdown 内容")
 }

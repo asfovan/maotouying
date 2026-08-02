@@ -5,7 +5,7 @@
 
 - 当前状态：批次 1-5 已真机验收；PHASE 5、PHASE 6、PHASE 7、PHASE 8 与 PHASE 9 代码已迁移，等待 Windows 真机验收
 - UI 组件：19/36 已真机验证
-- Dialog/AlertDialog：9/39 已真机验证
+- Dialog/AlertDialog：9/40 已真机验证
 - 已验收批次：1、2、3、4、5
 - 当前门禁范围用户明确验收：是
 
@@ -31,7 +31,7 @@
 | collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | combobox | @base-ui/react@1.6.0 combobox | 已同步 | — | 2 | 新增本地 Base UI Combobox 薄封装，用于聊天输入框 MCP 斜杠命令建议；业务组件不直接导入 Base UI，保留键盘、鼠标与受控高亮交互。 |
 | date-picker | shadcn@4.1.2 base-nova/date-picker | 已同步 | — | 1 | 基于 shadcn Date Picker 组合项目 Button、Popover 与 Calendar；接入中文日期格式、受控值和无动画弹层，避免选择日期时页面抖动。 |
-| dialog | shadcn@4.1.2 base-nova/dialog | 已同步 | PHASE 10：钱包快捷充值与会员续费属于设置窗口内的嵌套 Dialog；强制 Backdrop、遮罩层级、关闭行为与支付阶段切换随 PHASE 10 Windows 真机复验。 | 23 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer；遮罩复用全局 ui-modal-overlay 视觉，并强制渲染嵌套 Dialog Backdrop。 |
+| dialog | shadcn@4.1.2 base-nova/dialog | 已同步 | PHASE 10：钱包快捷充值与会员续费属于设置窗口内的嵌套 Dialog；强制 Backdrop、遮罩层级、关闭行为与支付阶段切换随 PHASE 10 Windows 真机复验。 | 24 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer；遮罩复用全局 ui-modal-overlay 视觉，并强制渲染嵌套 Dialog Backdrop。 |
 | drawer | shadcn@4.1.2 base-nova/drawer | 已同步 | PHASE 8：全文搜索、证据文件与时间线来源 Drawer 的右侧弹出、Esc/遮罩/侧滑关闭、宽度回退、多格式预览及在标签页打开等待 PHASE 8 Windows 真机验收。 | 3 | 同步 shadcn@4.1.2 base-nova Drawer 结构，底层复用 @base-ui/react@1.6.0；搜索、证据与时间线来源文件预览统一使用右向侧滑、全局 ui-modal-overlay 遮罩、65%/960px 宽度和窄窗口全宽回退。 |
 | dropdown-menu | shadcn@4.1.2 base-nova/dropdown-menu | 已真机验证 | — | 9 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | file-type-icon | 本地扩展 | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
@@ -55,7 +55,7 @@
 | tabs | shadcn@4.1.2 base-nova/tabs | 已真机验证 | — | 17 | 同步上游结构并接入项目主题 token；封装 Base UI Tabs Indicator，支持选中块平滑滑动。 |
 | textarea | shadcn@4.1.2 base-nova/textarea | 已真机验证 | — | 14 | 保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。 |
 | toggle | shadcn@4.1.2 base-nova/toggle | 已同步 | PHASE 11：模型能力入口已迁移到 Switch/Slider，当前无业务消费者；PHASE 11 收口时删除孤立组件或增加实际消费者后验收。 | 0 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 20 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示；提示浮层禁用 pointer events，避免碰撞位移后遮挡触发按钮。 |
+| tooltip | shadcn@4.1.2 base-nova/tooltip | 已真机验证 | — | 21 | 保留项目默认 delay 兼容参数；工作区可继续使用受控 open 保证单实例显示；提示浮层禁用 pointer events，避免碰撞位移后遮挡触发按钮。 |
 | truncated-text-tooltip | 本地扩展 | 已真机验证 | — | 15 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 
 ## Dialog / AlertDialog
@@ -77,6 +77,7 @@
 | src/components/document-desensitization/document-desensitization-history-sidebar.tsx | AlertDialog | 已迁移 | PHASE 9：文档脱敏历史删除确认的正常、任务中禁用、删除中和长文件名状态随 PHASE 9 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/document-desensitization/document-desensitization-results.tsx | AlertDialog | 已迁移 | PHASE 9：文档脱敏重新执行确认的正常、禁用、失败保留旧结果、长文件名与最小窗口状态随 PHASE 9 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/editor/markdown-document-actions.tsx | Dialog | 已真机验证 | — | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 | 已真机验证 |
+| src/components/editor/pkulaw-markdown-actions.tsx | Dialog | 已迁移 | — | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-book-panel.tsx | AlertDialog | 已迁移 | PHASE 7：证据组与证明条目删除确认随 PHASE 7 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-book-results.tsx | Dialog | 已迁移 | PHASE 7：未引用证据文件列表 Dialog 随 PHASE 7 Windows 真机验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |
 | src/components/evidence/evidence-book-setup.tsx | Dialog | 已迁移 | PHASE 7：证据册说明随 PHASE 7 验收。 | 待处理 | 待处理 | 待处理 | 待处理 | 待处理 |

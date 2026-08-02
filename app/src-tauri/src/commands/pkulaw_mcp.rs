@@ -601,14 +601,7 @@ async fn call_service_tool(
                 .strip_suffix("/mcp")
                 .unwrap_or(service.invoke_path);
             let base_endpoint = endpoint_url(base_path);
-            call_tool_endpoint(
-                &base_endpoint,
-                tool,
-                authorization,
-                arguments,
-                cancellation,
-            )
-            .await
+            call_tool_endpoint(&base_endpoint, tool, authorization, arguments, cancellation).await
         }
         Err(failure) => Err(failure),
     }
@@ -681,10 +674,7 @@ async fn call_stateless_tool(
     let tool_document = tools
         .iter()
         .find(|candidate| {
-            candidate
-                .get("name")
-                .and_then(serde_json::Value::as_str)
-                == Some(tool.name)
+            candidate.get("name").and_then(serde_json::Value::as_str) == Some(tool.name)
         })
         .ok_or(CallFailure {
             kind: CallFailureKind::ProtocolError,
@@ -847,20 +837,12 @@ fn parse_jsonrpc_document(body: &str) -> Result<serde_json::Value, CallFailure> 
         })
 }
 
-fn normalize_tool_result(
-    result: &serde_json::Value,
-) -> Result<NormalizedToolResult, CallFailure> {
+fn normalize_tool_result(result: &serde_json::Value) -> Result<NormalizedToolResult, CallFailure> {
     let is_error = result
         .get("isError")
         .and_then(serde_json::Value::as_bool)
         .unwrap_or(false);
-    if let Some(structured) = result.get("structuredContent") {
-        return Ok(NormalizedToolResult {
-            data: Some(structured.clone()),
-            text: None,
-            is_error,
-        });
-    }
+    let structured = result.get("structuredContent").cloned();
 
     let texts = result
         .get("content")
@@ -883,6 +865,13 @@ fn normalize_tool_result(
         .unwrap_or_default();
     let text = texts.join("\n").trim().to_string();
     if !text.is_empty() {
+        if structured.is_some() {
+            return Ok(NormalizedToolResult {
+                data: structured,
+                text: Some(text),
+                is_error,
+            });
+        }
         if let Ok(data) = serde_json::from_str::<serde_json::Value>(&text) {
             return Ok(NormalizedToolResult {
                 data: Some(data),
@@ -893,6 +882,13 @@ fn normalize_tool_result(
         return Ok(NormalizedToolResult {
             data: None,
             text: Some(text),
+            is_error,
+        });
+    }
+    if let Some(structured) = structured {
+        return Ok(NormalizedToolResult {
+            data: Some(structured),
+            text: None,
             is_error,
         });
     }
@@ -1611,6 +1607,30 @@ mod tests {
             .status,
             PkulawMcpServiceProbeStatus::Unauthorized
         );
+    }
+
+    #[test]
+    fn preserves_text_blocks_when_structured_content_is_also_present() {
+        let result = serde_json::json!({
+            "structuredContent": { "status": "success" },
+            "content": [
+                {
+                    "type": "text",
+                    "text": "根据《[中华人民共和国民法典](https://www.pkulaw.com/chl/example.html)》的规定"
+                }
+            ]
+        });
+
+        let normalized = normalize_tool_result(&result).unwrap();
+        assert_eq!(
+            normalized.data,
+            Some(serde_json::json!({ "status": "success" }))
+        );
+        assert_eq!(
+            normalized.text.as_deref(),
+            Some("根据《[中华人民共和国民法典](https://www.pkulaw.com/chl/example.html)》的规定")
+        );
+        assert!(!normalized.is_error);
     }
 
     #[test]
