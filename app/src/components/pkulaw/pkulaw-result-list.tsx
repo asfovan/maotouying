@@ -41,9 +41,18 @@ export function PkulawResultList({
   }
 
   return (
-    <div className="flex min-h-48 flex-col items-center justify-center gap-2 rounded-[18px] border border-dashed border-[var(--skill-border-strong)] px-6 text-center text-sm text-muted-foreground">
-      <SearchX className="size-5" />
-      未返回匹配结果
+    <div className="flex items-start gap-3 rounded-xl border border-dashed border-[var(--skill-border-strong)] bg-[var(--skill-muted)] px-4 py-4">
+      <span className="flex size-8 shrink-0 items-center justify-center rounded-full border border-[var(--skill-border)] text-[var(--skill-muted-foreground)]">
+        <SearchX className="size-4" aria-hidden="true" />
+      </span>
+      <div className="min-w-0 pt-0.5">
+        <p className="text-sm font-medium leading-5 text-[var(--skill-foreground)]">
+          {result.summary?.trim() || "未返回匹配结果。"}
+        </p>
+        <p className="mt-1 text-xs leading-5 text-[var(--skill-muted-foreground)]">
+          当前响应中没有可展示的匹配记录。请核对输入，或改用更宽泛的检索条件后重试。
+        </p>
+      </div>
     </div>
   )
 }

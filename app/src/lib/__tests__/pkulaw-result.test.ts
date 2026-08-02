@@ -163,6 +163,88 @@ describe("PKULAW result normalization", () => {
     expect(result.items[0].sourceUrl).toBe("https://www.pkulaw.com/case/example?id=1")
   })
 
+  it("does not count anhao recognition offsets as a traceable case result", () => {
+    const result = normalizePkulawResult("anhao_recognition", {
+      data: {
+        result: [{
+          start: 0,
+          end: 17,
+          text: "（2024）川01民终20934号",
+        }],
+      },
+      text: null,
+    })
+
+    expect(result).toMatchObject({
+      items: [],
+      total: 0,
+      summary: "已识别到案号，但未匹配到可溯源的北大法宝案例。",
+    })
+    expect(result.rawFallback).toBeUndefined()
+  })
+
+  it("keeps traceable anhao cases while hiding recognition offsets and duplicate span text", () => {
+    const result = normalizePkulawResult("anhao_recognition", {
+      data: {
+        result: [{
+          title: "钟亮、平安银行股份有限公司成都天府支行金融借款合同纠纷民事二审民事裁定书",
+          courthouse_name: "四川省成都市中级人民法院",
+          decision_date: "2021.11.23",
+          caseFlag: "(2021)川01民终20934号",
+          end: 11,
+          start: 0,
+          text: "川01民终20934号",
+          url: "https://www.pkulaw.com/pfnl/example.html",
+        }],
+      },
+      text: null,
+    })
+
+    expect(result.items).toHaveLength(1)
+    expect(result.items[0]).toMatchObject({
+      title: "钟亮、平安银行股份有限公司成都天府支行金融借款合同纠纷民事二审民事裁定书",
+      subtitle: "(2021)川01民终20934号",
+      content: undefined,
+      sourceUrl: "https://www.pkulaw.com/pfnl/example.html",
+    })
+    expect(result.items[0].metadata).toEqual(expect.arrayContaining([
+      { label: "法院", value: "四川省成都市中级人民法院" },
+      { label: "裁判日期", value: "2021.11.23" },
+    ]))
+    const metadataLabels = result.items[0].metadata?.map(({ label }) => label) ?? []
+    expect(metadataLabels).not.toContain("start")
+    expect(metadataLabels).not.toContain("end")
+    expect(metadataLabels).not.toContain("caseFlag")
+  })
+
+  it("turns an empty MCP result container into a readable no-match state", () => {
+    const result = normalizePkulawResult("anhao_recognition", {
+      data: { result: [] },
+      text: null,
+    })
+
+    expect(result).toMatchObject({
+      items: [],
+      total: 0,
+      summary: "北大法宝未返回该案号对应的案例信息。",
+    })
+    expect(result.rawFallback).toBeUndefined()
+  })
+
+  it("uses an upstream no-match message without exposing its protocol container", () => {
+    const result = normalizePkulawResult("get_case_list", {
+      data: { Message: "未查询到匹配案例", Data: { Rows: [] } },
+      text: null,
+    })
+
+    expect(result).toMatchObject({
+      items: [],
+      total: 0,
+      summary: "未查询到匹配案例",
+    })
+    expect(result.rawFallback).toBeUndefined()
+  })
+
   it("formats every loaded item as readable Markdown with linked titles", () => {
     const markdown = formatPkulawResultMarkdown({
       result: {
@@ -185,6 +267,22 @@ describe("PKULAW result normalization", () => {
     expect(markdown).toContain("## 1. [民法典第二条](https://example.com/article/2)")
     expect(markdown).toContain("- 时效性：现行有效")
     expect(markdown).toContain("法条正文")
+  })
+
+  it("formats a readable no-match summary instead of an empty protocol object", () => {
+    const markdown = formatPkulawResultMarkdown({
+      result: {
+        items: [],
+        total: 0,
+        summary: "北大法宝未返回该案号对应的案例信息。",
+      },
+      queryLabel: "（2024）川01民终20934号",
+      generatedAt: new Date("2026-08-02T08:00:00+08:00"),
+    })
+
+    expect(markdown).toContain("- 结果数量：0 条")
+    expect(markdown).toContain("北大法宝未返回该案号对应的案例信息。")
+    expect(markdown).not.toContain('"result": []')
   })
 
   it("extracts linked Markdown from official MCP text blocks", () => {

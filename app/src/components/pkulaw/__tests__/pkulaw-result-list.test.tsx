@@ -80,4 +80,21 @@ describe("PkulawResultList", () => {
     expect(html).toContain("北大法宝返回的文本内容")
     expect(html).not.toContain("<pre")
   })
+
+  it("renders a concise no-match state instead of a fake result row", () => {
+    const html = renderToStaticMarkup(
+      <PkulawResultList
+        result={{
+          items: [],
+          total: 0,
+          summary: "已识别到案号，但未匹配到可溯源的北大法宝案例。",
+        }}
+      />,
+    )
+
+    expect(html).toContain("已识别到案号，但未匹配到可溯源的北大法宝案例。")
+    expect(html).toContain("当前响应中没有可展示的匹配记录")
+    expect(html).not.toContain("结果 1")
+    expect(html).not.toContain("min-h-48")
+  })
 })

@@ -71,6 +71,9 @@ const SUBTITLE_KEYS = [
   "CaseNO",
   "anhao",
   "Anhao",
+  "caseFlag",
+  "CaseFlag",
+  "case_flag",
   "article_number",
   "articleNumber",
   "ArticleNumber",
@@ -219,6 +222,33 @@ const KNOWN_DISPLAY_KEYS = new Set<string>([
   "Message",
   "description",
   "Description",
+  "start",
+  "Start",
+  "end",
+  "End",
+])
+
+const RECOGNITION_SPAN_TEXT_KEYS = [
+  "text",
+  "Text",
+  "case_number",
+  "caseNumber",
+  "CaseNumber",
+  "case_no",
+  "caseNo",
+  "CaseNo",
+  "anhao",
+  "Anhao",
+  "案号",
+] as const
+
+const PROTOCOL_SUCCESS_VALUES = new Set([
+  "ok",
+  "success",
+  "succeeded",
+  "成功",
+  "查询成功",
+  "调用成功",
 ])
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -267,6 +297,83 @@ function looksLikeResultRecord(value: unknown) {
   if (!record) return false
   return [...TITLE_KEYS, ...SUBTITLE_KEYS, ...CONTENT_KEYS, ...URL_KEYS]
     .some((key) => record[key] !== undefined)
+}
+
+function isProtocolSuccessValue(value: unknown) {
+  const display = asDisplayString(value)?.trim().toLocaleLowerCase("zh-CN")
+  return Boolean(display && PROTOCOL_SUCCESS_VALUES.has(display))
+}
+
+function isStructurallyEmptyPayload(value: unknown, depth = 0): boolean {
+  if (depth > 8) return false
+  const parsed = parseEmbeddedJson(value)
+  if (parsed === null || parsed === undefined) return true
+  if (typeof parsed === "string") {
+    return !parsed.trim() || isProtocolSuccessValue(parsed)
+  }
+  if (typeof parsed === "number" || typeof parsed === "boolean") return false
+  if (Array.isArray(parsed)) {
+    return parsed.length === 0 || parsed.every((item) => isStructurallyEmptyPayload(item, depth + 1))
+  }
+  const record = asRecord(parsed)
+  if (!record) return false
+  const entries = Object.entries(record)
+  if (entries.length === 0) return true
+  return entries.every(([key, item]) => {
+    if (/^(?:status|message|code)$/i.test(key) && isProtocolSuccessValue(item)) return true
+    return isStructurallyEmptyPayload(item, depth + 1)
+  })
+}
+
+function isRecognitionPosition(value: unknown) {
+  const numeric = typeof value === "number" ? value : Number.parseInt(String(value ?? ""), 10)
+  return Number.isInteger(numeric) && numeric >= 0
+}
+
+function isTraceableCaseRecord(record: Record<string, unknown>) {
+  return Boolean(
+    firstString(record, TITLE_KEYS)
+    || firstUrl(record)
+    || firstString(record, [
+      "court",
+      "Court",
+      "court_name",
+      "courtName",
+      "CourtName",
+      "courthouse_name",
+      "decision_date",
+      "decisionDate",
+      "DecisionDate",
+      "judgment_date",
+      "gid",
+      "Gid",
+    ]),
+  )
+}
+
+function isAnhaoRecognitionSpan(value: unknown) {
+  const rawRecord = asRecord(parseEmbeddedJson(value))
+  if (!rawRecord) return false
+  const record = flattenItemRecord(rawRecord)
+  const text = firstString(record, RECOGNITION_SPAN_TEXT_KEYS)
+  return Boolean(
+    text
+    && isRecognitionPosition(record.start ?? record.Start)
+    && isRecognitionPosition(record.end ?? record.End)
+    && !isTraceableCaseRecord(record),
+  )
+}
+
+function emptyResultSummary(toolName: PkulawMcpToolName, recognizedOnly: boolean) {
+  if (toolName === "anhao_recognition") {
+    return recognizedOnly
+      ? "已识别到案号，但未匹配到可溯源的北大法宝案例。"
+      : "北大法宝未返回该案号对应的案例信息。"
+  }
+  if (toolName === "law_recognition") {
+    return "北大法宝未返回可溯源的法规或法条信息。"
+  }
+  return "未返回匹配结果。"
 }
 
 function findItems(value: unknown, depth = 0): unknown[] {
@@ -411,7 +518,15 @@ function normalizeItem(value: unknown, index: number, toolName: PkulawMcpToolNam
     return item ? [{ label, value: item }] : []
   })
   const extraMetadata = fallbackMetadata(record)
-  const content = firstString(record, CONTENT_KEYS)
+  let content = firstString(record, CONTENT_KEYS)
+  if (
+    toolName === "anhao_recognition"
+    && isRecognitionPosition(record.start ?? record.Start)
+    && isRecognitionPosition(record.end ?? record.End)
+    && content === firstString(record, RECOGNITION_SPAN_TEXT_KEYS)
+  ) {
+    content = undefined
+  }
   const subtitle = firstString(record, SUBTITLE_KEYS)
     ?? (toolName === "get_law_item_content" ? articleNumberFromContent(content) : undefined)
 
@@ -448,23 +563,45 @@ export function normalizePkulawResult(
   const payload = parseEmbeddedJson(result.data ?? result.text)
   const discovered = findItems(payload)
   const record = asRecord(payload)
+  const recordIsRecognitionSpan = toolName === "anhao_recognition"
+    && Boolean(record && isAnhaoRecognitionSpan(record))
+  const recognizedOnlyItems = toolName === "anhao_recognition"
+    ? discovered.filter(isAnhaoRecognitionSpan)
+    : []
+  const itemCandidates = toolName === "anhao_recognition"
+    ? discovered.filter((item) => !isAnhaoRecognitionSpan(item))
+    : discovered
   const singleObjectTools: PkulawMcpToolName[] = [
     "get_law_item_content",
     "get_linked_content",
   ]
   const items = record && toolName === "get_law_item_content"
     ? [normalizeItem(record, 0, toolName)]
-    : discovered.length > 0
-      ? discovered.map((item, index) => normalizeItem(item, index, toolName))
-      : record && (singleObjectTools.includes(toolName) || looksLikeResultRecord(record))
+    : itemCandidates.length > 0
+      ? itemCandidates.map((item, index) => normalizeItem(item, index, toolName))
+      : record && !recordIsRecognitionSpan
+        && (singleObjectTools.includes(toolName) || looksLikeResultRecord(record))
       ? [normalizeItem(record, 0, toolName)]
       : []
   const reportedTotal = findTotal(payload)
+  const upstreamSummary = record
+    ? firstString(record, ["summary", "Summary", "message", "Message", "description", "Description"])
+    : undefined
+  const meaningfulSummary = upstreamSummary && !isProtocolSuccessValue(upstreamSummary)
+    ? upstreamSummary
+    : undefined
+  const recognizedOnly = recordIsRecognitionSpan || recognizedOnlyItems.length > 0
   return {
     items,
     total: Math.max(reportedTotal ?? 0, items.length),
-    summary: record ? firstString(record, ["summary", "Summary", "message", "Message", "description", "Description"]) : undefined,
-    rawFallback: items.length === 0 ? formatFallback(payload) : undefined,
+    summary: meaningfulSummary
+      ?? (items.length === 0 ? emptyResultSummary(toolName, recognizedOnly) : undefined),
+    rawFallback: items.length === 0
+      && !meaningfulSummary
+      && !recognizedOnly
+      && !isStructurallyEmptyPayload(payload)
+      ? formatFallback(payload)
+      : undefined,
   }
 }
 
@@ -502,7 +639,7 @@ export function formatPkulawResultMarkdown(options: {
     : `${reportedCount} 条（已加载 ${loadedCount} 条）`
   const body = loadedCount > 0
     ? result.items.map(resultItemMarkdown).join("\n")
-    : result.rawFallback?.trim() || "未返回匹配结果。"
+    : result.rawFallback?.trim() || result.summary?.trim() || "未返回匹配结果。"
 
   return [
     "# 北大法宝检索结果",

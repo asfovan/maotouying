@@ -353,7 +353,7 @@ export async function executePkulawChatCommand(options: {
   const normalized = normalizePkulawResult(parsed.definition.toolName, result)
   const summary = normalized.items.length > 0
     ? `北大法宝已返回 ${normalized.total ?? normalized.items.length} 条结果。`
-    : "北大法宝已完成查询。"
+    : normalized.summary ?? "北大法宝未返回匹配结果。"
   return {
     summary,
     part: {
