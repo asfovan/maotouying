@@ -13,6 +13,11 @@ interface FloatingSelectionState {
   left: number
 }
 
+const DEFAULT_SELECTION_ACTIONS: readonly PkulawDocumentAction[] = [
+  "verify_provisions",
+  "get_linked_content",
+]
+
 export function readPkulawSelectionWithin(
   container: HTMLElement | null,
 ): PkulawMarkdownSelection | null {
@@ -32,12 +37,14 @@ export function PkulawSelectionActions({
   enabled,
   disabled = false,
   runningAction,
+  actions = DEFAULT_SELECTION_ACTIONS,
   onRun,
 }: {
   containerRef: RefObject<HTMLElement | null>
   enabled: boolean
   disabled?: boolean
   runningAction: PkulawDocumentAction | null
+  actions?: readonly PkulawDocumentAction[]
   onRun: (
     action: PkulawDocumentAction,
     selection: PkulawMarkdownSelection,
@@ -83,14 +90,14 @@ export function PkulawSelectionActions({
     }
 
     document.addEventListener("selectionchange", scheduleUpdate)
+    document.addEventListener("scroll", scheduleUpdate, true)
     window.addEventListener("resize", scheduleUpdate)
-    container?.addEventListener("scroll", scheduleUpdate, true)
     scheduleUpdate()
     return () => {
       window.cancelAnimationFrame(animationFrame)
       document.removeEventListener("selectionchange", scheduleUpdate)
+      document.removeEventListener("scroll", scheduleUpdate, true)
       window.removeEventListener("resize", scheduleUpdate)
-      container?.removeEventListener("scroll", scheduleUpdate, true)
     }
   }, [containerRef, enabled])
 
@@ -109,34 +116,38 @@ export function PkulawSelectionActions({
       role="toolbar"
       aria-label="北大法宝选区操作"
     >
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 rounded-full px-2.5 text-xs font-normal"
-        disabled={disabled}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => run("verify_provisions")}
-      >
-        {runningAction === "verify_provisions"
-          ? <Loader2 className="size-3.5 animate-spin" />
-          : <ShieldCheck className="size-3.5" />}
-        法条校验
-      </Button>
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        className="h-7 rounded-full px-2.5 text-xs font-normal"
-        disabled={disabled}
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => run("get_linked_content")}
-      >
-        {runningAction === "get_linked_content"
-          ? <Loader2 className="size-3.5 animate-spin" />
-          : <Link2 className="size-3.5" />}
-        生成链接
-      </Button>
+      {actions.includes("verify_provisions") ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 rounded-full px-2.5 text-xs font-normal"
+          disabled={disabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => run("verify_provisions")}
+        >
+          {runningAction === "verify_provisions"
+            ? <Loader2 className="size-3.5 animate-spin" />
+            : <ShieldCheck className="size-3.5" />}
+          法条校验
+        </Button>
+      ) : null}
+      {actions.includes("get_linked_content") ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          className="h-7 rounded-full px-2.5 text-xs font-normal"
+          disabled={disabled}
+          onMouseDown={(event) => event.preventDefault()}
+          onClick={() => run("get_linked_content")}
+        >
+          {runningAction === "get_linked_content"
+            ? <Loader2 className="size-3.5 animate-spin" />
+            : <Link2 className="size-3.5" />}
+          生成链接
+        </Button>
+      ) : null}
     </div>,
     document.body,
   )

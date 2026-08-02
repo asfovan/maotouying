@@ -22,7 +22,8 @@ describe("skill-runner", () => {
       },
     })
 
-    expect(execution.userMessage).toContain("请调用 read_file 读取该文件内容")
+    expect(execution.userMessage).toContain("run_batch_analysis")
+    expect(execution.userMessage).toContain('scope: "file"')
     expect(execution.displayContent).toBe("已应用技能：总结当前文件")
     expect(execution.skillMeta).toMatchObject({
       skillId: "summarize_file",

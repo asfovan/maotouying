@@ -558,7 +558,7 @@ export function applyPkulawVerificationRecords(
   return insertVerificationBlocks(parseMarkdownBlocks(source), verifications)
 }
 
-async function verifyMarkdownProvisions(
+export async function verifyPkulawMarkdownProvisions(
   source: string,
   config: LlmConfig,
   signal: AbortSignal,
@@ -674,7 +674,7 @@ export async function runPkulawDocumentAction(options: {
   const target = selection?.text ?? content
   const transformed = action === "get_linked_content"
     ? await addPkulawLinks(target, signal, onStatus)
-    : await verifyMarkdownProvisions(target, config, signal, onStatus)
+    : await verifyPkulawMarkdownProvisions(target, config, signal, onStatus)
   throwIfAborted(signal)
   if (
     transformed === null

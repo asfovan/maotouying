@@ -211,6 +211,11 @@ interface ChatState {
     messageId: string,
     updater: (parts: MessagePart[] | undefined) => MessagePart[],
   ) => void
+  replaceAssistantMessageDisplayContent: (
+    messageId: string,
+    expectedContent: string,
+    displayContent: string,
+  ) => boolean
   failPendingToolCallsInConversation: (conversationId: string | null, error: string) => void
   clearMessages: () => void
   setMaxHistoryMessages: (n: number) => void
@@ -762,6 +767,38 @@ export const useChatStore = create<ChatState>((set, get) => ({
         persistenceRevision: state.persistenceRevision + 1,
       }
     }),
+
+  replaceAssistantMessageDisplayContent: (messageId, expectedContent, displayContent) => {
+    let replaced = false
+    set((state) => {
+      const target = state.messages.find((message) => message.id === messageId)
+      if (
+        !target
+        || target.role !== "assistant"
+        || (target.displayContent ?? target.content) !== expectedContent
+      ) {
+        return state
+      }
+      replaced = true
+      return {
+        messages: state.messages.map((message) => {
+          if (message.id !== messageId) return message
+          const allTextParts = message.parts?.every((part) => part.type === "text")
+          return {
+            ...message,
+            displayContent,
+            parts: allTextParts ? [{ type: "text", text: displayContent }] : message.parts,
+          }
+        }),
+        conversationRevisions: bumpConversationRevision(
+          state.conversationRevisions,
+          target.conversationId,
+        ),
+        persistenceRevision: state.persistenceRevision + 1,
+      }
+    })
+    return replaced
+  },
 
   failPendingToolCallsInConversation: (conversationId, error) =>
     set((state) => {

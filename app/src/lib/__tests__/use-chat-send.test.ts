@@ -107,7 +107,9 @@ describe("use-chat-send helpers", () => {
 
     expect(systemMessage?.content).toContain("唯一允许新增读取的案件材料范围")
     expect(systemMessage?.content).toContain("不得回退扫描 materials/")
-    expect(systemMessage?.content).toContain("不要列目录、搜索目录、运行批量分析")
+    expect(systemMessage?.content).toContain("不要列目录、搜索目录或恢复历史结果")
+    expect(systemMessage?.content).toContain("run_batch_analysis")
+    expect(systemMessage?.content).toContain("scope=file")
     expect(systemMessage?.content).toContain("同一轮并行调用 read_file")
     expect(systemMessage?.content).toContain("先移除当前引用")
     expect(systemMessage?.content).toContain("write_docx_file")

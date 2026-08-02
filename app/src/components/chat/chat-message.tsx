@@ -1,5 +1,5 @@
-import { memo, useCallback, useState } from "react"
-import { Check, Copy, Info, Loader2, RefreshCw, TextSelect } from "lucide-react"
+import { memo, useCallback, useRef, useState } from "react"
+import { BookOpenCheck, Check, Copy, Info, Loader2, RefreshCw, TextSelect } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
 import {
@@ -35,6 +35,13 @@ import {
   formatChatMessageTime,
 } from "@/lib/chat-time"
 import { isFinalAssistantTextOutput } from "@/lib/chat-message-meta"
+import {
+  getPkulawChatMessageTaskId,
+  startPkulawChatMessageVerification,
+} from "@/lib/pkulaw-chat-message-task"
+import { useBackgroundTaskStore } from "@/stores/background-task-store"
+import { PkulawSelectionActions } from "@/components/editor/pkulaw-selection-actions"
+import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
 
 interface ChatMessageProps {
   message: DisplayMessage
@@ -45,6 +52,7 @@ interface ChatMessageProps {
 }
 
 const ARTIFACT_TOOL_NAMES = new Set(["write_text_file", "propose_text_patch", "write_memory"])
+const CHAT_SELECTION_ACTIONS = ["verify_provisions"] as const
 const CHAT_MARKDOWN_SURFACE_CLASS_NAME = [
   "[--markdown-blockquote-background:#F6F4F4]",
   "[--markdown-inline-code-background:#E2E2DE]",
@@ -96,7 +104,13 @@ export const ChatMessage = memo(function ChatMessage({
   const showToolCards = !hasParts && isToolProgressMessage && shouldRenderToolCallMessage(message)
   const [hovered, setHovered] = useState(false)
   const [saveTarget, setSaveTarget] = useState<SaveTarget | null>(null)
+  const assistantContentRef = useRef<HTMLDivElement>(null)
   const currentCase = useAppStore((s) => s.currentCase)
+  const llmConfig = useAppStore((s) => s.llmConfig)
+  const pkulawTaskId = getPkulawChatMessageTaskId(message.conversationId, message.id)
+  const isPkulawVerificationRunning = useBackgroundTaskStore((state) =>
+    state.tasks.some((task) => task.id === pkulawTaskId && task.status === "running"),
+  )
   const conversationTitle = useChatStore((s) =>
     s.conversations.find((conversation) => conversation.id === message.conversationId)?.title,
   )
@@ -106,6 +120,26 @@ export const ChatMessage = memo(function ChatMessage({
   const displayUserContent = isUser
     ? (message.displayContent ?? fallbackSkillLabel ?? message.content)
     : message.content
+  const assistantDisplayContent = isAssistant
+    ? (message.displayContent ?? message.content)
+    : message.content
+  const handleVerifyProvisions = useCallback(() => {
+    void startPkulawChatMessageVerification({
+      conversationId: message.conversationId,
+      messageId: message.id,
+      content: assistantDisplayContent,
+      config: llmConfig,
+    })
+  }, [assistantDisplayContent, llmConfig, message.conversationId, message.id])
+  const handleVerifySelection = useCallback((selection: PkulawMarkdownSelection) => {
+    void startPkulawChatMessageVerification({
+      conversationId: message.conversationId,
+      messageId: message.id,
+      content: assistantDisplayContent,
+      config: llmConfig,
+      selection,
+    })
+  }, [assistantDisplayContent, llmConfig, message.conversationId, message.id])
 
   if (hasParts && !showParts && !message.content.trim()) {
     return null
@@ -168,41 +202,63 @@ export const ChatMessage = memo(function ChatMessage({
           </div>
         ) : null}
 
-        {hasParts && showParts ? (
-          <MessagePartsRenderer
-            parts={message.parts ?? []}
-            messageId={message.id}
-            skillMeta={message.skillMeta}
+        {isFinalTextOutput ? (
+          <PkulawSelectionActions
+            containerRef={assistantContentRef}
+            enabled
+            disabled={isPkulawVerificationRunning}
+            runningAction={isPkulawVerificationRunning ? "verify_provisions" : null}
+            actions={CHAT_SELECTION_ACTIONS}
+            onRun={(_action, selection) => handleVerifySelection(selection)}
           />
         ) : null}
 
-        {!hasParts && (isUser || message.content.trim()) && (
-          <div
-            className={cn(
-              "text-sm text-foreground",
-              isUser
-                ? "rounded-2xl border border-[#E7E4DB] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgb(37_38_34/4%)]"
-                : "min-w-0 leading-7",
-            )}
-          >
-            {isUser ? (
-              <p className="whitespace-pre-wrap break-words">{displayUserContent}</p>
-            ) : (
-              <MarkdownContent content={message.content} />
-            )}
-          </div>
-        )}
+        <div ref={assistantContentRef} className="space-y-2">
+          {hasParts && showParts ? (
+            <MessagePartsRenderer
+              parts={message.parts ?? []}
+              messageId={message.id}
+              skillMeta={message.skillMeta}
+            />
+          ) : null}
 
-        {!hasParts && showToolCards ? (
-          <ToolCallCards message={message} />
-        ) : null}
+          {!hasParts && (isUser || message.content.trim()) && (
+            <div
+              className={cn(
+                "text-sm text-foreground",
+                isUser
+                  ? "rounded-2xl border border-[#E7E4DB] bg-white px-4 py-2.5 shadow-[0_1px_2px_rgb(37_38_34/4%)]"
+                  : "min-w-0 leading-7",
+              )}
+            >
+              {isUser ? (
+                <p className="whitespace-pre-wrap break-words">{displayUserContent}</p>
+              ) : (
+                <MarkdownContent content={assistantDisplayContent} />
+              )}
+            </div>
+          )}
+
+          {!hasParts && showToolCards ? (
+            <ToolCallCards message={message} />
+          ) : null}
+        </div>
 
         {isAssistant && message.content.trim() && (
           <div className="flex items-center gap-1">
-            <CopyButton content={message.content} />
+            <CopyButton content={assistantDisplayContent} />
+            {isFinalTextOutput ? (
+              <ChatMessageActionButton
+                icon={isPkulawVerificationRunning ? Loader2 : BookOpenCheck}
+                iconClassName={isPkulawVerificationRunning ? "animate-spin" : undefined}
+                label={isPkulawVerificationRunning ? "校验中" : "法条校验"}
+                onClick={handleVerifyProvisions}
+                disabled={isPkulawVerificationRunning}
+              />
+            ) : null}
             {currentCase && <SaveAssistantActions onSelectTarget={setSaveTarget} />}
             {currentCase && (
-              <CommitToMemoryButton casePath={currentCase.path} content={message.content} />
+              <CommitToMemoryButton casePath={currentCase.path} content={assistantDisplayContent} />
             )}
             {isFinalTextOutput && isLastAssistant && onRegenerate && (
               <ChatMessageActionButton
@@ -237,7 +293,7 @@ export const ChatMessage = memo(function ChatMessage({
               setSaveTarget(null)
             }
           }}
-          content={message.content}
+          content={assistantDisplayContent}
           target={saveTarget}
           defaultFilename={message.skillMeta?.defaultFilename}
           conversationTitle={conversationTitle}

@@ -227,6 +227,41 @@ describe("chat-store", () => {
     ])
   })
 
+  it("stores verified assistant display content without changing LLM history content", () => {
+    const conversationId = useChatStore.getState().createConversation()
+    const messageId = useChatStore.getState().addMessageToConversation(
+      conversationId,
+      "assistant",
+      "根据《民法典》第二条。",
+      { parts: [{ type: "text", text: "根据《民法典》第二条。" }] },
+    )!
+    const revisionBefore = useChatStore.getState().persistenceRevision
+
+    expect(useChatStore.getState().replaceAssistantMessageDisplayContent(
+      messageId,
+      "根据《民法典》第二条。",
+      "根据《民法典》第二条。\n\n```pkulaw-verification\n{}\n```",
+    )).toBe(true)
+
+    expect(useChatStore.getState().messages[0]).toMatchObject({
+      content: "根据《民法典》第二条。",
+      displayContent: "根据《民法典》第二条。\n\n```pkulaw-verification\n{}\n```",
+      parts: [{
+        type: "text",
+        text: "根据《民法典》第二条。\n\n```pkulaw-verification\n{}\n```",
+      }],
+    })
+    expect(useChatStore.getState().persistenceRevision).toBe(revisionBefore + 1)
+    expect(chatMessagesToLLM(useChatStore.getState().messages)).toEqual([
+      { role: "assistant", content: "根据《民法典》第二条。", tool_calls: undefined, thinkingBlocks: undefined },
+    ])
+    expect(useChatStore.getState().replaceAssistantMessageDisplayContent(
+      messageId,
+      "旧内容",
+      "不应写入",
+    )).toBe(false)
+  })
+
   it("continues numeric message ids after loading history", () => {
     const conversationId = useChatStore.getState().createConversation()
     useChatStore.getState().setMessages([

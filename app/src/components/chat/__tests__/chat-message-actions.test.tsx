@@ -37,6 +37,7 @@ describe("ChatMessage completion actions", () => {
 
     expect(html).toContain("正在执行合同审查")
     expect(html).not.toContain('aria-label="重新生成"')
+    expect(html).not.toContain('aria-label="法条校验"')
     expect(html).not.toContain("消息时间")
   })
 
@@ -51,6 +52,7 @@ describe("ChatMessage completion actions", () => {
     })
 
     expect(html).toContain('aria-label="重新生成"')
+    expect(html).toContain('aria-label="法条校验"')
     expect(html).toContain("消息时间")
   })
 })

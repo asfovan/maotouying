@@ -10,8 +10,10 @@ interface ChatMessageActionButtonProps {
   iconOnly?: boolean
   tooltip?: string
   className?: string
+  iconClassName?: string
   tabIndex?: number
   ariaHidden?: boolean
+  disabled?: boolean
 }
 
 export function ChatMessageActionButton({
@@ -22,8 +24,10 @@ export function ChatMessageActionButton({
   iconOnly = false,
   tooltip,
   className,
+  iconClassName,
   tabIndex,
   ariaHidden,
+  disabled = false,
 }: ChatMessageActionButtonProps) {
   const buttonClassName = cn(
     "inline-flex h-6 items-center rounded text-[11px] leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-emphasis",
@@ -40,9 +44,10 @@ export function ChatMessageActionButton({
       aria-label={tooltip ?? title ?? label}
       aria-hidden={ariaHidden}
       tabIndex={tabIndex}
+      disabled={disabled}
       tooltip={tooltip ?? title ?? (iconOnly ? label : undefined)}
     >
-      <Icon className="h-3 w-3" />
+      <Icon className={cn("h-3 w-3", iconClassName)} />
       {!iconOnly && label}
     </Button>
   )

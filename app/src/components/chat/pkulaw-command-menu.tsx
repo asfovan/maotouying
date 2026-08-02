@@ -49,16 +49,16 @@ export function PkulawCommandMenu({
               value={command}
               index={index}
               className={cn(
-                "grid grid-cols-[20px_minmax(0,1fr)_auto] gap-x-2.5 gap-y-0.5",
+                "grid grid-cols-[20px_auto_auto_minmax(0,1fr)] items-center gap-x-2.5",
                 index === highlightedIndex && "bg-accent text-accent-foreground",
               )}
               onMouseDown={(event) => event.preventDefault()}
               onClick={() => onSelect(command)}
             >
-              <Icon className="row-span-2 size-4 self-center text-[#566B5F]" aria-hidden="true" />
-              <span className="min-w-0 font-medium">{command.title}</span>
-              <code className="text-xs text-muted-foreground">{command.command}</code>
-              <span className="col-span-2 col-start-2 min-w-0 text-xs leading-5 text-muted-foreground">
+              <Icon className="size-4 self-center text-[#566B5F]" aria-hidden="true" />
+              <span className="whitespace-nowrap font-medium">{command.title}</span>
+              <code className="whitespace-nowrap text-xs text-muted-foreground">{command.command}</code>
+              <span className="min-w-0 truncate text-xs leading-5 text-muted-foreground">
                 {command.description}
               </span>
             </ComboboxItem>

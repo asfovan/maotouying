@@ -13,6 +13,7 @@ export interface BackgroundTask {
     | "timeline"
     | "batch-analysis"
     | "pkulaw-document"
+    | "pkulaw-chat-message"
   label: string
   sourceFilePath: string
   status: BackgroundTaskStatus
