@@ -60,7 +60,7 @@ describe("PKULAW result normalization", () => {
     expect(result.total).toBe(2)
   })
 
-  it("keeps the five detailed judicial-case fields as explicit metadata", () => {
+  it("keeps detailed judicial-case fields with canonical full-width labels", () => {
     const result = normalizePkulawResult("get_case_list", {
       data: {
         Rows: [{
@@ -70,6 +70,8 @@ describe("PKULAW result normalization", () => {
           Ascertain: "法院查明内容",
           CriminalPunish: "刑事处罚内容",
           DefenseViewpoin: "辩护观点内容",
+          Article: "引用法条内容",
+          RefereeResult: "裁判结果内容",
         }],
       },
       text: null,
@@ -81,6 +83,8 @@ describe("PKULAW result normalization", () => {
       { label: "Ascertain", value: "法院查明内容" },
       { label: "CriminalPunish", value: "刑事处罚内容" },
       { label: "DefenseViewpoin", value: "辩护观点内容" },
+      { label: "article", value: "引用法条内容" },
+      { label: "referee_result", value: "裁判结果内容" },
     ]))
   })
 
@@ -241,6 +245,20 @@ describe("PKULAW result normalization", () => {
       items: [],
       total: 0,
       summary: "未查询到匹配案例",
+    })
+    expect(result.rawFallback).toBeUndefined()
+  })
+
+  it("uses an upstream quota message carried in a msg field", () => {
+    const result = normalizePkulawResult("search_case", {
+      data: { code: 429, msg: "当前北大法宝调用额度已用尽" },
+      text: null,
+    })
+
+    expect(result).toMatchObject({
+      items: [],
+      total: 0,
+      summary: "当前北大法宝调用额度已用尽",
     })
     expect(result.rawFallback).toBeUndefined()
   })

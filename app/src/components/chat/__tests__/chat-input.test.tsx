@@ -32,9 +32,9 @@ vi.mock("@/stores/auth-store", () => ({
 describe("ChatInput", () => {
   it("only opens slash suggestions before the first whitespace", () => {
     expect(getPkulawSlashCommandQuery("/")).toBe("")
-    expect(getPkulawSlashCommandQuery("/anha")).toBe("anha")
-    expect(getPkulawSlashCommandQuery("/anhao ")).toBeNull()
-    expect(getPkulawSlashCommandQuery("请 /anhao")).toBeNull()
+    expect(getPkulawSlashCommandQuery("/fab")).toBe("fab")
+    expect(getPkulawSlashCommandQuery("/fabao ")).toBeNull()
+    expect(getPkulawSlashCommandQuery("请 /fabao")).toBeNull()
   })
 
   it("renders all MCP command suggestions for a bare slash", () => {
@@ -46,11 +46,10 @@ describe("ChatInput", () => {
       />,
     )
 
-    expect(html).toContain("案号识别")
-    expect(html).toContain("/anhao")
-    expect(html).toContain("法条识别")
-    expect(html).toContain("案例检索")
-    expect(html).toContain("法规检索")
+    expect(html).toContain("北大法宝")
+    expect(html).toContain("/fabao")
+    expect(html).toContain("自然语言调用法规、法条、案例检索与溯源")
+    expect(html).not.toContain("/anhao")
   })
 
   it("keeps the empty locked textarea placeholder visible while streaming", () => {

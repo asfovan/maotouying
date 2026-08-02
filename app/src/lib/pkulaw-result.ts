@@ -190,6 +190,8 @@ const METADATA_FIELDS: Array<{ label: string; keys: readonly string[] }> = [
   { label: "Ascertain", keys: ["Ascertain", "ascertain"] },
   { label: "CriminalPunish", keys: ["CriminalPunish", "criminalPunish", "criminal_punish"] },
   { label: "DefenseViewpoin", keys: ["DefenseViewpoin", "DefenseViewpoint", "defenseViewpoin", "defenseViewpoint", "defense_viewpoint"] },
+  { label: "article", keys: ["article", "Article"] },
+  { label: "referee_result", keys: ["referee_result", "Referee_Result", "refereeResult", "RefereeResult"] },
   { label: "法规分类", keys: ["category", "Category", "law_category", "lawCategory", "LawCategory", "法规分类"] },
   { label: "发布机关", keys: ["issue_department", "issueDepartment", "IssueDepartment", "department", "Department", "发布机关"] },
   { label: "发布日期", keys: ["issue_date", "issueDate", "IssueDate", "publish_date", "publishDate", "发布日期", "公布日期"] },
@@ -220,6 +222,8 @@ const KNOWN_DISPLAY_KEYS = new Set<string>([
   "Status",
   "message",
   "Message",
+  "msg",
+  "Msg",
   "description",
   "Description",
   "start",
@@ -585,7 +589,7 @@ export function normalizePkulawResult(
       : []
   const reportedTotal = findTotal(payload)
   const upstreamSummary = record
-    ? firstString(record, ["summary", "Summary", "message", "Message", "description", "Description"])
+    ? firstString(record, ["summary", "Summary", "message", "Message", "msg", "Msg", "description", "Description"])
     : undefined
   const meaningfulSummary = upstreamSummary && !isProtocolSuccessValue(upstreamSummary)
     ? upstreamSummary
@@ -628,10 +632,11 @@ function resultItemMarkdown(item: PkulawResultItem, index: number) {
 
 export function formatPkulawResultMarkdown(options: {
   result: PkulawNormalizedResult
+  title?: string | null
   queryLabel?: string | null
   generatedAt?: Date
 }) {
-  const { result, queryLabel, generatedAt = new Date() } = options
+  const { result, title = "北大法宝检索结果", queryLabel, generatedAt = new Date() } = options
   const loadedCount = result.items.length
   const reportedCount = result.total ?? loadedCount
   const countLabel = reportedCount === loadedCount
@@ -642,7 +647,7 @@ export function formatPkulawResultMarkdown(options: {
     : result.rawFallback?.trim() || result.summary?.trim() || "未返回匹配结果。"
 
   return [
-    "# 北大法宝检索结果",
+    `# ${escapeMarkdownInline(title || "北大法宝检索结果")}`,
     "",
     queryLabel ? `- 检索条件：${queryLabel}` : undefined,
     `- 结果数量：${countLabel}`,

@@ -1,10 +1,4 @@
-import {
-  BookOpenCheck,
-  Gavel,
-  Library,
-  ScanSearch,
-  type LucideIcon,
-} from "lucide-react"
+import { Scale, type LucideIcon } from "lucide-react"
 import {
   ComboboxItem,
   ComboboxList,
@@ -14,10 +8,7 @@ import type { PkulawChatCommandDefinition } from "@/lib/pkulaw-chat-commands"
 import { cn } from "@/lib/utils"
 
 const COMMAND_ICONS: Record<PkulawChatCommandDefinition["command"], LucideIcon> = {
-  "/anhao": ScanSearch,
-  "/fatiao": BookOpenCheck,
-  "/anli": Gavel,
-  "/fagui": Library,
+  "/fabao": Scale,
 }
 
 export function PkulawCommandMenu({

@@ -53,7 +53,7 @@ function toolErrorMessage(result: PkulawMcpCallResult): string {
   }
   if (result.data && typeof result.data === "object") {
     const record = result.data as Record<string, unknown>
-    for (const key of ["message", "error", "detail"]) {
+    for (const key of ["message", "Message", "msg", "Msg", "error", "detail"]) {
       if (typeof record[key] === "string" && record[key].trim()) {
         return record[key].trim()
       }

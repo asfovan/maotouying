@@ -55,7 +55,7 @@ export type MessagePart =
     }
   | {
       type: "pkulaw_result"
-      command: "/anhao" | "/fatiao" | "/anli" | "/fagui"
+      command: "/fabao" | "/anhao" | "/fatiao" | "/anli" | "/fagui"
       toolName: PkulawMcpToolName
       title: string
       querySummary: string

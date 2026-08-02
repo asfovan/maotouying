@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState } from "react"
+import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { BookOpenCheck, Check, Copy, Info, Loader2, RefreshCw, TextSelect } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
@@ -34,7 +34,10 @@ import {
   formatChatMessageFullTime,
   formatChatMessageTime,
 } from "@/lib/chat-time"
-import { isFinalAssistantTextOutput } from "@/lib/chat-message-meta"
+import {
+  formatAssistantMessageForSave,
+  isFinalAssistantTextOutput,
+} from "@/lib/chat-message-meta"
 import {
   getPkulawChatMessageTaskId,
   startPkulawChatMessageVerification,
@@ -123,6 +126,10 @@ export const ChatMessage = memo(function ChatMessage({
   const assistantDisplayContent = isAssistant
     ? (message.displayContent ?? message.content)
     : message.content
+  const assistantSaveContent = useMemo(
+    () => formatAssistantMessageForSave(message),
+    [message],
+  )
   const handleVerifyProvisions = useCallback(() => {
     void startPkulawChatMessageVerification({
       conversationId: message.conversationId,
@@ -293,7 +300,7 @@ export const ChatMessage = memo(function ChatMessage({
               setSaveTarget(null)
             }
           }}
-          content={assistantDisplayContent}
+          content={assistantSaveContent}
           target={saveTarget}
           defaultFilename={message.skillMeta?.defaultFilename}
           conversationTitle={conversationTitle}

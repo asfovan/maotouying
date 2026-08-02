@@ -6,12 +6,19 @@ import type { PkulawResultItem } from "@/lib/pkulaw-mcp-types"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 
 const FULL_WIDTH_CASE_FIELDS = new Set([
-  "ControversialFocus",
-  "Identified",
-  "Ascertain",
-  "CriminalPunish",
-  "DefenseViewpoin",
+  "controversialfocus",
+  "identified",
+  "ascertain",
+  "criminalpunish",
+  "defenseviewpoin",
+  "defenseviewpoint",
+  "article",
+  "refereeresult",
 ])
+
+function isFullWidthCaseField(label: string) {
+  return FULL_WIDTH_CASE_FIELDS.has(label.toLocaleLowerCase("zh-CN").replace(/[\s_-]+/g, ""))
+}
 
 function copyTextForItem(item: PkulawResultItem) {
   return [
@@ -129,14 +136,14 @@ export function PkulawResultCard({
         {item.metadata?.length ? (
           <dl className="mt-2.5 grid gap-x-5 gap-y-1.5 text-xs sm:grid-cols-2">
             {item.metadata.map(({ label, value }) => {
-              const isFullWidthCaseField = FULL_WIDTH_CASE_FIELDS.has(label)
+              const fullWidth = isFullWidthCaseField(label)
               return (
                 <div
                   key={`${label}-${value}`}
-                  className={isFullWidthCaseField ? "flex min-w-0 gap-2 sm:col-span-2" : "flex min-w-0 gap-2"}
+                  className={fullWidth ? "flex min-w-0 gap-2 sm:col-span-2" : "flex min-w-0 gap-2"}
                 >
                   <dt className="shrink-0 text-[var(--skill-muted-foreground)]">{label}</dt>
-                  <dd className={isFullWidthCaseField
+                  <dd className={fullWidth
                     ? "line-clamp-4 min-w-0 whitespace-pre-wrap break-words leading-5 text-[var(--skill-foreground)]"
                     : "min-w-0 break-words text-[var(--skill-foreground)]"}
                   >

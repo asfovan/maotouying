@@ -1008,6 +1008,16 @@ export function useChatSend() {
       }
 
       const conversationId = useChatStore.getState().activeConversationId ?? createConversation()
+      const pkulawRecentMessages = pkulawCommand
+        ? useChatStore.getState().messages
+            .filter((message) => message.conversationId === conversationId)
+            .filter((message, index, messages) => !(
+              options.reuseExistingUserMessage
+              && index === messages.length - 1
+              && message.role === "user"
+              && message.content === text
+            ))
+        : undefined
 
       if (!options.reuseExistingUserMessage) {
         addMessageToConversation(conversationId, "user", text, {
@@ -1083,6 +1093,7 @@ export function useChatSend() {
           const pkulawResult = await executePkulawChatCommand({
             parsed: pkulawCommand,
             mentions,
+            recentMessages: pkulawRecentMessages,
             casePath: currentCase.path,
             config: activeLlmConfig,
             signal: controller.signal,
@@ -1098,7 +1109,7 @@ export function useChatSend() {
           finalizeStream(
             pkulawResult.summary,
             {
-              parts: [pkulawResult.part],
+              parts: pkulawResult.parts,
               modelMeta: requestModelMeta,
             },
             conversationId,

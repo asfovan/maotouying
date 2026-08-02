@@ -217,6 +217,7 @@
         "src/components/ui/date-picker.tsx",
         "src/components/ui/dialog.tsx",
         "src/components/ui/input-group.tsx",
+        "src/components/ui/pagination.tsx",
         "src/components/ui/sheet.tsx",
         "src/components/update/mandatory-update-dialog.tsx",
         "src/components/workflows/workflow-access-notice.tsx",
@@ -458,6 +459,15 @@
         "src/components/chat/thinking-block.tsx"
       ],
       "modifications": "按 shadcn Base Nova 官方源码同步 Marker、MarkerIcon 与 MarkerContent，接入项目路径别名并用于聊天模型及运行状态。"
+    },
+    {
+      "module": "pagination",
+      "upstream": "shadcn@4.1.2 base-nova/pagination",
+      "status": "已同步",
+      "consumers": [
+        "src/components/pkulaw/pkulaw-result-list.tsx"
+      ],
+      "modifications": "同步 Base Nova Pagination 结构，以 lucide-react 替换上游图标占位组件，并本地化上一页、下一页及无障碍文本；不新增运行时依赖。"
     },
     {
       "module": "popover",
