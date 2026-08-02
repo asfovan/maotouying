@@ -4,6 +4,7 @@ import type {
   DocumentDesensitizationResult,
 } from "@/lib/document-desensitization-prompts"
 import { estimateTokens } from "@/lib/cjk-token-estimator"
+import { buildLongDocumentChunks } from "@/lib/long-document"
 
 export const DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE =
   "模型输出达到长度限制，当前分块可能不完整。已停止保存，请缩小分块后重试。"
@@ -47,59 +48,17 @@ export function getDocumentDesensitizationChunkSize(
   return Math.max(MIN_CHUNK_CHARS, Math.floor(targetTokens / Math.max(ratio, 0.1)))
 }
 
-function findSplitPoint(text: string, start: number, targetEnd: number, maxEnd: number): number {
-  const boundedTarget = Math.min(targetEnd, text.length)
-  const boundedMax = Math.min(maxEnd, text.length)
-  const preferredSeparators = ["\n\n", "\r\n\r\n", "\n", "。", "；", "，", " "]
-
-  for (const separator of preferredSeparators) {
-    const index = text.lastIndexOf(separator, boundedTarget)
-    if (index > start) {
-      return index + separator.length
-    }
-  }
-
-  for (const separator of preferredSeparators) {
-    const index = text.indexOf(separator, boundedTarget)
-    if (index > start && index < boundedMax) {
-      return index + separator.length
-    }
-  }
-
-  return boundedTarget
-}
-
 export function splitTextForDesensitization(text: string, maxChunkChars: number): string[] {
   if (!text) {
     return [text]
   }
 
   const safeMaxChunkChars = Math.max(MIN_CHUNK_CHARS, Math.floor(maxChunkChars))
-  if (text.length <= safeMaxChunkChars) {
-    return [text]
-  }
-
-  const chunks: string[] = []
-  let cursor = 0
-
-  while (cursor < text.length) {
-    const targetEnd = Math.min(cursor + safeMaxChunkChars, text.length)
-    if (targetEnd === text.length) {
-      chunks.push(text.slice(cursor))
-      break
-    }
-
-    const splitPoint = findSplitPoint(
-      text,
-      cursor,
-      targetEnd,
-      cursor + Math.floor(safeMaxChunkChars * 1.5),
-    )
-    chunks.push(text.slice(cursor, splitPoint))
-    cursor = splitPoint
-  }
-
-  return chunks.filter((chunk) => chunk.length > 0)
+  return buildLongDocumentChunks(text, {
+    maxChunkChars: safeMaxChunkChars,
+    overlapChars: 0,
+    trim: false,
+  }).map((chunk) => chunk.text)
 }
 
 function mergeFieldResults(

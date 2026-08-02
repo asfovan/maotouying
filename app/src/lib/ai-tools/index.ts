@@ -90,7 +90,6 @@ export function getAiToolDefinitions(
     const hiddenForFileReferences = new Set([
       "list_directory",
       "search_in_directory",
-      "run_batch_analysis",
     ])
     all = all.filter((tool) => !hiddenForFileReferences.has(tool.function.name))
   }

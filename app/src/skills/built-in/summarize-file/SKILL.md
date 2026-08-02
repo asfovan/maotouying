@@ -14,7 +14,7 @@ conversation_title: "总结文件：{basename}"
 
 请总结 `@{basename}`（{relative_path}）。
 
-请调用 read_file 读取该文件内容，然后按以下结构输出：
+请调用 run_batch_analysis，使用 `scope: "file"`、当前文件 path 和“完整总结该文件并提取可核对的主体、日期、金额、条款、风险与待补充信息”作为 instruction。必须等待工具完成全文分析，然后按以下结构输出：
 - 一、基本情况（文件类型、当事人、主要对象）
 - 二、关键条款/关键事实
 - 三、关键金额 / 日期 / 数量
@@ -26,5 +26,5 @@ conversation_title: "总结文件：{basename}"
 ## System Addon
 
 本技能为"总结当前文件"。
-你应先调用一次 read_file 读取用户指定的文件；文件较大时可分段读取。
+你必须通过 run_batch_analysis 的 file scope 覆盖用户指定文件的完整正文，不得回退为一次 read_file 后根据局部内容总结。
 不要虚构文件中不存在的信息。

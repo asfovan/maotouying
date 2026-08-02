@@ -767,7 +767,7 @@ export async function buildSystemMessages(params: {
       }
     } else {
       systemParts.push(
-        "- 当前仅引用文件：不要列目录、搜索目录、运行批量分析或恢复历史结果。",
+        "- 当前仅引用文件：不要列目录、搜索目录或恢复历史结果。普通单点问答使用 read_file；明确要求完整总结、全文抽取或全面分析时，可对某个引用文件调用 run_batch_analysis，并使用 scope=file。",
         "- 引用了多个文件时，在同一轮并行调用 read_file 读取全部相关引用文件，不要扫描它们的父目录。",
       )
       if (timelineWriteAllowed) {
@@ -777,6 +777,7 @@ export async function buildSystemMessages(params: {
   } else {
     systemParts.push(
       "本轮没有用户引用。只有问题确实需要案件材料时，才默认从 materials/ 开始按需列目录、检索或读取；不要在每轮自动读取全部材料。",
+      "用户明确要求完整总结、全文抽取或全面分析某个文件时，使用 run_batch_analysis(scope=file, path, instruction) 自动覆盖全文；不要依赖模型自行多次续读 read_file。",
       "当用户要求对一个目录或整个案件做逐份摘要、批量分类、跨文件比较、信息抽取、矛盾核对等通用多文件任务时，首选 run_batch_analysis；不要逐文件反复 read_file。若返回 partial，保留 taskId，并在预算允许时用 resume_task_id 继续。",
       "当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
     )
@@ -839,14 +840,12 @@ export async function buildSystemMessages(params: {
   if (timelineWriteAllowed) {
     toolGuidance.push("- run_timeline_extraction(scope, path?)：提取时间事件并增量合并到案件时间线")
   }
-  if (!hasReferenceScope || hasDirectoryReference) {
-    toolGuidance.push(
-      "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?)：确定性批量处理文件并持久化 checkpoint",
-    )
-  }
+  toolGuidance.push(
+    "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?)：完整处理单个文件或确定性批量处理目录/案件，并持久化 checkpoint",
+  )
   toolGuidance.push(
     "调用原则：",
-    "1. 如果用户指向具体文件（@file），先 read_file 读该文件再回答",
+    "1. 用户指向具体文件（@file）且是单点问题时先 read_file；要求完整总结、全文抽取或全面分析时使用 run_batch_analysis(scope=file)",
   )
   if (!hasReferenceScope || hasDirectoryReference) {
     toolGuidance.push(

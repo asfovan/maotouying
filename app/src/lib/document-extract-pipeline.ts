@@ -5,7 +5,6 @@ import {
   writeCaseFile,
   type FileFingerprint,
 } from "@/commands/fs"
-import PQueue from "p-queue"
 import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
   createAppError,
@@ -30,6 +29,7 @@ import {
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
+import { buildLongDocumentChunks, runLongDocumentTask } from "@/lib/long-document"
 import type { LlmConfig } from "@/stores/app-store"
 import type { Case } from "@/types/case"
 
@@ -39,7 +39,7 @@ const ORGANIZED_MARKDOWN_MIN_CHECK_CHARS = 200
 const DOCUMENT_ORGANIZATION_CHUNK_CHARS = 12_000
 const DOCUMENT_ORGANIZATION_MIN_BOUNDARY_CHARS = 6_000
 const ORGANIZED_DRAFT_SCHEMA_VERSION = 1
-const ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-07-24-chunked-1"
+const ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-08-02-long-document-1"
 
 interface OrganizedDraftMetadata {
   schemaVersion: number
@@ -129,31 +129,12 @@ function getOrganizedMarkdownCoverageError(
 }
 
 export function buildDocumentOrganizationChunks(sourceText: string): string[] {
-  const normalized = sourceText.trim()
-  if (!normalized) {
-    return []
-  }
-
-  const chunks: string[] = []
-  let start = 0
-  while (start < normalized.length) {
-    const hardEnd = Math.min(normalized.length, start + DOCUMENT_ORGANIZATION_CHUNK_CHARS)
-    let end = hardEnd
-    if (hardEnd < normalized.length) {
-      const paragraphEnd = normalized.lastIndexOf("\n", hardEnd)
-      if (paragraphEnd >= start + DOCUMENT_ORGANIZATION_MIN_BOUNDARY_CHARS) {
-        end = paragraphEnd + 1
-      }
-    }
-
-    const chunk = normalized.slice(start, end).trim()
-    if (chunk) {
-      chunks.push(chunk)
-    }
-    start = end
-  }
-
-  return chunks
+  return buildLongDocumentChunks(sourceText, {
+    maxChunkChars: DOCUMENT_ORGANIZATION_CHUNK_CHARS,
+    overlapChars: 0,
+    minBoundaryChars: DOCUMENT_ORGANIZATION_MIN_BOUNDARY_CHARS,
+    trim: true,
+  }).map((chunk) => chunk.text.trim())
 }
 
 async function collectModelResponse(
@@ -207,49 +188,46 @@ async function organizeDocumentText(
   signal: AbortSignal,
   onProgress?: (message: string) => void,
 ): Promise<string> {
-  const chunks = buildDocumentOrganizationChunks(sourceText)
-  if (chunks.length === 0) {
-    return ""
-  }
-
-  const queue = new PQueue({ concurrency: 3 })
   let completedChunks = 0
-  onProgress?.(`正文提取完成，准备整理 ${chunks.length} 段...`)
-
-  const tasks = chunks.map((chunk, index) => queue.add(async (): Promise<string> => {
-    throwIfAborted(signal)
-    onProgress?.(`正在整理 ${completedChunks}/${chunks.length} 段 · 当前第 ${index + 1}/${chunks.length} 段...`)
-    const organized = normalizeOrganizedDocumentMarkdown(
-      await collectModelResponse(
-        config,
-        buildDocumentOrganizationMessages(fileLabel, chunk, {
-          index: index + 1,
-          total: chunks.length,
-        }),
-        signal,
-      ),
-    )
-    if (!organized) {
-      throw createAppError("UPSTREAM_FAILURE", `第 ${index + 1}/${chunks.length} 段未返回可用的整理结果。`, {
-        hint: "请重试一次；若多次失败，请检查 LLM 设置或更换模型。",
-      })
-    }
-    completedChunks += 1
-    onProgress?.(`正在整理 ${completedChunks}/${chunks.length} 段...`)
-    return organized
-  }))
-
-  const settled = await Promise.allSettled(tasks)
-  const failure = settled.find(
-    (result): result is PromiseRejectedResult => result.status === "rejected",
-  )
-  if (failure) {
-    throw failure.reason
-  }
-
-  return normalizeOrganizedDocumentMarkdown(settled.flatMap((result) => (
-    result.status === "fulfilled" ? result.value : []
-  )).join("\n\n"))
+  return runLongDocumentTask({
+    text: sourceText,
+    mode: "ordered-transform",
+    chunkOptions: {
+      maxChunkChars: DOCUMENT_ORGANIZATION_CHUNK_CHARS,
+      minBoundaryChars: DOCUMENT_ORGANIZATION_MIN_BOUNDARY_CHARS,
+      trim: true,
+    },
+    concurrency: 3,
+    signal,
+    onChunksReady: (chunks) => onProgress?.(`正文提取完成，准备整理 ${chunks.length} 段...`),
+    processChunk: async (chunk, context) => {
+      throwIfAborted(context.signal)
+      onProgress?.(
+        `正在整理 ${completedChunks}/${context.totalChunks} 段 · 当前第 ${chunk.index + 1}/${context.totalChunks} 段...`,
+      )
+      const organized = normalizeOrganizedDocumentMarkdown(
+        await collectModelResponse(
+          config,
+          buildDocumentOrganizationMessages(fileLabel, chunk.text, {
+            index: chunk.index + 1,
+            total: context.totalChunks,
+          }),
+          context.signal,
+        ),
+      )
+      if (!organized) {
+        throw createAppError(
+          "UPSTREAM_FAILURE",
+          `第 ${chunk.index + 1}/${context.totalChunks} 段未返回可用的整理结果。`,
+          { hint: "请重试一次；若多次失败，请检查 LLM 设置或更换模型。" },
+        )
+      }
+      completedChunks += 1
+      onProgress?.(`正在整理 ${completedChunks}/${context.totalChunks} 段...`)
+      return organized
+    },
+    merge: (results) => normalizeOrganizedDocumentMarkdown(results.join("\n\n")),
+  })
 }
 
 export async function extractAndOrganizeDocument({

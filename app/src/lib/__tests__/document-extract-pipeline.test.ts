@@ -88,7 +88,7 @@ describe("document-extract-pipeline", () => {
     mocks.readFile.mockResolvedValue("# 已整理正文")
     mocks.readJsonFile.mockResolvedValue({
       schemaVersion: 1,
-      extractorVersion: "maotouying-organizer-2026-07-24-chunked-1",
+      extractorVersion: "maotouying-organizer-2026-08-02-long-document-1",
       sourceRelativePath: "materials/contract.pdf",
       sourceFingerprint,
       createdAt: "2026-07-13T00:00:00.000Z",

@@ -27,7 +27,6 @@ import {
 import {
   createLlmLengthLimitError,
   getDocumentDesensitizationChunkSize,
-  splitTextForDesensitization,
 } from "@/lib/document-desensitization-processing"
 import {
   applyLocalEntityReplacements,
@@ -42,6 +41,7 @@ import {
 import { sanitizeFilename } from "@/lib/file-name"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
+import { runLongDocumentTask } from "@/lib/long-document"
 import { getEffectiveInputTokenBudget } from "@/lib/llm-context-budget"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { createUnifiedDiffPreview, sha256Text, type ReviewNote, type TextReplacement } from "@/lib/text-artifacts"
@@ -376,64 +376,75 @@ async function desensitizeDocumentText({
     regexResult.text,
   )
   const shouldExtractEntities = hasEntityExtractionWork(config)
-  const chunks = shouldExtractEntities
-    ? splitTextForDesensitization(regexResult.text, chunkSize)
-    : [regexResult.text]
   const registry = createDocumentDesensitizationRegistry()
-  const outputChunks: string[] = []
-
-  for (const [index, chunk] of chunks.entries()) {
-    assertRunActive()
-    const chunkIndex = index + 1
-    const chunkTotal = chunks.length
-    const chunkLabel = chunks.length === 1 ? "" : `（${index + 1}/${chunks.length}）`
-
-    if (!shouldExtractEntities) {
-      outputChunks.push(chunk)
-      continue
-    }
-
-    onProgress({
-      phase: "redacting",
-      message: `正在抽取敏感实体${chunkLabel}...`,
-      progressRatio: getTaskProgressRatio("redacting"),
-    })
-    const response = await collectModelResponse(
-      llmConfig,
-      buildDocumentDesensitizationEntityMessages(fileLabel, chunk, config, {
-        chunkIndex,
-        chunkTotal,
-        previouslyIdentified: snapshotDocumentDesensitizationRegistry(
-          registry,
-          Math.max(1_000, Math.floor(getEffectiveInputTokenBudget(llmConfig) * 0.15)),
-        ),
-      }),
-      signal,
-    )
-    assertRunActive()
-    const entities = parseEntityResponse(response)
-
-    onProgress({
-      phase: "organizing",
-      message: `正在应用本地替换${chunkLabel}...`,
-      progressRatio: getTaskProgressRatio("organizing"),
-    })
-    const localResult = applyLocalEntityReplacements(chunk, entities, registry, config)
-    assertRunActive()
-    applyFieldStatUpdates(fieldStats, localResult.fieldStats)
-    outputChunks.push(localResult.text)
-  }
+  let chunkCount = 1
+  const redactedMarkdown = shouldExtractEntities
+    ? await runLongDocumentTask({
+        text: regexResult.text,
+        mode: "ordered-transform",
+        chunkOptions: {
+          maxChunkChars: chunkSize,
+          overlapChars: 0,
+          trim: false,
+        },
+        concurrency: 1,
+        signal,
+        onChunksReady: (chunks) => {
+          chunkCount = Math.max(1, chunks.length)
+        },
+        processChunk: async (chunk, context) => {
+          assertRunActive()
+          const chunkLabel = context.totalChunks === 1
+            ? ""
+            : `（${chunk.index + 1}/${context.totalChunks}）`
+          onProgress({
+            phase: "redacting",
+            message: `正在抽取敏感实体${chunkLabel}...`,
+            progressRatio: getTaskProgressRatio("redacting"),
+          })
+          const response = await collectModelResponse(
+            llmConfig,
+            buildDocumentDesensitizationEntityMessages(fileLabel, chunk.text, config, {
+              chunkIndex: chunk.index + 1,
+              chunkTotal: context.totalChunks,
+              previouslyIdentified: snapshotDocumentDesensitizationRegistry(
+                registry,
+                Math.max(1_000, Math.floor(getEffectiveInputTokenBudget(llmConfig) * 0.15)),
+              ),
+            }),
+            context.signal,
+          )
+          assertRunActive()
+          const entities = parseEntityResponse(response)
+          onProgress({
+            phase: "organizing",
+            message: `正在应用本地替换${chunkLabel}...`,
+            progressRatio: getTaskProgressRatio("organizing"),
+          })
+          const localResult = applyLocalEntityReplacements(
+            chunk.text,
+            entities,
+            registry,
+            config,
+          )
+          assertRunActive()
+          applyFieldStatUpdates(fieldStats, localResult.fieldStats)
+          return localResult.text
+        },
+        merge: (results) => results.join(""),
+      })
+    : regexResult.text
 
   const fields = [...fieldStats.values()]
 
   return {
     result: {
-      redactedMarkdown: outputChunks.join(""),
+      redactedMarkdown,
       replacementCount: fields.reduce((sum, field) => sum + field.count, 0),
       fields,
-      summary: buildSummary(fields, chunks.length, shouldExtractEntities),
+      summary: buildSummary(fields, chunkCount, shouldExtractEntities),
     },
-    chunkCount: chunks.length,
+    chunkCount,
   }
 }
 

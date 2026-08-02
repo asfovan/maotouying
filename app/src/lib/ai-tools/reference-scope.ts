@@ -129,7 +129,10 @@ export async function getReferenceScopeDenial(
     if (args.scope === "directory") {
       return validatePathAccess(args.path, "directory", context)
     }
-    return buildDeniedResult("进行未限定到引用目录的批量分析")
+    if (args.scope === "file") {
+      return validatePathAccess(args.path, "file", context)
+    }
+    return buildDeniedResult("进行未限定到引用文件或目录的批量分析")
   }
 
   return buildDeniedResult(`调用未声明引用边界的案件工具 ${toolName}`)

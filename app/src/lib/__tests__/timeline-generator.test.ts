@@ -24,8 +24,12 @@ describe("timeline text chunking", () => {
     expect(chunks[0]?.text.slice(-800)).toBe(chunks[1]?.text.slice(0, 800))
   })
 
-  it("rejects oversized documents instead of silently truncating them", () => {
-    expect(() => buildTimelineTextChunks("字".repeat(480_001)))
-      .toThrow("超过 480,000 字符安全上限")
+  it("covers documents beyond the former 480000-character limit", () => {
+    const text = `起点${"字".repeat(500_000)}终点`
+    const chunks = buildTimelineTextChunks(text)
+
+    expect(chunks[0]?.text).toContain("起点")
+    expect(chunks.at(-1)?.text).toContain("终点")
+    expect(chunks.at(-1)?.end).toBe(text.length)
   })
 })

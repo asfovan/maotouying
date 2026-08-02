@@ -2,7 +2,7 @@ export const TIMELINE_DIRECTORY = "timeline"
 export const TIMELINE_EVENTS_RELATIVE_PATH = ".zhenguo/timeline-events.json"
 export const TIMELINE_INDEX_RELATIVE_PATH = ".zhenguo/timeline-index.json"
 
-export const TIMELINE_EXTRACTOR_VERSION = "maotouying-timeline-2026-07-23"
+export const TIMELINE_EXTRACTOR_VERSION = "maotouying-timeline-2026-08-02-long-document-1"
 
 export const TIMELINE_SUPPORTED_EXTENSIONS = new Set([
   "pdf",

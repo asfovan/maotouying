@@ -356,7 +356,7 @@ describe("ai-tools", () => {
     }
   })
 
-  it("hides directory, batch, and history tools when only files are referenced", () => {
+  it("keeps full-file analysis available while hiding directory and history tools", () => {
     const fileOnlyNames = getAiToolDefinitions("general_chat", {
       mentionedFiles: [{
         title: "材料A.md",
@@ -375,7 +375,7 @@ describe("ai-tools", () => {
     expect(fileOnlyNames).toContain("read_file")
     expect(fileOnlyNames).not.toContain("list_directory")
     expect(fileOnlyNames).not.toContain("search_in_directory")
-    expect(fileOnlyNames).not.toContain("run_batch_analysis")
+    expect(fileOnlyNames).toContain("run_batch_analysis")
     expect(fileOnlyNames).not.toContain("read_by_ref")
     expect(directoryNames).toEqual(expect.arrayContaining([
       "read_file",

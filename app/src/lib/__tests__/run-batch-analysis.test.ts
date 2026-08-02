@@ -314,6 +314,32 @@ describe("run_batch_analysis", () => {
     expect(mocks.streamChat).toHaveBeenCalledTimes(3)
   })
 
+  it("fully analyzes a single referenced file without directory listing or run character caps", async () => {
+    const filePath = `${CASE_PATH}/materials/long.txt`
+    mocks.readFile.mockResolvedValueOnce(`起点${"字".repeat(610_000)}终点`)
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "file",
+        path: filePath,
+        instruction: "完整总结文件",
+        max_files_per_run: 1,
+      },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result).toMatchObject({
+      status: "completed",
+      totalFiles: 1,
+      completedFiles: 1,
+      pendingFiles: 0,
+      canResume: false,
+    })
+    expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
+    expect(mocks.readFile).toHaveBeenCalledWith(filePath)
+    expect(mocks.streamChat.mock.calls.length).toBeGreaterThan(50)
+  })
+
   it("automatically completes a 30-file folder skill as 20 plus 10 without truncation", async () => {
     const paths = Array.from({ length: 30 }, (_, index) => `materials/file-${index + 1}.txt`)
     setFiles(paths)
@@ -529,6 +555,45 @@ describe("run_batch_analysis", () => {
       largePdfPath,
       undefined,
       expect.objectContaining({ startPage: 25, endPage: 25 }),
+    )
+  })
+
+  it("automatically covers an 850-page PDF through the existing page reader", async () => {
+    const largePdfPath = `${CASE_PATH}/materials/850-pages.pdf`
+    mocks.getPdfPageCount.mockResolvedValue(850)
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 340 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "e".repeat(64),
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "file",
+        path: largePdfPath,
+        instruction: "完整总结全部页面",
+      },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result).toMatchObject({
+      status: "completed",
+      totalFiles: 1,
+      completedFiles: 1,
+      pendingFiles: 0,
+    })
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(71)
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
+      1,
+      largePdfPath,
+      undefined,
+      expect.objectContaining({ startPage: 1, endPage: 12 }),
+    )
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
+      71,
+      largePdfPath,
+      undefined,
+      expect.objectContaining({ startPage: 841, endPage: 850 }),
     )
   })
 

@@ -12,6 +12,11 @@ import {
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import {
+  buildLongDocumentChunks,
+  runLongDocumentTask,
+  type LongDocumentChunk,
+} from "@/lib/long-document"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import {
@@ -48,12 +53,7 @@ interface ExtractedTimelineEvent {
   excerpt: string
 }
 
-export interface TimelineTextChunk {
-  index: number
-  start: number
-  end: number
-  text: string
-}
+export type TimelineTextChunk = LongDocumentChunk
 
 export interface TimelineGenerationProgress {
   totalFiles: number
@@ -81,7 +81,6 @@ const TIMELINE_EXTRACT_SYSTEM = `你是法律助理，负责从文档 OCR 文本
 
 const TIMELINE_CHUNK_CHARS = 12_000
 const TIMELINE_CHUNK_OVERLAP_CHARS = 800
-const TIMELINE_MAX_TEXT_CHARS = 480_000
 
 const SUBMIT_EVENTS_TOOL: ToolDefinition = {
   type: "function",
@@ -195,33 +194,11 @@ function normalizeTimelineDate(input: string) {
 }
 
 export function buildTimelineTextChunks(ocrText: string): TimelineTextChunk[] {
-  const normalized = ocrText.trim()
-  if (!normalized) {
-    return []
-  }
-  if (normalized.length > TIMELINE_MAX_TEXT_CHARS) {
-    throw createAppError(
-      "INPUT_TOO_HEAVY",
-      `时间线单文件正文约 ${normalized.length.toLocaleString()} 字符，超过 ${TIMELINE_MAX_TEXT_CHARS.toLocaleString()} 字符安全上限。`,
-      { hint: "请先拆分文档后重试；系统不会静默截断正文。" },
-    )
-  }
-
-  const chunks: TimelineTextChunk[] = []
-  const step = TIMELINE_CHUNK_CHARS - TIMELINE_CHUNK_OVERLAP_CHARS
-  for (let start = 0; start < normalized.length; start += step) {
-    const end = Math.min(normalized.length, start + TIMELINE_CHUNK_CHARS)
-    chunks.push({
-      index: chunks.length,
-      start,
-      end,
-      text: normalized.slice(start, end),
-    })
-    if (end >= normalized.length) {
-      break
-    }
-  }
-  return chunks
+  return buildLongDocumentChunks(ocrText, {
+    maxChunkChars: TIMELINE_CHUNK_CHARS,
+    overlapChars: TIMELINE_CHUNK_OVERLAP_CHARS,
+    trim: true,
+  })
 }
 
 function buildDocumentMessages(
@@ -354,40 +331,32 @@ async function extractEventsFromDocument(
   signal?: AbortSignal,
   permit?: WorkflowRunPermit,
 ): Promise<ExtractedTimelineEvent[]> {
-  const chunks = buildTimelineTextChunks(ocrText)
-  onChunksReady(chunks.length)
-
-  const chunkTasks = chunks.map((chunk) => chunkQueue.add(
-    async (): Promise<ExtractedTimelineEvent[]> => {
-      throwIfAborted(signal, permit)
-      onChunkStarted(chunk, chunks.length)
-      let events: ExtractedTimelineEvent[] = []
-      try {
-        events = await extractEventsFromChunk(
-          chunk,
-          chunks.length,
-          relativeFilePath,
-          config,
-          signal,
-          permit,
-        )
-        return events
-      } finally {
-        onChunkSettled(chunk, chunks.length)
-      }
+  return runLongDocumentTask({
+    text: ocrText,
+    mode: "structured-extract",
+    queue: chunkQueue,
+    chunkOptions: {
+      maxChunkChars: TIMELINE_CHUNK_CHARS,
+      overlapChars: TIMELINE_CHUNK_OVERLAP_CHARS,
+      trim: true,
     },
-  ))
-  const settled = await Promise.allSettled(chunkTasks)
-  const failure = settled.find(
-    (result): result is PromiseRejectedResult => result.status === "rejected",
-  )
-  if (failure) {
-    throw failure.reason
-  }
-
-  return settled.flatMap((result) => (
-    result.status === "fulfilled" ? result.value : []
-  ))
+    signal,
+    onChunksReady: (chunks) => onChunksReady(chunks.length),
+    onChunkStarted,
+    onChunkSettled,
+    processChunk: (chunk, context) => {
+      throwIfAborted(context.signal, permit)
+      return extractEventsFromChunk(
+        chunk,
+        context.totalChunks,
+        relativeFilePath,
+        config,
+        context.signal,
+        permit,
+      )
+    },
+    merge: (results) => results.flat(),
+  })
 }
 
 async function getOcrText(

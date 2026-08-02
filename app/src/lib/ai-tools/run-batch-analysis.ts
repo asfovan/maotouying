@@ -24,6 +24,7 @@ import {
 } from "@/lib/document-text"
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
+import { runLongDocumentTask } from "@/lib/long-document"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
@@ -59,6 +60,7 @@ let folderSkillExecutionActive = false
 
 type BatchFileStatus = "pending" | "processing" | "completed" | "failed" | "skipped"
 type BatchTaskStatus = "pending" | "running" | "partial" | "completed"
+type BatchScope = "case" | "directory" | "file"
 const BATCH_FILE_STATUSES = new Set<BatchFileStatus>([
   "pending",
   "processing",
@@ -116,6 +118,7 @@ interface BatchCheckpoint {
   taskId: string
   casePath: string
   scopePath: string
+  scopeKind?: BatchScope
   instruction: string
   extensions: string[]
   allowSkipped: boolean
@@ -136,7 +139,7 @@ interface FolderSkillCheckpoint {
 }
 
 interface BatchArgs {
-  scope?: "case" | "directory"
+  scope?: BatchScope
   path?: string
   instruction?: string
   extensions?: string[]
@@ -160,7 +163,9 @@ function asOptionalString(value: unknown): string | undefined {
 
 function parseArgs(args: Record<string, unknown>): BatchArgs {
   const rawScope = asOptionalString(args.scope)
-  const scope = rawScope === "case" || rawScope === "directory" ? rawScope : undefined
+  const scope = rawScope === "case" || rawScope === "directory" || rawScope === "file"
+    ? rawScope
+    : undefined
   const extensions = Array.isArray(args.extensions)
     ? Array.from(new Set(
         args.extensions
@@ -341,23 +346,6 @@ async function collectModelResult(
   return parseModelResult(response)
 }
 
-function splitText(text: string): TextChunk[] {
-  const normalized = text.trim()
-  if (!normalized) {
-    return []
-  }
-  const chunks: TextChunk[] = []
-  const step = BATCH_CHUNK_CHARS - BATCH_CHUNK_OVERLAP
-  for (let start = 0; start < normalized.length; start += step) {
-    const end = Math.min(normalized.length, start + BATCH_CHUNK_CHARS)
-    chunks.push({ index: chunks.length, start, end, text: normalized.slice(start, end) })
-    if (end >= normalized.length) {
-      break
-    }
-  }
-  return chunks
-}
-
 function mapMessages(
   instruction: string,
   filePath: string,
@@ -499,8 +487,7 @@ async function analyzeText(
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
   const normalized = text.trim()
-  const chunks = splitText(normalized)
-  if (chunks.length === 0) {
+  if (!normalized) {
     throw createAppError(
       "FILE_IO",
       `文件没有可分析正文：${sourceLabel}`,
@@ -510,22 +497,28 @@ async function analyzeText(
   if (!reserveChars(normalized.length)) {
     return null
   }
-  const chunkResults: Array<{ path: string; result: BatchAnalysisResult }> = []
-  for (const chunk of chunks) {
-    throwIfAborted(signal)
-    const result = await collectModelResult(
-      config,
-      mapMessages(instruction, sourceLabel, chunk, chunks.length),
-      signal,
-    )
-    chunkResults.push({
+  return runLongDocumentTask({
+    text: normalized,
+    mode: "map-reduce",
+    chunkOptions: {
+      maxChunkChars: BATCH_CHUNK_CHARS,
+      overlapChars: BATCH_CHUNK_OVERLAP,
+      trim: true,
+    },
+    concurrency: 1,
+    signal,
+    processChunk: async (chunk, context) => ({
       path: `${sourceLabel}#chars=${chunk.start}-${chunk.end}`,
-      result,
-    })
-  }
-  return chunkResults.length === 1
-    ? chunkResults[0]!.result
-    : reduceResults(instruction, chunkResults, config, signal)
+      result: await collectModelResult(
+        config,
+        mapMessages(instruction, sourceLabel, chunk, context.totalChunks),
+        context.signal,
+      ),
+    }),
+    merge: (results) => results.length === 1
+      ? results[0]!.result
+      : reduceResults(instruction, [...results], config, signal),
+  })
 }
 
 async function analyzeLargePdf(
@@ -882,6 +875,7 @@ async function createFolderSkillCheckpoint(
     taskId: createTaskId(),
     casePath: normalizePath(resolvePath(plan.casePath)),
     scopePath: normalizePath(resolvePath(plan.targetDirectory)),
+    scopeKind: "directory",
     instruction: plan.instruction,
     extensions: [...BATCH_SUPPORTED_EXTENSIONS].sort(),
     allowSkipped: plan.strategy === "retrieval" || plan.userConfirmedSkipped,
@@ -925,43 +919,72 @@ async function createCheckpoint(
   const scopePath = args.scope === "case"
     ? canonicalCasePath
     : await assertWithinCase(args.path ?? "", canonicalCasePath)
-  const listing = await listDirectoryEntries(scopePath, {
-    recursive: true,
-    maxEntries: BATCH_MAX_MANIFEST_ENTRIES,
-  })
-  if (listing.truncated) {
-    throw createAppError(
-      "INPUT_TOO_HEAVY",
-      `目录包含 ${listing.total} 个以上条目，超过 ${BATCH_MAX_MANIFEST_ENTRIES} 个 manifest 上限。`,
-      { hint: "请按子目录拆分批处理范围。" },
-    )
-  }
 
   const requestedExtensions = new Set(
     (args.extensions?.length ? args.extensions : [...BATCH_SUPPORTED_EXTENSIONS])
       .map((extension) => extension.toLowerCase()),
   )
   const hasExplicitExtensionFilter = Boolean(args.extensions?.length)
-  const rawFiles = listing.entries
-    .filter((entry) => !entry.is_dir)
-    .map((entry) => {
-      const nextRelativePath = relativePath(canonicalCasePath, entry.path)
+  let rawFiles: Array<{ absolutePath: string; relativePath: string; sizeBytes: number }>
+  if (args.scope === "file") {
+    const nextRelativePath = relativePath(canonicalCasePath, scopePath)
+    if (nextRelativePath === null || !nextRelativePath) {
+      throw createAppError("PATH_OUT_OF_CASE", `文件不在当前案件范围内：${scopePath}`)
+    }
+    const fingerprint = await getFileFingerprint(scopePath)
+    rawFiles = [{
+      absolutePath: scopePath,
+      relativePath: normalizePath(nextRelativePath),
+      sizeBytes: fingerprint.sizeBytes,
+    }]
+  } else {
+    const listing = await listDirectoryEntries(scopePath, {
+      recursive: true,
+      maxEntries: BATCH_MAX_MANIFEST_ENTRIES,
+    })
+    if (listing.truncated) {
+      throw createAppError(
+        "INPUT_TOO_HEAVY",
+        `目录包含 ${listing.total} 个以上条目，超过 ${BATCH_MAX_MANIFEST_ENTRIES} 个 manifest 上限。`,
+        { hint: "请按子目录拆分批处理范围。" },
+      )
+    }
+    rawFiles = listing.entries
+      .filter((entry) => !entry.is_dir)
+      .map((entry) => {
+        const nextRelativePath = relativePath(canonicalCasePath, entry.path)
+        if (nextRelativePath === null || !nextRelativePath) {
+          throw createAppError(
+            "PATH_OUT_OF_CASE",
+            `目录清单返回了案件范围外的文件：${entry.path}`,
+          )
+        }
+        return {
+          absolutePath: entry.path,
+          relativePath: normalizePath(nextRelativePath),
+          sizeBytes: entry.size ?? 0,
+        }
+      })
+      .filter((file) =>
+        !file.relativePath.startsWith(".zhenguo/")
+        && !file.relativePath.includes("/.versions/")
+      )
+  }
+  rawFiles = rawFiles
+    .map((file) => {
+      const nextRelativePath = relativePath(canonicalCasePath, file.absolutePath)
       if (nextRelativePath === null || !nextRelativePath) {
         throw createAppError(
           "PATH_OUT_OF_CASE",
-          `目录清单返回了案件范围外的文件：${entry.path}`,
+          `文件不在当前案件范围内：${file.absolutePath}`,
         )
       }
       return {
-        absolutePath: entry.path,
+        absolutePath: file.absolutePath,
         relativePath: normalizePath(nextRelativePath),
-        sizeBytes: entry.size ?? 0,
+        sizeBytes: file.sizeBytes,
       }
     })
-    .filter((file) =>
-      !file.relativePath.startsWith(".zhenguo/")
-      && !file.relativePath.includes("/.versions/")
-    )
     .filter((file) =>
       !hasExplicitExtensionFilter
       || requestedExtensions.has(getExtension(file.absolutePath).replace(/^\./, "").toLowerCase())
@@ -994,6 +1017,7 @@ async function createCheckpoint(
     taskId: createTaskId(),
     casePath: normalizePath(canonicalCasePath),
     scopePath: normalizePath(scopePath),
+    scopeKind: args.scope,
     instruction: args.instruction,
     extensions: [...requestedExtensions].sort(),
     allowSkipped: args.allowSkipped,
@@ -1340,7 +1364,7 @@ async function executeBatchAnalysis(
     background.addTask({
       id: checkpoint.taskId,
       taskType: "batch-analysis",
-      label: "批量材料分析",
+      label: checkpoint.scopeKind === "file" ? "文件全文分析" : "批量材料分析",
       sourceFilePath: checkpoint.scopePath,
       abort: () => controller.abort(),
     })
@@ -1354,7 +1378,7 @@ async function executeBatchAnalysis(
     await queueCheckpointWrite()
 
     let completedThisRun = 0
-    const autoContinue = Boolean(checkpoint.folderSkill)
+    const autoContinue = Boolean(checkpoint.folderSkill || checkpoint.scopeKind === "file")
     while (!signal.aborted) {
       const pendingCandidates = checkpoint.files
         .filter((file) => file.status === "pending")

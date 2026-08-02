@@ -1,4 +1,4 @@
-import { readFile } from "@/commands/fs"
+import { getFileFingerprint, readFile, type FileFingerprint } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { createAppError } from "@/lib/app-error"
 import {
@@ -21,6 +21,11 @@ import {
   UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
+import {
+  buildLongDocumentChunks,
+  runLongDocumentTask,
+  type LongDocumentChunk,
+} from "@/lib/long-document"
 import {
   estimateChatRequestTokens,
   getEffectiveInputTokenBudget,
@@ -100,13 +105,15 @@ const SUPPORTED_CONTRACT_EXTENSIONS = new Set([
 ])
 const CONTRACT_CHUNK_CHARS = 12_000
 const CONTRACT_CHUNK_OVERLAP_CHARS = 800
-const CONTRACT_MAX_TEXT_CHARS = 480_000
 
-interface ContractTextChunk {
-  index: number
-  start: number
-  end: number
-  text: string
+type ContractTextChunk = LongDocumentChunk
+
+function contractFingerprintsEqual(left: FileFingerprint, right: FileFingerprint): boolean {
+  return (
+    left.sizeBytes === right.sizeBytes
+    && left.modifiedNs === right.modifiedNs
+    && left.sha256 === right.sha256
+  )
 }
 
 function stripCodeFence(content: string) {
@@ -253,33 +260,11 @@ function withFocusClauseHint(contractText: string, focusClauses?: string[]) {
 }
 
 export function buildContractTextChunks(contractText: string): ContractTextChunk[] {
-  const normalized = contractText.trim()
-  if (!normalized) {
-    return []
-  }
-  if (normalized.length > CONTRACT_MAX_TEXT_CHARS) {
-    throw createAppError(
-      "INPUT_TOO_HEAVY",
-      `合同正文约 ${normalized.length.toLocaleString()} 字符，超过 ${CONTRACT_MAX_TEXT_CHARS.toLocaleString()} 字符安全上限。`,
-      { hint: "请先按附件或章节拆分合同；系统不会静默截断尾部内容。" },
-    )
-  }
-
-  const chunks: ContractTextChunk[] = []
-  const step = CONTRACT_CHUNK_CHARS - CONTRACT_CHUNK_OVERLAP_CHARS
-  for (let start = 0; start < normalized.length; start += step) {
-    const end = Math.min(normalized.length, start + CONTRACT_CHUNK_CHARS)
-    chunks.push({
-      index: chunks.length,
-      start,
-      end,
-      text: normalized.slice(start, end),
-    })
-    if (end >= normalized.length) {
-      break
-    }
-  }
-  return chunks
+  return buildLongDocumentChunks(contractText, {
+    maxChunkChars: CONTRACT_CHUNK_CHARS,
+    overlapChars: CONTRACT_CHUNK_OVERLAP_CHARS,
+    trim: true,
+  })
 }
 
 function pickMostFrequentString(values: string[], fallback: string): string {
@@ -610,7 +595,8 @@ export async function runContractReviewTask(
 
   try {
     permit = beginWorkflowRun("contract_review")
-    releasePermitAbortBinding = bindWorkflowRunPermitToAbortSignal(permit, signal)
+    const activePermit = permit
+    releasePermitAbortBinding = bindWorkflowRunPermitToAbortSignal(activePermit, signal)
     backgroundStore.addTask({
       id: taskId,
       taskType: "contract-review",
@@ -632,6 +618,17 @@ export async function runContractReviewTask(
 
     filePath = await assertWithinCase(input.path, currentCase.path)
     fileLabel = relativePath(currentCase.path, filePath) ?? getFileName(filePath)
+    const sourceFingerprint = await getFileFingerprint(filePath)
+    const assertContractSourceCurrent = async () => {
+      const currentFingerprint = await getFileFingerprint(filePath)
+      if (!contractFingerprintsEqual(sourceFingerprint, currentFingerprint)) {
+        throw createAppError(
+          "FILE_CONFLICT",
+          "合同文件在审查期间发生变化，已放弃本次结果。",
+          { hint: "请等待外部编辑或同步完成后重新审查。" },
+        )
+      }
+    }
 
     updateProgress({
       phase: "reading",
@@ -654,45 +651,57 @@ export async function runContractReviewTask(
     ctx.onSourceText?.(contractText)
 
     const config = buildConfig(input)
-    const chunks = buildContractTextChunks(contractText)
-    updateProgress({
-      phase: "analyzing_elements",
-      message: `已将合同划分为 ${chunks.length} 个文本块，正在提取要素和风险...`,
-      progressRatio: getProgressRatio("analyzing_elements"),
+    const { elements, risks } = await runLongDocumentTask({
+      text: contractText,
+      mode: "structured-extract",
+      chunkOptions: {
+        maxChunkChars: CONTRACT_CHUNK_CHARS,
+        overlapChars: CONTRACT_CHUNK_OVERLAP_CHARS,
+        trim: true,
+      },
+      concurrency: 1,
+      signal,
+      assertSourceCurrent: assertContractSourceCurrent,
+      onChunksReady: (chunks) => updateProgress({
+        phase: "analyzing_elements",
+        message: `已将合同划分为 ${chunks.length} 个文本块，正在提取要素和风险...`,
+        progressRatio: getProgressRatio("analyzing_elements"),
+      }),
+      processChunk: async (chunk, context) => {
+        throwIfAborted(context.signal)
+        assertWorkflowRunPermit(activePermit, "contract_review")
+        updateProgress({
+          phase: "analyzing_risks",
+          message: `正在审查第 ${chunk.index + 1}/${context.totalChunks} 个文本块...`,
+          progressRatio: 0.25 + ((chunk.index + 1) / Math.max(1, context.totalChunks)) * 0.5,
+        })
+        const response = await collectModelResponse(
+          llmConfig,
+          buildContractChunkMessages(
+            fileLabel,
+            `${chunk.index + 1}/${context.totalChunks}（字符 ${chunk.start}-${chunk.end}）`,
+            withFocusClauseHint(chunk.text, input.focusClauses),
+            config,
+          ),
+          context.signal,
+        )
+        assertWorkflowRunPermit(activePermit, "contract_review")
+        const payload = parseJsonObject(response)
+        const rawElements = (
+          payload.elements && typeof payload.elements === "object"
+            ? payload.elements
+            : {}
+        ) as Record<string, unknown>
+        return {
+          elements: normalizeElements(rawElements),
+          risks: normalizeRisks(payload),
+        }
+      },
+      merge: (results) => ({
+        elements: mergeContractElements(results.map((result) => result.elements)),
+        risks: mergeContractRisks(results.map((result) => result.risks)),
+      }),
     })
-    const chunkElements: ContractElements[] = []
-    const chunkRisks: PromptContractRisk[][] = []
-    for (const chunk of chunks) {
-      throwIfAborted(signal)
-      assertWorkflowRunPermit(permit, "contract_review")
-      updateProgress({
-        phase: "analyzing_risks",
-        message: `正在审查第 ${chunk.index + 1}/${chunks.length} 个文本块...`,
-        progressRatio: 0.25 + ((chunk.index + 1) / Math.max(1, chunks.length)) * 0.5,
-      })
-      const chunkText = withFocusClauseHint(chunk.text, input.focusClauses)
-      const response = await collectModelResponse(
-        llmConfig,
-        buildContractChunkMessages(
-          fileLabel,
-          `${chunk.index + 1}/${chunks.length}（字符 ${chunk.start}-${chunk.end}）`,
-          chunkText,
-          config,
-        ),
-        signal,
-      )
-      assertWorkflowRunPermit(permit, "contract_review")
-      const payload = parseJsonObject(response)
-      const rawElements = (
-        payload.elements && typeof payload.elements === "object"
-          ? payload.elements
-          : {}
-      ) as Record<string, unknown>
-      chunkElements.push(normalizeElements(rawElements))
-      chunkRisks.push(normalizeRisks(payload))
-    }
-    const elements = mergeContractElements(chunkElements)
-    const risks = mergeContractRisks(chunkRisks)
     const summaryRisks = selectRisksForSummary(llmConfig, elements, risks)
 
     updateProgress({
@@ -707,6 +716,7 @@ export async function runContractReviewTask(
     )
     assertWorkflowRunPermit(permit, "contract_review")
     const summary = normalizeSummary(parseJsonObject(summaryResponse))
+    await assertContractSourceCurrent()
     if (risks.some((risk) => risk.severity === "high")) {
       summary.overall_assessment = "high_risk"
     } else if (

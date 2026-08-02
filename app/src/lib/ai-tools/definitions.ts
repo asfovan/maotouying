@@ -210,18 +210,18 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     permissions: ["read_case"],
     function: {
       name: "run_batch_analysis",
-      description: "对案件或目录建立稳定文件 manifest，在一个高层工具调用内按文件/文本块执行通用批量摘要、分类、比较或信息抽取；持久化成功、失败、跳过和待处理状态，支持通过 taskId 断点续跑。大量文件任务应优先使用本工具，而不是逐个 read_file。",
+      description: "对单个文件、案件或目录建立稳定 manifest，在一个高层工具调用内自动完整读取并按文本块执行摘要、分类、比较或信息抽取；持久化成功、失败、跳过和待处理状态，支持通过 taskId 断点续跑。全文任务和大量文件任务应优先使用本工具，而不是反复调用 read_file。",
       parameters: {
         type: "object",
         properties: {
           scope: {
             type: "string",
-            enum: ["case", "directory"],
-            description: "新建任务的范围；case 扫描当前案件，directory 扫描 path 指定目录。",
+            enum: ["case", "directory", "file"],
+            description: "新建任务的范围；file 完整处理 path 指定文件，case 扫描当前案件，directory 扫描 path 指定目录。",
           },
           path: {
             type: "string",
-            description: "scope=directory 时必填；支持案件内相对路径或绝对路径。",
+            description: "scope=file 或 scope=directory 时必填；支持案件内相对路径或绝对路径。",
           },
           instruction: {
             type: "string",
