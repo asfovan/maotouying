@@ -1,6 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import { ChatInput } from "@/components/chat/chat-input"
+import { ChatInput, getPkulawSlashCommandQuery } from "@/components/chat/chat-input"
+import { PkulawCommandMenu } from "@/components/chat/pkulaw-command-menu"
+import { PKULAW_CHAT_COMMANDS } from "@/lib/pkulaw-chat-commands"
 
 vi.mock("@/stores/auth-store", () => ({
   useAuthStore: Object.assign((selector: (state: {
@@ -28,6 +30,29 @@ vi.mock("@/stores/auth-store", () => ({
 }))
 
 describe("ChatInput", () => {
+  it("only opens slash suggestions before the first whitespace", () => {
+    expect(getPkulawSlashCommandQuery("/")).toBe("")
+    expect(getPkulawSlashCommandQuery("/anha")).toBe("anha")
+    expect(getPkulawSlashCommandQuery("/anhao ")).toBeNull()
+    expect(getPkulawSlashCommandQuery("请 /anhao")).toBeNull()
+  })
+
+  it("renders all MCP command suggestions for a bare slash", () => {
+    const html = renderToStaticMarkup(
+      <PkulawCommandMenu
+        commands={PKULAW_CHAT_COMMANDS}
+        highlightedIndex={0}
+        onSelect={() => undefined}
+      />,
+    )
+
+    expect(html).toContain("案号识别")
+    expect(html).toContain("/anhao")
+    expect(html).toContain("法条识别")
+    expect(html).toContain("案例检索")
+    expect(html).toContain("法规检索")
+  })
+
   it("keeps the empty locked textarea placeholder visible while streaming", () => {
     const html = renderToStaticMarkup(
       <ChatInput

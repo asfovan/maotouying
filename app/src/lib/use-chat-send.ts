@@ -40,6 +40,10 @@ import { activateMemoryScope } from "@/lib/memory-runtime"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import { prepareChatContext } from "@/lib/chat-context-compaction"
 import type { MessageGenerationMeta } from "@/stores/chat-store"
+import {
+  executePkulawChatCommand,
+  parsePkulawChatCommand,
+} from "@/lib/pkulaw-chat-commands"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -960,6 +964,7 @@ export function useChatSend() {
       const requestAuthGeneration = requestAuth.generation
       const directDocumentDesensitization = !options.skillMeta
         && isDirectDocumentDesensitizationRequest(text, mentions)
+      const pkulawCommand = options.skillMeta ? null : parsePkulawChatCommand(text)
       const workflowMentions = directDocumentDesensitization
         && !mentions.some((mention) => mention.kind === "file")
         && appState.selectedFile
@@ -1075,6 +1080,33 @@ export function useChatSend() {
       const thinkingEnabled = modelCapabilities.thinkingEnabled
 
       try {
+        if (pkulawCommand) {
+          const pkulawResult = await executePkulawChatCommand({
+            parsed: pkulawCommand,
+            mentions,
+            casePath: currentCase.path,
+            config: activeLlmConfig,
+            signal: controller.signal,
+            onStatus: (message) => {
+              if (shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+                setStreamingStatusText(message)
+              }
+            },
+          })
+          if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+            return
+          }
+          finalizeStream(
+            pkulawResult.summary,
+            {
+              parts: [pkulawResult.part],
+              modelMeta: requestModelMeta,
+            },
+            conversationId,
+          )
+          return
+        }
+
         setStreamingStatusText("正在整理案件上下文...")
         const timelineWriteAllowed = getWorkflowActionDecision("timeline", "execute").allowed
         const history = useChatStore.getState().messages.filter(

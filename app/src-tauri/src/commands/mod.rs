@@ -7,6 +7,7 @@ pub mod fts;
 pub mod llm;
 pub mod ocr_stats;
 pub mod pdf_processing;
+pub mod pkulaw_mcp;
 pub mod search;
 pub mod stripe_payment;
 pub mod system;

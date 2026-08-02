@@ -55,7 +55,7 @@ interface LlmConfig {
 }
 
 type ActiveView = WorkspaceView | "account" | "settings"
-type SettingsSection = "account" | "llm" | "permissions" | "about"
+type SettingsSection = "account" | "llm" | "pkulaw" | "permissions" | "about"
 type LlmSettingsSection = "chat-model" | "api-keys" | "ocr" | "advanced"
 type AccountTab = "profile" | "keys" | "wallet" | "membership" | "redeem" | "usage"
 

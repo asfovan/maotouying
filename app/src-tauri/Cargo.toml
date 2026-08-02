@@ -41,9 +41,11 @@ regex = "1"
 encoding_rs = "0.8"
 dirs = "5"
 reqwest = { version = "0.12", features = ["json", "stream"] }
+rmcp = { version = "=2.2.0", default-features = false, features = ["client", "transport-streamable-http-client-reqwest"] }
 base64 = "0.22"
 jsonwebtoken = "9.3.1"
-tokio = { version = "1", features = ["time", "macros"] }
+tokio = { version = "1", features = ["time", "macros", "rt", "sync"] }
+tokio-util = "0.7"
 rusqlite = { version = "0.31", features = ["bundled", "vtab"] }
 lopdf = { version = "0.34", features = ["embed_image"] }
 typst = "0.14.2"

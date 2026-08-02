@@ -7,6 +7,7 @@ import {
 } from "@/commands/fs"
 import { FilePreview } from "@/components/editor/file-preview"
 import { PlainTextEditor } from "@/components/editor/plain-text-editor"
+import type { PlainTextSelection } from "@/components/editor/plain-text-editor"
 import {
   MarkdownEditorToolbar,
   type MarkdownEditMode,
@@ -25,6 +26,9 @@ import {
   useEditorSessionStore,
 } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
+import { PkulawMarkdownActions } from "@/components/editor/pkulaw-markdown-actions"
+import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
+import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
 
 interface MilkdownEditorProps {
   editorKey: string
@@ -37,6 +41,7 @@ interface MilkdownEditorProps {
 
 interface MilkdownEditorHandle {
   getMarkdown: () => string
+  getSelectionMarkdown: () => string | null
 }
 
 interface MarkdownEditorProps {
@@ -51,6 +56,8 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   const loadedFingerprintRef = useRef<FileFingerprint | null>(null)
   const savedResetTimerRef = useRef<number | null>(null)
   const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
+  const plainSelectionRef = useRef<PlainTextSelection | null>(null)
+  const documentContentRef = useRef<HTMLDivElement | null>(null)
   const [activeFilePath, setActiveFilePath] = useState(filePath)
   const [content, setContent] = useState("")
   const [dirty, setDirty] = useState(false)
@@ -73,6 +80,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
     useState<ComponentType<MilkdownEditorProps> | null>(null)
   const [milkdownLoadError, setMilkdownLoadError] = useState("")
   const [milkdownRuntimeError, setMilkdownRuntimeError] = useState("")
+  const pkulawDocumentAction = usePkulawDocumentAction()
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
@@ -108,12 +116,36 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   }, [activeFilePath, currentCasePath, dirty, editorInstanceId])
 
   useEffect(() => {
+    if (!currentCasePath) return
+    if (dirty) {
+      useEditorSessionStore.getState().publishDocumentSnapshot({
+        casePath: currentCasePath,
+        filePath: activeFilePath,
+        ownerId: editorInstanceId,
+        content,
+        updatedAt: Date.now(),
+      })
+    } else {
+      useEditorSessionStore.getState().clearDocumentSnapshot(
+        currentCasePath,
+        activeFilePath,
+        editorInstanceId,
+      )
+    }
+  }, [activeFilePath, content, currentCasePath, dirty, editorInstanceId])
+
+  useEffect(() => {
     return () => {
       if (savedResetTimerRef.current) {
         window.clearTimeout(savedResetTimerRef.current)
       }
       milkdownHandleRef.current = null
       if (currentCasePath) {
+        useEditorSessionStore.getState().clearDocumentSnapshot(
+          currentCasePath,
+          activeFileRef.current,
+          editorInstanceId,
+        )
         useEditorSessionStore.getState().releaseEdit(
           currentCasePath,
           activeFileRef.current,
@@ -244,6 +276,32 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
     }
 
     return nextContent ?? content
+  }
+
+  function getPkulawSelection(): PkulawMarkdownSelection | null {
+    if (!isEditing) {
+      const selection = window.getSelection()
+      const anchor = selection?.anchorNode
+      const text = selection?.toString() ?? ""
+      return anchor && text && documentContentRef.current?.contains(anchor) ? { text } : null
+    }
+    if (isMarkdownFile && markdownEditMode === "rich") {
+      const text = milkdownHandleRef.current?.getSelectionMarkdown()
+      return text ? { text } : null
+    }
+    return plainSelectionRef.current
+  }
+
+  async function handlePkulawAction(action: "adjust_provisions" | "get_linked_content") {
+    const latestContent = isEditing && isMarkdownFile && markdownEditMode === "rich"
+      ? getLatestRichMarkdown()
+      : content
+    await pkulawDocumentAction.run({
+      action,
+      filePath: activeFilePath,
+      content: latestContent,
+      selection: getPkulawSelection(),
+    })
   }
 
   function handleViewModeChange(nextMode: MarkdownViewMode) {
@@ -413,22 +471,33 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
         onSave={handleSave}
         saveDisabled={saving || !dirty || isLoadingContent}
         extraActions={
-          <MarkdownDocumentActions
-            getMarkdown={() =>
-              isEditing && isMarkdownFile && markdownEditMode === "rich"
-                ? getLatestRichMarkdown()
-                : content
-            }
-            filePath={activeFilePath}
-            showVersions={showVersions}
-            onSaveVersion={handleSaveVersion}
-            onToggleVersions={() => setShowVersions((value) => !value)}
-          />
+          <>
+            {isMarkdownFile ? (
+              <PkulawMarkdownActions
+                disabled={isLoadingContent}
+                runningAction={pkulawDocumentAction.runningAction}
+                status={pkulawDocumentAction.status}
+                onCancel={pkulawDocumentAction.cancel}
+                onRun={handlePkulawAction}
+              />
+            ) : null}
+            <MarkdownDocumentActions
+              getMarkdown={() =>
+                isEditing && isMarkdownFile && markdownEditMode === "rich"
+                  ? getLatestRichMarkdown()
+                  : content
+              }
+              filePath={activeFilePath}
+              showVersions={showVersions}
+              onSaveVersion={handleSaveVersion}
+              onToggleVersions={() => setShowVersions((value) => !value)}
+            />
+          </>
         }
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div className="flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
+        <div ref={documentContentRef} className="flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
           {isLoadingContent ? (
             <div className="flex min-h-0 flex-1 items-center justify-center bg-[#FAF9F5] text-sm text-muted-foreground">
               <div className="flex items-center gap-2">
@@ -464,6 +533,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
                 flatWorkspaceSurface
                 onChange={handleContentChange}
                 onSave={handleSave}
+                onSelectionChange={(selection) => { plainSelectionRef.current = selection }}
               />
             )
           ) : (

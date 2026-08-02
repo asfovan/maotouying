@@ -83,6 +83,7 @@
         "src/components/case/case-overview.tsx",
         "src/components/chat/file-output-card.tsx",
         "src/components/chat/memory-update-card.tsx",
+        "src/components/chat/parts/pkulaw-result-part.tsx",
         "src/components/chat/patch-proposal-card.tsx",
         "src/components/contract-review/contract-review-config.tsx",
         "src/components/contract-review/contract-review-history-sidebar.tsx",
@@ -100,7 +101,9 @@
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/pkulaw/pkulaw-result-card.tsx",
         "src/components/search/search-panel.tsx",
+        "src/components/settings/pkulaw-mcp-settings.tsx",
         "src/components/skills/skill-material-dialog.tsx",
         "src/components/timeline/timeline-file-list.tsx",
         "src/components/timeline/timeline-panel.tsx"
@@ -189,9 +192,12 @@
         "src/components/memory/memory-panel.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
         "src/components/payment/stripe-payment-window.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx",
+        "src/components/pkulaw/pkulaw-result-card.tsx",
         "src/components/search/search-panel.tsx",
         "src/components/search/search-result-item.tsx",
         "src/components/settings/permissions-panel.tsx",
+        "src/components/settings/pkulaw-mcp-settings.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-about.tsx",
         "src/components/settings/settings-nav.tsx",
@@ -204,8 +210,12 @@
         "src/components/timeline/timeline-file-list.tsx",
         "src/components/timeline/timeline-panel.tsx",
         "src/components/ui/alert-dialog.tsx",
+        "src/components/ui/calendar.tsx",
         "src/components/ui/carousel.tsx",
+        "src/components/ui/combobox.tsx",
+        "src/components/ui/date-picker.tsx",
         "src/components/ui/dialog.tsx",
+        "src/components/ui/input-group.tsx",
         "src/components/ui/sheet.tsx",
         "src/components/update/mandatory-update-dialog.tsx",
         "src/components/workflows/workflow-access-notice.tsx",
@@ -214,6 +224,15 @@
         "src/main.tsx"
       ],
       "modifications": "保留项目 action/ghost 等变体与尺寸；新增 tooltip/tooltipSide 和 unstyled 兼容入口，统一图标按钮提示并承接历史自定义布局。"
+    },
+    {
+      "module": "calendar",
+      "upstream": "shadcn@4.1.2 base-nova/calendar",
+      "status": "已同步",
+      "consumers": [
+        "src/components/ui/date-picker.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
     {
       "module": "carousel",
@@ -247,6 +266,25 @@
         "src/components/skills/skill-editor-panel.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
+    },
+    {
+      "module": "combobox",
+      "upstream": "@base-ui/react@1.6.0 combobox",
+      "status": "已同步",
+      "consumers": [
+        "src/components/chat/pkulaw-command-menu.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx"
+      ],
+      "modifications": "新增本地 Base UI Combobox 薄封装，用于聊天输入框 MCP 斜杠命令建议；业务组件不直接导入 Base UI，保留键盘、鼠标与受控高亮交互。"
+    },
+    {
+      "module": "date-picker",
+      "upstream": "shadcn@4.1.2 base-nova/date-picker",
+      "status": "已同步",
+      "consumers": [
+        "src/components/pkulaw/legal-search-panel.tsx"
+      ],
+      "modifications": "基于 shadcn Date Picker 组合项目 Button、Popover 与 Calendar；接入中文日期格式、受控值和无动画弹层，避免选择日期时页面抖动。"
     },
     {
       "module": "dialog",
@@ -297,10 +335,12 @@
       "consumers": [
         "src/components/contract-review/contract-review-results.tsx",
         "src/components/document-desensitization/document-desensitization-results.tsx",
+        "src/components/editor/pkulaw-markdown-actions.tsx",
         "src/components/evidence/evidence-book-catalog.tsx",
         "src/components/evidence/evidence-book-pages.tsx",
         "src/components/evidence/evidence-book-results.tsx",
         "src/components/layout/workspace-tabs.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx",
         "src/components/skills/skill-card.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
@@ -341,13 +381,25 @@
         "src/components/evidence/evidence-entry-edit-dialog.tsx",
         "src/components/evidence/evidence-meta-dialog.tsx",
         "src/components/search/search-panel.tsx",
+        "src/components/settings/pkulaw-mcp-settings.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx",
-        "src/components/ui/__tests__/input.test.tsx"
+        "src/components/ui/__tests__/input.test.tsx",
+        "src/components/ui/input-group.tsx"
       ],
       "modifications": "保留既有业务 API；默认激活态使用与输入框边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。"
+    },
+    {
+      "module": "input-group",
+      "upstream": "shadcn@4.1.2 base-nova/input-group",
+      "status": "已同步",
+      "consumers": [
+        "src/components/pkulaw/legal-search-panel.tsx",
+        "src/components/ui/combobox.tsx"
+      ],
+      "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。"
     },
     {
       "module": "label",
@@ -369,6 +421,7 @@
         "src/components/evidence/evidence-meta-dialog.tsx",
         "src/components/evidence/evidence-proof-item-dialog.tsx",
         "src/components/llm/llm-model-selector.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
@@ -409,7 +462,8 @@
       "status": "已同步",
       "consumers": [
         "src/components/chat/assistant-conversation-actions.tsx",
-        "src/components/llm/llm-model-selector.tsx"
+        "src/components/llm/llm-model-selector.tsx",
+        "src/components/ui/date-picker.tsx"
       ],
       "modifications": "由本地 shadcn@4.13.0 Base Nova CLI 生成；业务层仅通过本地封装使用，未直接导入 Base UI。"
     },
@@ -447,6 +501,7 @@
       "consumers": [
         "src/components/layout/app-layout.tsx",
         "src/components/layout/workspace-tabs.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx",
         "src/components/search/search-panel.tsx"
       ],
       "modifications": "同步上游结构并接入项目主题 token；保留既有业务 API。工作区二分屏与窄栏搜索均只通过本地 Resizable 封装使用 orientation、onLayoutChanged 和 Panel ref API。"
@@ -478,8 +533,10 @@
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/layout/file-tree.tsx",
         "src/components/ocr-cache/ocr-cache-panel.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx",
         "src/components/search/search-panel.tsx",
         "src/components/settings/permissions-panel.tsx",
+        "src/components/settings/pkulaw-mcp-settings.tsx",
         "src/components/settings/settings-about.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx",
@@ -583,6 +640,7 @@
         "src/components/layout/workspace-tabs.tsx",
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skills-panel.tsx",
         "src/components/timeline/timeline-panel.tsx"
@@ -603,9 +661,11 @@
         "src/components/evidence/evidence-proof-item-dialog.tsx",
         "src/components/memory/commit-to-memory-button.tsx",
         "src/components/memory/memory-panel.tsx",
+        "src/components/pkulaw/legal-search-panel.tsx",
         "src/components/skills/skill-editor-panel.tsx",
         "src/components/timeline/timeline-event-edit-dialog.tsx",
-        "src/components/ui/__tests__/textarea.test.tsx"
+        "src/components/ui/__tests__/textarea.test.tsx",
+        "src/components/ui/input-group.tsx"
       ],
       "modifications": "保留既有业务 API；默认激活态使用与文本域边框同色的 1px 内描边，避免 Dialog 滚动容器裁切。"
     },

@@ -4,6 +4,7 @@ import {
   Bot,
   FileCheck2,
   LayoutDashboard,
+  Scale,
   ScanSearch,
   ScanText,
   ShieldOff,
@@ -17,6 +18,7 @@ import type { WorkspaceView } from "@/types/workspace"
 export const WORKSPACE_VIEW_ICONS: Record<WorkspaceView, LucideIcon> = {
   overview: LayoutDashboard,
   search: ScanSearch,
+  "legal-search": Scale,
   assistant: Bot,
   commands: Sparkles,
   workflows: Workflow,

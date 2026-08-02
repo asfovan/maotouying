@@ -11,6 +11,8 @@ import { topBar } from "@milkdown/crepe/feature/top-bar"
 import "@milkdown/crepe/theme/common/style.css"
 import "@milkdown/crepe/theme/frame.css"
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react"
+import { editorViewCtx } from "@milkdown/kit/core"
+import { getMarkdown } from "@milkdown/kit/utils"
 import { cn } from "@/lib/utils"
 import "./milkdown-editor.css"
 
@@ -26,6 +28,7 @@ export interface MilkdownEditorProps {
 
 export interface MilkdownEditorHandle {
   getMarkdown: () => string
+  getSelectionMarkdown: () => string | null
 }
 
 const TOP_BAR_ITEM_TITLES = [
@@ -170,6 +173,15 @@ function MilkdownEditorInner({
   useEffect(() => {
     const handle: MilkdownEditorHandle = {
       getMarkdown: () => crepeRef.current?.getMarkdown() ?? initialValue,
+      getSelectionMarkdown: () => {
+        const editor = crepeRef.current?.editor
+        if (!editor) return null
+        const range = editor.action((ctx) => {
+          const { from, to, empty } = ctx.get(editorViewCtx).state.selection
+          return empty ? null : { from, to }
+        })
+        return range ? editor.action(getMarkdown(range)) : null
+      },
     }
 
     onReadyRef.current?.(handle)

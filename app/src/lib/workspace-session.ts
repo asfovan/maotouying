@@ -20,6 +20,7 @@ export const PINNED_WORKSPACE_TAB_ID = ASSISTANT_TAB_ID
 export const WORKSPACE_VIEW_TITLES: Record<WorkspaceView, string> = {
   overview: "案件总览",
   search: "搜索",
+  "legal-search": "法律检索",
   assistant: "AI 助手",
   commands: "技能中心",
   workflows: "工作流",

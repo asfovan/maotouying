@@ -1,6 +1,7 @@
 export type WorkspaceView =
   | "overview"
   | "search"
+  | "legal-search"
   | "assistant"
   | "commands"
   | "workflows"

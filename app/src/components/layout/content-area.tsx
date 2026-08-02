@@ -59,6 +59,9 @@ const DocumentDesensitizationPanel = lazy(() =>
 const SearchPanel = lazy(() =>
   import("@/components/search/search-panel").then((module) => ({ default: module.SearchPanel })),
 )
+const LegalSearchPanel = lazy(() =>
+  import("@/components/pkulaw/legal-search-panel").then((module) => ({ default: module.LegalSearchPanel })),
+)
 const WorkflowsView = lazy(() =>
   import("@/components/workflows/workflows-view").then((module) => ({ default: module.WorkflowsView })),
 )
@@ -250,6 +253,8 @@ export function ContentArea({
       return renderLazyView(<CaseOverview />)
     case "search":
       return renderLazyView(<SearchPanel instanceId={paneId} compact={compactPane} />)
+    case "legal-search":
+      return renderLazyView(<LegalSearchPanel compact={compactPane} />)
     case "assistant":
       return renderLazyView(<ChatPanel />)
     case "commands":

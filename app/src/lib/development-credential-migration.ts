@@ -8,7 +8,7 @@ import {
 } from "@/lib/secure-credential-store"
 import { PROVIDERS } from "@/lib/zhenguo-models"
 
-const DEVELOPMENT_IMPORT_MARKER_PREFIX = "migration.keychain.v2"
+const DEVELOPMENT_IMPORT_MARKER_PREFIX = "migration.keychain.v3"
 const HANDLED_IMPORT_MARKERS = new Set(["completed", "partial", "empty", "skipped"])
 
 export type DevelopmentCredentialMigrationResult =
@@ -30,6 +30,7 @@ export function developmentCredentialImportKeys(userId: number | null): string[]
   keys.push(
     `user.${userId}.ocr.baidu.api_key`,
     `user.${userId}.ocr.baidu.secret_key`,
+    `user.${userId}.mcp.pkulaw.access_token`,
   )
   return keys
 }
@@ -62,7 +63,7 @@ async function prepareDevelopmentCredentialsOnce(): Promise<DevelopmentCredentia
   }
 
   const shouldRestore = await confirm(
-    "是否将已安装正式版的当前账户登录状态、模型 API Key 和 OCR 凭据复制到独立的开发凭据存储？\n\nmacOS 可能逐项请求钥匙串访问，请选择“始终允许”。复制不会修改正式版凭据，之后开发版登录或退出也不会影响正式版。",
+    "是否将已安装正式版的当前账户登录状态、模型 API Key、OCR 凭据和北大法宝 Token 复制到独立的开发凭据存储？\n\nmacOS 可能逐项请求钥匙串访问，请选择“始终允许”。复制不会修改正式版凭据，之后开发版登录或退出也不会影响正式版。",
     {
       title: "同步正式版配置到开发版",
       kind: "info",

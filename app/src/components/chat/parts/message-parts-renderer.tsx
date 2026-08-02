@@ -7,6 +7,7 @@ import { TaskProgressInline } from "@/components/chat/parts/task-progress-inline
 import { AnalysisResultPart } from "@/components/chat/parts/analysis-result-part"
 import { FolderSkillCoverageCard } from "@/components/chat/folder-skill-coverage-card"
 import { MemoryUpdateCard } from "@/components/chat/memory-update-card"
+import { PkulawResultPart } from "@/components/chat/parts/pkulaw-result-part"
 import type { SkillExecutionMeta } from "@/stores/chat-store"
 
 interface MessagePartsRendererProps {
@@ -58,6 +59,8 @@ export function MessagePartsRenderer({
                 skillMeta={skillMeta}
               />
             )
+          case "pkulaw_result":
+            return <PkulawResultPart key={`pkulaw-${part.command}-${index}`} part={part} />
           default:
             return <UnknownPartFallback key={`unknown-${index}`} part={part} />
         }

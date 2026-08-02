@@ -22,6 +22,7 @@ const NAV_ITEMS: readonly {
 }[] = [
   { view: "overview", icon: WORKSPACE_VIEW_ICONS.overview, label: "案件总览" },
   { view: "search", icon: WORKSPACE_VIEW_ICONS.search, label: "搜索" },
+  { view: "legal-search", icon: WORKSPACE_VIEW_ICONS["legal-search"], label: "法律检索" },
   { view: "commands", icon: WORKSPACE_VIEW_ICONS.commands, label: "技能中心" },
   { view: "workflows", icon: WORKSPACE_VIEW_ICONS.workflows, label: "工作流" },
   { view: "ocr-cache", icon: WORKSPACE_VIEW_ICONS["ocr-cache"], label: "OCR 预处理" },

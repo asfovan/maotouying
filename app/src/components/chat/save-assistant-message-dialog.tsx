@@ -25,6 +25,7 @@ interface SaveAssistantMessageDialogProps {
   defaultFilename?: string
   conversationTitle?: string
   casePath: string
+  sourceLabel?: string
   onSaved?: (savedPath: string) => void
 }
 
@@ -36,6 +37,7 @@ export function SaveAssistantMessageDialog({
   defaultFilename,
   conversationTitle,
   casePath,
+  sourceLabel = "本条回复",
   onSaved,
 }: SaveAssistantMessageDialogProps) {
   const computedDefaultFilename = useMemo(
@@ -48,8 +50,8 @@ export function SaveAssistantMessageDialog({
   const isDraftTarget = target === "drafts"
   const TargetIcon = isDraftTarget ? FilePenLine : NotebookPen
   const targetDescription = isDraftTarget
-    ? "将当前回复保存为可继续编辑和完善的 Markdown 草稿。"
-    : "将当前回复归档到案件笔记，便于后续查阅和引用。"
+    ? `将${sourceLabel}保存为可继续编辑和完善的 Markdown 草稿。`
+    : `将${sourceLabel}归档到案件笔记，便于后续查阅和引用。`
 
   useEffect(() => {
     if (open) {
@@ -111,7 +113,7 @@ export function SaveAssistantMessageDialog({
             </div>
             <div className="min-w-0 space-y-1.5">
               <p className="text-[11px] font-medium tracking-[0.14em] text-muted-foreground uppercase">
-                保存本条回复
+                保存{sourceLabel}
               </p>
               <DialogTitle className="text-xl leading-6 font-semibold">
                 保存到{getSaveTargetLabel(target)}

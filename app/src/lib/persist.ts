@@ -198,6 +198,32 @@ function normalizeMessageParts(parts?: MessagePart[]): MessagePart[] | undefined
   }
   let remaining = ANALYSIS_PAYLOAD_MESSAGE_TOTAL_MAX_BYTES
   return parts.map((part) => {
+    if (part.type === "pkulaw_result") {
+      return {
+        ...part,
+        querySummary: part.querySummary.slice(0, 2_000),
+        result: {
+          total: typeof part.result.total === "number" && Number.isFinite(part.result.total)
+            ? Math.max(0, Math.floor(part.result.total))
+            : undefined,
+          summary: part.result.summary?.slice(0, 4_000),
+          rawFallback: part.result.rawFallback?.slice(0, 24_000),
+          items: part.result.items.slice(0, 20).map((item) => ({
+            id: item.id.slice(0, 512),
+            title: item.title.slice(0, 2_000),
+            subtitle: item.subtitle?.slice(0, 2_000),
+            badges: item.badges?.slice(0, 8).map((badge) => badge.slice(0, 256)),
+            metadata: item.metadata?.slice(0, 16).map(({ label, value }) => ({
+              label: label.slice(0, 256),
+              value: value.slice(0, 2_000),
+            })),
+            excerpt: item.excerpt?.slice(0, 8_000),
+            content: item.content?.slice(0, 24_000),
+            sourceUrl: item.sourceUrl?.slice(0, 4_000),
+          })),
+        },
+      }
+    }
     if (part.type !== "analysis_result" || part.payload === undefined) {
       return part
     }

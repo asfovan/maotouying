@@ -18,17 +18,28 @@ export interface FileRevision {
   publisherId: string
 }
 
+export interface EditorDocumentSnapshot {
+  casePath: string
+  filePath: string
+  ownerId: string
+  content: string
+  updatedAt: number
+}
+
 interface EditorSessionState {
   dirtyDocuments: Record<string, DirtyDocument>
   dirtyOwners: Record<string, string[]>
   editOwners: Record<string, string>
   fileRevisions: Record<string, FileRevision>
+  documentSnapshots: Record<string, EditorDocumentSnapshot>
   markDirty: (document: DirtyDocument) => void
   clearDirty: (casePath: string, filePath: string, ownerId?: string) => void
   clearMatching: (filter?: DirtyDocumentFilter) => void
   claimEdit: (document: Required<DirtyDocument>) => boolean
   releaseEdit: (casePath: string, filePath: string, ownerId: string) => void
   publishFileRevision: (casePath: string, filePath: string, publisherId: string) => void
+  publishDocumentSnapshot: (snapshot: EditorDocumentSnapshot) => void
+  clearDocumentSnapshot: (casePath: string, filePath: string, ownerId?: string) => void
 }
 
 export function editorDocumentKey(casePath: string, filePath: string): string {
@@ -85,6 +96,7 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
   dirtyOwners: {},
   editOwners: {},
   fileRevisions: {},
+  documentSnapshots: {},
   markDirty: (document) => {
     const key = editorDocumentKey(document.casePath, document.filePath)
     const ownerId = document.ownerId ?? "legacy"
@@ -114,16 +126,21 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
     set((state) => {
       const nextDocuments = { ...state.dirtyDocuments }
       const nextOwners = { ...state.dirtyOwners }
+      const documentSnapshots = { ...state.documentSnapshots }
       if (ownerId) {
         const remainingOwners = (nextOwners[key] ?? []).filter((item) => item !== ownerId)
         if (remainingOwners.length > 0) {
           nextOwners[key] = remainingOwners
-          return { dirtyDocuments: nextDocuments, dirtyOwners: nextOwners }
+          if (documentSnapshots[key]?.ownerId === ownerId) {
+            delete documentSnapshots[key]
+          }
+          return { dirtyDocuments: nextDocuments, dirtyOwners: nextOwners, documentSnapshots }
         }
       }
       delete nextDocuments[key]
       delete nextOwners[key]
-      return { dirtyDocuments: nextDocuments, dirtyOwners: nextOwners }
+      delete documentSnapshots[key]
+      return { dirtyDocuments: nextDocuments, dirtyOwners: nextOwners, documentSnapshots }
     })
     syncNativeCount(Object.keys(get().dirtyDocuments).length)
   },
@@ -131,6 +148,7 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
     const state = get()
     const dirtyDocuments = { ...state.dirtyDocuments }
     const dirtyOwners = { ...state.dirtyOwners }
+    const documentSnapshots = { ...state.documentSnapshots }
     for (const [key, document] of Object.entries(state.dirtyDocuments)) {
       if (!matchesDocumentFilter(document, filter)) {
         continue
@@ -147,9 +165,10 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
       } else {
         delete dirtyDocuments[key]
         delete dirtyOwners[key]
+        delete documentSnapshots[key]
       }
     }
-    set({ dirtyDocuments, dirtyOwners })
+    set({ dirtyDocuments, dirtyOwners, documentSnapshots })
     syncNativeCount(Object.keys(dirtyDocuments).length)
   },
   claimEdit: ({ casePath, filePath, ownerId }) => {
@@ -188,7 +207,41 @@ export const useEditorSessionStore = create<EditorSessionState>((set, get) => ({
       },
     }))
   },
+  publishDocumentSnapshot: (snapshot) => {
+    const key = editorDocumentKey(snapshot.casePath, snapshot.filePath)
+    set((state) => ({
+      documentSnapshots: {
+        ...state.documentSnapshots,
+        [key]: {
+          ...snapshot,
+          casePath: resolvePath(snapshot.casePath),
+          filePath: resolvePath(snapshot.filePath),
+        },
+      },
+    }))
+  },
+  clearDocumentSnapshot: (casePath, filePath, ownerId) => {
+    const key = editorDocumentKey(casePath, filePath)
+    const snapshot = get().documentSnapshots[key]
+    if (!snapshot || (ownerId && snapshot.ownerId !== ownerId)) {
+      return
+    }
+    set((state) => {
+      const documentSnapshots = { ...state.documentSnapshots }
+      delete documentSnapshots[key]
+      return { documentSnapshots }
+    })
+  },
 }))
+
+export function getEditorDocumentSnapshot(
+  casePath: string,
+  filePath: string,
+): EditorDocumentSnapshot | null {
+  return useEditorSessionStore.getState().documentSnapshots[
+    editorDocumentKey(casePath, filePath)
+  ] ?? null
+}
 
 export function getDirtyDocuments(filter?: DirtyDocumentFilter): DirtyDocument[] {
   const state = useEditorSessionStore.getState()

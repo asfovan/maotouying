@@ -1,5 +1,5 @@
 import { Textarea } from "@/components/ui/textarea"
-import { useCallback, useEffect, useRef } from "react"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Lock, Send, Square, Trash2, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { ChatModelToolbar } from "@/components/chat/chat-model-toolbar"
@@ -17,8 +17,18 @@ import { validateChatLlmConfig } from "@/lib/llm-config"
 import { showToast } from "@/stores/toast-store"
 import { cn } from "@/lib/utils"
 import type { LlmAccessDecision } from "@/lib/llm-access"
+import { PkulawCommandMenu } from "@/components/chat/pkulaw-command-menu"
+import {
+  filterPkulawChatCommands,
+  type PkulawChatCommandDefinition,
+} from "@/lib/pkulaw-chat-commands"
 
 export type ChatInputPresentation = "docked" | "welcome"
+
+export function getPkulawSlashCommandQuery(value: string): string | null {
+  const match = /^\/([^\s]*)$/.exec(value)
+  return match?.[1] ?? null
+}
 
 interface ChatInputProps {
   onSend: (text: string, mentionedFiles?: MessageReference[]) => void
@@ -40,6 +50,9 @@ export function ChatInput({
   onAccessAction,
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const composingRef = useRef(false)
+  const [dismissedCommandValue, setDismissedCommandValue] = useState<string | null>(null)
+  const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(0)
   const activeConversationId = useChatStore((state) => state.activeConversationId)
   const value = useChatStore((state) => (
     state.conversationDrafts[state.activeConversationId ?? NEW_CONVERSATION_DRAFT_KEY] ?? ""
@@ -75,6 +88,16 @@ export function ChatInput({
   const lockedLabel = locked && accessDecision.reason === "membership-required"
     ? "开通猫头鹰会员后即可使用 AI 能力"
     : locked ? accessDecision.message : null
+  const slashCommandQuery = getPkulawSlashCommandQuery(value)
+  const slashCommandMatches = useMemo(
+    () => slashCommandQuery === null ? [] : filterPkulawChatCommands(slashCommandQuery),
+    [slashCommandQuery],
+  )
+  const commandMenuOpen = !locked
+    && !isStreaming
+    && slashCommandQuery !== null
+    && value !== dismissedCommandValue
+    && slashCommandMatches.length > 0
 
   const setValue = useCallback((nextValue: string) => {
     setConversationDraft(activeConversationId, nextValue)
@@ -90,6 +113,10 @@ export function ChatInput({
     }
   }, [value])
 
+  useEffect(() => {
+    setHighlightedCommandIndex(0)
+  }, [slashCommandQuery])
+
   const persistLlmConfig = useCallback(
     (nextConfig: LlmConfig) => {
       setLlmConfig(nextConfig)
@@ -102,10 +129,21 @@ export function ChatInput({
   )
 
   const handleInput = useCallback((event: React.ChangeEvent<HTMLTextAreaElement>) => {
-    setValue(event.target.value)
+    const nextValue = event.target.value
+    setValue(nextValue)
+    if (dismissedCommandValue !== nextValue) {
+      setDismissedCommandValue(null)
+    }
     const textarea = event.target
     textarea.style.height = "auto"
     textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`
+  }, [dismissedCommandValue, setValue])
+
+  const selectSlashCommand = useCallback((command: PkulawChatCommandDefinition) => {
+    const nextValue = `${command.command} `
+    setValue(nextValue)
+    setDismissedCommandValue(nextValue)
+    window.requestAnimationFrame(() => textareaRef.current?.focus())
   }, [setValue])
 
   const handleSend = useCallback(() => {
@@ -130,12 +168,43 @@ export function ChatInput({
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLTextAreaElement>) => {
+      if (event.nativeEvent.isComposing || composingRef.current) {
+        return
+      }
+      if (commandMenuOpen) {
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+          event.preventDefault()
+          const direction = event.key === "ArrowDown" ? 1 : -1
+          setHighlightedCommandIndex((current) => (
+            (current + direction + slashCommandMatches.length) % slashCommandMatches.length
+          ))
+          return
+        }
+        if (event.key === "Enter" || event.key === "Tab") {
+          event.preventDefault()
+          const command = slashCommandMatches[highlightedCommandIndex] ?? slashCommandMatches[0]
+          if (command) selectSlashCommand(command)
+          return
+        }
+        if (event.key === "Escape") {
+          event.preventDefault()
+          setDismissedCommandValue(value)
+          return
+        }
+      }
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault()
         handleSend()
       }
     },
-    [handleSend],
+    [
+      commandMenuOpen,
+      handleSend,
+      highlightedCommandIndex,
+      selectSlashCommand,
+      slashCommandMatches,
+      value,
+    ],
   )
 
   return (
@@ -204,6 +273,13 @@ export function ChatInput({
             </Button>
           ) : (
             <>
+              {commandMenuOpen ? (
+                <PkulawCommandMenu
+                  commands={slashCommandMatches}
+                  highlightedIndex={highlightedCommandIndex}
+                  onSelect={selectSlashCommand}
+                />
+              ) : null}
               {!value.trim() ? (
                 <span
                   data-slot="chat-input-placeholder"
@@ -218,6 +294,8 @@ export function ChatInput({
                 value={value}
                 onChange={handleInput}
                 onKeyDown={handleKeyDown}
+                onCompositionStart={() => { composingRef.current = true }}
+                onCompositionEnd={() => { composingRef.current = false }}
                 placeholder={resolvedPlaceholder}
                 aria-label={resolvedPlaceholder}
                 readOnly={isStreaming}

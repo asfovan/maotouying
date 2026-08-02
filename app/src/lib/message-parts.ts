@@ -3,6 +3,8 @@ import type {
   FolderSkillCoverageReport,
   FolderSkillExecutionPlan,
 } from "@/lib/folder-skill-types"
+import type { PkulawNormalizedResult } from "@/lib/pkulaw-mcp-types"
+import type { PkulawMcpToolName } from "@/commands/pkulaw-mcp"
 
 export type AnalysisType = "contract_review" | "timeline_extraction"
 
@@ -50,4 +52,12 @@ export type MessagePart =
       coverage: FolderSkillCoverageReport
       plan: FolderSkillExecutionPlan
       continuation?: FolderSkillContinuation
+    }
+  | {
+      type: "pkulaw_result"
+      command: "/anhao" | "/fatiao" | "/anli" | "/fagui"
+      toolName: PkulawMcpToolName
+      title: string
+      querySummary: string
+      result: PkulawNormalizedResult
     }

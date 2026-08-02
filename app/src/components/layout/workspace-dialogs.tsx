@@ -14,6 +14,9 @@ const SettingsView = lazy(() =>
 const PermissionsPanel = lazy(() =>
   import("@/components/settings/permissions-panel").then((module) => ({ default: module.PermissionsPanel })),
 )
+const PkulawMcpSettings = lazy(() =>
+  import("@/components/settings/pkulaw-mcp-settings").then((module) => ({ default: module.PkulawMcpSettings })),
+)
 const SettingsAboutView = lazy(() =>
   import("@/components/settings/settings-about").then((module) => ({ default: module.SettingsAboutView })),
 )
@@ -70,6 +73,7 @@ export function WorkspaceDialogs() {
     >
       {settingsSection === "account" ? <AccountView /> : null}
       {settingsSection === "llm" ? <SettingsView /> : null}
+      {settingsSection === "pkulaw" ? <PkulawMcpSettings /> : null}
       {settingsSection === "permissions" ? <PermissionsPanel /> : null}
       {settingsSection === "about" ? <SettingsAboutView /> : null}
     </LargeWorkspaceDialog>

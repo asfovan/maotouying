@@ -16,6 +16,8 @@ pub fn run() {
     builder
         .manage(commands::documents::DocumentCancelState::default())
         .manage(commands::search::SearchCancelState::default())
+        .manage(commands::pkulaw_mcp::PkulawMcpProbeState::default())
+        .manage(commands::pkulaw_mcp::PkulawMcpCallState::default())
         .manage(commands::fs::AuthorizedCaseRoots::default())
         .manage(commands::system::UnsavedDocumentState::default())
         .manage(commands::stripe_payment::StripePaymentWindowState::default())
@@ -70,6 +72,11 @@ pub fn run() {
             commands::llm::start_llm_stream,
             commands::llm::cancel_llm_stream,
             commands::web_search::glm_web_search,
+            commands::pkulaw_mcp::list_pkulaw_mcp_services,
+            commands::pkulaw_mcp::probe_pkulaw_mcp,
+            commands::pkulaw_mcp::cancel_pkulaw_mcp_probe,
+            commands::pkulaw_mcp::call_pkulaw_mcp_tool,
+            commands::pkulaw_mcp::cancel_pkulaw_mcp_call,
         ])
         .on_window_event(|window, event| {
             if window.label() != "main" {

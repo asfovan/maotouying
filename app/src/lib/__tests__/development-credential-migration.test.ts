@@ -60,7 +60,7 @@ describe("development credential migration", () => {
       failedCount: 0,
     })
     expect(mocks.getDevelopmentCredentialImportMarker).toHaveBeenCalledWith(
-      "migration.keychain.v2.user.7",
+      "migration.keychain.v3.user.7",
     )
     expect(mocks.importDevelopmentKeychainCredentials).toHaveBeenCalledWith(
       [
@@ -73,11 +73,12 @@ describe("development credential migration", () => {
         "user.7.llm.api_key.deepseek",
         "user.7.ocr.baidu.api_key",
         "user.7.ocr.baidu.secret_key",
+        "user.7.mcp.pkulaw.access_token",
       ],
       { allowUi: true },
     )
     expect(mocks.setDevelopmentCredentialImportMarker).toHaveBeenCalledWith(
-      "migration.keychain.v2.user.7",
+      "migration.keychain.v3.user.7",
       "completed",
     )
   })
@@ -97,7 +98,7 @@ describe("development credential migration", () => {
       failedCount: 1,
     })
     expect(mocks.setDevelopmentCredentialImportMarker).toHaveBeenCalledWith(
-      "migration.keychain.v2.user.7",
+      "migration.keychain.v3.user.7",
       "failed",
     )
   })

@@ -22,6 +22,7 @@ import {
   FileSearch,
   Folder,
   FolderOpen,
+  Link2,
   MessageSquarePlus,
   Printer,
   RefreshCw,
@@ -67,6 +68,7 @@ import type { FileNode } from "@/types/case"
 import type { Skill } from "@/lib/skill-types"
 import type { FolderSkillExecutionPlan } from "@/lib/folder-skill-types"
 import { FolderSkillPlanSummary } from "@/components/skills/folder-skill-plan-summary"
+import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
 
 type ContextMenuState =
   | {
@@ -354,6 +356,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const { runSkill } = useRunSkill()
   const catalogSkills = useSkillCatalogStore((state) => state.skills)
   const ocrAvailability = useOcrAvailability()
+  const pkulawDocumentAction = usePkulawDocumentAction()
   const [menu, setMenu] = useState<ContextMenuState | null>(null)
   const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
   const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null)
@@ -686,6 +689,46 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     <MessageSquarePlus className="h-4 w-4" />
                     问 AI
                   </Button>
+                  {/\.md$/i.test(menu.node.path) ? (
+                    <>
+                      <Button unstyled
+                        variant="ghost"
+                        type="button"
+                        onMouseEnter={closeSkillMenu}
+                        onFocus={closeSkillMenu}
+                        onClick={() => {
+                          const filePath = menu.node.path
+                          setMenu(null)
+                          void pkulawDocumentAction.run({
+                            action: "adjust_provisions",
+                            filePath,
+                          })
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                      >
+                        <ShieldCheck className="h-4 w-4" />
+                        修正生成幻觉
+                      </Button>
+                      <Button unstyled
+                        variant="ghost"
+                        type="button"
+                        onMouseEnter={closeSkillMenu}
+                        onFocus={closeSkillMenu}
+                        onClick={() => {
+                          const filePath = menu.node.path
+                          setMenu(null)
+                          void pkulawDocumentAction.run({
+                            action: "get_linked_content",
+                            filePath,
+                          })
+                        }}
+                        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
+                      >
+                        <Link2 className="h-4 w-4" />
+                        法宝超链
+                      </Button>
+                    </>
+                  ) : null}
                   {TIMELINE_SUPPORTED_EXTENSIONS.has(
                     (menu.node.path.split(".").pop() ?? "").toLowerCase(),
                   ) && (

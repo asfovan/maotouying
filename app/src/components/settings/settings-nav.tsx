@@ -5,6 +5,7 @@ import {
   Crown,
   Info,
   KeyRound,
+  Landmark,
   Settings2,
   ShieldCheck,
   Ticket,
@@ -82,6 +83,19 @@ export function SettingsNav() {
             <Settings2 className="h-4 w-4 shrink-0 text-muted-foreground" />
             <span>系统设置</span>
           </div>
+          <Button
+            unstyled
+            variant="ghost"
+            type="button"
+            onClick={() => setSettingsSection("pkulaw")}
+            className={cn(
+              NAV_ITEM_CLASS,
+              settingsSection === "pkulaw" ? ACTIVE_ITEM_CLASS : INACTIVE_ITEM_CLASS,
+            )}
+          >
+            <Landmark className="h-3.5 w-3.5 shrink-0" />
+            <span>北大法宝</span>
+          </Button>
           <Button
             unstyled
             variant="ghost"
