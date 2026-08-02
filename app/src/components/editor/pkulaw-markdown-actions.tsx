@@ -89,11 +89,11 @@ export function PkulawMarkdownActions({
             </>
           ) : (
             <>
-              <DropdownMenuItem onClick={() => void onRun("adjust_provisions")}>
+              <DropdownMenuItem onClick={() => void onRun("verify_provisions")}>
                 <ShieldCheck className="size-4" />
                 <span>
                   <span className="block">修正生成幻觉</span>
-                  <span className="block text-xs text-muted-foreground">校验并修正文中的法条引用</span>
+                  <span className="block text-xs text-muted-foreground">校验文中的法条引用并标注结果</span>
                 </span>
               </DropdownMenuItem>
               <div className="group/linked relative rounded-md hover:bg-accent focus-within:bg-accent" role="presentation">

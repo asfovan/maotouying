@@ -60,8 +60,32 @@ describe("PKULAW result normalization", () => {
     expect(result.total).toBe(2)
   })
 
+  it("keeps the five detailed judicial-case fields as explicit metadata", () => {
+    const result = normalizePkulawResult("get_case_list", {
+      data: {
+        Rows: [{
+          Title: "测试案例",
+          ControversialFocus: "争议焦点内容",
+          Identified: "法院认定内容",
+          Ascertain: "法院查明内容",
+          CriminalPunish: "刑事处罚内容",
+          DefenseViewpoin: "辩护观点内容",
+        }],
+      },
+      text: null,
+    })
+
+    expect(result.items[0].metadata).toEqual(expect.arrayContaining([
+      { label: "ControversialFocus", value: "争议焦点内容" },
+      { label: "Identified", value: "法院认定内容" },
+      { label: "Ascertain", value: "法院查明内容" },
+      { label: "CriminalPunish", value: "刑事处罚内容" },
+      { label: "DefenseViewpoin", value: "辩护观点内容" },
+    ]))
+  })
+
   it("normalizes a single article nested in a stringified data field", () => {
-    const result = normalizePkulawResult("get_article", {
+    const result = normalizePkulawResult("get_law_item_content", {
       data: {
         data: JSON.stringify({
           Title: "中华人民共和国民法典",
@@ -80,6 +104,47 @@ describe("PKULAW result normalization", () => {
       content: "民法调整平等主体的自然人、法人和非法人组织之间的人身关系和财产关系。",
       sourceUrl: "https://example.com/article/2",
     })
+  })
+
+  it("renders the complete official law-item response as one detailed law result", () => {
+    const result = normalizePkulawResult("get_law_item_content", {
+      data: {
+        Message: "成功",
+        Data: {
+          Title: "中华人民共和国长江保护法",
+          Url: "[北大法宝](https://www.pkulaw.com/chl/example.html?way=mcp#tiao_93.0)",
+          Category: ["环境保护", "环保综合规定"],
+          DocumentNO: "中华人民共和国主席令第65号",
+          IssueDepartment: ["全国人大常委会"],
+          IssueDate: "2020.12.26",
+          ImplementDate: "2021.03.01",
+          TimelinessDic: ["现行有效"],
+          EffectivenessDic: ["法律"],
+          FullText: "第九十三条　违反本法规定，造成长江流域生态环境损害的，应当依法承担修复责任。",
+        },
+      },
+      text: null,
+    })
+
+    expect(result.items).toHaveLength(1)
+    expect(result.total).toBe(1)
+    expect(result.items[0]).toMatchObject({
+      title: "中华人民共和国长江保护法",
+      subtitle: "第九十三条",
+      badges: ["现行有效"],
+      content: "第九十三条　违反本法规定，造成长江流域生态环境损害的，应当依法承担修复责任。",
+      sourceUrl: "https://www.pkulaw.com/chl/example.html?way=mcp#tiao_93.0",
+    })
+    expect(result.items[0].metadata).toEqual(expect.arrayContaining([
+      { label: "法规分类", value: "环境保护、环保综合规定" },
+      { label: "文号", value: "中华人民共和国主席令第65号" },
+      { label: "发布机关", value: "全国人大常委会" },
+      { label: "发布日期", value: "2020.12.26" },
+      { label: "施行日期", value: "2021.03.01" },
+      { label: "时效性", value: "现行有效" },
+      { label: "效力位阶", value: "法律" },
+    ]))
+    expect(result.items[0].metadata).not.toContainEqual({ label: "Message", value: "成功" })
   })
 
   it("discovers URLs from undocumented link-like fields and embedded text", () => {

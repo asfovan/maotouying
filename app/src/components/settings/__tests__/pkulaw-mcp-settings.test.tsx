@@ -14,11 +14,11 @@ const services = [
     docUrl: "https://mcp.pkulaw.com/docs?doc=law-semantic",
   },
   {
-    id: "citation-validator",
-    displayName: "修正生成幻觉-法条",
-    description: "分析问答中的法条引用",
-    endpoint: "https://apim-gateway.pkulaw.com/pku_citation_validator/mcp",
-    docUrl: "https://mcp.pkulaw.com/docs?doc=citation-validator",
+    id: "fatiao",
+    displayName: "精准查找法条-关键词",
+    description: "按法规名称与数字条号查询权威原文",
+    endpoint: "https://apim-gateway.pkulaw.com/mcp-fatiao/mcp",
+    docUrl: "https://mcp.pkulaw.com/docs?doc=fatiao",
   },
 ]
 
@@ -58,7 +58,7 @@ describe("PkulawMcpSettingsContent", () => {
     expect(html).toContain("不调用真实工具")
     expect(html).toContain("检测全部服务")
     expect(html).toContain("检索法律法规-语义")
-    expect(html).toContain("修正生成幻觉-法条")
+    expect(html).toContain("精准查找法条-关键词")
     expect(html).toContain('type="password"')
     expect(html).toContain('aria-pressed="false"')
   })
@@ -82,7 +82,7 @@ describe("PkulawMcpSettingsContent", () => {
                 message: "MCP 初始化成功，发现 1 个工具",
               },
               {
-                serviceId: "citation-validator",
+                serviceId: "fatiao",
                 status: "forbidden",
                 endpoint: services[1].endpoint,
                 toolCount: 0,

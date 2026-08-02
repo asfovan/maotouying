@@ -58,14 +58,12 @@ export type PkulawMcpProbeRequest = {
 export type PkulawMcpToolName =
   | "get_law_list"
   | "search_article"
-  | "get_article"
   | "get_case_list"
   | "search_case"
   | "anhao_recognition"
   | "law_recognition"
   | "get_law_item_content"
   | "get_linked_content"
-  | "adjust_provisions"
 
 export type PkulawMcpCallRequest = {
   requestId: string

@@ -1,5 +1,6 @@
 import { marked } from "marked"
 import TurndownService from "turndown"
+import { expandPkulawVerificationForStaticHtml } from "@/lib/pkulaw-verification"
 
 const turndown = new TurndownService({
   headingStyle: "atx",
@@ -25,7 +26,10 @@ turndown.addRule("table", {
 })
 
 export async function markdownToHtml(markdown: string): Promise<string> {
-  return (await marked.parse(markdown, { async: false })) as string
+  return (await marked.parse(
+    expandPkulawVerificationForStaticHtml(markdown),
+    { async: false },
+  )) as string
 }
 
 export function htmlToMarkdown(html: string): string {

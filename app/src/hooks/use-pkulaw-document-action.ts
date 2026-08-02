@@ -47,7 +47,7 @@ export function usePkulawDocumentAction() {
       showToast("请先打开案件后再使用北大法宝文档动作", "warning")
       return null
     }
-    if (options.action === "adjust_provisions") {
+    if (options.action === "verify_provisions") {
       const access = getLlmAccessDecision()
       if (!access.allowed) {
         showToast(`${access.message} ${access.hint}`, "warning")
@@ -76,9 +76,13 @@ export function usePkulawDocumentAction() {
       if (useAppStore.getState().currentCase?.path !== currentCase.path) return result
       if (!result.changed || !result.outputPath) {
         showToast(
-          result.usedSelection
-            ? "所选内容中未识别到可转换的法规名称与条号，未生成新文档"
-            : "当前文档中未识别到可转换的法规名称与条号，未生成新文档",
+          options.action === "verify_provisions"
+            ? result.usedSelection
+              ? "所选内容中未识别到可校验的法条引用，未生成新文档"
+              : "当前文档中未识别到可校验的法条引用，未生成新文档"
+            : result.usedSelection
+              ? "所选内容中未识别到可转换的法规名称与条号，未生成新文档"
+              : "当前文档中未识别到可转换的法规名称与条号，未生成新文档",
           "info",
         )
         return result
@@ -102,13 +106,13 @@ export function usePkulawDocumentAction() {
       }
       useAppStore.getState().openFileTab(result.outputPath)
       showToast(
-        result.savedToVersionHistory
+        options.action === "verify_provisions"
           ? result.usedSelection
-            ? "已基于选区生成法宝超链文档，并保存转换前后版本"
-            : "已生成法宝超链文档，并保存转换前后版本"
+            ? "已基于选区生成法条校验文档，并保存校验前后版本"
+            : "已生成法条校验文档，并保存校验前后版本"
           : result.usedSelection
-            ? "已基于选区生成新 Markdown 文件"
-            : "已生成新 Markdown 文件",
+            ? "已基于选区生成法宝超链文档，并保存转换前后版本"
+            : "已生成法宝超链文档，并保存转换前后版本",
         "success",
       )
       return result

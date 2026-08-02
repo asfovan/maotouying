@@ -102,7 +102,7 @@ export async function invokePkulawTool<T extends PkulawMcpToolName>(
       requestId,
       accessToken,
       toolName,
-      arguments: argumentsValue as Record<string, unknown>,
+      arguments: argumentsValue as unknown as Record<string, unknown>,
     })
     if (
       useAuthStore.getState().generation !== authGeneration

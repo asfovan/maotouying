@@ -28,7 +28,7 @@
 | calendar | shadcn@4.1.2 base-nova/calendar | 已同步 | — | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | carousel | shadcn@4.14.0 base-nova/carousel + embla-carousel-react@8.6.0 | 已同步 | PHASE 7：共享 PDF 预览的按钮、拖拽/触控翻页、页码跳转、边界禁用及放大后滚动等待 PHASE 7 Windows 真机验收。 | 1 | 通过 shadcn CLI 同步上游结构，使用项目 Button、路径别名与 Lucide 图标，并将无障碍标签本地化为中文；PDF 消费者采用上一页/当前页/下一页三页窗口，避免整本 PDF 同时渲染。 |
 | checkbox | shadcn@4.1.2 base-nova/checkbox | 已同步 | PHASE 6：合同审查重点关注项 Checkbox 随 PHASE 6 Windows 真机验收。 | 1 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
-| collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 7 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
+| collapsible | shadcn@4.1.2 base-nova/collapsible | 已真机验证 | — | 8 | 同步上游结构并接入项目主题 token；保留既有业务 API。 |
 | combobox | @base-ui/react@1.6.0 combobox | 已同步 | — | 2 | 新增本地 Base UI Combobox 薄封装，用于聊天输入框 MCP 斜杠命令建议；业务组件不直接导入 Base UI，保留键盘、鼠标与受控高亮交互。 |
 | date-picker | shadcn@4.1.2 base-nova/date-picker | 已同步 | — | 1 | 基于 shadcn Date Picker 组合项目 Button、Popover 与 Calendar；接入中文日期格式、受控值和无动画弹层，避免选择日期时页面抖动。 |
 | dialog | shadcn@4.1.2 base-nova/dialog | 已同步 | PHASE 10：钱包快捷充值与会员续费属于设置窗口内的嵌套 Dialog；强制 Backdrop、遮罩层级、关闭行为与支付阶段切换随 PHASE 10 Windows 真机复验。 | 24 | 新增 sm/md/lg/xl/workspace 尺寸和 DialogBody；限制视口高度并固定 Header/Footer；遮罩复用全局 ui-modal-overlay 视觉，并强制渲染嵌套 Dialog Backdrop。 |

@@ -50,7 +50,6 @@ import { listDirectory } from "@/commands/fs"
 import type { PkulawMcpToolName } from "@/commands/pkulaw-mcp"
 import { invokePkulawTool } from "@/lib/pkulaw-mcp-client"
 import type {
-  GetArticleArguments,
   GetCaseListArguments,
   GetLawItemContentArguments,
   GetLawListArguments,
@@ -64,12 +63,10 @@ import { useAppStore } from "@/stores/app-store"
 
 type DirectSearchTool =
   | "get_law_list"
-  | "get_article"
   | "get_case_list"
   | "get_law_item_content"
 
 type LegalSearchMainTab = "law" | "case" | "article"
-type LegalSearchLawMode = "fuzzy" | "exact"
 
 const TOP_TAB_TRIGGER_CLASS =
   "z-10 h-7 flex-none rounded-full px-3 text-xs data-active:bg-transparent data-active:shadow-none"
@@ -267,22 +264,6 @@ function LawListForm({ value, onChange, onSubmit, onReset, loading }: FormProps<
   )
 }
 
-const EMPTY_ARTICLE: GetArticleArguments = { title: "", number: "" }
-
-function ArticleForm({ value, onChange, onSubmit, onReset, loading }: FormProps<GetArticleArguments>) {
-  return (
-    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
-      <Field label="法规名称" optional={false}>
-        <ClearableInput value={value.title} onValueChange={(title) => onChange({ ...value, title })} clearLabel="清空法规名称" placeholder="例如：民法典" />
-      </Field>
-      <Field label="中文条号" optional={false} hint="该工具使用中文条号，例如“第二条”“第五百七十七条”。">
-        <ClearableInput value={value.number} onValueChange={(number) => onChange({ ...value, number })} clearLabel="清空中文条号" placeholder="例如：第二条" />
-      </Field>
-      <FormActions canSubmit={Boolean(value.title.trim() && value.number.trim())} loading={loading} onReset={onReset} />
-    </form>
-  )
-}
-
 const EMPTY_CASE_LIST: GetCaseListArguments = { caseInput: {} }
 
 function CaseListForm({ value, onChange, onSubmit, onReset, loading }: FormProps<GetCaseListArguments>) {
@@ -320,18 +301,32 @@ function CaseListForm({ value, onChange, onSubmit, onReset, loading }: FormProps
   )
 }
 
-const EMPTY_LAW_ITEM: GetLawItemContentArguments = { title: "", tiao_num: 0 }
+interface LawItemFormValue {
+  title: string
+  tiaoNumber: string
+}
 
-function LawItemForm({ value, onChange, onSubmit, onReset, loading }: FormProps<GetLawItemContentArguments>) {
+const EMPTY_LAW_ITEM: LawItemFormValue = { title: "", tiaoNumber: "" }
+
+function LawItemForm({ value, onChange, onSubmit, onReset, loading }: FormProps<LawItemFormValue>) {
+  const normalizedTiaoNumber = value.tiaoNumber.trim()
+  const tiaoNumber = Number(normalizedTiaoNumber)
+  const canSubmit = Boolean(
+    value.title.trim()
+    && /^[1-9]\d*(?:\.\d+)?$/.test(normalizedTiaoNumber)
+    && !normalizedTiaoNumber.endsWith("0")
+    && Number.isFinite(tiaoNumber)
+    && tiaoNumber > 0,
+  )
   return (
     <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); onSubmit() }}>
       <Field label="法规名称" optional={false}>
         <ClearableInput value={value.title} onValueChange={(title) => onChange({ ...value, title })} clearLabel="清空法规名称" placeholder="例如：民法典" />
       </Field>
-      <Field label="阿拉伯数字条号" optional={false} hint="仅填写数字，例如 2、264、1077；不要填写“第一千零七十七条”。">
-        <ClearableInput type="number" min={1} step={1} value={value.tiao_num || ""} onValueChange={(number) => onChange({ ...value, tiao_num: Number.parseInt(number, 10) || 0 })} clearLabel="清空阿拉伯数字条号" placeholder="例如：1077" />
+      <Field label="阿拉伯数字条号" optional={false} hint="填写数字，例如 26；附加条文使用小数，例如 26.1 表示第二十六条之一。数字末尾不能是 0">
+        <ClearableInput type="text" inputMode="decimal" value={value.tiaoNumber} onValueChange={(tiaoNumber) => onChange({ ...value, tiaoNumber })} clearLabel="清空阿拉伯数字条号" placeholder="例如：26 或 26.1" />
       </Field>
-      <FormActions canSubmit={Boolean(value.title.trim() && Number.isInteger(value.tiao_num) && value.tiao_num > 0)} loading={loading} onReset={onReset} />
+      <FormActions canSubmit={canSubmit} loading={loading} onReset={onReset} />
     </form>
   )
 }
@@ -359,15 +354,12 @@ function FormActions({ canSubmit, loading, onReset }: { canSubmit: boolean; load
 
 export function LegalSearchPanel({ compact }: { compact: boolean }) {
   const [mainTab, setMainTab] = useState<LegalSearchMainTab>("law")
-  const [lawMode, setLawMode] = useState<LegalSearchLawMode>("fuzzy")
   const [lawList, setLawList] = useState<GetLawListArguments>(EMPTY_LAW_LIST)
-  const [article, setArticle] = useState<GetArticleArguments>(EMPTY_ARTICLE)
   const [caseList, setCaseList] = useState<GetCaseListArguments>(EMPTY_CASE_LIST)
-  const [lawItem, setLawItem] = useState<GetLawItemContentArguments>(EMPTY_LAW_ITEM)
+  const [lawItem, setLawItem] = useState<LawItemFormValue>(EMPTY_LAW_ITEM)
   const [saveDialog, setSaveDialog] = useState<ResultSaveDialogState | null>(null)
   const [requests, setRequests] = useState<Record<DirectSearchTool, RequestState>>({
     get_law_list: { ...EMPTY_REQUEST_STATE },
-    get_article: { ...EMPTY_REQUEST_STATE },
     get_case_list: { ...EMPTY_REQUEST_STATE },
     get_law_item_content: { ...EMPTY_REQUEST_STATE },
   })
@@ -382,7 +374,7 @@ export function LegalSearchPanel({ compact }: { compact: boolean }) {
     ? "get_case_list"
     : mainTab === "article"
       ? "get_law_item_content"
-      : lawMode === "exact" ? "get_article" : "get_law_list"
+      : "get_law_list"
   const activeRequest = requests[activeTool]
 
   const resultCount = activeRequest.result?.total
@@ -445,9 +437,8 @@ export function LegalSearchPanel({ compact }: { compact: boolean }) {
   async function runSearch<T extends DirectSearchTool>(
     tool: T,
     args: T extends "get_law_list" ? GetLawListArguments
-      : T extends "get_article" ? GetArticleArguments
-        : T extends "get_case_list" ? GetCaseListArguments
-          : GetLawItemContentArguments,
+      : T extends "get_case_list" ? GetCaseListArguments
+        : GetLawItemContentArguments,
     submittedLabel: string,
   ) {
     abortControllers.current[tool]?.abort()
@@ -521,9 +512,6 @@ export function LegalSearchPanel({ compact }: { compact: boolean }) {
         />
       )
     }
-    if (activeTool === "get_article") {
-      return <ArticleForm value={article} onChange={setArticle} loading={activeRequest.loading} onReset={() => setArticle(EMPTY_ARTICLE)} onSubmit={() => void runSearch("get_article", { title: article.title.trim(), number: article.number.trim() }, `${article.title.trim()} ${article.number.trim()}`)} />
-    }
     if (activeTool === "get_case_list") {
       return (
         <CaseListForm
@@ -550,8 +538,11 @@ export function LegalSearchPanel({ compact }: { compact: boolean }) {
         />
       )
     }
-    return <LawItemForm value={lawItem} onChange={setLawItem} loading={activeRequest.loading} onReset={() => setLawItem(EMPTY_LAW_ITEM)} onSubmit={() => void runSearch("get_law_item_content", { title: lawItem.title.trim(), tiao_num: lawItem.tiao_num }, `${lawItem.title.trim()} 第${lawItem.tiao_num}条`)} />
-  }, [activeRequest.loading, activeTool, article, caseList, lawItem, lawList])
+    return <LawItemForm value={lawItem} onChange={setLawItem} loading={activeRequest.loading} onReset={() => setLawItem(EMPTY_LAW_ITEM)} onSubmit={() => {
+      const tiaoNumber = Number(lawItem.tiaoNumber)
+      void runSearch("get_law_item_content", { title: lawItem.title.trim(), tiao_num: tiaoNumber }, `${lawItem.title.trim()} 条号 ${lawItem.tiaoNumber}`)
+    }} />
+  }, [activeRequest.loading, activeTool, caseList, lawItem, lawList])
 
   return (
     <div className="skills-reference-surface flex h-full min-h-0 flex-col overflow-hidden bg-[var(--skill-canvas)] text-[var(--skill-foreground)]">
@@ -573,22 +564,6 @@ export function LegalSearchPanel({ compact }: { compact: boolean }) {
             </TabsList>
           </Tabs>
 
-          {mainTab === "law" ? (
-            <Tabs
-              value={lawMode}
-              onValueChange={(value) => value && setLawMode(value as LegalSearchLawMode)}
-              className="ml-auto flex-none gap-0"
-            >
-              <TabsList
-                className="relative h-9 rounded-full bg-[var(--skill-muted)] p-1"
-                aria-label="法律法规检索方式"
-              >
-                <TabsIndicator className="rounded-full bg-[var(--skill-card)] shadow-[0_1px_3px_rgb(31_38_33_/_10%)]" />
-                <TabsTrigger value="fuzzy" className={TOP_TAB_TRIGGER_CLASS}>模糊查找</TabsTrigger>
-                <TabsTrigger value="exact" className={TOP_TAB_TRIGGER_CLASS}>精确查找</TabsTrigger>
-              </TabsList>
-            </Tabs>
-          ) : null}
         </div>
       </header>
 

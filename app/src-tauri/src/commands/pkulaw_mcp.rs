@@ -44,7 +44,7 @@ struct PkulawMcpServiceSpec {
     doc_url: &'static str,
 }
 
-const PKULAW_MCP_SERVICES: [PkulawMcpServiceSpec; 9] = [
+const PKULAW_MCP_SERVICES: [PkulawMcpServiceSpec; 8] = [
     PkulawMcpServiceSpec {
         id: "law-keyword",
         display_name: "检索法律法规-关键词",
@@ -101,13 +101,6 @@ const PKULAW_MCP_SERVICES: [PkulawMcpServiceSpec; 9] = [
         invoke_path: "/add-doc-link/mcp",
         doc_url: "https://mcp.pkulaw.com/docs?doc=21568f2c-db18-4e92-b717-a086e97032e6",
     },
-    PkulawMcpServiceSpec {
-        id: "citation-validator",
-        display_name: "修正生成幻觉-法条",
-        description: "分析问答中的法条与司法解释引用，返回权威条文内容及原文引用地址",
-        invoke_path: "/pku_citation_validator/mcp",
-        doc_url: "https://mcp.pkulaw.com/docs?doc=74407400-ba0d-4bf9-8fe3-0290e9106c40",
-    },
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,17 +109,13 @@ struct PkulawMcpToolSpec {
     service_id: &'static str,
 }
 
-const PKULAW_MCP_TOOLS: [PkulawMcpToolSpec; 10] = [
+const PKULAW_MCP_TOOLS: [PkulawMcpToolSpec; 8] = [
     PkulawMcpToolSpec {
         name: "get_law_list",
         service_id: "law-keyword",
     },
     PkulawMcpToolSpec {
         name: "search_article",
-        service_id: "law-semantic",
-    },
-    PkulawMcpToolSpec {
-        name: "get_article",
         service_id: "law-semantic",
     },
     PkulawMcpToolSpec {
@@ -152,10 +141,6 @@ const PKULAW_MCP_TOOLS: [PkulawMcpToolSpec; 10] = [
     PkulawMcpToolSpec {
         name: "get_linked_content",
         service_id: "doc-link",
-    },
-    PkulawMcpToolSpec {
-        name: "adjust_provisions",
-        service_id: "citation-validator",
     },
 ];
 
@@ -1525,11 +1510,14 @@ mod tests {
     #[test]
     fn exposes_the_fixed_official_service_allowlist() {
         let services = list_pkulaw_mcp_services();
-        assert_eq!(services.len(), 9);
+        assert_eq!(services.len(), 8);
         assert_eq!(services[0].id, "law-keyword");
         assert!(services.iter().all(|service| {
             service.endpoint.starts_with(PKULAW_MCP_GATEWAY) && service.endpoint.ends_with("/mcp")
         }));
+        assert!(find_tool_spec("adjust_provisions").is_none());
+        assert!(find_tool_spec("get_article").is_none());
+        assert!(find_tool_spec("get_law_item_content").is_some());
     }
 
     #[test]
@@ -1635,7 +1623,7 @@ mod tests {
 
     #[test]
     fn aggregates_probe_status_by_success_and_access_failures() {
-        let connected = vec![result(PkulawMcpServiceProbeStatus::Success); 9];
+        let connected = vec![result(PkulawMcpServiceProbeStatus::Success); 8];
         assert_eq!(
             aggregate_probe_status(&connected),
             PkulawMcpProbeStatus::Connected
@@ -1648,25 +1636,25 @@ mod tests {
             PkulawMcpProbeStatus::Partial
         );
 
-        let unauthorized = vec![result(PkulawMcpServiceProbeStatus::Unauthorized); 9];
+        let unauthorized = vec![result(PkulawMcpServiceProbeStatus::Unauthorized); 8];
         assert_eq!(
             aggregate_probe_status(&unauthorized),
             PkulawMcpProbeStatus::Unauthorized
         );
 
-        let no_access = vec![result(PkulawMcpServiceProbeStatus::Forbidden); 9];
+        let no_access = vec![result(PkulawMcpServiceProbeStatus::Forbidden); 8];
         assert_eq!(
             aggregate_probe_status(&no_access),
             PkulawMcpProbeStatus::NoAccess
         );
 
-        let network_error = vec![result(PkulawMcpServiceProbeStatus::NetworkError); 9];
+        let network_error = vec![result(PkulawMcpServiceProbeStatus::NetworkError); 8];
         assert_eq!(
             aggregate_probe_status(&network_error),
             PkulawMcpProbeStatus::NetworkError
         );
 
-        let server_error = vec![result(PkulawMcpServiceProbeStatus::ServerError); 9];
+        let server_error = vec![result(PkulawMcpServiceProbeStatus::ServerError); 8];
         assert_eq!(
             aggregate_probe_status(&server_error),
             PkulawMcpProbeStatus::ServerError

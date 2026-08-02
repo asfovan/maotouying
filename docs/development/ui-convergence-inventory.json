@@ -261,6 +261,7 @@
         "src/components/evidence/evidence-book-setup.tsx",
         "src/components/layout/background-tasks-indicator.tsx",
         "src/components/layout/customer-service-contact-indicator.tsx",
+        "src/components/markdown/pkulaw-verification-card.tsx",
         "src/components/settings/provider-key-row.tsx",
         "src/components/settings/settings-view.tsx",
         "src/components/skills/skill-editor-panel.tsx"

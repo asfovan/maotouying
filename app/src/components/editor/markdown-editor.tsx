@@ -308,7 +308,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
     return plainSelectionRef.current
   }
 
-  async function handlePkulawAction(action: "adjust_provisions" | "get_linked_content") {
+  async function handlePkulawAction(action: "verify_provisions" | "get_linked_content") {
     const latestContent = isEditing && isMarkdownFile && markdownEditMode === "rich"
       ? getLatestRichMarkdown()
       : content

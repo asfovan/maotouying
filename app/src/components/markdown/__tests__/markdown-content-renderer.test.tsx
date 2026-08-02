@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { MarkdownContentRenderer } from "@/components/markdown/markdown-content-renderer"
+import { serializePkulawVerification } from "@/lib/pkulaw-verification"
 
 describe("MarkdownContentRenderer", () => {
   it("parses bold labels followed immediately by CJK text", () => {
@@ -50,5 +51,49 @@ describe("MarkdownContentRenderer", () => {
     expect(html).toContain("var(--markdown-blockquote-background")
     expect(html).toContain("var(--markdown-table-header-background")
     expect(html).toContain("var(--markdown-table-border")
+  })
+
+  it("renders persisted PKULAW verification blocks as linked status cards", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer
+        content={serializePkulawVerification({
+          version: 1,
+          status: "different",
+          title: "中华人民共和国民法典",
+          articleNumber: "第二条",
+          claimedText: "文档中的法条表述。",
+          originalText: "第二条　北大法宝权威原文。",
+          sourceUrl: "https://www.pkulaw.com/chl/example.html?tiao=2",
+          reason: "文档遗漏了重要适用条件。",
+        })}
+      />,
+    )
+
+    expect(html).toContain('data-pkulaw-verification="different"')
+    expect(html).toContain("存在差异")
+    expect(html).toContain("文档中的法条表述")
+    expect(html).toContain("北大法宝权威原文")
+    expect(html).toContain('href="https://www.pkulaw.com/chl/example.html?tiao=2"')
+    expect(html).toContain("underline")
+  })
+
+  it("folds long authority text and falls back to code for a malformed marker", () => {
+    const longText = "权威法条原文。".repeat(60)
+    const valid = serializePkulawVerification({
+      version: 1,
+      status: "citation-only",
+      title: "中华人民共和国民法典",
+      articleNumber: "第五百七十七条",
+      originalText: longText,
+      reason: "文档仅包含法规名称和条号。",
+    })
+    const malformed = "```pkulaw-verification\n{not-json}\n```"
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer content={`${valid}\n\n${malformed}`} />,
+    )
+
+    expect(html).toContain("展开权威原文")
+    expect(html).toContain("language-pkulaw-verification")
+    expect(html).toContain("{not-json}")
   })
 })

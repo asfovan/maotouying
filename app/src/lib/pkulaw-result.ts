@@ -182,11 +182,17 @@ const URL_KEYS = [
 const METADATA_FIELDS: Array<{ label: string; keys: readonly string[] }> = [
   { label: "法院", keys: ["court", "Court", "court_name", "courtName", "CourtName", "courthouse_name", "法院"] },
   { label: "裁判日期", keys: ["decision_date", "decisionDate", "DecisionDate", "judgment_date", "last_instance_date", "lastInstanceDate", "LastInstanceDate", "裁判日期", "审结日期"] },
+  { label: "ControversialFocus", keys: ["ControversialFocus", "controversialFocus", "controversial_focus"] },
+  { label: "Identified", keys: ["Identified", "identified"] },
+  { label: "Ascertain", keys: ["Ascertain", "ascertain"] },
+  { label: "CriminalPunish", keys: ["CriminalPunish", "criminalPunish", "criminal_punish"] },
+  { label: "DefenseViewpoin", keys: ["DefenseViewpoin", "DefenseViewpoint", "defenseViewpoin", "defenseViewpoint", "defense_viewpoint"] },
+  { label: "法规分类", keys: ["category", "Category", "law_category", "lawCategory", "LawCategory", "法规分类"] },
   { label: "发布机关", keys: ["issue_department", "issueDepartment", "IssueDepartment", "department", "Department", "发布机关"] },
   { label: "发布日期", keys: ["issue_date", "issueDate", "IssueDate", "publish_date", "publishDate", "发布日期", "公布日期"] },
   { label: "施行日期", keys: ["implement_date", "implementDate", "ImplementDate", "实施日期", "施行日期"] },
-  { label: "时效性", keys: ["timeliness", "Timeliness", "时效性"] },
-  { label: "效力位阶", keys: ["effectiveness", "Effectiveness", "效力位阶"] },
+  { label: "时效性", keys: ["timeliness", "Timeliness", "TimelinessDic", "时效性"] },
+  { label: "效力位阶", keys: ["effectiveness", "Effectiveness", "EffectivenessDic", "效力位阶"] },
   { label: "参照级别", keys: ["case_grade", "caseGrade", "CaseGrade", "参照级别"] },
   { label: "文书类型", keys: ["doc_type", "docType", "DocType", "document_attr", "documentAttr", "DocumentAttr", "文书类型"] },
   { label: "案件类型", keys: ["case_type", "caseType", "CaseType", "case_class_name", "caseClassName", "CaseClassName", "案件类型"] },
@@ -209,6 +215,10 @@ const KNOWN_DISPLAY_KEYS = new Set<string>([
   "Code",
   "status",
   "Status",
+  "message",
+  "Message",
+  "description",
+  "Description",
 ])
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -369,12 +379,18 @@ function fallbackMetadata(record: Record<string, unknown>) {
     .map(([label, value]) => ({ label, value: asDisplayString(value)! }))
 }
 
+function articleNumberFromContent(content: string | undefined) {
+  if (!content) return undefined
+  return /^\s*(第[〇零一二两三四五六七八九十百千万亿\d]+条(?:之[〇零一二两三四五六七八九十百千万亿\d]+)?)/
+    .exec(content)?.[1]
+}
+
 function normalizeItem(value: unknown, index: number, toolName: PkulawMcpToolName): PkulawResultItem {
   const parsed = parseEmbeddedJson(value)
   if (typeof parsed === "string") {
     return {
       id: `${toolName}-${index}`,
-      title: toolName === "get_article" || toolName === "get_law_item_content" ? "法条原文" : `结果 ${index + 1}`,
+      title: toolName === "get_law_item_content" ? "法条原文" : `结果 ${index + 1}`,
       content: parsed,
     }
   }
@@ -385,7 +401,7 @@ function normalizeItem(value: unknown, index: number, toolName: PkulawMcpToolNam
   const record = flattenItemRecord(rawRecord)
 
   const badges = [
-    firstString(record, ["timeliness", "Timeliness", "时效性"]),
+    firstString(record, ["timeliness", "Timeliness", "TimelinessDic", "时效性"]),
     firstString(record, ["case_grade", "caseGrade", "CaseGrade", "参照级别"]),
     firstString(record, ["doc_type", "docType", "DocType", "document_attr", "documentAttr", "DocumentAttr", "文书类型"]),
   ].filter((item): item is string => Boolean(item))
@@ -395,18 +411,21 @@ function normalizeItem(value: unknown, index: number, toolName: PkulawMcpToolNam
     return item ? [{ label, value: item }] : []
   })
   const extraMetadata = fallbackMetadata(record)
+  const content = firstString(record, CONTENT_KEYS)
+  const subtitle = firstString(record, SUBTITLE_KEYS)
+    ?? (toolName === "get_law_item_content" ? articleNumberFromContent(content) : undefined)
 
   return {
     id: firstString(record, ["id", "Id", "gid", "Gid", "unique_id", "uniqueId", "case_id", "caseId", "law_id", "lawId"])
       ?? `${toolName}-${index}`,
     title: firstString(record, TITLE_KEYS) ?? `结果 ${index + 1}`,
-    subtitle: firstString(record, SUBTITLE_KEYS),
+    subtitle,
     badges: badges.length > 0 ? [...new Set(badges)] : undefined,
     metadata: metadata.length > 0 || extraMetadata.length > 0
       ? [...metadata, ...extraMetadata].slice(0, 10)
       : undefined,
     excerpt: firstString(record, EXCERPT_KEYS),
-    content: firstString(record, CONTENT_KEYS),
+    content,
     sourceUrl: firstUrl(record),
     raw: record,
   }
@@ -430,13 +449,14 @@ export function normalizePkulawResult(
   const discovered = findItems(payload)
   const record = asRecord(payload)
   const singleObjectTools: PkulawMcpToolName[] = [
-    "get_article",
     "get_law_item_content",
     "get_linked_content",
   ]
-  const items = discovered.length > 0
-    ? discovered.map((item, index) => normalizeItem(item, index, toolName))
-    : record && (singleObjectTools.includes(toolName) || looksLikeResultRecord(record))
+  const items = record && toolName === "get_law_item_content"
+    ? [normalizeItem(record, 0, toolName)]
+    : discovered.length > 0
+      ? discovered.map((item, index) => normalizeItem(item, index, toolName))
+      : record && (singleObjectTools.includes(toolName) || looksLikeResultRecord(record))
       ? [normalizeItem(record, 0, toolName)]
       : []
   const reportedTotal = findTotal(payload)

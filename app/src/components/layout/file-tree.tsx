@@ -700,7 +700,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                           const filePath = menu.node.path
                           setMenu(null)
                           void pkulawDocumentAction.run({
-                            action: "adjust_provisions",
+                            action: "verify_provisions",
                             filePath,
                           })
                         }}

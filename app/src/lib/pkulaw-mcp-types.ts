@@ -21,11 +21,6 @@ export interface SearchArticleArguments {
   size?: number
 }
 
-export interface GetArticleArguments {
-  title: string
-  number: string
-}
-
 export interface GetCaseListArguments {
   caseInput: {
     Title?: string
@@ -63,32 +58,15 @@ export interface GetLinkedContentArguments {
   message: string
 }
 
-export interface ProvisionReference {
-  title: string
-  article_number: string
-}
-
-export interface ProvisionAnswerReference extends ProvisionReference {
-  text: string
-}
-
-export interface AdjustProvisionsArguments {
-  userlaw?: ProvisionReference[]
-  answerlaw?: ProvisionAnswerReference[]
-  prompt?: string
-}
-
 export interface PkulawToolArgumentsMap {
   get_law_list: GetLawListArguments
   search_article: SearchArticleArguments
-  get_article: GetArticleArguments
   get_case_list: GetCaseListArguments
   search_case: SearchCaseArguments
   anhao_recognition: RecognitionArguments
   law_recognition: RecognitionArguments
   get_law_item_content: GetLawItemContentArguments
   get_linked_content: GetLinkedContentArguments
-  adjust_provisions: AdjustProvisionsArguments
 }
 
 export type PkulawToolArguments<T extends PkulawMcpToolName> =

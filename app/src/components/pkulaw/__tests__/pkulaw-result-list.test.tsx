@@ -44,6 +44,28 @@ describe("PkulawResultList", () => {
     expect(html).toContain("保存检索结果到笔记")
   })
 
+  it("renders detailed judicial-case fields full width and clamps them to four lines", () => {
+    const html = renderToStaticMarkup(
+      <PkulawResultList
+        result={{
+          items: [{
+            id: "case-1",
+            title: "测试案例",
+            sourceUrl: "https://example.com/case/1",
+            metadata: [
+              { label: "ControversialFocus", value: "很长的争议焦点内容" },
+              { label: "法院", value: "测试法院" },
+            ],
+          }],
+        }}
+      />,
+    )
+
+    expect(html).toContain("sm:col-span-2")
+    expect(html).toContain("line-clamp-4")
+    expect(html).toContain('href="https://example.com/case/1"')
+  })
+
   it("renders an unparsed text fallback as a normal result row", () => {
     const html = renderToStaticMarkup(
       <PkulawResultList

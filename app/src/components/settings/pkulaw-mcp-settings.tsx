@@ -306,7 +306,7 @@ export function PkulawMcpSettingsContent({
           <div>
             <h2 className="text-lg font-semibold">北大法宝</h2>
             <p className="mt-1 text-xs leading-5 text-muted-foreground">
-              保存当前猫头鹰账号的 Access Token，并检测 9 个 MCP 服务的初始化与工具列表链路。
+              保存当前猫头鹰账号的 Access Token，并检测 8 个 MCP 服务的初始化与工具列表链路。
             </p>
           </div>
           <Button
@@ -462,7 +462,7 @@ function InlineMessage({ kind, message }: { kind: "saved" | "error"; message: st
 const PROBE_SUMMARIES: Record<PkulawMcpProbeStatus, { label: string; detail: string; variant: "success" | "warning" | "destructive" | "neutral" }> = {
   connected: {
     label: "链路通畅",
-    detail: "9 个服务均已通过标准握手或官方兼容模式返回工具列表。",
+    detail: "8 个服务均已通过标准握手或官方兼容模式返回工具列表。",
     variant: "success",
   },
   partial: {
