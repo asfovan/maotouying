@@ -707,7 +707,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                       >
                         <ShieldCheck className="h-4 w-4" />
-                        修正生成幻觉
+                        法条校验
                       </Button>
                       <Button unstyled
                         variant="ghost"
@@ -725,7 +725,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                       >
                         <Link2 className="h-4 w-4" />
-                        法宝超链
+                        生成法条链接
                       </Button>
                     </>
                   ) : null}

@@ -12,6 +12,7 @@ export interface BackgroundTask {
     | "contract-review"
     | "timeline"
     | "batch-analysis"
+    | "pkulaw-document"
   label: string
   sourceFilePath: string
   status: BackgroundTaskStatus

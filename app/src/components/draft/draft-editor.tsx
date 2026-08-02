@@ -27,6 +27,10 @@ import {
 } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { PkulawMarkdownActions } from "@/components/editor/pkulaw-markdown-actions"
+import {
+  PkulawSelectionActions,
+  readPkulawSelectionWithin,
+} from "@/components/editor/pkulaw-selection-actions"
 import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
 import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
 
@@ -57,6 +61,7 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
   const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
   const plainSelectionRef = useRef<PlainTextSelection | null>(null)
   const documentContentRef = useRef<HTMLDivElement | null>(null)
+  const previewSelectionRef = useRef<PkulawMarkdownSelection | null>(null)
   const [activeFilePath, setActiveFilePath] = useState(filePath)
   const [content, setContent] = useState("")
   const [dirty, setDirty] = useState(false)
@@ -79,7 +84,7 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
     useState<ComponentType<MilkdownEditorProps> | null>(null)
   const [milkdownLoadError, setMilkdownLoadError] = useState("")
   const [milkdownRuntimeError, setMilkdownRuntimeError] = useState("")
-  const pkulawDocumentAction = usePkulawDocumentAction()
+  const pkulawDocumentAction = usePkulawDocumentAction(activeFilePath)
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
@@ -96,6 +101,7 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
 
   useEffect(() => {
     activeFileRef.current = activeFilePath
+    previewSelectionRef.current = null
   }, [activeFilePath])
 
   useEffect(() => {
@@ -296,10 +302,8 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
 
   function getPkulawSelection(): PkulawMarkdownSelection | null {
     if (!isEditing) {
-      const selection = window.getSelection()
-      const anchor = selection?.anchorNode
-      const text = selection?.toString() ?? ""
-      return anchor && text && documentContentRef.current?.contains(anchor) ? { text } : null
+      return previewSelectionRef.current
+        ?? readPkulawSelectionWithin(documentContentRef.current)
     }
     if (isMarkdownFile && markdownEditMode === "rich") {
       const text = milkdownHandleRef.current?.getSelectionMarkdown()
@@ -308,15 +312,24 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
     return plainSelectionRef.current
   }
 
-  async function handlePkulawAction(action: "verify_provisions" | "get_linked_content") {
+  async function handlePkulawAction(
+    action: "verify_provisions" | "get_linked_content",
+    selectionOverride?: PkulawMarkdownSelection | null,
+  ) {
     const latestContent = isEditing && isMarkdownFile && markdownEditMode === "rich"
       ? getLatestRichMarkdown()
       : content
+    if (dirty || latestContent !== content) {
+      const persisted = await persistMarkdown(latestContent)
+      if (!persisted) return
+    }
+    const selection = selectionOverride ?? getPkulawSelection()
+    previewSelectionRef.current = null
     await pkulawDocumentAction.run({
       action,
       filePath: activeFilePath,
       content: latestContent,
-      selection: getPkulawSelection(),
+      selection,
     })
   }
 
@@ -466,11 +479,14 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
           <>
             {isMarkdownFile ? (
               <PkulawMarkdownActions
-                disabled={loading}
+                disabled={loading || saving}
                 runningAction={pkulawDocumentAction.runningAction}
                 status={pkulawDocumentAction.status}
                 onCancel={pkulawDocumentAction.cancel}
                 onRun={handlePkulawAction}
+                onCaptureSelection={() => {
+                  previewSelectionRef.current = readPkulawSelectionWithin(documentContentRef.current)
+                }}
               />
             ) : null}
             <MarkdownDocumentActions
@@ -489,7 +505,14 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div ref={documentContentRef} className="flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
+        <div ref={documentContentRef} className="relative flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
+          <PkulawSelectionActions
+            containerRef={documentContentRef}
+            enabled={!isEditing && isMarkdownFile && !loading}
+            disabled={pkulawDocumentAction.runningAction !== null || saving}
+            runningAction={pkulawDocumentAction.runningAction}
+            onRun={handlePkulawAction}
+          />
           {loading ? (
             <div className="flex min-h-0 flex-1 items-center justify-center gap-2 bg-[#FAF9F5] text-sm text-muted-foreground">
               <Loader2 className="h-4 w-4 animate-spin" />

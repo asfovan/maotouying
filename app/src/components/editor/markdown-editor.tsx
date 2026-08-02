@@ -27,6 +27,10 @@ import {
 } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { PkulawMarkdownActions } from "@/components/editor/pkulaw-markdown-actions"
+import {
+  PkulawSelectionActions,
+  readPkulawSelectionWithin,
+} from "@/components/editor/pkulaw-selection-actions"
 import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
 import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
 
@@ -58,6 +62,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   const milkdownHandleRef = useRef<MilkdownEditorHandle | null>(null)
   const plainSelectionRef = useRef<PlainTextSelection | null>(null)
   const documentContentRef = useRef<HTMLDivElement | null>(null)
+  const previewSelectionRef = useRef<PkulawMarkdownSelection | null>(null)
   const [activeFilePath, setActiveFilePath] = useState(filePath)
   const [content, setContent] = useState("")
   const [dirty, setDirty] = useState(false)
@@ -80,7 +85,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
     useState<ComponentType<MilkdownEditorProps> | null>(null)
   const [milkdownLoadError, setMilkdownLoadError] = useState("")
   const [milkdownRuntimeError, setMilkdownRuntimeError] = useState("")
-  const pkulawDocumentAction = usePkulawDocumentAction()
+  const pkulawDocumentAction = usePkulawDocumentAction(activeFilePath)
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
@@ -97,6 +102,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
 
   useEffect(() => {
     activeFileRef.current = activeFilePath
+    previewSelectionRef.current = null
   }, [activeFilePath])
 
   useEffect(() => {
@@ -296,10 +302,8 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
 
   function getPkulawSelection(): PkulawMarkdownSelection | null {
     if (!isEditing) {
-      const selection = window.getSelection()
-      const anchor = selection?.anchorNode
-      const text = selection?.toString() ?? ""
-      return anchor && text && documentContentRef.current?.contains(anchor) ? { text } : null
+      return previewSelectionRef.current
+        ?? readPkulawSelectionWithin(documentContentRef.current)
     }
     if (isMarkdownFile && markdownEditMode === "rich") {
       const text = milkdownHandleRef.current?.getSelectionMarkdown()
@@ -308,15 +312,24 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
     return plainSelectionRef.current
   }
 
-  async function handlePkulawAction(action: "verify_provisions" | "get_linked_content") {
+  async function handlePkulawAction(
+    action: "verify_provisions" | "get_linked_content",
+    selectionOverride?: PkulawMarkdownSelection | null,
+  ) {
     const latestContent = isEditing && isMarkdownFile && markdownEditMode === "rich"
       ? getLatestRichMarkdown()
       : content
+    if (dirty || latestContent !== content) {
+      const persisted = await handleSave()
+      if (!persisted) return
+    }
+    const selection = selectionOverride ?? getPkulawSelection()
+    previewSelectionRef.current = null
     await pkulawDocumentAction.run({
       action,
       filePath: activeFilePath,
       content: latestContent,
-      selection: getPkulawSelection(),
+      selection,
     })
   }
 
@@ -362,7 +375,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
 
   async function handleSave() {
     if (isLoadingContent) {
-      return
+      return false
     }
 
     const nextContent =
@@ -398,8 +411,10 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
         setSaved(false)
         savedResetTimerRef.current = null
       }, 2000)
+      return true
     } catch (saveError) {
       setError(`保存失败：${String(saveError)}`)
+      return false
     } finally {
       setSaving(false)
     }
@@ -484,17 +499,20 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
         showMarkdownModeToggle={isMarkdownFile}
         editToggleAriaLabel="切换编辑模式"
         onViewModeChange={handleViewModeChange}
-        onSave={handleSave}
+        onSave={async () => { await handleSave() }}
         saveDisabled={saving || !dirty || isLoadingContent}
         extraActions={
           <>
             {isMarkdownFile ? (
               <PkulawMarkdownActions
-                disabled={isLoadingContent}
+                disabled={isLoadingContent || saving}
                 runningAction={pkulawDocumentAction.runningAction}
                 status={pkulawDocumentAction.status}
                 onCancel={pkulawDocumentAction.cancel}
                 onRun={handlePkulawAction}
+                onCaptureSelection={() => {
+                  previewSelectionRef.current = readPkulawSelectionWithin(documentContentRef.current)
+                }}
               />
             ) : null}
             <MarkdownDocumentActions
@@ -513,7 +531,14 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
       />
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div ref={documentContentRef} className="flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
+        <div ref={documentContentRef} className="relative flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
+          <PkulawSelectionActions
+            containerRef={documentContentRef}
+            enabled={!isEditing && isMarkdownFile && !isLoadingContent}
+            disabled={pkulawDocumentAction.runningAction !== null || saving}
+            runningAction={pkulawDocumentAction.runningAction}
+            onRun={handlePkulawAction}
+          />
           {isLoadingContent ? (
             <div className="flex min-h-0 flex-1 items-center justify-center bg-[#FAF9F5] text-sm text-muted-foreground">
               <div className="flex items-center gap-2">
@@ -548,7 +573,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
                 value={content}
                 flatWorkspaceSurface
                 onChange={handleContentChange}
-                onSave={handleSave}
+                onSave={async () => { await handleSave() }}
                 onSelectionChange={(selection) => { plainSelectionRef.current = selection }}
               />
             )

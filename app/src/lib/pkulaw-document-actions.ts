@@ -1,4 +1,4 @@
-import { fileExists, readFile, writeCaseFile } from "@/commands/fs"
+import { getFileFingerprint, readFile, writeCaseFileIfFingerprint } from "@/commands/fs"
 import { marked } from "marked"
 import type { PkulawMcpCallResult } from "@/commands/pkulaw-mcp"
 import { invokePkulawTool } from "@/lib/pkulaw-mcp-client"
@@ -14,8 +14,6 @@ import {
   type PkulawVerificationRecord,
   type PkulawVerificationStatus,
 } from "@/lib/pkulaw-verification"
-import { saveVersionContent } from "@/lib/draft-versions"
-import { dirname, getFileStem, joinPath } from "@/lib/path-utils"
 import { getEditorDocumentSnapshot } from "@/stores/editor-session-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
@@ -33,7 +31,6 @@ export interface PkulawDocumentActionResult {
   outputPath: string | null
   usedSelection: boolean
   changed: boolean
-  savedToVersionHistory: boolean
 }
 
 const MAX_TOOL_INPUT_BYTES = 1_750_000
@@ -640,37 +637,13 @@ async function addPkulawLinks(
   signal: AbortSignal,
   onStatus?: (status: string) => void,
 ) {
-  onStatus?.("正在调用北大法宝生成超链...")
+  onStatus?.("正在调用北大法宝生成法条链接...")
   const result = await invokePkulawTool("get_linked_content", { message: source }, { signal })
   const linked = extractPkulawMarkdown(result)
   if (source.length >= 1_000 && linked.length < source.length * 0.5) {
-    throw new Error("法宝超链结果明显短于原文，已停止保存以避免内容丢失")
+    throw new Error("生成法条链接的结果明显短于原文，已停止保存以避免内容丢失")
   }
   return linked
-}
-
-async function writeNewOutputFile(
-  casePath: string,
-  filePath: string,
-  suffix: string,
-  content: string,
-) {
-  const directory = dirname(filePath)
-  const stem = getFileStem(filePath)
-  for (let attempt = 1; attempt <= 100; attempt += 1) {
-    const collisionSuffix = attempt === 1 ? "" : `-${attempt}`
-    const candidate = joinPath(directory, `${stem}-${suffix}${collisionSuffix}.md`)
-    if (await fileExists(candidate)) continue
-    try {
-      await writeCaseFile(casePath, candidate, content, false)
-      return candidate
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error)
-      if (message.includes("FILE_EXISTS")) continue
-      throw error
-    }
-  }
-  throw new Error("无法生成不冲突的输出文件名")
 }
 
 export async function runPkulawDocumentAction(options: {
@@ -688,7 +661,15 @@ export async function runPkulawDocumentAction(options: {
   if (!/\.md$/i.test(safeFilePath)) throw new Error("北大法宝文档动作仅支持 Markdown 文件")
   throwIfAborted(signal)
   const snapshot = getEditorDocumentSnapshot(casePath, safeFilePath)
-  const content = options.content ?? snapshot?.content ?? await readFile(safeFilePath)
+  if (snapshot && options.content === undefined) {
+    throw new Error("当前文档存在未保存修改，请先保存后再执行北大法宝操作")
+  }
+  const expectedFingerprint = await getFileFingerprint(safeFilePath)
+  const diskContent = await readFile(safeFilePath)
+  const content = options.content ?? diskContent
+  if (options.content !== undefined && options.content !== diskContent) {
+    throw new Error("当前页面内容尚未保存或文件已发生变化，请保存并刷新后重试")
+  }
   if (!content.trim()) throw new Error("当前 Markdown 内容为空")
   const resolvedSelection = resolvePkulawMarkdownSelection(content, options.selection)
   const selection = action === "verify_provisions" && resolvedSelection
@@ -711,25 +692,22 @@ export async function runPkulawDocumentAction(options: {
       outputPath: null,
       usedSelection: Boolean(selection),
       changed: false,
-      savedToVersionHistory: false,
     }
   }
   const output = selection
     ? `${content.slice(0, selection.start)}${transformed}${content.slice(selection.end)}`
     : transformed
-  const suffix = action === "get_linked_content" ? "法宝超链" : "法条校验"
-  onStatus?.("正在保存新 Markdown 文件...")
-  const outputPath = await writeNewOutputFile(casePath, safeFilePath, suffix, output)
-  const savedToVersionHistory = true
-  const versionPrefix = action === "get_linked_content" ? "法宝超链 · 转换" : "法条校验 · 校验"
-  onStatus?.(action === "get_linked_content" ? "正在保存转换前后版本..." : "正在保存校验前后版本...")
-  await saveVersionContent(outputPath, `${versionPrefix}前`, content)
-  await saveVersionContent(outputPath, `${versionPrefix}后`, output)
+  onStatus?.("正在更新原 Markdown 文件...")
+  await writeCaseFileIfFingerprint(
+    casePath,
+    safeFilePath,
+    output,
+    expectedFingerprint,
+  )
   return {
     action,
-    outputPath,
+    outputPath: safeFilePath,
     usedSelection: Boolean(selection),
     changed: true,
-    savedToVersionHistory,
   }
 }

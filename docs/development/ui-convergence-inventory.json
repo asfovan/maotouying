@@ -166,6 +166,7 @@
         "src/components/editor/markdown-version-panel.tsx",
         "src/components/editor/pdf-canvas-preview.tsx",
         "src/components/editor/pdf-preview-states.tsx",
+        "src/components/editor/pkulaw-selection-actions.tsx",
         "src/components/error-boundary.tsx",
         "src/components/evidence/evidence-action-icon-button.tsx",
         "src/components/evidence/evidence-book-catalog.tsx",
