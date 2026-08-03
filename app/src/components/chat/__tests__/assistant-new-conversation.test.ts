@@ -20,10 +20,13 @@ describe("assistant new conversation", () => {
   })
 
   it("provides several rotating greetings and factual product tips", () => {
-    for (const greetings of Object.values(ASSISTANT_GREETINGS)) {
-      expect(greetings.length).toBeGreaterThanOrEqual(5)
-    }
+    expect(ASSISTANT_GREETINGS.morning).toHaveLength(11)
+    expect(ASSISTANT_GREETINGS.afternoon).toHaveLength(10)
+    expect(ASSISTANT_GREETINGS.evening).toHaveLength(10)
+    expect(ASSISTANT_GREETINGS.late).toHaveLength(10)
     expect(ASSISTANT_WELCOME_TIPS).toContain("历史会话按案件保存，随时可以回来继续")
+    expect(ASSISTANT_WELCOME_TIPS).toContain("输入 /fabao，可直接查询案例、案号、法规和法条原文")
+    expect(ASSISTANT_WELCOME_TIPS).toContain("示例：/fabao 用人单位违法解除劳动合同，劳动者可以主张哪些赔偿或补偿？")
     expect(ASSISTANT_WELCOME_TIPS.some((tip) => tip.includes("输入 @"))).toBe(false)
   })
 

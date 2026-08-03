@@ -1,5 +1,5 @@
 import { useState } from "react"
-import { ChevronDown, Headset, LoaderCircle } from "lucide-react"
+import { ChevronDown, LoaderCircle, MessagesSquare } from "lucide-react"
 import {
   Collapsible,
   CollapsibleContent,
@@ -21,11 +21,11 @@ export function CustomerServiceContactIndicator({ collapsed }: { collapsed: bool
         <Tooltip>
           <TooltipTrigger
             className="flex size-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground"
-            aria-label="客服 QQ 群"
+            aria-label="交流群"
           >
-            <Headset className="size-5" aria-hidden="true" />
+            <MessagesSquare className="size-5" aria-hidden="true" />
           </TooltipTrigger>
-          <TooltipContent side="right">客服 QQ 群</TooltipContent>
+          <TooltipContent side="right">交流群</TooltipContent>
         </Tooltip>
       </div>
     )
@@ -38,8 +38,8 @@ export function CustomerServiceContactIndicator({ collapsed }: { collapsed: bool
       className="mb-1 w-full shrink-0 rounded-md border border-[#E4DDD1] bg-[#F2EEE6] p-1 dark:border-border dark:bg-muted"
     >
       <CollapsibleTrigger className="flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-muted-foreground transition-colors hover:text-foreground">
-        <Headset className="size-3.5 shrink-0" aria-hidden="true" />
-        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">客服 QQ 群</span>
+        <MessagesSquare className="size-3.5 shrink-0" aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate text-xs font-medium text-foreground">交流群</span>
         {isLoading && !data ? (
           <LoaderCircle className="size-3.5 shrink-0 animate-spin" aria-hidden="true" />
         ) : (
@@ -64,7 +64,7 @@ export function CustomerServiceContactIndicator({ collapsed }: { collapsed: bool
               </div>
             ) : (
               <p className="break-words leading-5">
-                {error ? `无法加载客服 QQ 群：${error}` : "暂未配置客服 QQ 群"}
+                {error ? `无法加载交流群：${error}` : "暂未配置交流群"}
               </p>
             )}
           </div>

@@ -25,7 +25,8 @@ describe("CustomerServiceContactIndicator", () => {
   it("renders contact details as a background-task-style collapsible block", () => {
     const html = renderToStaticMarkup(<CustomerServiceContactIndicator collapsed={false} />)
 
-    expect(html).toContain("客服 QQ 群")
+    expect(html).toContain("交流群")
+    expect(html).toContain("lucide-messages-square")
     expect(html).toContain("400-123-4567")
     expect(html).toContain("rounded-md border border-[#E4DDD1] bg-[#F2EEE6]")
     expect(html).toContain("max-h-40 overflow-y-auto")
@@ -34,7 +35,8 @@ describe("CustomerServiceContactIndicator", () => {
   it("keeps a compact customer-service entry when the main sidebar is collapsed", () => {
     const html = renderToStaticMarkup(<CustomerServiceContactIndicator collapsed />)
 
-    expect(html).toContain('aria-label="客服 QQ 群"')
+    expect(html).toContain('aria-label="交流群"')
+    expect(html).toContain("lucide-messages-square")
     expect(html).toContain("size-5")
     expect(html).not.toContain("400-123-4567")
   })
