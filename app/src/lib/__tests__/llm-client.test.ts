@@ -50,6 +50,22 @@ function makeOpenAiConfig(): LlmConfig {
   }
 }
 
+function makeChatConfig(
+  selectedProvider: "kimi" | "deepseek",
+  selectedModel: string,
+): LlmConfig {
+  return {
+    ...DEFAULT_LLM_CONFIG,
+    apiKeys: {
+      ...DEFAULT_LLM_CONFIG.apiKeys,
+      [selectedProvider]: `${selectedProvider}-key`,
+    },
+    selectedProvider,
+    selectedModel,
+    effortLevel: "high",
+  }
+}
+
 function setLlmAccess(isVip = true) {
   const now = Date.now()
   const lease: WorkflowEntitlementVerification = {
@@ -191,6 +207,47 @@ describe("llm-client streaming terminal handling", () => {
     expect(onToken).toHaveBeenCalledWith("正常回答")
     expect(onDone).toHaveBeenCalledOnce()
     expect(onError).not.toHaveBeenCalled()
+  })
+
+  it("rebuilds URL, credentials, and model body after switching providers", async () => {
+    mocks.lines = [
+      "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}",
+      "data: {\"choices\":[{\"finish_reason\":\"stop\",\"delta\":{}}]}",
+    ]
+
+    const callbacks = {
+      onToken: vi.fn(),
+      onDone: vi.fn(),
+      onError: vi.fn(),
+    }
+    await streamChat(
+      makeChatConfig("kimi", "kimi-k3"),
+      [{ role: "user", content: "你是什么模型？" }],
+      callbacks,
+    )
+    await streamChat(
+      makeChatConfig("deepseek", "deepseek-v4-flash"),
+      [{ role: "user", content: "你是什么模型？" }],
+      callbacks,
+    )
+
+    const [kimiRequest, deepseekRequest] = vi.mocked(startLlmStream).mock.calls.map(
+      ([request]) => request,
+    )
+    expect(kimiRequest).toMatchObject({
+      url: "https://api.moonshot.cn/v1/chat/completions",
+      headers: { Authorization: "Bearer kimi-key" },
+      body: { model: "kimi-k3" },
+    })
+    expect(deepseekRequest).toMatchObject({
+      url: "https://api.deepseek.com/v1/chat/completions",
+      headers: { Authorization: "Bearer deepseek-key" },
+      body: {
+        model: "deepseek-v4-flash",
+        thinking: { type: "enabled" },
+        reasoning_effort: "high",
+      },
+    })
   })
 
   it("rejects non-members before starting the native LLM stream", async () => {

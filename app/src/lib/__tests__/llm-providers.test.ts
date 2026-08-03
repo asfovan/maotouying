@@ -37,6 +37,7 @@ describe("OpenAI-compatible chat provider", () => {
     expect(providerSupportsWebSearch("openai")).toBe(true)
     expect(providerSupportsWebSearch("glm")).toBe(true)
     expect(providerSupportsWebSearch("anthropic")).toBe(false)
+    expect(providerSupportsWebSearch("kimi")).toBe(false)
     expect(providerSupportsWebSearch("minimax")).toBe(false)
     expect(providerSupportsWebSearch("deepseek")).toBe(false)
   })
@@ -50,7 +51,7 @@ describe("OpenAI-compatible chat provider", () => {
     })
   })
 
-  it("uses registered official URLs for GLM and DeepSeek", () => {
+  it("uses registered official URLs for GLM, KIMI, and DeepSeek", () => {
     const glm = getProviderConfig({
       ...DEFAULT_LLM_CONFIG,
       apiKeys: {
@@ -69,8 +70,18 @@ describe("OpenAI-compatible chat provider", () => {
       selectedProvider: "deepseek",
       selectedModel: "deepseek-v4-pro",
     })
+    const kimi = getProviderConfig({
+      ...DEFAULT_LLM_CONFIG,
+      apiKeys: {
+        ...DEFAULT_LLM_CONFIG.apiKeys,
+        kimi: "kimi-key",
+      },
+      selectedProvider: "kimi",
+      selectedModel: "kimi-k3",
+    })
 
     expect(glm.url).toBe("https://open.bigmodel.cn/api/paas/v4/chat/completions")
+    expect(kimi.url).toBe("https://api.moonshot.cn/v1/chat/completions")
     expect(deepseek.url).toBe("https://api.deepseek.com/v1/chat/completions")
   })
 

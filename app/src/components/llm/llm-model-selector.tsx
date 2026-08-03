@@ -32,17 +32,20 @@ import {
 } from "@/lib/llm-thinking-config"
 import { cn } from "@/lib/utils"
 import {
-  EFFORT_LEVELS,
   type EffortLevel,
   type LlmConfig,
 } from "@/stores/app-store"
 import { useAuthStore, useBalanceState } from "@/stores/auth-store"
 import {
+  getModelEffortLevels,
   getModelLabel,
   getProvider,
   getProviderAccessState,
+  normalizeModelEffortLevel,
   normalizeModel,
   PROVIDERS,
+  reasoningControlSupportsEffort,
+  reasoningControlSupportsToggle,
   type ProviderAccessState,
   type ProviderDef,
   type ProviderId,
@@ -50,6 +53,7 @@ import {
 
 const NO_PROVIDER_VALUE = "__no_provider__"
 const EFFORT_LABELS: Record<EffortLevel, string> = {
+  low: "low",
   high: "high",
   xhigh: "xhigh",
   max: "max",
@@ -246,6 +250,8 @@ export function ModelCapabilityControls({
 }: ModelCapabilityControlsProps) {
   const capabilities = getLlmModelCapabilities(config)
   const settings = variant === "settings"
+  const showEffort = reasoningControlSupportsEffort(capabilities.reasoningControl)
+  const showThinkingToggle = reasoningControlSupportsToggle(capabilities.reasoningControl)
   const thinkingControlCopy = config.selectedProvider === "minimax"
     ? {
         description: "将模型的思考内容与最终回答分开显示。",
@@ -262,9 +268,7 @@ export function ModelCapabilityControls({
       data-model-capability-controls
       data-reasoning-control={capabilities.reasoningControl}
     >
-      {capabilities.reasoningControl === "effort" ? (
-        <EffortControl config={config} onChange={onChange} />
-      ) : (
+      {showThinkingToggle ? (
         <CapabilitySwitchRow
           id={settings ? "settings-thinking-enabled" : "popover-thinking-enabled"}
           checked={capabilities.thinkingEnabled}
@@ -274,7 +278,9 @@ export function ModelCapabilityControls({
             onChange(updateSelectedModelThinkingLevel(config, checked ? "high" : "off"))
           }}
         />
-      )}
+      ) : null}
+
+      {showEffort ? <EffortControl config={config} onChange={onChange} /> : null}
 
       <CapabilitySwitchRow
         id={settings ? "settings-web-search-enabled" : "popover-web-search-enabled"}
@@ -330,7 +336,13 @@ function ModelSettingsPopover({ config, onChange }: ModelCapabilityControlsProps
 }
 
 function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, "variant">) {
-  const effortIndex = EFFORT_LEVELS.indexOf(config.effortLevel)
+  const effortLevels = getModelEffortLevels(config.selectedProvider, config.selectedModel)
+  const effectiveEffortLevel = normalizeModelEffortLevel(
+    config.selectedProvider,
+    config.selectedModel,
+    config.effortLevel,
+  )
+  const effortIndex = effortLevels.indexOf(effectiveEffortLevel)
   const [sliderPosition, setSliderPosition] = useState(effortIndex)
 
   useEffect(() => {
@@ -342,10 +354,10 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
   }
 
   function commitEffortIndex(nextIndex: number) {
-    const snappedIndex = Math.max(0, Math.min(2, Math.round(nextIndex)))
-    const nextLevel = EFFORT_LEVELS[snappedIndex]
+    const snappedIndex = Math.max(0, Math.min(effortLevels.length - 1, Math.round(nextIndex)))
+    const nextLevel = effortLevels[snappedIndex]
     setSliderPosition(snappedIndex)
-    if (!nextLevel || nextLevel === config.effortLevel) return
+    if (!nextLevel || nextLevel === effectiveEffortLevel) return
     onChange({ ...config, effortLevel: nextLevel })
   }
 
@@ -360,7 +372,7 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
     } else if (event.key === "Home") {
       nextIndex = 0
     } else if (event.key === "End") {
-      nextIndex = 2
+      nextIndex = effortLevels.length - 1
     }
 
     if (nextIndex === null) return
@@ -373,7 +385,7 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
     <div
       className="space-y-3"
       data-model-capability="effort"
-      data-effort-level={config.effortLevel}
+      data-effort-level={effectiveEffortLevel}
     >
       <div className="flex items-start justify-between gap-4">
         <div>
@@ -383,14 +395,14 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
           </p>
         </div>
         <span className="shrink-0 text-xs font-medium text-emphasis">
-          {EFFORT_LABELS[config.effortLevel]}
+          {EFFORT_LABELS[effectiveEffortLevel]}
         </span>
       </div>
       <div className="px-2.5" data-slider-snap="on-release">
         <Slider
           aria-label="推理强度"
           min={0}
-          max={2}
+          max={effortLevels.length - 1}
           step={0.01}
           value={sliderPosition}
           onKeyDownCapture={handleSliderKeyDown}
@@ -410,13 +422,13 @@ function EffortControl({ config, onChange }: Omit<ModelCapabilityControlsProps, 
         />
       </div>
       <div className="grid grid-cols-3 px-2.5 text-[10px] text-muted-foreground" aria-hidden="true">
-        {EFFORT_LEVELS.map((level, index) => (
+        {effortLevels.map((level, index) => (
           <span
             key={level}
             className={cn(
               index === 1 && "text-center",
               index === 2 && "text-right",
-              level === config.effortLevel && "font-medium text-foreground",
+              level === effectiveEffortLevel && "font-medium text-foreground",
             )}
           >
             {EFFORT_LABELS[level]}

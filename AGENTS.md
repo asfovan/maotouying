@@ -19,7 +19,7 @@
 | 状态管理 | Zustand |
 | 持久化 | Tauri Store(配置);本地文件系统(案件数据) |
 | 文档解析 | pdf-extract、docx-rs、calamine(Rust crate) |
-| LLM | OpenAI / Anthropic 经 `api.zhenguo.ai` 中转;MiniMax / DeepSeek / GLM 走各自官方 API(流式调用 + tool use) |
+| LLM | OpenAI / Anthropic 经 `api.zhenguo.ai` 中转;KIMI / MiniMax / DeepSeek / GLM 走各自官方 API(流式调用 + tool use) |
 
 ## 相关仓库
 

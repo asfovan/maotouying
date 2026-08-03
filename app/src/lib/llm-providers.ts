@@ -5,6 +5,7 @@ import {
   getModel,
   getProvider,
   normalizeModel,
+  normalizeModelEffortLevel,
   type ProviderDef,
   type ProviderId,
 } from "@/lib/zhenguo-models"
@@ -134,6 +135,7 @@ function getSelectedApiKey(config: LlmConfig): string {
 //             尚未适配,先返回 null 让 UI 灰化
 // - glm      :chat completions 不接受非 function tool；由应用层 web_search function tool
 //             适配独立 Tool API，因此这里没有原生 server tool
+// - kimi     :官方联网搜索仍在更新，文档暂不建议用于生产流程
 // - minimax  :plugin_web_search 启用条件不明朗,实测会报"调用失败",先返回 null
 // - deepseek :API 层无内置 web search,只能切到其他模型
 function buildNativeWebSearchTool(config: LlmConfig): Record<string, unknown> | null {
@@ -556,16 +558,35 @@ function buildChatReasoningDetails(blocks: ThinkingBlock[] | undefined): Array<R
 
 function applyOpenAIChatThinkingParams(
   body: Record<string, unknown>,
-  providerId: ProviderId,
-  thinkingLevel: ThinkingLevel,
+  config: LlmConfig,
 ): void {
+  const providerId = config.selectedProvider
+  if (providerId === "kimi") {
+    body.reasoning_effort = normalizeModelEffortLevel(
+      providerId,
+      config.selectedModel,
+      config.effortLevel,
+    )
+    return
+  }
+
+  if (providerId === "deepseek") {
+    body.thinking = { type: "enabled" }
+    // DeepSeek maps the requested effort to each concrete model server-side.
+    // The effort selector is the complete control: low/high/max always enables thinking.
+    body.reasoning_effort = normalizeModelEffortLevel(
+      providerId,
+      config.selectedModel,
+      config.effortLevel,
+    )
+    return
+  }
+
+  const thinkingLevel: ThinkingLevel = getModelThinkingLevel(config)
   const thinkingOn = thinkingActive(thinkingLevel)
 
-  if (providerId === "deepseek" || providerId === "glm") {
+  if (providerId === "glm") {
     body.thinking = { type: thinkingOn ? "enabled" : "disabled" }
-    if (thinkingOn && providerId === "deepseek") {
-      body.reasoning_effort = "high"
-    }
     return
   }
 
@@ -611,7 +632,11 @@ function buildChatCompletionsBody(
           role: "assistant",
           content: message.content || null,
           ...(
-            reasoningContent && (provider.id === "deepseek" || provider.id === "glm")
+            reasoningContent && (
+              provider.id === "deepseek"
+              || provider.id === "glm"
+              || provider.id === "kimi"
+            )
               ? { reasoning_content: reasoningContent }
               : {}
           ),
@@ -639,10 +664,16 @@ function buildChatCompletionsBody(
     model,
     messages: chatMessages,
     stream: true,
-    max_tokens: getMaxOutputTokens(config, options.maxOutputTokens),
   }
 
-  applyOpenAIChatThinkingParams(body, provider.id, getModelThinkingLevel(config))
+  const maxOutputTokens = getMaxOutputTokens(config, options.maxOutputTokens)
+  if (provider.id === "kimi") {
+    body.max_completion_tokens = maxOutputTokens
+  } else {
+    body.max_tokens = maxOutputTokens
+  }
+
+  applyOpenAIChatThinkingParams(body, config)
 
   const chatTools: Array<Record<string, unknown>> = []
   if (options.tools?.length) {

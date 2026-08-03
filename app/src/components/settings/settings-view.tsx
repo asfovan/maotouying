@@ -35,6 +35,7 @@ import {
   Eye,
   EyeOff,
   KeyRound,
+  Moon,
   RefreshCw,
   Settings2,
   Sparkles,
@@ -149,6 +150,41 @@ const MINIMAX_HELP = (
   </>
 )
 
+export const KIMI_HELP = (
+  <>
+    <p className="mb-2">
+      请前往{" "}
+      <a
+        href="https://platform.kimi.com/console"
+        target="_blank"
+        rel="noreferrer"
+        className="text-emphasis hover:underline"
+      >
+        platform.kimi.com/console
+      </a>{" "}
+      控制台申请：
+    </p>
+    <ol className="space-y-1.5 pl-1">
+      <li>
+        <span className="font-medium text-foreground">1. 登录或注册账号。</span>
+        创建新账号或登录已有账号。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">2. 新建 API Key。</span>
+        点击左侧「API Key 管理」&gt;「新建 API Key」。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">3. 完成必要的账户准备。</span>
+        新账号通常需要先完成实名认证；轻度使用可先充值约 10 元。
+      </li>
+      <li>
+        <span className="font-medium text-foreground">4. 回填并保存。</span>
+        复制生成的 API Key，粘贴到上方输入框，失焦即自动保存。
+      </li>
+    </ol>
+  </>
+)
+
 const GLM_HELP = (
   <>
     <p className="mb-2">
@@ -228,6 +264,13 @@ const API_KEY_ROWS: readonly ProviderKeyRowData[] = [
     help: ZHENGUO_HELP,
   },
   {
+    id: "kimi",
+    label: "KIMI",
+    endpointHint: "api.moonshot.cn",
+    providerIds: ["kimi"],
+    help: KIMI_HELP,
+  },
+  {
     id: "minimax",
     label: "MiniMax",
     endpointHint: "api.minimax.chat",
@@ -252,14 +295,15 @@ const GLM_OCR_ROW: ProviderKeyRowData = {
 }
 
 type SettingsTab = "models" | "ocr"
-type ProviderGroupId = "zhenguo" | "glm" | "minimax" | "deepseek"
+type ProviderGroupId = "zhenguo" | "glm" | "kimi" | "minimax" | "deepseek"
 type ModelPaneId = ProviderGroupId | "default-model" | "advanced-settings"
 
 interface ProviderGroupDef {
   id: ProviderGroupId
   label: string
   providerIds: readonly ProviderId[]
-  logo: string
+  logo?: string
+  icon?: typeof Moon
   baseUrl: string
 }
 
@@ -277,6 +321,13 @@ const PROVIDER_GROUPS: readonly ProviderGroupDef[] = [
     providerIds: ["glm"],
     logo: zhipuLogo,
     baseUrl: getProvider("glm").baseUrl,
+  },
+  {
+    id: "kimi",
+    label: "KIMI",
+    providerIds: ["kimi"],
+    icon: Moon,
+    baseUrl: getProvider("kimi").baseUrl,
   },
   {
     id: "minimax",
@@ -309,16 +360,7 @@ function getSettingsTab(section: LlmSettingsSection): SettingsTab {
 }
 
 function getProviderKeyRow(groupId: ProviderGroupId): ProviderKeyRowData {
-  if (groupId === "zhenguo") {
-    return API_KEY_ROWS[0]
-  }
-  if (groupId === "minimax") {
-    return API_KEY_ROWS[1]
-  }
-  if (groupId === "deepseek") {
-    return API_KEY_ROWS[2]
-  }
-  return GLM_OCR_ROW
+  return API_KEY_ROWS.find((row) => row.id === groupId) ?? GLM_OCR_ROW
 }
 
 export function SettingsView() {
@@ -658,6 +700,7 @@ function SectionHeader({ title, description }: SectionHeaderProps) {
 }
 
 function ProviderMark({ providerGroup, className }: { providerGroup: ProviderGroupDef; className?: string }) {
+  const Icon = providerGroup.icon
   return (
     <span
       className={cn(
@@ -666,7 +709,11 @@ function ProviderMark({ providerGroup, className }: { providerGroup: ProviderGro
       )}
       aria-hidden="true"
     >
-      <img src={providerGroup.logo} alt="" className="size-5 object-contain" />
+      {providerGroup.logo ? (
+        <img src={providerGroup.logo} alt="" className="size-5 object-contain" />
+      ) : Icon ? (
+        <Icon className="size-5 text-[#111111]" />
+      ) : null}
     </span>
   )
 }

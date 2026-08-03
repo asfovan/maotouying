@@ -6,9 +6,10 @@ export const API_BASE_URL = `${UNIFIED_ENDPOINT}/api/v1`
 export const OCR_API_URL = "https://open.bigmodel.cn/api/paas/v4/layout_parsing"
 export const OCR_MODEL = "glm-ocr"
 
-export type ProviderId = "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
+export type ProviderId = "openai" | "anthropic" | "glm" | "kimi" | "minimax" | "deepseek"
 export type TransportKind = "openai-responses" | "anthropic-messages" | "openai-chat"
 export type ReasoningControl = "effort" | "toggle"
+export type ReasoningEffort = "low" | "high" | "xhigh" | "max"
 export type WebSearchMode = "native" | "application" | "unsupported"
 export type ProviderCredentialSource = "account-managed" | "user-provided"
 export type ProviderApiKeys = Record<ProviderId, string>
@@ -44,6 +45,8 @@ export interface ModelDef {
   id: string
   label: string
   reasoningControl: ReasoningControl
+  effortLevels?: readonly ReasoningEffort[]
+  defaultEffortLevel?: ReasoningEffort
   webSearch: WebSearchMode
   maxInputTokens: number
   maxOutputTokens: number
@@ -138,6 +141,27 @@ export const PROVIDERS: readonly ProviderDef[] = [
     defaultModel: "glm-5.1",
   },
   {
+    id: "kimi",
+    label: "KIMI",
+    credentialSource: "user-provided",
+    transport: "openai-chat",
+    baseUrl: "https://api.moonshot.cn/v1",
+    chatPath: "/chat/completions",
+    models: [
+      {
+        id: "kimi-k3",
+        label: "kimi-k3",
+        reasoningControl: "effort",
+        effortLevels: ["low", "high", "max"],
+        defaultEffortLevel: "max",
+        webSearch: "unsupported",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 131_072,
+      },
+    ],
+    defaultModel: "kimi-k3",
+  },
+  {
     id: "minimax",
     label: "MiniMax",
     credentialSource: "user-provided",
@@ -175,7 +199,9 @@ export const PROVIDERS: readonly ProviderDef[] = [
       {
         id: "deepseek-v4-pro",
         label: "V4-pro",
-        reasoningControl: "toggle",
+        reasoningControl: "effort",
+        effortLevels: ["low", "high", "max"],
+        defaultEffortLevel: "high",
         webSearch: "unsupported",
         maxInputTokens: 1_000_000,
         maxOutputTokens: 8_192,
@@ -183,7 +209,9 @@ export const PROVIDERS: readonly ProviderDef[] = [
       {
         id: "deepseek-v4-flash",
         label: "V4-flash",
-        reasoningControl: "toggle",
+        reasoningControl: "effort",
+        effortLevels: ["low", "high", "max"],
+        defaultEffortLevel: "high",
         webSearch: "unsupported",
         maxInputTokens: 1_000_000,
         maxOutputTokens: 8_192,
@@ -210,6 +238,36 @@ export function getModel(providerId: ProviderId, model: string): ModelDef {
   const provider = getProvider(providerId)
   const normalizedModel = normalizeModel(providerId, model)
   return provider.models.find((option) => option.id === normalizedModel) ?? provider.models[0]
+}
+
+export function reasoningControlSupportsEffort(control: ReasoningControl): boolean {
+  return control === "effort"
+}
+
+export function reasoningControlSupportsToggle(control: ReasoningControl): boolean {
+  return control === "toggle"
+}
+
+const DEFAULT_EFFORT_LEVELS: readonly ReasoningEffort[] = ["high", "xhigh", "max"]
+
+export function getModelEffortLevels(
+  providerId: ProviderId,
+  model: string,
+): readonly ReasoningEffort[] {
+  return getModel(providerId, model).effortLevels ?? DEFAULT_EFFORT_LEVELS
+}
+
+export function normalizeModelEffortLevel(
+  providerId: ProviderId,
+  model: string,
+  effortLevel: ReasoningEffort,
+): ReasoningEffort {
+  const modelDef = getModel(providerId, model)
+  const levels = getModelEffortLevels(providerId, model)
+  if (levels.includes(effortLevel)) {
+    return effortLevel
+  }
+  return modelDef.defaultEffortLevel ?? levels[0] ?? "high"
 }
 
 export function getModelLabel(providerId: ProviderId, model: string): string {

@@ -29,6 +29,7 @@ vi.mock("@/lib/zhenguo-models", () => ({
     { id: "openai" },
     { id: "anthropic" },
     { id: "glm" },
+    { id: "kimi" },
     { id: "minimax" },
     { id: "deepseek" },
   ],
@@ -60,7 +61,7 @@ describe("development credential migration", () => {
       failedCount: 0,
     })
     expect(mocks.getDevelopmentCredentialImportMarker).toHaveBeenCalledWith(
-      "migration.keychain.v3.user.7",
+      "migration.keychain.v4.user.7",
     )
     expect(mocks.importDevelopmentKeychainCredentials).toHaveBeenCalledWith(
       [
@@ -69,6 +70,7 @@ describe("development credential migration", () => {
         "user.7.llm.api_key.openai",
         "user.7.llm.api_key.anthropic",
         "user.7.llm.api_key.glm",
+        "user.7.llm.api_key.kimi",
         "user.7.llm.api_key.minimax",
         "user.7.llm.api_key.deepseek",
         "user.7.ocr.baidu.api_key",
@@ -78,7 +80,7 @@ describe("development credential migration", () => {
       { allowUi: true },
     )
     expect(mocks.setDevelopmentCredentialImportMarker).toHaveBeenCalledWith(
-      "migration.keychain.v3.user.7",
+      "migration.keychain.v4.user.7",
       "completed",
     )
   })
@@ -98,7 +100,7 @@ describe("development credential migration", () => {
       failedCount: 1,
     })
     expect(mocks.setDevelopmentCredentialImportMarker).toHaveBeenCalledWith(
-      "migration.keychain.v3.user.7",
+      "migration.keychain.v4.user.7",
       "failed",
     )
   })

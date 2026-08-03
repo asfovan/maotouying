@@ -18,6 +18,7 @@ import {
   OCR_MODEL,
   type ProviderApiKeys,
   type ProviderId,
+  type ReasoningEffort,
 } from "@/lib/zhenguo-models"
 import {
   DEFAULT_BAIDU_OCR_SETTINGS,
@@ -33,10 +34,10 @@ import type {
   WorkspaceView,
 } from "@/types/workspace"
 
-type EffortLevel = "high" | "xhigh" | "max"
+type EffortLevel = ReasoningEffort
 type ThinkingLevel = "off" | "high"
 
-const EFFORT_LEVELS: readonly EffortLevel[] = ["high", "xhigh", "max"]
+const EFFORT_LEVELS: readonly EffortLevel[] = ["low", "high", "xhigh", "max"]
 const THINKING_LEVELS: readonly ThinkingLevel[] = ["off", "high"]
 
 interface LlmConfig {

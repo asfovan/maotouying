@@ -1,4 +1,11 @@
-import { getModel, normalizeModel, type ProviderId } from "@/lib/zhenguo-models"
+import {
+  getModel,
+  normalizeModel,
+  normalizeModelEffortLevel,
+  reasoningControlSupportsEffort,
+  reasoningControlSupportsToggle,
+  type ProviderId,
+} from "@/lib/zhenguo-models"
 import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
 
 type ThinkingConfig = Pick<
@@ -33,7 +40,10 @@ export function selectLlmModel(
 
   return {
     ...nextConfig,
-    thinkingLevel: reasoningControl === "toggle"
+    effortLevel: reasoningControlSupportsEffort(reasoningControl)
+      ? normalizeModelEffortLevel(selectedProvider, normalizedModel, config.effortLevel)
+      : config.effortLevel,
+    thinkingLevel: reasoningControlSupportsToggle(reasoningControl)
       ? getModelThinkingLevel(nextConfig)
       : "off",
   }

@@ -147,17 +147,23 @@ describe("LlmModelSelector", () => {
     expect(html).toContain("当前模型不支持联网搜索")
   })
 
-  it("keeps the deep-thinking switch for DeepSeek", () => {
+  it("shows only DeepSeek reasoning effort without a thinking toggle", () => {
     const html = renderToStaticMarkup(
       <ModelCapabilityControls
-        config={makeConfig("deepseek", "deepseek-v4-pro", { thinkingLevel: "off" })}
+        config={makeConfig("deepseek", "deepseek-v4-pro", {
+          effortLevel: "high",
+          thinkingLevel: "high",
+        })}
         onChange={() => undefined}
       />,
     )
 
-    expect(html).toContain("popover-thinking-enabled")
-    expect(html).toMatch(/aria-checked="false"[^>]*aria-label="开启深度思考"/)
-    expect(html).not.toContain('data-model-capability="effort"')
+    expect(html).toContain('data-reasoning-control="effort"')
+    expect(html).toContain('data-model-capability="effort"')
+    expect(html).toContain('data-effort-level="high"')
+    expect(html).not.toContain("popover-thinking-enabled")
+    expect(html).not.toContain("开启深度思考")
+    expect(html).not.toContain(">xhigh<")
   })
 
   it("uses the same global capability values in settings and popover controls", () => {
@@ -194,6 +200,36 @@ describe("LlmModelSelector", () => {
       )
 
       expect(html).toContain(`data-effort-level="${effortLevel}"`)
+    },
+  )
+
+  it.each(["low", "high", "max"] as const)(
+    "renders KIMI's supported %s reasoning effort step",
+    (effortLevel) => {
+      const html = renderToStaticMarkup(
+        <ModelCapabilityControls
+          config={makeConfig("kimi", "kimi-k3", { effortLevel })}
+          onChange={() => undefined}
+        />,
+      )
+
+      expect(html).toContain(`data-effort-level="${effortLevel}"`)
+      expect(html).not.toContain(">xhigh<")
+    },
+  )
+
+  it.each(["low", "high", "max"] as const)(
+    "renders DeepSeek's supported %s reasoning effort step",
+    (effortLevel) => {
+      const html = renderToStaticMarkup(
+        <ModelCapabilityControls
+          config={makeConfig("deepseek", "deepseek-v4-flash", { effortLevel })}
+          onChange={() => undefined}
+        />,
+      )
+
+      expect(html).toContain(`data-effort-level="${effortLevel}"`)
+      expect(html).not.toContain(">xhigh<")
     },
   )
 

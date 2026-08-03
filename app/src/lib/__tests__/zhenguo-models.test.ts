@@ -39,11 +39,12 @@ describe("zhenguo model provider gating", () => {
       openai: "sk-openai",
       anthropic: "sk-anthropic",
       glm: "sk-glm",
+      kimi: "sk-kimi",
       minimax: "sk-minimax",
       deepseek: "sk-deepseek",
     })
 
-    expect(ids(keys)).toEqual(["openai", "anthropic", "glm", "minimax", "deepseek"])
+    expect(ids(keys)).toEqual(["openai", "anthropic", "glm", "kimi", "minimax", "deepseek"])
   })
 
   it("reports balance access independently from provider configuration", () => {
@@ -136,9 +137,15 @@ describe("zhenguo model provider gating", () => {
       "glm-5.1",
       "glm-5.2",
     ])
+    expect(getProvider("kimi").models.map((model) => model.id)).toEqual(["kimi-k3"])
+    expect(getProvider("kimi").defaultModel).toBe("kimi-k3")
     expect(getProvider("minimax").models.map((model) => model.id)).toEqual([
       "MiniMax-M2.7",
       "MiniMax-M3",
+    ])
+    expect(getProvider("deepseek").models.map((model) => model.effortLevels)).toEqual([
+      ["low", "high", "max"],
+      ["low", "high", "max"],
     ])
   })
 

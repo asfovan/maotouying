@@ -88,6 +88,19 @@ describe("use-chat-send helpers", () => {
     expect(glmMessage?.content).toContain("web_search(query")
   })
 
+  it("pins model identity to the current request instead of prior assistant claims", async () => {
+    const [systemMessage] = await buildSystemMessages({
+      currentCase: null,
+      providerId: "deepseek",
+      modelId: "deepseek-v4-flash",
+    })
+
+    expect(systemMessage?.content).toContain("当前供应商：DeepSeek（deepseek）")
+    expect(systemMessage?.content).toContain("当前模型：deepseek-v4-flash")
+    expect(systemMessage?.content).toContain("历史助手消息可能由其他模型生成")
+    expect(systemMessage?.content).toContain("不得沿用历史消息里的模型自我介绍")
+  })
+
   it("treats file references as the only readable material scope", async () => {
     const [systemMessage] = await buildSystemMessages({
       currentCase: null,

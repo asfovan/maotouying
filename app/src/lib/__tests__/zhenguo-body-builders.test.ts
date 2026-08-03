@@ -48,7 +48,9 @@ const mixedMessages: ChatMessage[] = [
   { role: "user", content: "继续分析" },
 ]
 
-function makeConfig(provider: "anthropic" | "deepseek" | "glm" | "minimax" | "openai"): LlmConfig {
+function makeConfig(
+  provider: "anthropic" | "deepseek" | "glm" | "kimi" | "minimax" | "openai",
+): LlmConfig {
   return {
     ...DEFAULT_LLM_CONFIG,
     apiKeys: {
@@ -63,9 +65,11 @@ function makeConfig(provider: "anthropic" | "deepseek" | "glm" | "minimax" | "op
           ? "claude-fable-5"
           : provider === "deepseek"
             ? "deepseek-v4-pro"
-            : provider === "minimax"
-              ? "MiniMax-M2.7"
-              : "glm-5.1",
+            : provider === "kimi"
+              ? "kimi-k3"
+              : provider === "minimax"
+                ? "MiniMax-M2.7"
+                : "glm-5.1",
     thinkingLevel: "high",
     thinkingLevelsByModel: undefined,
   }
@@ -216,6 +220,49 @@ describe("zhenguo body builders", () => {
     ])
   })
 
+  it.each(["low", "high", "max"] as const)(
+    "always enables DeepSeek thinking and forwards reasoning_effort=%s",
+    (effortLevel) => {
+      const provider = getProviderConfig({
+        ...makeConfig("deepseek"),
+        effortLevel,
+        thinkingLevel: "off",
+      })
+      const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
+
+      expect(body.thinking).toEqual({ type: "enabled" })
+      expect(body.reasoning_effort).toBe(effortLevel)
+    },
+  )
+
+  it("builds KIMI K3 requests with official reasoning and output fields", () => {
+    const provider = getProviderConfig({
+      ...makeConfig("kimi"),
+      effortLevel: "max",
+    })
+    const body = provider.buildBody([
+      {
+        role: "assistant",
+        content: "我会继续核对材料。",
+        thinkingBlocks: [{ type: "thinking", thinking: "先检查前序证据。" }],
+      },
+      { role: "user", content: "继续分析" },
+    ]) as Record<string, unknown>
+
+    expect(body.model).toBe("kimi-k3")
+    expect(body.reasoning_effort).toBe("max")
+    expect(body.max_completion_tokens).toBe(131072)
+    expect(body.max_tokens).toBeUndefined()
+    expect(body.messages).toEqual([
+      {
+        role: "assistant",
+        content: "我会继续核对材料。",
+        reasoning_content: "先检查前序证据。",
+      },
+      { role: "user", content: "继续分析" },
+    ])
+  })
+
   it("sends disabled thinking for GLM when the thinking toggle is off", () => {
     const provider = getProviderConfig({ ...makeConfig("glm"), thinkingLevel: "off" })
     const body = provider.buildBody([{ role: "user", content: "hi" }]) as Record<string, unknown>
@@ -258,7 +305,7 @@ describe("zhenguo body builders", () => {
   })
 
   it("does not send native search fields to unsupported models when the preference is on", () => {
-    for (const providerId of ["anthropic", "minimax", "deepseek"] as const) {
+    for (const providerId of ["anthropic", "kimi", "minimax", "deepseek"] as const) {
       const provider = getProviderConfig({
         ...makeConfig(providerId),
         webSearchEnabled: true,

@@ -51,7 +51,7 @@ for (const tool of GENERAL_CHAT_TOOLS) {
 
 // 仅当 provider 需要应用层 web_search(目前只有 GLM,因为它没有原生 server tool)
 // 且用户授权联网时,才把这个工具下发给 LLM。
-// 其他 provider(OpenAI 用原生 server tool;Anthropic / MiniMax / DeepSeek 不支持)
+// 其他 provider(OpenAI 用原生 server tool;Anthropic / KIMI / MiniMax / DeepSeek 不支持)
 // 应当在 LLM 请求里完全不出现这个工具。
 const WEB_TOOL_NAMES = new Set<string>([webSearchTool.name])
 

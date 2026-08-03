@@ -8,7 +8,7 @@ import {
 } from "@/lib/secure-credential-store"
 import { PROVIDERS } from "@/lib/zhenguo-models"
 
-const DEVELOPMENT_IMPORT_MARKER_PREFIX = "migration.keychain.v3"
+const DEVELOPMENT_IMPORT_MARKER_PREFIX = "migration.keychain.v4"
 const HANDLED_IMPORT_MARKERS = new Set(["completed", "partial", "empty", "skipped"])
 
 export type DevelopmentCredentialMigrationResult =

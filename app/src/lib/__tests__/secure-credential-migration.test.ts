@@ -187,6 +187,29 @@ describe("system secure credential migration", () => {
     }))
   })
 
+  it.each(["off", "high"] as const)(
+    "drops the legacy DeepSeek thinking=%s toggle while defaulting effort to high",
+    async (thinkingLevel) => {
+      mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
+      mocks.values.set(USER_CONFIG_KEY, {
+        selectedProvider: "deepseek",
+        selectedModel: "deepseek-v4-pro",
+        effortLevel: "xhigh",
+        thinkingLevel,
+        thinkingLevelsByModel: {
+          "deepseek:deepseek-v4-pro": thinkingLevel,
+        },
+        maxInputContextTokens: 204800,
+      })
+
+      await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
+        effortLevel: "high",
+        thinkingLevel: "off",
+        thinkingLevelsByModel: {},
+      })
+    },
+  )
+
   it("loads a saved toggle for one model without applying it to the selected OpenAI model", async () => {
     mocks.values.set("migration.llmConfig.accountIsolation.v1", true)
     mocks.values.set(USER_CONFIG_KEY, {
@@ -195,7 +218,7 @@ describe("system secure credential migration", () => {
       effortLevel: "xhigh",
       thinkingLevel: "high",
       thinkingLevelsByModel: {
-        "deepseek:deepseek-v4-pro": "high",
+        "glm:glm-5.1": "high",
       },
       maxContextSize: 204800,
     })
@@ -203,7 +226,7 @@ describe("system secure credential migration", () => {
     await expect(loadLlmConfig(USER_ID)).resolves.toMatchObject({
       thinkingLevel: "off",
       thinkingLevelsByModel: {
-        "deepseek:deepseek-v4-pro": "high",
+        "glm:glm-5.1": "high",
       },
     })
   })
@@ -243,6 +266,7 @@ describe("system secure credential migration", () => {
         openai: "openai-secret",
         anthropic: "",
         glm: "",
+        kimi: "",
         minimax: "",
         deepseek: "",
       },
@@ -251,7 +275,7 @@ describe("system secure credential migration", () => {
       effortLevel: "max",
       thinkingLevel: "off",
       thinkingLevelsByModel: {
-        "deepseek:deepseek-v4-pro": "high",
+        "glm:glm-5.1": "high",
       },
       maxInputContextTokens: 204800,
       ocrApiUrl: "",
@@ -275,7 +299,7 @@ describe("system secure credential migration", () => {
       selectedModel: "gpt-5.6-luna",
       effortLevel: "max",
       thinkingLevelsByModel: {
-        "deepseek:deepseek-v4-pro": "high",
+        "glm:glm-5.1": "high",
       },
     }))
     expect(persisted).not.toHaveProperty("apiKeys")
@@ -416,6 +440,7 @@ describe("system secure credential migration", () => {
         openai: "managed-openai",
         anthropic: "managed-anthropic",
         glm: "user-glm",
+        kimi: "user-kimi",
         minimax: "user-minimax",
         deepseek: "user-deepseek",
       },
@@ -433,6 +458,7 @@ describe("system secure credential migration", () => {
         openai: "",
         anthropic: "",
         glm: "user-glm",
+        kimi: "user-kimi",
         minimax: "user-minimax",
         deepseek: "user-deepseek",
       },

@@ -12,9 +12,11 @@ import {
   createEmptyProviderApiKeys,
   getModel,
   isProviderId,
+  normalizeModelEffortLevel,
   normalizeProviderApiKeys,
   normalizeModel,
   PROVIDERS,
+  reasoningControlSupportsToggle,
   type ProviderId,
 } from "@/lib/zhenguo-models"
 import { getModelThinkingKey } from "@/lib/llm-thinking-config"
@@ -301,7 +303,7 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
   const thinkingLevelsByModel = normalizeThinkingLevelsByModel(candidate.thinkingLevelsByModel)
   const reasoningControl = getModel(selectedProvider, selectedModel).reasoningControl
   const thinkingKey = getModelThinkingKey(selectedProvider, selectedModel)
-  if (!hasSavedThinkingLevels && reasoningControl === "toggle") {
+  if (!hasSavedThinkingLevels && reasoningControlSupportsToggle(reasoningControl)) {
     thinkingLevelsByModel[thinkingKey] = legacyThinkingLevel
   }
 
@@ -310,8 +312,12 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
     maxInputContextTokens: normalizeMaxInputContextTokens(candidate),
     selectedProvider,
     selectedModel,
-    effortLevel: normalizeEffortLevel(candidate),
-    thinkingLevel: reasoningControl === "toggle"
+    effortLevel: normalizeModelEffortLevel(
+      selectedProvider,
+      selectedModel,
+      normalizeEffortLevel(candidate),
+    ),
+    thinkingLevel: reasoningControlSupportsToggle(reasoningControl)
       ? thinkingLevelsByModel[thinkingKey] ?? "off"
       : "off",
     thinkingLevelsByModel,
@@ -352,14 +358,29 @@ function normalizeThinkingLevelsByModel(value: unknown): Record<string, Thinking
   if (!value || typeof value !== "object" || Array.isArray(value)) return {}
   const normalized: Record<string, ThinkingLevel> = {}
   for (const [key, level] of Object.entries(value)) {
+    const separatorIndex = key.indexOf(":")
+    const providerId = key.slice(0, separatorIndex)
+    const modelId = key.slice(separatorIndex + 1)
     if (
-      typeof level === "string"
+      separatorIndex > 0
+      && isProviderId(providerId)
+      && modelId.length > 0
+      && reasoningControlSupportsToggle(getModel(providerId, modelId).reasoningControl)
+      && typeof level === "string"
       && (THINKING_LEVELS as readonly string[]).includes(level)
     ) {
       normalized[key] = level as ThinkingLevel
     }
   }
   return normalized
+}
+
+function hasNormalizedThinkingLevelsByModel(value: unknown): boolean {
+  if (!isThinkingLevelsByModel(value)) return false
+  const normalized = normalizeThinkingLevelsByModel(value)
+  const entries = Object.entries(value)
+  return entries.length === Object.keys(normalized).length
+    && entries.every(([key, level]) => normalized[key] === level)
 }
 
 function normalizeEffortLevel(candidate: Record<string, unknown>): EffortLevel {
@@ -436,7 +457,7 @@ function needsReasoningConfigMigration(raw: unknown): boolean {
   ) || !(
     typeof candidate.thinkingLevel === "string"
     && (THINKING_LEVELS as readonly string[]).includes(candidate.thinkingLevel)
-  ) || !isThinkingLevelsByModel(candidate.thinkingLevelsByModel)
+  ) || !hasNormalizedThinkingLevelsByModel(candidate.thinkingLevelsByModel)
     || "thinkingEnabled" in candidate
 }
 

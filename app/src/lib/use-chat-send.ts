@@ -34,7 +34,13 @@ import {
 } from "@/stores/chat-store"
 import type { ToolCallRequest } from "@/lib/llm-client"
 import type { FolderSkillCoverageReport } from "@/lib/folder-skill-types"
-import { getModel, getProvider, normalizeModel } from "@/lib/zhenguo-models"
+import {
+  getModel,
+  getProvider,
+  normalizeModel,
+  reasoningControlSupportsEffort,
+  type ProviderId,
+} from "@/lib/zhenguo-models"
 import { useAuthStore } from "@/stores/auth-store"
 import { activateMemoryScope } from "@/lib/memory-runtime"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
@@ -700,7 +706,7 @@ export async function buildSystemMessages(params: {
   systemAddon?: string
   onProgress?: (message: string) => void
   webSearchEnabled?: boolean
-  providerId?: "openai" | "anthropic" | "glm" | "minimax" | "deepseek"
+  providerId?: ProviderId
   modelId?: string
   timelineWriteAllowed?: boolean
 }): Promise<LLMMessage[]> {
@@ -746,6 +752,21 @@ export async function buildSystemMessages(params: {
         ]),
     "- 如果工具返回 PERMISSION_DENIED，不要在同一会话里自动重试，应向用户确认意图。",
   ]
+
+  if (params.providerId) {
+    const provider = getProvider(params.providerId)
+    const modelId = normalizeModel(
+      params.providerId,
+      params.modelId ?? provider.defaultModel,
+    )
+    systemParts.push(
+      "本轮模型路由（应用提供的可信运行时信息）：",
+      `- 当前供应商：${provider.label}（${provider.id}）`,
+      `- 当前模型：${modelId}`,
+      "- 如果用户询问你是什么模型、由谁提供或当前使用哪个模型，必须按上述本轮路由信息回答。",
+      "- 同一会话中的历史助手消息可能由其他模型生成；不得沿用历史消息里的模型自我介绍来判断本轮身份。",
+    )
+  }
 
   if (hasReferenceScope) {
     systemParts.push(
@@ -1002,7 +1023,9 @@ export function useChatSend() {
       const requestModelMeta = {
         providerId: activeLlmConfig.selectedProvider,
         modelId: requestModelId,
-        ...(getModel(activeLlmConfig.selectedProvider, requestModelId).reasoningControl === "effort"
+        ...(reasoningControlSupportsEffort(
+          getModel(activeLlmConfig.selectedProvider, requestModelId).reasoningControl,
+        )
           ? { effortLevel: activeLlmConfig.effortLevel }
           : {}),
       }

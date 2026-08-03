@@ -8,8 +8,9 @@ describe("LLM model capabilities", () => {
     ["openai", "gpt-5.6-luna", "effort", "native"],
     ["anthropic", "claude-opus-4-8", "effort", "unsupported"],
     ["glm", "glm-5.1", "toggle", "application"],
+    ["kimi", "kimi-k3", "effort", "unsupported"],
     ["minimax", "MiniMax-M2.7", "toggle", "unsupported"],
-    ["deepseek", "deepseek-v4-pro", "toggle", "unsupported"],
+    ["deepseek", "deepseek-v4-pro", "effort", "unsupported"],
   ] as const)(
     "registers %s/%s reasoning and search modes",
     (selectedProvider, selectedModel, reasoningControl, webSearchMode) => {
@@ -28,6 +29,8 @@ describe("LLM model capabilities", () => {
     for (const [selectedProvider, selectedModel] of [
       ["openai", "gpt-5.6-luna"],
       ["anthropic", "claude-opus-4-8"],
+      ["kimi", "kimi-k3"],
+      ["deepseek", "deepseek-v4-pro"],
     ] as const) {
       const config = {
         ...DEFAULT_LLM_CONFIG,
@@ -54,6 +57,7 @@ describe("LLM model capabilities", () => {
   it("retains the global search preference without enabling unsupported models", () => {
     for (const [selectedProvider, selectedModel] of [
       ["anthropic", "claude-opus-4-8"],
+      ["kimi", "kimi-k3"],
       ["minimax", "MiniMax-M2.7"],
       ["deepseek", "deepseek-v4-pro"],
     ] as const) {

@@ -10,38 +10,58 @@ describe("LLM thinking config", () => {
   it("does not reuse a legacy global level when the per-model map exists", () => {
     expect(getModelThinkingLevel({
       ...DEFAULT_LLM_CONFIG,
-      selectedProvider: "deepseek",
-      selectedModel: "deepseek-v4-pro",
+      selectedProvider: "glm",
+      selectedModel: "glm-5.1",
       thinkingLevel: "high",
       thinkingLevelsByModel: {},
     })).toBe("off")
   })
 
   it("restores each toggle model's own setting without leaking into OpenAI", () => {
-    const deepSeekConfig = selectLlmModel(
+    const glmConfig = selectLlmModel(
       DEFAULT_LLM_CONFIG,
-      "deepseek",
-      "deepseek-v4-pro",
+      "glm",
+      "glm-5.1",
     )
-    const enabledDeepSeek = updateSelectedModelThinkingLevel(deepSeekConfig, "high")
-    const openAIConfig = selectLlmModel(enabledDeepSeek, "openai", "gpt-5.6-luna")
+    const enabledGlm = updateSelectedModelThinkingLevel(glmConfig, "high")
+    const openAIConfig = selectLlmModel(enabledGlm, "openai", "gpt-5.6-luna")
 
     expect(openAIConfig.thinkingLevel).toBe("off")
     expect(getModelThinkingLevel(openAIConfig)).toBe("off")
 
-    const restoredDeepSeek = selectLlmModel(openAIConfig, "deepseek", "deepseek-v4-pro")
-    expect(restoredDeepSeek.thinkingLevel).toBe("high")
-    expect(getModelThinkingLevel(restoredDeepSeek)).toBe("high")
+    const restoredGlm = selectLlmModel(openAIConfig, "glm", "glm-5.1")
+    expect(restoredGlm.thinkingLevel).toBe("high")
+    expect(getModelThinkingLevel(restoredGlm)).toBe("high")
   })
 
   it("isolates two models from the same provider", () => {
-    const pro = updateSelectedModelThinkingLevel(
-      selectLlmModel(DEFAULT_LLM_CONFIG, "deepseek", "deepseek-v4-pro"),
+    const first = updateSelectedModelThinkingLevel(
+      selectLlmModel(DEFAULT_LLM_CONFIG, "glm", "glm-5.1"),
       "high",
     )
-    const flash = selectLlmModel(pro, "deepseek", "deepseek-v4-flash")
+    const second = selectLlmModel(first, "glm", "glm-5.2")
 
-    expect(flash.thinkingLevel).toBe("off")
-    expect(selectLlmModel(flash, "deepseek", "deepseek-v4-pro").thinkingLevel).toBe("high")
+    expect(second.thinkingLevel).toBe("off")
+    expect(selectLlmModel(second, "glm", "glm-5.1").thinkingLevel).toBe("high")
+  })
+
+  it("normalizes KIMI K3 to its supported reasoning effort levels", () => {
+    const kimi = selectLlmModel(DEFAULT_LLM_CONFIG, "kimi", "kimi-k3")
+
+    expect(kimi.effortLevel).toBe("max")
+    expect(selectLlmModel({ ...kimi, effortLevel: "low" }, "kimi", "kimi-k3").effortLevel)
+      .toBe("low")
+  })
+
+  it("normalizes DeepSeek to low/high/max and defaults legacy xhigh to high", () => {
+    const deepseek = selectLlmModel(DEFAULT_LLM_CONFIG, "deepseek", "deepseek-v4-pro")
+
+    expect(deepseek.effortLevel).toBe("high")
+    expect(deepseek.thinkingLevel).toBe("off")
+    expect(selectLlmModel(
+      { ...deepseek, effortLevel: "max" },
+      "deepseek",
+      "deepseek-v4-flash",
+    )).toMatchObject({ effortLevel: "max", thinkingLevel: "off" })
   })
 })

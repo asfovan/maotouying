@@ -2,11 +2,13 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { beforeEach, describe, expect, it } from "vitest"
 import {
   OcrSection,
+  KIMI_HELP,
   SettingsView,
   ZHENGUO_MANAGED_KEY_DESCRIPTION,
   ZHENGUO_MODEL_SCOPE_DESCRIPTION,
 } from "@/components/settings/settings-view"
 import { useAppStore } from "@/stores/app-store"
+import { getProvider } from "@/lib/zhenguo-models"
 
 const initialLlmConfig = useAppStore.getState().llmConfig
 
@@ -30,6 +32,7 @@ describe("SettingsView", () => {
     expect(html).not.toContain('value="advanced"')
     expect(html).toContain("模型供应商")
     expect(html).toContain("榛果API")
+    expect(html).toContain("KIMI")
     expect(html).toContain("MiniMax")
     expect(html).toContain("DeepSeek")
     expect(html).toContain("默认模型")
@@ -51,6 +54,7 @@ describe("SettingsView", () => {
     expect(html.indexOf("API Base URL")).toBeLessThan(html.indexOf("配置指南"))
     expect(html).toContain("zhenguo-api.png")
     expect(html).toContain("zhipu.svg")
+    expect(html).toContain("lucide-moon")
     expect(html).toContain("minimax.svg")
     expect(html).toContain("deepseek.svg")
     expect(html).not.toContain("openai.svg")
@@ -61,6 +65,16 @@ describe("SettingsView", () => {
     expect(html).not.toContain("API 格式")
     expect(html).not.toContain("深度思考")
     expect(html).not.toContain("联网搜索")
+  })
+
+  it("renders the KIMI console setup guide and official API endpoint", () => {
+    const html = renderToStaticMarkup(<>{KIMI_HELP}</>)
+
+    expect(getProvider("kimi").baseUrl).toBe("https://api.moonshot.cn/v1")
+    expect(html).toContain('href="https://platform.kimi.com/console"')
+    expect(html).toContain("点击左侧「API Key 管理」&gt;「新建 API Key」")
+    expect(html).toContain("新账号通常需要先完成实名认证；轻度使用可先充值约 10 元")
+    expect(html).toContain("复制生成的 API Key，粘贴到上方输入框，失焦即自动保存")
   })
 
   it("reuses the GLM provider configuration without exposing the key and renders Baidu modes as radios", () => {
