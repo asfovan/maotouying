@@ -41,7 +41,7 @@ describe("ChatInput", () => {
     const html = renderToStaticMarkup(
       <PkulawCommandMenu
         commands={PKULAW_CHAT_COMMANDS}
-        highlightedIndex={0}
+        highlightedIndex={-1}
         onSelect={() => undefined}
       />,
     )
@@ -50,6 +50,17 @@ describe("ChatInput", () => {
     expect(html).toContain("/fabao")
     expect(html).toContain("自然语言调用法规、法条、案例检索与溯源")
     expect(html).not.toContain("/anhao")
+    expect(html).toContain("bg-white")
+    expect(html).toContain("size-[13px]")
+    expect(html).toContain("hover:bg-[#F3F4F3]")
+    expect(html).toContain("m-0.5")
+    expect(html).toContain("py-1.5!")
+    expect(html).toContain("bg-[#F3F4F3]")
+    expect(html).toContain("text-[13px]")
+    expect(html).toContain("text-[#969A96]")
+    expect(html).toContain("rounded-full")
+    expect(html).not.toContain("text-sm")
+    expect(html).toContain("text-xs")
   })
 
   it("keeps the empty locked textarea placeholder visible while streaming", () => {

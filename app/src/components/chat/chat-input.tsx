@@ -52,7 +52,7 @@ export function ChatInput({
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const composingRef = useRef(false)
   const [dismissedCommandValue, setDismissedCommandValue] = useState<string | null>(null)
-  const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(0)
+  const [highlightedCommandIndex, setHighlightedCommandIndex] = useState(-1)
   const activeConversationId = useChatStore((state) => state.activeConversationId)
   const value = useChatStore((state) => (
     state.conversationDrafts[state.activeConversationId ?? NEW_CONVERSATION_DRAFT_KEY] ?? ""
@@ -114,7 +114,7 @@ export function ChatInput({
   }, [value])
 
   useEffect(() => {
-    setHighlightedCommandIndex(0)
+    setHighlightedCommandIndex(-1)
   }, [slashCommandQuery])
 
   const persistLlmConfig = useCallback(
@@ -175,9 +175,12 @@ export function ChatInput({
         if (event.key === "ArrowDown" || event.key === "ArrowUp") {
           event.preventDefault()
           const direction = event.key === "ArrowDown" ? 1 : -1
-          setHighlightedCommandIndex((current) => (
-            (current + direction + slashCommandMatches.length) % slashCommandMatches.length
-          ))
+          setHighlightedCommandIndex((current) => {
+            if (current < 0) {
+              return direction > 0 ? 0 : slashCommandMatches.length - 1
+            }
+            return (current + direction + slashCommandMatches.length) % slashCommandMatches.length
+          })
           return
         }
         if (event.key === "Enter" || event.key === "Tab") {
