@@ -219,7 +219,7 @@ describe("document-extract-pipeline", () => {
       expect.objectContaining({
         timeoutMs: null,
         idleTimeoutMs: 5 * 60 * 1000,
-        reasoningMode: "minimal",
+        reasoningMode: "disabled",
       }),
     )
   })

@@ -80,7 +80,7 @@ export interface BuildBodyOptions {
   toolChoice?: "auto" | "none" | "required"
   tools?: ToolDefinition[]
   maxOutputTokens?: number
-  reasoningMode?: "configured" | "minimal"
+  reasoningMode?: "configured" | "minimal" | "disabled"
 }
 
 interface ResponseChoice {
@@ -279,9 +279,11 @@ function buildAnthropicMessagesBody(
     messages: anthropicMessages,
   }
 
-  body.thinking = { type: "adaptive" }
-  body.output_config = {
-    effort: options.reasoningMode === "minimal" ? "low" : config.effortLevel,
+  if (options.reasoningMode !== "disabled") {
+    body.thinking = { type: "adaptive" }
+    body.output_config = {
+      effort: options.reasoningMode === "minimal" ? "low" : config.effortLevel,
+    }
   }
 
   if (systemParts.length > 0) {
@@ -565,9 +567,10 @@ function applyOpenAIChatThinkingParams(
   options: BuildBodyOptions,
 ): void {
   const providerId = config.selectedProvider
-  const minimalReasoning = options.reasoningMode === "minimal"
+  const reducedReasoning = options.reasoningMode === "minimal"
+    || options.reasoningMode === "disabled"
   if (providerId === "kimi") {
-    body.reasoning_effort = minimalReasoning
+    body.reasoning_effort = reducedReasoning
       ? "low"
       : normalizeModelEffortLevel(
           providerId,
@@ -581,7 +584,7 @@ function applyOpenAIChatThinkingParams(
     body.thinking = { type: "enabled" }
     // DeepSeek maps the requested effort to each concrete model server-side.
     // The effort selector is the complete control: low/high/max always enables thinking.
-    body.reasoning_effort = minimalReasoning
+    body.reasoning_effort = reducedReasoning
       ? "low"
       : normalizeModelEffortLevel(
           providerId,
@@ -595,12 +598,12 @@ function applyOpenAIChatThinkingParams(
   const thinkingOn = thinkingActive(thinkingLevel)
 
   if (providerId === "glm") {
-    body.thinking = { type: !minimalReasoning && thinkingOn ? "enabled" : "disabled" }
+    body.thinking = { type: !reducedReasoning && thinkingOn ? "enabled" : "disabled" }
     return
   }
 
   if (providerId === "minimax") {
-    body.reasoning_split = !minimalReasoning && thinkingOn
+    body.reasoning_split = !reducedReasoning && thinkingOn
   }
 }
 
@@ -915,9 +918,11 @@ function buildResponsesBody(
     input,
   }
 
-  body.reasoning = {
-    effort: options.reasoningMode === "minimal" ? "low" : config.effortLevel,
-    summary: "auto",
+  if (options.reasoningMode !== "disabled") {
+    body.reasoning = {
+      effort: options.reasoningMode === "minimal" ? "low" : config.effortLevel,
+      summary: "auto",
+    }
   }
 
   if (systemParts.length > 0) {

@@ -412,6 +412,118 @@ describe("run_batch_analysis", () => {
     expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
+  it("reports non-zero OCR, chunk, reduce, and completion progress for a file task", async () => {
+    const filePath = `${CASE_PATH}/materials/scan.jpg`
+    const progress: Array<{
+      message: string
+      progressRatio?: number
+      status?: "running" | "done" | "error"
+    }> = []
+    mocks.readCaseDocumentText.mockImplementation(async (options: {
+      onProgress?: (progress: { requestId: string; stage: string; message: string }) => void
+    }) => {
+      options.onProgress?.({
+        requestId: "ocr-1",
+        stage: "ocr-request",
+        message: "文件已提交，正在等待百度 OCR 返回结果...",
+      })
+      return {
+        text: "OCR 提取的图片正文",
+        source: "ocr",
+      }
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "file",
+        path: filePath,
+        instruction: "完整梳理材料",
+      },
+      {
+        casePath: CASE_PATH,
+        onProgress: (update) => progress.push(
+          typeof update === "string" ? { message: update } : update,
+        ),
+      },
+    ))
+
+    expect(result.status).toBe("completed")
+    expect(progress[0]?.progressRatio).toBeGreaterThan(0)
+    expect(progress.some((update) => update.message.includes("等待百度 OCR"))).toBe(true)
+    expect(progress.some((update) => update.message.includes("已划分为 1 个文本块"))).toBe(true)
+    expect(progress.some((update) => update.message.includes("正在生成综合结果"))).toBe(true)
+    expect(progress.at(-1)).toMatchObject({
+      message: "批量材料分析已完成",
+      progressRatio: 1,
+      status: "done",
+    })
+    const ratios = progress
+      .map((update) => update.progressRatio)
+      .filter((ratio): ratio is number => typeof ratio === "number")
+    expect(ratios.every((ratio, index) => index === 0 || ratio >= ratios[index - 1]!)).toBe(true)
+    expect(mocks.streamChat).toHaveBeenCalledWith(
+      expect.any(Object),
+      expect.any(Array),
+      expect.any(Object),
+      expect.objectContaining({ reasoningMode: "disabled" }),
+    )
+    expect(mocks.streamChat).toHaveBeenCalledTimes(1)
+  })
+
+  it("emits a heartbeat while an upstream model request is still pending", async () => {
+    vi.useFakeTimers()
+    try {
+      const filePath = `${CASE_PATH}/materials/waiting.txt`
+      const progress: Array<{ message: string; progressRatio?: number }> = []
+      let releaseFirstRequest: (() => void) | undefined
+      mocks.readFile.mockResolvedValueOnce("等待分析的正文")
+      mocks.streamChat.mockImplementationOnce(async (
+        _config: unknown,
+        _messages: unknown,
+        callbacks: {
+          onToken: (token: string) => void
+          onDone: () => void
+          onFinishReason?: (reason: "stop") => void
+        },
+      ) => new Promise<void>((resolve) => {
+        releaseFirstRequest = () => {
+          callbacks.onToken(JSON.stringify({
+            summary: "已分析",
+            findings: [],
+            classifications: [],
+            comparisons: [],
+            limitations: [],
+          }))
+          callbacks.onFinishReason?.("stop")
+          callbacks.onDone()
+          resolve()
+        }
+      }))
+
+      const task = runBatchAnalysisTool.execute(
+        { scope: "file", path: filePath, instruction: "完整分析" },
+        {
+          casePath: CASE_PATH,
+          onProgress: (update) => progress.push(
+            typeof update === "string" ? { message: update } : update,
+          ),
+        },
+      )
+      for (let index = 0; index < 10 && !releaseFirstRequest; index += 1) {
+        await vi.advanceTimersByTimeAsync(0)
+      }
+      expect(releaseFirstRequest).toBeDefined()
+
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(progress.some((update) => update.message.includes("本阶段已用时"))).toBe(true)
+
+      releaseFirstRequest?.()
+      await task
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("reports a JPG OCR error as failed instead of unsupported or skipped", async () => {
     const paths = ["materials/scan.jpg"]
     setFiles(paths)
@@ -556,6 +668,98 @@ describe("run_batch_analysis", () => {
       undefined,
       expect.objectContaining({ startPage: 25, endPage: 25 }),
     )
+  })
+
+  it("uses resumable page windows for a many-page PDF even when it is smaller than 32 MB", async () => {
+    const pdfPath = `${CASE_PATH}/materials/scanned-25-pages.pdf`
+    const progress: Array<{ message: string; progressRatio?: number }> = []
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 2 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "f".repeat(64),
+    })
+    mocks.getPdfPageCount.mockResolvedValue(25)
+    mocks.readPdfPagesAsMarkdown.mockImplementation(async (
+      _path: string,
+      _ocrConfig: unknown,
+      options: {
+        startPage: number
+        endPage: number
+        onProgress?: (progress: { requestId: string; stage: string; message: string }) => void
+      },
+    ) => {
+      options.onProgress?.({
+        requestId: `pages-${options.startPage}`,
+        stage: "ocr-request",
+        message: "正在等待百度 OCR 返回结果...",
+      })
+      return {
+        markdown: `第 ${options.startPage}-${options.endPage} 页正文`,
+        usedOcr: true,
+        complete: true,
+        warnings: [],
+      }
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "file", path: pdfPath, instruction: "梳理完整时间线" },
+      {
+        casePath: CASE_PATH,
+        onProgress: (update) => progress.push(
+          typeof update === "string" ? { message: update } : update,
+        ),
+      },
+    ))
+
+    expect(result.status).toBe("completed")
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(3)
+    expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
+    expect(progress.some((update) =>
+      update.message.includes("第 1-12/25 页")
+      && update.message.includes("等待百度 OCR")
+    )).toBe(true)
+  })
+
+  it("caps all long-document model calls at three concurrent requests", async () => {
+    setFiles([
+      "materials/concurrent-a.txt",
+      "materials/concurrent-b.txt",
+    ])
+    mocks.readFile.mockResolvedValue("正文".repeat(15_000))
+    let active = 0
+    let maxActive = 0
+    mocks.streamChat.mockImplementation(async (
+      _config: unknown,
+      _messages: unknown,
+      callbacks: {
+        onToken: (token: string) => void
+        onDone: () => void
+        onFinishReason?: (reason: "stop") => void
+      },
+    ) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 2))
+      callbacks.onToken(JSON.stringify({
+        summary: "已分析",
+        findings: [],
+        classifications: [],
+        comparisons: [],
+        limitations: [],
+      }))
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+      active -= 1
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "case", instruction: "完整分析全部文件" },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result.status).toBe("completed")
+    expect(result.completedFiles).toBe(2)
+    expect(maxActive).toBe(3)
   })
 
   it("automatically covers an 850-page PDF through the existing page reader", async () => {

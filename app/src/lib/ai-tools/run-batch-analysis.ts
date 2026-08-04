@@ -7,9 +7,14 @@ import {
   searchInDirectory,
   type FileFingerprint,
 } from "@/commands/fs"
-import { getPdfPageCount, readPdfPagesAsMarkdown } from "@/commands/documents"
+import {
+  getPdfPageCount,
+  readPdfPagesAsMarkdown,
+  type DocumentReadProgress,
+} from "@/commands/documents"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { createAppError } from "@/lib/app-error"
+import type { ToolProgressUpdate } from "@/lib/ai-tools/context"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import { getToolSpec } from "@/lib/ai-tools/definitions"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
@@ -24,7 +29,10 @@ import {
 } from "@/lib/document-text"
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
-import { runLongDocumentTask } from "@/lib/long-document"
+import {
+  runLongDocumentTask,
+  type LongDocumentProgress,
+} from "@/lib/long-document"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
@@ -55,6 +63,8 @@ const BATCH_INSTRUCTION_LIMIT = 2_000
 const BATCH_FILE_SIZE_LIMIT = 32 * 1024 * 1024
 const BATCH_PDF_PAGE_WINDOW = 12
 const BATCH_TEXT_BYTE_WINDOW = 1024 * 1024
+const BATCH_LLM_CONCURRENCY = 3
+const BATCH_PROGRESS_HEARTBEAT_MS = 30_000
 const BATCH_SUPPORTED_EXTENSIONS = new Set<string>(FOLDER_SKILL_SUPPORTED_EXTENSIONS)
 let folderSkillExecutionActive = false
 
@@ -155,6 +165,78 @@ interface TextChunk {
   start: number
   end: number
   text: string
+}
+
+interface BatchStageProgress {
+  message: string
+  progressRatio: number
+}
+
+type BatchStageProgressReporter = (progress: BatchStageProgress) => void
+
+interface ReduceResultsOptions {
+  queue?: PQueue
+  onProgress?: BatchStageProgressReporter
+}
+
+function clampProgressRatio(value: number): number {
+  return Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0))
+}
+
+function scaleProgress(start: number, end: number, ratio: number): number {
+  return start + (end - start) * clampProgressRatio(ratio)
+}
+
+function progressFractionFromMessage(message: string): number | null {
+  const match = message.match(/(?:批次|窗口)\s*(\d+)\s*\/\s*(\d+)/)
+  if (!match) return null
+  const current = Number.parseInt(match[1] ?? "", 10)
+  const total = Number.parseInt(match[2] ?? "", 10)
+  if (!Number.isFinite(current) || !Number.isFinite(total) || total <= 0) {
+    return null
+  }
+  return clampProgressRatio(current / total)
+}
+
+function documentReadProgressRatio(progress: DocumentReadProgress): number {
+  const fraction = progressFractionFromMessage(progress.message) ?? 0
+  switch (progress.stage) {
+    case "pdf-text-layer":
+      return 0.05
+    case "pdf-native-pages":
+      return 0.1 + fraction * 0.3
+    case "pdf-ocr-prepare":
+      return 0.42 + fraction * 0.14
+    case "ocr-start":
+      return 0.62
+    case "ocr-encode":
+      return 0.68
+    case "ocr-request":
+      return 0.76
+    case "ocr-fallback":
+      return 0.8
+    case "docx-structured":
+    case "native-parse":
+      return 0.35
+    case "completed":
+      return 1
+    default:
+      return 0.15
+  }
+}
+
+function formatProgressElapsed(elapsedMs: number): string {
+  const totalSeconds = Math.max(1, Math.floor(elapsedMs / 1000))
+  if (totalSeconds < 60) {
+    return `${totalSeconds} 秒`
+  }
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`
+}
+
+async function runWithQueue<T>(queue: PQueue, task: () => Promise<T>): Promise<T> {
+  return await queue.add(task) as T
 }
 
 function asOptionalString(value: unknown): string | undefined {
@@ -330,7 +412,7 @@ async function collectModelResult(
         finishReason = reason
       },
     },
-    { signal },
+    { signal, reasoningMode: "disabled" },
   )
   throwIfAborted(signal)
   if (streamError) {
@@ -407,12 +489,18 @@ async function reduceResults(
   items: Array<{ path: string; result: BatchAnalysisResult }>,
   config: LlmConfig,
   signal?: AbortSignal,
+  options: ReduceResultsOptions = {},
 ): Promise<BatchAnalysisResult> {
   if (items.length === 0) {
+    options.onProgress?.({ message: "没有可归并的成功结果。", progressRatio: 1 })
     return normalizeAnalysisResult({
       summary: "没有成功处理的文件。",
       limitations: ["没有可用于归并的成功结果。"],
     })
+  }
+  if (items.length === 1) {
+    options.onProgress?.({ message: "单一结果无需再次归并。", progressRatio: 1 })
+    return items[0]!.result
   }
   let current = items
   let level = 1
@@ -434,23 +522,38 @@ async function reduceResults(
       groups.push(group)
     }
 
-    const next: typeof current = []
-    for (let index = 0; index < groups.length; index += 1) {
+    const levelBase = 1 - Math.pow(0.5, level - 1)
+    const levelSpan = Math.pow(0.5, level)
+    let completedGroups = 0
+    const next = await Promise.all(groups.map(async (group, index) => {
       throwIfAborted(signal)
-      const result = await collectModelResult(
+      options.onProgress?.({
+        message: `正在归并第 ${level} 层第 ${index + 1}/${groups.length} 组...`,
+        progressRatio: levelBase + levelSpan * (completedGroups / Math.max(1, groups.length)),
+      })
+      const task = () => collectModelResult(
         config,
         reduceMessages(
           instruction,
           `第 ${level} 层第 ${index + 1}/${groups.length} 组`,
-          groups[index] ?? [],
+          group,
         ),
         signal,
       )
-      next.push({ path: `reduce-level-${level}-${index + 1}`, result })
-    }
+      const result = options.queue
+        ? await runWithQueue(options.queue, task)
+        : await task()
+      completedGroups += 1
+      options.onProgress?.({
+        message: `归并第 ${level} 层：已完成 ${completedGroups}/${groups.length} 组`,
+        progressRatio: levelBase + levelSpan * (completedGroups / Math.max(1, groups.length)),
+      })
+      return { path: `reduce-level-${level}-${index + 1}`, result }
+    }))
     current = next
     level += 1
     if (current.length === 1) {
+      options.onProgress?.({ message: "归并结果已生成。", progressRatio: 1 })
       return current[0]!.result
     }
   }
@@ -461,9 +564,14 @@ async function readBatchFile(
   file: BatchManifestFile,
   checkpoint: BatchCheckpoint,
   config: LlmConfig,
+  onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<string> {
   const extension = getExtension(file.absolutePath).replace(/^\./, "").toLowerCase()
+  onProgress?.({
+    message: `正在读取 ${file.relativePath}...`,
+    progressRatio: 0.05,
+  })
   if (UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)) {
     const result = await readCaseDocumentText({
       casePath: checkpoint.casePath,
@@ -472,10 +580,23 @@ async function readBatchFile(
       owner: "assistant",
       bumpDataVersion: true,
       signal,
+      onProgress: (progress) => onProgress?.({
+        message: `${file.relativePath}：${progress.message}`,
+        progressRatio: scaleProgress(0.1, 0.9, documentReadProgressRatio(progress)),
+      }),
+    })
+    onProgress?.({
+      message: `${file.relativePath} 正文读取完成。`,
+      progressRatio: 1,
     })
     return result.text
   }
-  return readFile(file.absolutePath)
+  const text = await readFile(file.absolutePath)
+  onProgress?.({
+    message: `${file.relativePath} 正文读取完成。`,
+    progressRatio: 1,
+  })
+  return text
 }
 
 async function analyzeText(
@@ -484,6 +605,8 @@ async function analyzeText(
   sourceLabel: string,
   config: LlmConfig,
   reserveChars: (count: number) => boolean,
+  llmQueue: PQueue,
+  onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
   const normalized = text.trim()
@@ -497,7 +620,7 @@ async function analyzeText(
   if (!reserveChars(normalized.length)) {
     return null
   }
-  return runLongDocumentTask({
+  const result = await runLongDocumentTask({
     text: normalized,
     mode: "map-reduce",
     chunkOptions: {
@@ -505,8 +628,30 @@ async function analyzeText(
       overlapChars: BATCH_CHUNK_OVERLAP,
       trim: true,
     },
-    concurrency: 1,
+    concurrency: BATCH_LLM_CONCURRENCY,
+    queue: llmQueue,
     signal,
+    onProgress: (progress: LongDocumentProgress) => {
+      if (progress.phase === "planning") {
+        onProgress?.({
+          message: `${sourceLabel} 已划分为 ${progress.totalChunks} 个文本块，最多 ${BATCH_LLM_CONCURRENCY} 段并行。`,
+          progressRatio: 0.03,
+        })
+        return
+      }
+      if (progress.phase === "merging") {
+        onProgress?.({
+          message: `文本块分析完成，正在归并 ${sourceLabel}...`,
+          progressRatio: 0.82,
+        })
+        return
+      }
+      const total = Math.max(1, progress.totalChunks)
+      onProgress?.({
+        message: `正在并行分析 ${sourceLabel}：已完成 ${progress.completedChunks}/${total} 段...`,
+        progressRatio: 0.05 + 0.75 * (progress.completedChunks / total),
+      })
+    },
     processChunk: async (chunk, context) => ({
       path: `${sourceLabel}#chars=${chunk.start}-${chunk.end}`,
       result: await collectModelResult(
@@ -517,20 +662,32 @@ async function analyzeText(
     }),
     merge: (results) => results.length === 1
       ? results[0]!.result
-      : reduceResults(instruction, [...results], config, signal),
+      : reduceResults(instruction, [...results], config, signal, {
+          queue: llmQueue,
+          onProgress: (progress) => onProgress?.({
+            message: `${sourceLabel}：${progress.message}`,
+            progressRatio: scaleProgress(0.82, 0.98, progress.progressRatio),
+          }),
+        }),
   })
+  onProgress?.({
+    message: `${sourceLabel} 分析完成。`,
+    progressRatio: 1,
+  })
+  return result
 }
 
 async function analyzeLargePdf(
   file: BatchManifestFile,
   checkpoint: BatchCheckpoint,
   config: LlmConfig,
+  pageCount: number,
   reserveChars: (count: number) => boolean,
   persistProgress: () => Promise<void>,
-  onPageProgress: (startPage: number, endPage: number, pageCount: number) => void,
+  llmQueue: PQueue,
+  onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
-  const pageCount = await getPdfPageCount(file.absolutePath)
   if (
     !file.pdfPageAnalysis
     || file.pdfPageAnalysis.pageCount !== pageCount
@@ -542,17 +699,36 @@ async function analyzeLargePdf(
   }
   const progress = file.pdfPageAnalysis
   const ocrConfig = getOcrAvailabilityFromConfig(config).config
+  onProgress?.({
+    message: progress.nextPage > 1
+      ? `正在从第 ${progress.nextPage}/${pageCount} 页续跑 ${file.relativePath}...`
+      : `准备按每 ${BATCH_PDF_PAGE_WINDOW} 页处理 ${file.relativePath}（共 ${pageCount} 页）...`,
+    progressRatio: 0.02 + 0.88 * ((progress.nextPage - 1) / Math.max(1, pageCount)),
+  })
 
   while (progress.nextPage <= pageCount) {
     throwIfAborted(signal)
     const startPage = progress.nextPage
     const endPage = Math.min(pageCount, startPage + BATCH_PDF_PAGE_WINDOW - 1)
-    onPageProgress(startPage, endPage, pageCount)
+    const windowStart = 0.02 + 0.88 * ((startPage - 1) / pageCount)
+    const windowEnd = 0.02 + 0.88 * (endPage / pageCount)
+    onProgress?.({
+      message: `正在读取 ${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页...`,
+      progressRatio: windowStart,
+    })
     const document = await readPdfPagesAsMarkdown(file.absolutePath, ocrConfig, {
       casePath: checkpoint.casePath,
       startPage,
       endPage,
       signal,
+      onProgress: (readProgress) => onProgress?.({
+        message: `${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页：${readProgress.message}`,
+        progressRatio: scaleProgress(
+          windowStart,
+          windowStart + (windowEnd - windowStart) * 0.35,
+          documentReadProgressRatio(readProgress),
+        ),
+      }),
     })
     throwIfAborted(signal)
     if (!document.complete) {
@@ -568,6 +744,15 @@ async function analyzeLargePdf(
       `${file.relativePath}#pages=${startPage}-${endPage}`,
       config,
       reserveChars,
+      llmQueue,
+      (analysisProgress) => onProgress?.({
+        message: analysisProgress.message,
+        progressRatio: scaleProgress(
+          windowStart + (windowEnd - windowStart) * 0.35,
+          windowEnd,
+          analysisProgress.progressRatio,
+        ),
+      }),
       signal,
     )
     if (result === null) {
@@ -576,6 +761,10 @@ async function analyzeLargePdf(
     progress.windows.push({ startPage, endPage, result })
     progress.nextPage = endPage + 1
     await persistProgress()
+    onProgress?.({
+      message: `${file.relativePath} 已完成第 ${startPage}-${endPage}/${pageCount} 页并保存进度。`,
+      progressRatio: windowEnd,
+    })
   }
 
   return reduceResults(
@@ -586,6 +775,13 @@ async function analyzeLargePdf(
     })),
     config,
     signal,
+    {
+      queue: llmQueue,
+      onProgress: (reduceProgress) => onProgress?.({
+        message: `${file.relativePath} 分页分析完成，${reduceProgress.message}`,
+        progressRatio: scaleProgress(0.91, 0.99, reduceProgress.progressRatio),
+      }),
+    },
   )
 }
 
@@ -595,6 +791,8 @@ async function analyzeLargeTextFile(
   config: LlmConfig,
   reserveChars: (count: number) => boolean,
   persistProgress: () => Promise<void>,
+  llmQueue: PQueue,
+  onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
   if (
@@ -611,9 +809,18 @@ async function analyzeLargeTextFile(
     await persistProgress()
   }
   const progress = file.textRangeAnalysis
+  onProgress?.({
+    message: `准备分段读取大文本 ${file.relativePath}...`,
+    progressRatio: 0.02 + 0.88 * (progress.nextOffset / Math.max(1, progress.totalBytes)),
+  })
   while (progress.nextOffset < progress.totalBytes) {
     throwIfAborted(signal)
     const startByte = progress.nextOffset
+    const rangeStartRatio = 0.02 + 0.88 * (startByte / Math.max(1, progress.totalBytes))
+    onProgress?.({
+      message: `正在读取 ${file.relativePath}，偏移 ${startByte}/${progress.totalBytes} 字节...`,
+      progressRatio: rangeStartRatio,
+    })
     const range = await readTextFileRange(
       file.absolutePath,
       startByte,
@@ -628,6 +835,15 @@ async function analyzeLargeTextFile(
       `${file.relativePath}#bytes=${startByte}-${range.nextOffset}`,
       config,
       reserveChars,
+      llmQueue,
+      (analysisProgress) => onProgress?.({
+        message: analysisProgress.message,
+        progressRatio: scaleProgress(
+          rangeStartRatio,
+          0.02 + 0.88 * (range.nextOffset / Math.max(1, range.totalBytes)),
+          analysisProgress.progressRatio,
+        ),
+      }),
       signal,
     )
     if (result === null) {
@@ -641,6 +857,10 @@ async function analyzeLargeTextFile(
     progress.totalBytes = range.totalBytes
     progress.nextOffset = range.nextOffset
     await persistProgress()
+    onProgress?.({
+      message: `${file.relativePath} 已分析至 ${range.nextOffset}/${range.totalBytes} 字节并保存进度。`,
+      progressRatio: 0.02 + 0.88 * (range.nextOffset / Math.max(1, range.totalBytes)),
+    })
   }
   return reduceResults(
     checkpoint.instruction,
@@ -650,6 +870,13 @@ async function analyzeLargeTextFile(
     })),
     config,
     signal,
+    {
+      queue: llmQueue,
+      onProgress: (reduceProgress) => onProgress?.({
+        message: `${file.relativePath} 分段分析完成，${reduceProgress.message}`,
+        progressRatio: scaleProgress(0.91, 0.99, reduceProgress.progressRatio),
+      }),
+    },
   )
 }
 
@@ -659,13 +886,24 @@ async function analyzeFile(
   config: LlmConfig,
   reserveChars: (count: number) => boolean,
   persistProgress: () => Promise<void>,
-  onPageProgress: (startPage: number, endPage: number, pageCount: number) => void,
+  llmQueue: PQueue,
+  onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
   throwIfAborted(signal)
+  onProgress?.({
+    message: `正在校验 ${file.relativePath}...`,
+    progressRatio: 0.01,
+  })
   const extension = getExtension(file.absolutePath).replace(/^\./, "").toLowerCase()
   const currentFingerprint = await getFileFingerprint(file.absolutePath)
-  const isLargePdf = extension === "pdf" && currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT
+  const pdfPageCount = extension === "pdf"
+    ? await getPdfPageCount(file.absolutePath)
+    : null
+  const isPagedPdf = extension === "pdf" && (
+    currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT
+    || (pdfPageCount ?? 0) > BATCH_PDF_PAGE_WINDOW
+  )
   const isLargePlainText = !UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)
     && currentFingerprint.sizeBytes > BATCH_FILE_SIZE_LIMIT
   if (!fingerprintsEqual(file.fingerprint, currentFingerprint)) {
@@ -673,14 +911,16 @@ async function analyzeFile(
     delete file.pdfPageAnalysis
     delete file.textRangeAnalysis
   }
-  if (isLargePdf) {
+  if (isPagedPdf && pdfPageCount !== null) {
     const result = await analyzeLargePdf(
       file,
       checkpoint,
       config,
+      pdfPageCount,
       reserveChars,
       persistProgress,
-      onPageProgress,
+      llmQueue,
+      onProgress,
       signal,
     )
     if (result === null) {
@@ -694,6 +934,10 @@ async function analyzeFile(
         { hint: "请等待外部编辑或同步完成后重试该任务。" },
       )
     }
+    onProgress?.({
+      message: `${file.relativePath} 校验完成。`,
+      progressRatio: 1,
+    })
     return result
   }
   if (isLargePlainText) {
@@ -703,6 +947,8 @@ async function analyzeFile(
       config,
       reserveChars,
       persistProgress,
+      llmQueue,
+      onProgress,
       signal,
     )
     if (result === null) {
@@ -716,15 +962,33 @@ async function analyzeFile(
         { hint: "请等待外部编辑或同步完成后重试该任务。" },
       )
     }
+    onProgress?.({
+      message: `${file.relativePath} 校验完成。`,
+      progressRatio: 1,
+    })
     return result
   }
-  const text = (await readBatchFile(file, checkpoint, config, signal)).trim()
+  const text = (await readBatchFile(
+    file,
+    checkpoint,
+    config,
+    (readProgress) => onProgress?.({
+      message: readProgress.message,
+      progressRatio: scaleProgress(0.02, 0.25, readProgress.progressRatio),
+    }),
+    signal,
+  )).trim()
   const result = await analyzeText(
     text,
     checkpoint.instruction,
     file.relativePath,
     config,
     reserveChars,
+    llmQueue,
+    (analysisProgress) => onProgress?.({
+      message: analysisProgress.message,
+      progressRatio: scaleProgress(0.25, 0.95, analysisProgress.progressRatio),
+    }),
     signal,
   )
   if (result === null) {
@@ -738,6 +1002,10 @@ async function analyzeFile(
       { hint: "请等待外部编辑或同步完成后重试该任务。" },
     )
   }
+  onProgress?.({
+    message: `${file.relativePath} 校验完成。`,
+    progressRatio: 1,
+  })
   return result
 }
 
@@ -1348,6 +1616,14 @@ async function executeBatchAnalysis(
   const signal = controller.signal
   let activeTaskId: string | null = null
   let activeCheckpoint: BatchCheckpoint | null = null
+  let heartbeatId: ReturnType<typeof globalThis.setInterval> | null = null
+  let publishProgress: ((update: ToolProgressUpdate) => void) | null = null
+  let lastProgressRatio = 0.01
+  ctx.onProgress?.({
+    message: args.resumeTaskId ? "正在加载批量分析 checkpoint..." : "正在建立批量分析任务清单...",
+    progressRatio: lastProgressRatio,
+    status: "running",
+  })
   try {
     const checkpoint = args.resumeTaskId
       ? await loadCheckpoint(args.resumeTaskId, casePath, args.retryFailed, args, ctx, signal)
@@ -1369,6 +1645,64 @@ async function executeBatchAnalysis(
       abort: () => controller.abort(),
     })
 
+    let latestProgressMessage = args.resumeTaskId
+      ? "批量分析 checkpoint 已加载，准备继续处理..."
+      : "批量分析任务已建立，准备读取材料..."
+    let latestStageStartedAt = Date.now()
+    publishProgress = (update) => {
+      const status = update.status ?? "running"
+      const requestedRatio = typeof update.progressRatio === "number"
+        ? clampProgressRatio(update.progressRatio)
+        : lastProgressRatio
+      const nextRatio = status === "running"
+        ? Math.min(0.99, Math.max(lastProgressRatio, requestedRatio))
+        : status === "done"
+          ? 1
+          : Math.max(lastProgressRatio, requestedRatio)
+      if (update.message && update.message !== latestProgressMessage) {
+        latestProgressMessage = update.message
+        latestStageStartedAt = Date.now()
+      }
+      if (status !== "running" && heartbeatId !== null) {
+        globalThis.clearInterval(heartbeatId)
+        heartbeatId = null
+      }
+      lastProgressRatio = nextRatio
+      const normalizedUpdate: ToolProgressUpdate = {
+        ...update,
+        message: update.message || latestProgressMessage,
+        progressRatio: nextRatio,
+        status,
+        taskId: checkpoint.taskId,
+      }
+      ctx.onProgress?.(normalizedUpdate)
+      background.updateTask(checkpoint.taskId, {
+        progress: normalizedUpdate.message,
+        progressRatio: nextRatio,
+        ...(status === "done" || status === "error" ? { status } : {}),
+        ...(status === "error" ? { error: normalizedUpdate.message } : {}),
+      })
+    }
+    publishProgress({
+      message: latestProgressMessage,
+      progressRatio: 0.02,
+      status: "running",
+    })
+    heartbeatId = globalThis.setInterval(() => {
+      if (!publishProgress || signal.aborted) return
+      const heartbeatMessage = `${latestProgressMessage}（本阶段已用时 ${formatProgressElapsed(Date.now() - latestStageStartedAt)}）`
+      ctx.onProgress?.({
+        message: heartbeatMessage,
+        progressRatio: lastProgressRatio,
+        status: "running",
+        taskId: checkpoint.taskId,
+      })
+      background.updateTask(checkpoint.taskId, {
+        progress: heartbeatMessage,
+        progressRatio: lastProgressRatio,
+      })
+    }, BATCH_PROGRESS_HEARTBEAT_MS)
+
     let writeChain = Promise.resolve()
     const queueCheckpointWrite = async () => {
       writeChain = writeChain.then(() => persistCheckpoint(checkpoint))
@@ -1376,6 +1710,35 @@ async function executeBatchAnalysis(
     }
     checkpoint.status = "running"
     await queueCheckpointWrite()
+
+    const llmQueue = new PQueue({ concurrency: BATCH_LLM_CONCURRENCY })
+    const fileProgressRatios = new Map<string, number>()
+    const publishWorkProgress = (message: string) => {
+      const counts = resultLists(checkpoint)
+      const handled = counts.completed.length + counts.failed.length + counts.skipped.length
+      let activeProgress = 0
+      for (const file of checkpoint.files) {
+        if (file.status === "processing") {
+          activeProgress += fileProgressRatios.get(file.absolutePath) ?? 0
+        }
+      }
+      const workRatio = checkpoint.files.length > 0
+        ? (handled + activeProgress) / checkpoint.files.length
+        : 1
+      publishProgress?.({
+        message,
+        progressRatio: scaleProgress(0.02, 0.9, workRatio),
+        status: "running",
+      })
+    }
+    const publishFileProgress = (file: BatchManifestFile, progress: BatchStageProgress) => {
+      const previous = fileProgressRatios.get(file.absolutePath) ?? 0
+      fileProgressRatios.set(
+        file.absolutePath,
+        Math.max(previous, clampProgressRatio(progress.progressRatio)),
+      )
+      publishWorkProgress(progress.message)
+    }
 
     let completedThisRun = 0
     const autoContinue = Boolean(checkpoint.folderSkill || checkpoint.scopeKind === "file")
@@ -1397,11 +1760,13 @@ async function executeBatchAnalysis(
         reservedChars += count
         return true
       }
-      const queue = new PQueue({ concurrency: 2 })
+      const fileQueue = new PQueue({ concurrency: 2 })
       const settled = await Promise.allSettled(
-        pendingCandidates.map((file) => queue.add(async () => {
+        pendingCandidates.map((file) => fileQueue.add(async () => {
           throwIfAborted(signal)
           file.status = "processing"
+          fileProgressRatios.set(file.absolutePath, 0.01)
+          publishWorkProgress(`准备处理 ${file.relativePath}...`)
           await queueCheckpointWrite()
           try {
             const result = await analyzeFile(
@@ -1410,24 +1775,8 @@ async function executeBatchAnalysis(
               config,
               reserveChars,
               queueCheckpointWrite,
-              (startPage, endPage, pageCount) => {
-                const pageRatio = pageCount > 0 ? endPage / pageCount : 0
-                const completedFiles = resultLists(checkpoint).completed.length
-                const overallRatio = checkpoint.files.length > 0
-                  ? (completedFiles + pageRatio) / checkpoint.files.length
-                  : pageRatio
-                const message = `正在分析 ${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页`
-                ctx.onProgress?.({
-                  message,
-                  progressRatio: Math.min(0.99, overallRatio),
-                  status: "running",
-                  taskId: checkpoint.taskId,
-                })
-                background.updateTask(checkpoint.taskId, {
-                  progress: message,
-                  progressRatio: Math.min(0.99, overallRatio),
-                })
-              },
+              llmQueue,
+              (progress) => publishFileProgress(file, progress),
               signal,
             )
             if (result === null) {
@@ -1453,19 +1802,12 @@ async function executeBatchAnalysis(
             file.error = normalizeString(error instanceof Error ? error.message : String(error))
               || "文件分析失败。"
           } finally {
+            fileProgressRatios.delete(file.absolutePath)
             const counts = resultLists(checkpoint)
             const handled = counts.completed.length + counts.failed.length + counts.skipped.length
-            const ratio = checkpoint.files.length > 0 ? handled / checkpoint.files.length : 1
-            ctx.onProgress?.({
-              message: `批量分析 ${handled}/${checkpoint.files.length}，失败 ${counts.failed.length}，待处理 ${counts.pending.length}`,
-              progressRatio: ratio,
-              status: "running",
-              taskId: checkpoint.taskId,
-            })
-            background.updateTask(checkpoint.taskId, {
-              progress: `已处理 ${handled}/${checkpoint.files.length} 个文件`,
-              progressRatio: ratio,
-            })
+            publishWorkProgress(
+              `批量分析 ${handled}/${checkpoint.files.length}，失败 ${counts.failed.length}，待处理 ${counts.pending.length}`,
+            )
             await queueCheckpointWrite()
           }
         })),
@@ -1486,10 +1828,10 @@ async function executeBatchAnalysis(
           const pendingPlan = await refreshFolderSkillExecutionPlan(checkpoint.folderSkill.plan, signal)
           checkpoint.folderSkill.pendingPlan = pendingPlan
           checkpoint.folderSkill.pauseReason = "目录在处理期间发生新增、删除、修改或统计范围变化。"
-          ctx.onProgress?.({
+          publishProgress?.({
             message: "目录范围已变化，当前批次完成后已暂停等待确认。",
-            status: "done",
-            taskId: checkpoint.taskId,
+            progressRatio: lastProgressRatio,
+            status: "running",
             userNotice: {
               key: `folder-skill-range-changed-${checkpoint.taskId}-${pendingPlan.planId}`,
               message: "材料目录在处理期间发生变化。当前批次已完成，任务已暂停，请查看覆盖卡片后选择继续或基于当前结果结束。",
@@ -1514,6 +1856,13 @@ async function executeBatchAnalysis(
       && (checkpoint.folderSkill?.plan.workload.scanIssueCount ?? 0) === 0
     )
     checkpoint.status = "partial"
+    publishProgress?.({
+      message: canComplete
+        ? "文件分析已完成，正在生成综合结果..."
+        : "本轮文件处理已结束，正在保存 checkpoint...",
+      progressRatio: canComplete ? 0.92 : 0.98,
+      status: "running",
+    })
     await persistCheckpoint(checkpoint)
     if (canComplete && !signal.aborted) {
       try {
@@ -1526,6 +1875,14 @@ async function executeBatchAnalysis(
             .map((file) => ({ path: file.relativePath, result: file.result })),
           config,
           signal,
+          {
+            queue: llmQueue,
+            onProgress: (progress) => publishProgress?.({
+              message: `正在生成综合结果：${progress.message}`,
+              progressRatio: scaleProgress(0.92, 0.98, progress.progressRatio),
+              status: "running",
+            }),
+          },
         )
         checkpoint.status = "completed"
       } catch (error) {
@@ -1535,24 +1892,25 @@ async function executeBatchAnalysis(
         delete checkpoint.finalResult
       }
     }
+    publishProgress?.({
+      message: "正在保存批量分析结果和 checkpoint...",
+      progressRatio: 0.99,
+      status: "running",
+    })
     await persistCheckpoint(checkpoint)
 
     const finalLists = resultLists(checkpoint)
     const folderCoverage = buildFolderCoverageReport(checkpoint)
-    background.updateTask(checkpoint.taskId, {
-      status: checkpoint.status === "completed" ? "done" : signal.aborted ? "error" : "done",
-      progress:
-        checkpoint.status === "completed"
-          ? "批量材料分析已完成"
+    publishProgress?.({
+      message: checkpoint.status === "completed"
+        ? "批量材料分析已完成"
+        : signal.aborted
+          ? "操作已取消，checkpoint 已保留。"
           : checkpoint.folderSkill?.pendingPlan
             ? "目录范围变化，已暂停等待确认"
-          : "批量材料分析已保存 checkpoint，可继续处理",
-      progressRatio:
-        checkpoint.files.length > 0
-          ? (finalLists.completed.length + finalLists.failed.length + finalLists.skipped.length)
-            / checkpoint.files.length
-          : 1,
-      ...(signal.aborted ? { error: "操作已取消，checkpoint 已保留。" } : {}),
+            : "本轮批量分析已结束，checkpoint 已保存，可继续处理",
+      progressRatio: signal.aborted ? lastProgressRatio : 1,
+      status: signal.aborted ? "error" : "done",
     })
 
     return JSON.stringify(
@@ -1612,14 +1970,24 @@ async function executeBatchAnalysis(
         console.warn("Failed to persist the membership-interrupted batch checkpoint:", checkpointError)
       }
     }
-    if (activeTaskId) {
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    if (publishProgress) {
+      publishProgress({
+        message: `批量材料分析失败：${errorMessage}`,
+        progressRatio: lastProgressRatio,
+        status: "error",
+      })
+    } else if (activeTaskId) {
       useBackgroundTaskStore.getState().updateTask(activeTaskId, {
         status: "error",
-        error: error instanceof Error ? error.message : String(error),
+        error: errorMessage,
       })
     }
     throw error
   } finally {
+    if (heartbeatId !== null) {
+      globalThis.clearInterval(heartbeatId)
+    }
     ctx.signal?.removeEventListener("abort", abortFromParent)
     if (isFolderSkillExecution) {
       folderSkillExecutionActive = false

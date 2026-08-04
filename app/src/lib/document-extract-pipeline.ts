@@ -347,7 +347,7 @@ async function collectModelResponse(
       signal,
       timeoutMs: null,
       idleTimeoutMs: DOCUMENT_ORGANIZATION_IDLE_TIMEOUT_MS,
-      reasoningMode: "minimal",
+      reasoningMode: "disabled",
     },
   )
 
