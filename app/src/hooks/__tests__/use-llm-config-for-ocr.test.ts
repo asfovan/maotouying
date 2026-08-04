@@ -54,7 +54,7 @@ describe("OCR config helpers", () => {
         apiKey: "sk-glm",
         model: OCR_MODEL,
       },
-      acceptedBackends: ["glm:glm-ocr", "baidu:document_parse"],
+      acceptedBackends: ["glm:glm-ocr"],
     })
     expect(getOcrAvailability()).toEqual({
       engine: "glm",
@@ -65,7 +65,7 @@ describe("OCR config helpers", () => {
           apiKey: "sk-glm",
           model: OCR_MODEL,
         },
-        acceptedBackends: ["glm:glm-ocr", "baidu:document_parse"],
+        acceptedBackends: ["glm:glm-ocr"],
       },
     })
   })
@@ -96,7 +96,6 @@ describe("OCR config helpers", () => {
           mode: "office_document",
         },
         acceptedBackends: [
-          "glm:glm-ocr",
           "baidu:office_document",
           "baidu:office_document+document_parse",
         ],

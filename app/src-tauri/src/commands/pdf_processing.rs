@@ -3,30 +3,31 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use oxidize_pdf::operations::{ExtractImagesOptions, ImageExtractor, ImagePreprocessingOptions};
+use lopdf::Document as LopdfDocument;
 use oxidize_pdf::parser::{PdfDocument, PdfReader};
 use oxidize_pdf::pipeline::{
     HybridChunkConfig, HybridChunker, MergePolicy, PartitionConfig, Partitioner,
 };
 use oxidize_pdf::text::{ExtractionOptions, TextExtractor};
-use oxidize_pdf::{Document, Image, Page};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use tempfile::tempdir;
 
 use crate::commands::fs::atomic_write_bytes;
+use crate::commands::pdf_page_edit::{
+    add_pdf_page_labels, PdfPageLabelAlignment, PdfPageLabelPosition,
+};
 
-pub const PDF_PROCESSOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-1";
+pub const PDF_PROCESSOR_VERSION: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-2";
 pub const PDF_PAGE_BATCH_SIZE: usize = 32;
 const PDF_PAGE_TEXT_MAX_BYTES: usize = 1024 * 1024;
-const OCR_BATCH_TARGET_BYTES: u64 = 9 * 1024 * 1024;
 pub const OCR_BATCH_HARD_MAX_BYTES: usize = 12 * 1024 * 1024;
 const OCR_BATCH_MAX_PAGES: usize = 32;
 const CHECKPOINT_SCHEMA_VERSION: u32 = 2;
 const LEGACY_CHECKPOINT_SCHEMA_VERSION: u32 = 1;
 const OCR_PAGE_HEADER_HEIGHT: f64 = 20.0;
-const PORTRAIT_PAGE_WIDTH: f64 = 612.0;
-const PORTRAIT_PAGE_HEIGHT: f64 = 792.0;
+const OCR_PAGE_HEADER_FONT_SIZE: f64 = 9.0;
+const OCR_PAGE_HEADER_BASELINE_OFFSET: f64 = 6.0;
+const OCR_PAGE_HEADER_LEFT_MARGIN: f64 = 4.0;
 
 #[derive(Debug, Clone)]
 pub struct NativePdfPage {
@@ -404,169 +405,79 @@ pub fn read_pdf_checkpoint_markdown(
     }))
 }
 
-fn extract_images_with_document(
-    document: PdfDocument<fs::File>,
-    page_numbers: &[u32],
-    output_dir: &Path,
-) -> Result<Vec<oxidize_pdf::ExtractedImage>, String> {
-    fs::create_dir_all(output_dir)
-        .map_err(|error| format!("FILE_IO: 创建 PDF 图片临时目录失败：{}", error))?;
-    let options = ExtractImagesOptions {
-        output_dir: output_dir.to_path_buf(),
-        name_pattern: "page_{page}_image_{index}.{format}".to_string(),
-        extract_inline: false,
-        min_size: Some(100),
-        create_dir: false,
-        preprocessing: ImagePreprocessingOptions {
-            auto_correct_rotation: false,
-            enhance_contrast: false,
-            denoise: false,
-            upscale_small_images: false,
-            upscale_threshold: 0,
-            upscale_factor: 1,
-            force_grayscale: false,
-        },
-    };
-    let mut extractor = ImageExtractor::new(document, options);
-    let mut images = Vec::new();
-    for page_number in page_numbers {
-        images.extend(
-            extractor
-                .extract_from_page(page_number.saturating_sub(1) as usize)
-                .map_err(|error| {
+fn build_ocr_pdf_bytes(source_path: &Path, pages: &[u32]) -> Result<Vec<u8>, String> {
+    if pages.is_empty() {
+        return Err("FILE_IO: OCR PDF 批次没有页面。".to_string());
+    }
+    if pages.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err("FILE_IO: OCR PDF 页码必须严格递增且不能重复。".to_string());
+    }
+
+    let mut document = LopdfDocument::load(source_path)
+        .map_err(|error| format!("FILE_IO: 读取 OCR 原始 PDF 失败：{}", error))?;
+    let source_pages = document.get_pages();
+    let requested = pages.iter().copied().collect::<HashSet<_>>();
+    let labels = pages
+        .iter()
+        .map(|page_number| {
+            source_pages
+                .get(page_number)
+                .copied()
+                .map(|page_id| (page_id, format!("MAOTOUYING_PAGE_{:04}", page_number)))
+                .ok_or_else(|| {
                     format!(
-                        "FILE_IO: 提取 PDF 第 {} 页扫描图失败：{}",
-                        page_number, error
+                        "FILE_IO: OCR 请求包含不存在的 PDF 第 {} 页（文件共 {} 页）。",
+                        page_number,
+                        source_pages.len()
                     )
-                })?,
-        );
-    }
-    Ok(images)
-}
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
-fn extract_page_images(
-    source_path: &Path,
-    page_numbers: &[u32],
-    output_dir: &Path,
-) -> Result<Vec<oxidize_pdf::ExtractedImage>, String> {
-    match open_document_strict(source_path)
-        .and_then(|document| extract_images_with_document(document, page_numbers, output_dir))
-    {
-        Ok(images) => Ok(images),
-        Err(_) => {
-            let document = open_document_lenient(source_path)?;
-            extract_images_with_document(document, page_numbers, output_dir)
-        }
-    }
-}
+    add_pdf_page_labels(
+        &mut document,
+        &labels,
+        OCR_PAGE_HEADER_HEIGHT,
+        OCR_PAGE_HEADER_FONT_SIZE,
+        OCR_PAGE_HEADER_BASELINE_OFFSET,
+        PdfPageLabelPosition::Top,
+        PdfPageLabelAlignment::Left {
+            margin: OCR_PAGE_HEADER_LEFT_MARGIN,
+        },
+        b"MtyOcrF1",
+    )?;
 
-fn select_primary_images<'a>(
-    images: &'a [oxidize_pdf::ExtractedImage],
-    page_numbers: &[u32],
-) -> (
-    BTreeMap<u32, &'a oxidize_pdf::ExtractedImage>,
-    Vec<(u32, String)>,
-) {
-    let mut selected = BTreeMap::new();
-    let mut skipped = Vec::new();
-    for page_number in page_numbers {
-        let page_index = page_number.saturating_sub(1) as usize;
-        match images
-            .iter()
-            .filter(|image| image.page_number == page_index)
-            .max_by_key(|image| u64::from(image.width) * u64::from(image.height))
-        {
-            Some(image) => {
-                selected.insert(*page_number, image);
-            }
-            None => skipped.push((*page_number, "未找到可提交 OCR 的页面扫描图。".to_string())),
-        }
-    }
-    (selected, skipped)
-}
+    let pages_to_delete = source_pages
+        .keys()
+        .copied()
+        .filter(|page_number| !requested.contains(page_number))
+        .collect::<Vec<_>>();
+    document.delete_pages(&pages_to_delete);
+    document.prune_objects();
+    document.renumber_objects();
 
-fn group_ocr_pages(selected: &BTreeMap<u32, &oxidize_pdf::ExtractedImage>) -> Vec<Vec<u32>> {
-    let mut groups = Vec::new();
-    let mut current = Vec::new();
-    let mut current_bytes = 0_u64;
-    for (page_number, image) in selected {
-        let image_bytes = fs::metadata(&image.file_path)
-            .map(|metadata| metadata.len())
-            .unwrap_or(0);
-        if !current.is_empty()
-            && (current.len() >= OCR_BATCH_MAX_PAGES
-                || current_bytes.saturating_add(image_bytes) > OCR_BATCH_TARGET_BYTES)
-        {
-            groups.push(std::mem::take(&mut current));
-            current_bytes = 0;
-        }
-        current.push(*page_number);
-        current_bytes = current_bytes.saturating_add(image_bytes);
+    let output_page_count = document.get_pages().len();
+    if output_page_count != pages.len() {
+        return Err(format!(
+            "FILE_IO: 生成 OCR PDF 页数不完整，预期 {} 页，实际 {} 页。",
+            pages.len(),
+            output_page_count
+        ));
     }
-    if !current.is_empty() {
-        groups.push(current);
-    }
-    groups
-}
 
-fn fit_image(image: &Image, width: f64, height: f64) -> (f64, f64, f64, f64) {
-    let image_width = f64::from(image.width()).max(1.0);
-    let image_height = f64::from(image.height()).max(1.0);
-    let scale = (width / image_width).min(height / image_height);
-    let target_width = image_width * scale;
-    let target_height = image_height * scale;
-    (
-        (width - target_width) / 2.0,
-        (height - target_height) / 2.0,
-        target_width,
-        target_height,
-    )
-}
-
-fn build_ocr_pdf_bytes(
-    selected: &BTreeMap<u32, &oxidize_pdf::ExtractedImage>,
-    pages: &[u32],
-) -> Result<Vec<u8>, String> {
-    let mut document = Document::new();
-    for page_number in pages {
-        let extracted = selected
-            .get(page_number)
-            .ok_or_else(|| format!("FILE_IO: 缺少 PDF 第 {} 页的 OCR 扫描图。", page_number))?;
-        let image = Image::from_file(&extracted.file_path).map_err(|error| {
-            format!(
-                "FILE_IO: 读取 PDF 第 {} 页扫描图失败：{}",
-                page_number, error
-            )
-        })?;
-        let landscape = image.width() > image.height();
-        let (content_width, content_height) = if landscape {
-            (PORTRAIT_PAGE_HEIGHT, PORTRAIT_PAGE_WIDTH)
-        } else {
-            (PORTRAIT_PAGE_WIDTH, PORTRAIT_PAGE_HEIGHT)
-        };
-        let mut page = Page::new(content_width, content_height + OCR_PAGE_HEADER_HEIGHT);
-        let (x, y, width, height) = fit_image(&image, content_width, content_height);
-        page.add_image("scan", image);
-        page.draw_image("scan", x, y, width, height)
-            .map_err(|error| format!("FILE_IO: 写入 OCR 扫描页失败：{}", error))?;
-        page.text()
-            .set_font(oxidize_pdf::text::Font::Helvetica, 9.0)
-            .at(4.0, content_height + 6.0)
-            .write(&format!("MAOTOUYING_PAGE_{:04}", page_number))
-            .map_err(|error| format!("FILE_IO: 写入 OCR 页码标记失败：{}", error))?;
-        document.add_page(page);
-    }
+    let mut bytes = Vec::new();
     document
-        .to_bytes()
-        .map_err(|error| format!("FILE_IO: 生成 OCR 临时 PDF 失败：{}", error))
+        .save_to(&mut bytes)
+        .map_err(|error| format!("FILE_IO: 生成 OCR 临时 PDF 失败：{}", error))?;
+    Ok(bytes)
 }
 
 fn build_bounded_ocr_batches(
-    selected: &BTreeMap<u32, &oxidize_pdf::ExtractedImage>,
+    source_path: &Path,
     pages: &[u32],
     output: &mut Vec<PdfOcrBatch>,
 ) -> Result<(), String> {
-    let bytes = build_ocr_pdf_bytes(selected, pages)?;
+    let bytes = build_ocr_pdf_bytes(source_path, pages)?;
     if bytes.len() <= OCR_BATCH_HARD_MAX_BYTES {
         output.push(PdfOcrBatch {
             pages: pages.to_vec(),
@@ -583,26 +494,21 @@ fn build_bounded_ocr_batches(
         ));
     }
     let midpoint = pages.len() / 2;
-    build_bounded_ocr_batches(selected, &pages[..midpoint], output)?;
-    build_bounded_ocr_batches(selected, &pages[midpoint..], output)
+    build_bounded_ocr_batches(source_path, &pages[..midpoint], output)?;
+    build_bounded_ocr_batches(source_path, &pages[midpoint..], output)
 }
 
 pub fn build_pdf_ocr_batches(
     source_path: &Path,
     page_numbers: &[u32],
 ) -> Result<PdfOcrBatchBuildResult, String> {
-    let temp = tempdir().map_err(|error| format!("FILE_IO: 创建 OCR 临时目录失败：{}", error))?;
-    let image_dir = temp.path().join("images");
-    let images = extract_page_images(source_path, page_numbers, &image_dir)?;
-    let (selected, skipped_pages) = select_primary_images(&images, page_numbers);
-    let groups = group_ocr_pages(&selected);
     let mut batches = Vec::new();
-    for pages in groups {
-        build_bounded_ocr_batches(&selected, &pages, &mut batches)?;
+    for pages in page_numbers.chunks(OCR_BATCH_MAX_PAGES) {
+        build_bounded_ocr_batches(source_path, pages, &mut batches)?;
     }
     Ok(PdfOcrBatchBuildResult {
         batches,
-        skipped_pages,
+        skipped_pages: Vec::new(),
     })
 }
 
@@ -687,6 +593,72 @@ pub fn render_pdf_page_range_markdown(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use lopdf::{dictionary, Dictionary, Object, Stream};
+    use tempfile::tempdir;
+
+    fn write_ccitt_group4_fixture(path: &Path) -> Vec<Vec<u8>> {
+        let mut document = LopdfDocument::with_version("1.4");
+        let pages_id = document.new_object_id();
+        let mut page_ids = Vec::new();
+        let mut source_streams = Vec::new();
+
+        for page_number in 1..=3_u8 {
+            let ccitt_bytes = vec![0x20 + page_number; 24 + usize::from(page_number)];
+            source_streams.push(ccitt_bytes.clone());
+            let image_id = document.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject",
+                    "Subtype" => "Image",
+                    "Width" => 16,
+                    "Height" => 16,
+                    "ColorSpace" => "DeviceGray",
+                    "BitsPerComponent" => 1,
+                    "Filter" => "CCITTFaxDecode",
+                    "DecodeParms" => Object::Dictionary(dictionary! {
+                        "K" => -1,
+                        "Columns" => 16,
+                        "Rows" => 16,
+                        "BlackIs1" => false,
+                    }),
+                },
+                ccitt_bytes,
+            ));
+            let content_id = document.add_object(Stream::new(
+                dictionary! {},
+                b"q 16 0 0 16 0 0 cm /Im0 Do Q".to_vec(),
+            ));
+            let mut xobjects = Dictionary::new();
+            xobjects.set("Im0", Object::Reference(image_id));
+            let mut resources = Dictionary::new();
+            resources.set("XObject", Object::Dictionary(xobjects));
+            let page_id = document.add_object(dictionary! {
+                "Type" => "Page",
+                "Parent" => pages_id,
+                "Contents" => content_id,
+                "Resources" => Object::Dictionary(resources),
+                "MediaBox" => vec![0.into(), 0.into(), 16.into(), 16.into()],
+            });
+            page_ids.push(page_id);
+        }
+
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => page_ids.into_iter().map(Object::Reference).collect::<Vec<_>>(),
+                "Count" => 3,
+            }),
+        );
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+        document
+            .save(path)
+            .expect("CCITT Group 4 fixture should be written");
+        source_streams
+    }
 
     #[test]
     fn repeated_watermark_is_not_usable_native_text() {
@@ -716,5 +688,55 @@ mod tests {
         let markdown = render_pdf_markdown(2, &pages, true);
         assert!(markdown.contains("## 第 1 页"));
         assert!(markdown.contains("## 第 2 页\n\n正文"));
+    }
+
+    #[test]
+    fn ocr_batches_preserve_ccitt_group4_streams_without_decoding() {
+        let directory = tempdir().expect("temporary directory");
+        let source_path = directory.path().join("ccitt-group4.pdf");
+        let source_streams = write_ccitt_group4_fixture(&source_path);
+
+        let result = build_pdf_ocr_batches(&source_path, &[1, 3])
+            .expect("OCR batch should preserve source PDF pages");
+        assert!(result.skipped_pages.is_empty());
+        assert_eq!(result.batches.len(), 1);
+        assert_eq!(result.batches[0].pages, vec![1, 3]);
+
+        let batch = LopdfDocument::load_mem(&result.batches[0].bytes)
+            .expect("generated OCR batch should be a valid PDF");
+        let output_pages = batch.get_pages();
+        assert_eq!(output_pages.len(), 2);
+        for (output_page, source_page) in [1_u32, 3_u32].into_iter().enumerate() {
+            let page_id = output_pages
+                .get(&((output_page + 1) as u32))
+                .expect("output page should exist");
+            let content = batch
+                .get_page_content(*page_id)
+                .expect("output page content should be readable");
+            let content = String::from_utf8_lossy(&content);
+            let marker = format!("MAOTOUYING_PAGE_{:04}", source_page);
+            let marker_position = content.find(&marker).expect("page marker should exist");
+            let source_position = content.find("/Im0 Do").expect("source page should remain");
+            assert!(marker_position < source_position);
+        }
+
+        let mut preserved_streams = batch
+            .objects
+            .values()
+            .filter_map(|object| object.as_stream().ok())
+            .filter(|stream| {
+                stream
+                    .dict
+                    .get(b"Filter")
+                    .and_then(Object::as_name)
+                    .map(|name| name == b"CCITTFaxDecode")
+                    .unwrap_or(false)
+            })
+            .map(|stream| stream.content.clone())
+            .collect::<Vec<_>>();
+        preserved_streams.sort();
+        let mut expected_streams = vec![source_streams[0].clone(), source_streams[2].clone()];
+        expected_streams.sort();
+        assert_eq!(preserved_streams, expected_streams);
     }
 }

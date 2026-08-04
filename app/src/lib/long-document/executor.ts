@@ -34,6 +34,7 @@ export interface RunLongDocumentTaskOptions<TChunkResult, TResult> {
   onChunkSettled?: (chunk: LongDocumentChunk, totalChunks: number) => void
   assertSourceCurrent?: () => void | Promise<void>
   shouldRetry?: (error: unknown) => boolean
+  getRetryDelayMs?: (error: unknown, nextAttempt: number) => number
 }
 
 export interface RunLongDocumentItemTaskOptions<TItem, TBatchResult, TResult> {
@@ -51,6 +52,7 @@ export interface RunLongDocumentItemTaskOptions<TItem, TBatchResult, TResult> {
     batches: readonly LongDocumentItemBatch<TItem>[],
   ) => TResult | Promise<TResult>
   shouldRetry?: (error: unknown) => boolean
+  getRetryDelayMs?: (error: unknown, nextAttempt: number) => number
 }
 
 function throwIfAborted(signal: AbortSignal): void {
@@ -61,7 +63,51 @@ function throwIfAborted(signal: AbortSignal): void {
 
 function defaultShouldRetry(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
-  return /(?:timeout|timed out|network|fetch|connection|temporar|HTTP\s+(?:408|409|425|429|5\d\d)|网络|连接|超时|稍后重试)/i.test(message)
+  return /(?:timeout|timed out|network|fetch|connection|temporar|rate.?limit|too many requests|stream(?:ing)? response|response body|error decoding|body decode|HTTP\s+(?:408|409|425|429|5\d\d)|网络|连接|超时|限流|稍后重试|流式响应|响应传输中断)/i.test(message)
+}
+
+function defaultGetRetryDelayMs(error: unknown): number {
+  const message = error instanceof Error ? error.message : String(error)
+  const retryAfterMatch = message.match(
+    /(?:retry[- ]after\s*[:=]?|try again after)\s*(\d+(?:\.\d+)?)\s*(?:seconds?|秒)/i,
+  )
+  if (retryAfterMatch) {
+    const seconds = Number.parseFloat(retryAfterMatch[1] ?? "")
+    if (Number.isFinite(seconds)) {
+      return Math.min(30_000, Math.max(0, Math.ceil(seconds * 1000)))
+    }
+  }
+  return 2_000
+}
+
+function isAbortError(error: unknown): boolean {
+  if (error instanceof DOMException && error.name === "AbortError") return true
+  if (!error || typeof error !== "object") return false
+  const candidate = error as { name?: unknown; code?: unknown; message?: unknown }
+  return (
+    candidate.name === "AbortError"
+    || candidate.code === "ABORTED"
+    || (typeof candidate.message === "string" && /^ABORTED\s*[:：]/.test(candidate.message))
+  )
+}
+
+async function sleepWithAbort(delayMs: number, signal: AbortSignal): Promise<void> {
+  throwIfAborted(signal)
+  if (delayMs <= 0) return
+
+  await new Promise<void>((resolve, reject) => {
+    const timeoutId = globalThis.setTimeout(() => {
+      signal.removeEventListener("abort", onAbort)
+      resolve()
+    }, delayMs)
+    const onAbort = () => {
+      globalThis.clearTimeout(timeoutId)
+      signal.removeEventListener("abort", onAbort)
+      reject(new DOMException("Long document task cancelled", "AbortError"))
+    }
+    signal.addEventListener("abort", onAbort, { once: true })
+    if (signal.aborted) onAbort()
+  })
 }
 
 async function runChunkWithRetry<T>(
@@ -70,6 +116,7 @@ async function runChunkWithRetry<T>(
   signal: AbortSignal,
   processChunk: RunLongDocumentTaskOptions<T, unknown>["processChunk"],
   shouldRetry: (error: unknown) => boolean,
+  getRetryDelayMs: (error: unknown, nextAttempt: number) => number,
 ): Promise<T> {
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     throwIfAborted(signal)
@@ -78,6 +125,7 @@ async function runChunkWithRetry<T>(
     } catch (error) {
       throwIfAborted(signal)
       if (attempt >= 2 || !shouldRetry(error)) throw error
+      await sleepWithAbort(getRetryDelayMs(error, attempt + 1), signal)
     }
   }
   throw new Error("长文分块处理失败")
@@ -124,6 +172,7 @@ export async function runLongDocumentItemTask<TItem, TBatchResult, TResult>({
   processBatch,
   merge,
   shouldRetry = defaultShouldRetry,
+  getRetryDelayMs = defaultGetRetryDelayMs,
 }: RunLongDocumentItemTaskOptions<TItem, TBatchResult, TResult>): Promise<TResult> {
   const controller = new AbortController()
   const abortFromParent = () => controller.abort()
@@ -153,10 +202,10 @@ export async function runLongDocumentItemTask<TItem, TBatchResult, TResult>({
             totalBatches: context.totalChunks,
           }),
           shouldRetry,
+          getRetryDelayMs,
         )
       } catch (error) {
-        firstFailure ??= error
-        queue.clear()
+        if (!isAbortError(error)) firstFailure ??= error
         controller.abort()
         throw error
       }
@@ -185,6 +234,7 @@ export async function runLongDocumentTask<TChunkResult, TResult>({
   onChunkSettled,
   assertSourceCurrent,
   shouldRetry = defaultShouldRetry,
+  getRetryDelayMs = defaultGetRetryDelayMs,
 }: RunLongDocumentTaskOptions<TChunkResult, TResult>): Promise<TResult> {
   const controller = new AbortController()
   const abortFromParent = () => controller.abort()
@@ -216,7 +266,6 @@ export async function runLongDocumentTask<TChunkResult, TResult>({
 
     const queue = providedQueue
       ?? new PQueue({ concurrency: Math.max(1, Math.floor(concurrency ?? 3)) })
-    const ownsQueue = providedQueue === undefined
     const results = new Array<TChunkResult>(chunks.length)
     let completedChunks = 0
     let firstFailure: unknown
@@ -237,6 +286,7 @@ export async function runLongDocumentTask<TChunkResult, TResult>({
           controller.signal,
           processChunk,
           shouldRetry,
+          getRetryDelayMs,
         )
         completedChunks += 1
         onProgress?.({
@@ -246,8 +296,7 @@ export async function runLongDocumentTask<TChunkResult, TResult>({
           currentChunk: chunk.index + 1,
         })
       } catch (error) {
-        firstFailure ??= error
-        if (ownsQueue) queue.clear()
+        if (!isAbortError(error)) firstFailure ??= error
         controller.abort()
         throw error
       } finally {

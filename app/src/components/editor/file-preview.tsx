@@ -44,7 +44,7 @@ interface FilePreviewProps {
     onClose: () => void
     onOpenInTab?: () => void
     status?: ReactNode
-    statusVariant?: "default" | "error"
+    statusVariant?: "default" | "warning" | "error"
     surfaceClassName?: string
   }
 }
@@ -90,11 +90,16 @@ export function FilePreview({
   const setFileTree = useAppStore((state) => state.setFileTree)
   const llmConfig = useAppStore((state) => state.llmConfig)
   const [extractionError, setExtractionError] = useState<string | null>(null)
+  const [extractionNotice, setExtractionNotice] = useState<string | null>(null)
+  const [extractionNoticeVariant, setExtractionNoticeVariant] = useState<"default" | "warning">("default")
   const [docxFallback, setDocxFallback] = useState(false)
   const prevFileRef = useRef(filePath)
   if (prevFileRef.current !== filePath) {
     prevFileRef.current = filePath
     if (docxFallback) setDocxFallback(false)
+    if (extractionError) setExtractionError(null)
+    if (extractionNotice) setExtractionNotice(null)
+    if (extractionNoticeVariant !== "default") setExtractionNoticeVariant("default")
   }
   const handleDocxFallback = useCallback(() => setDocxFallback(true), [])
   const { addTask, updateTask, removeTask, getTaskForFile } = useBackgroundTaskStore()
@@ -111,6 +116,7 @@ export function FilePreview({
     ? activeTask.progress ?? "正文提取中..."
     : extractionError
       ?? (activeTask?.status === "error" ? activeTask.error : null)
+      ?? extractionNotice
       ?? workspaceHeader?.status
 
   async function refreshCaseTree() {
@@ -166,6 +172,8 @@ export function FilePreview({
     })
 
     setExtractionError(null)
+    setExtractionNotice(null)
+    setExtractionNoticeVariant("default")
 
     try {
       updateTask(taskId, {
@@ -180,6 +188,7 @@ export function FilePreview({
         ocrConfig: ocrAvailability.config,
         signal: controller.signal,
         reuseExisting: true,
+        organizationFailurePolicy: "save-source-fallback",
         onProgress: (message) => updateTask(taskId, getExtractionTaskProgress(message)),
       })
       if (controller.signal.aborted) {
@@ -196,6 +205,11 @@ export function FilePreview({
             : "整理稿已导出到 drafts\\",
         progressRatio: 1,
       })
+      const fallbackNotice = result.usedSourceFallback
+        ? `OCR/解析已完成，但智能整理未完成（${result.fallbackReason ?? "模型未返回完整结果"}）。已保存完整原文，可从原文件再次点击“提取正文”重试。`
+        : null
+      setExtractionNotice(fallbackNotice)
+      setExtractionNoticeVariant(result.usedSourceFallback ? "warning" : "default")
       const legacySidecarPath = buildLegacyDocumentSidecarPath(filePath)
       if (legacySidecarPath !== result.organizedFilePath) {
         await deleteFile(legacySidecarPath).catch(() => {})
@@ -206,8 +220,9 @@ export function FilePreview({
 
       if (result.usedSourceFallback) {
         showToast(
-          `正文已完整提取并保存：${getFileName(result.organizedFilePath)}；模型整理不完整，本次已保留原文。`,
+          `正文已完整提取并保存：${getFileName(result.organizedFilePath)}；智能整理未完成，本次已保留原文。`,
           "warning",
+          15_000,
         )
       } else {
         showToast(
@@ -292,6 +307,8 @@ export function FilePreview({
       ? "default" as const
       : extractionError || activeTask?.status === "error"
         ? "error" as const
+        : extractionNotice
+          ? extractionNoticeVariant
         : workspaceHeader.statusVariant ?? "default" as const,
   } : undefined
 
@@ -393,6 +410,15 @@ export function FilePreview({
               <span className="text-xs text-muted-foreground">{activeTask.progress ?? "正文提取中..."}</span>
             ) : extractionError ? (
               <span className="text-xs text-destructive">{extractionError}</span>
+            ) : extractionNotice ? (
+              <span className={cn(
+                "text-xs",
+                extractionNoticeVariant === "warning"
+                  ? "text-amber-700 dark:text-amber-400"
+                  : "text-muted-foreground",
+              )}>
+                {extractionNotice}
+              </span>
             ) : (
               <span className="text-xs text-muted-foreground">
                 优先复用 drafts\整理 - 文件名.md；未命中时读取全局正文缓存或提取正文，整理后写入同一路径

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -8,6 +9,7 @@ use tauri::{Emitter, WebviewWindow};
 
 static ACTIVE_LLM_STREAMS: OnceLock<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>> =
     OnceLock::new();
+static LLM_HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 
 const LLM_STREAM_META_EVENT: &str = "llm-stream-meta";
 const LLM_STREAM_CHUNK_EVENT: &str = "llm-stream-chunk";
@@ -23,6 +25,84 @@ pub struct LlmStreamRequest {
     body: serde_json::Value,
     #[serde(default)]
     timeout_ms: Option<u64>,
+    #[serde(default)]
+    idle_timeout_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum LlmWaitStage {
+    ResponseStart,
+    ResponseChunk,
+}
+
+fn format_idle_timeout(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    if seconds > 0 && seconds % 60 == 0 {
+        format!("{} 分钟", seconds / 60)
+    } else if seconds > 0 {
+        format!("{} 秒", seconds)
+    } else {
+        format!("{} 毫秒", duration.as_millis())
+    }
+}
+
+fn llm_request_error(stage: LlmWaitStage, error: reqwest::Error) -> String {
+    match stage {
+        LlmWaitStage::ResponseStart => {
+            if error.is_timeout() {
+                "UPSTREAM_FAILURE: LLM 请求超时，请重试。".to_string()
+            } else if error.is_connect() {
+                "UPSTREAM_FAILURE: 无法连接到 LLM 服务，请检查网络后重试。".to_string()
+            } else {
+                format!("UPSTREAM_FAILURE: LLM 请求失败：{}", error)
+            }
+        }
+        LlmWaitStage::ResponseChunk => {
+            if error.is_timeout() {
+                "UPSTREAM_FAILURE: LLM 流式响应读取超时，请重试。".to_string()
+            } else if error.is_body() || error.is_decode() {
+                "UPSTREAM_FAILURE: LLM 流式响应传输中断，请重试。".to_string()
+            } else {
+                "UPSTREAM_FAILURE: LLM 流式响应读取失败，请重试。".to_string()
+            }
+        }
+    }
+}
+
+async fn wait_for_llm_io<T, F>(
+    future: F,
+    idle_timeout: Option<Duration>,
+    stage: LlmWaitStage,
+) -> Result<T, String>
+where
+    F: Future<Output = Result<T, reqwest::Error>>,
+{
+    let result = if let Some(idle_timeout) = idle_timeout {
+        tokio::time::timeout(idle_timeout, future)
+            .await
+            .map_err(|_| {
+                format!(
+                    "UPSTREAM_FAILURE: LLM 流式响应空闲超时：连续{}未收到数据，请重试。",
+                    format_idle_timeout(idle_timeout)
+                )
+            })?
+    } else {
+        future.await
+    };
+    result.map_err(|error| llm_request_error(stage, error))
+}
+
+async fn read_response_body(
+    response: &mut reqwest::Response,
+    idle_timeout: Option<Duration>,
+) -> Result<Vec<u8>, String> {
+    let mut body = Vec::new();
+    loop {
+        match wait_for_llm_io(response.chunk(), idle_timeout, LlmWaitStage::ResponseChunk).await? {
+            Some(bytes) => body.extend_from_slice(&bytes),
+            None => return Ok(body),
+        }
+    }
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -54,6 +134,20 @@ struct LlmStreamErrorPayload {
 
 fn active_streams() -> &'static Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>> {
     ACTIVE_LLM_STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn llm_http_client() -> Result<&'static reqwest::Client, String> {
+    match LLM_HTTP_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .connect_timeout(Duration::from_secs(20))
+            .pool_idle_timeout(Duration::from_secs(120))
+            .tcp_keepalive(Duration::from_secs(60))
+            .build()
+            .map_err(|error| format!("UPSTREAM_FAILURE: Failed to create HTTP client: {}", error))
+    }) {
+        Ok(client) => Ok(client),
+        Err(error) => Err(error.clone()),
+    }
 }
 
 fn take_active_stream(request_id: &str) -> Option<tauri::async_runtime::JoinHandle<()>> {
@@ -165,33 +259,34 @@ pub async fn start_llm_stream(
     let request_id_for_task = request_id.clone();
     let request_body = request.body;
     let request_timeout_ms = request.timeout_ms;
+    let request_idle_timeout = request.idle_timeout_ms.map(Duration::from_millis);
     let request_url = request.url;
     let window_for_task = window.clone();
 
     let handle = tauri::async_runtime::spawn(async move {
         let result: Result<(), String> = async {
-            let mut client_builder =
-                reqwest::Client::builder().connect_timeout(Duration::from_secs(20));
-
-            if let Some(timeout_ms) = request_timeout_ms {
-                client_builder = client_builder.timeout(Duration::from_millis(timeout_ms));
-            }
-
-            let client = client_builder.build().map_err(|error| {
-                format!("UPSTREAM_FAILURE: Failed to create HTTP client: {}", error)
-            })?;
-            let mut response = client
+            let client = llm_http_client()?;
+            let mut request_builder = client
                 .post(&request_url)
                 .headers(headers)
-                .json(&request_body)
-                .send()
-                .await
-                .map_err(|error| format!("UPSTREAM_FAILURE: Failed to send request: {}", error))?;
+                .json(&request_body);
+            if let Some(timeout_ms) = request_timeout_ms {
+                request_builder = request_builder.timeout(Duration::from_millis(timeout_ms));
+            }
+            let mut response = wait_for_llm_io(
+                request_builder.send(),
+                request_idle_timeout,
+                LlmWaitStage::ResponseStart,
+            )
+            .await?;
 
             if !response.status().is_success() {
                 let status = response.status();
                 let status_text = status.canonical_reason().unwrap_or("Unknown Status");
-                let body = response.text().await.unwrap_or_default();
+                let body = String::from_utf8_lossy(
+                    &read_response_body(&mut response, request_idle_timeout).await?,
+                )
+                .into_owned();
                 let detail = if body.trim().is_empty() {
                     format!("HTTP {}: {}", status.as_u16(), status_text)
                 } else {
@@ -210,26 +305,13 @@ pub async fn start_llm_stream(
 
             emit_meta(&window_for_task, &request_id_for_task, content_type.clone());
 
-            if content_type.contains("application/json")
-                && !content_type.contains("text/event-stream")
-            {
-                let body = response.text().await.map_err(|error| {
-                    format!("UPSTREAM_FAILURE: Failed to read response body: {}", error)
-                })?;
-                if !body.is_empty() {
-                    emit_chunk(&window_for_task, &request_id_for_task, body.into_bytes());
-                }
-                emit_done(&window_for_task, &request_id_for_task);
-                return Ok(());
-            }
-
             loop {
-                let chunk = response.chunk().await.map_err(|error| {
-                    format!(
-                        "UPSTREAM_FAILURE: Failed to read streaming response: {}",
-                        error
-                    )
-                })?;
+                let chunk = wait_for_llm_io(
+                    response.chunk(),
+                    request_idle_timeout,
+                    LlmWaitStage::ResponseChunk,
+                )
+                .await?;
 
                 match chunk {
                     Some(bytes) => {
@@ -265,4 +347,59 @@ pub fn cancel_llm_stream(request_id: String) -> Result<(), String> {
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn llm_http_client_is_reused_between_streams() {
+        let first = llm_http_client().expect("shared LLM client should build");
+        let second = llm_http_client().expect("shared LLM client should be reused");
+        assert!(std::ptr::eq(first, second));
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_is_reset_for_each_successful_io_wait() {
+        let idle_timeout = Some(Duration::from_millis(80));
+        let first = wait_for_llm_io(
+            async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Ok::<_, reqwest::Error>("first")
+            },
+            idle_timeout,
+            LlmWaitStage::ResponseChunk,
+        )
+        .await;
+        let second = wait_for_llm_io(
+            async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                Ok::<_, reqwest::Error>("second")
+            },
+            idle_timeout,
+            LlmWaitStage::ResponseChunk,
+        )
+        .await;
+
+        assert_eq!(first.as_deref(), Ok("first"));
+        assert_eq!(second.as_deref(), Ok("second"));
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_fails_when_no_bytes_arrive_within_the_window() {
+        let result = wait_for_llm_io(
+            async {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+                Ok::<_, reqwest::Error>(())
+            },
+            Some(Duration::from_millis(20)),
+            LlmWaitStage::ResponseChunk,
+        )
+        .await;
+
+        assert!(result
+            .expect_err("idle wait should fail")
+            .contains("连续20 毫秒未收到数据"));
+    }
 }

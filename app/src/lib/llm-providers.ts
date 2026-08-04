@@ -80,6 +80,7 @@ export interface BuildBodyOptions {
   toolChoice?: "auto" | "none" | "required"
   tools?: ToolDefinition[]
   maxOutputTokens?: number
+  reasoningMode?: "configured" | "minimal"
 }
 
 interface ResponseChoice {
@@ -279,7 +280,9 @@ function buildAnthropicMessagesBody(
   }
 
   body.thinking = { type: "adaptive" }
-  body.output_config = { effort: config.effortLevel }
+  body.output_config = {
+    effort: options.reasoningMode === "minimal" ? "low" : config.effortLevel,
+  }
 
   if (systemParts.length > 0) {
     body.system = systemParts.join("\n\n")
@@ -559,14 +562,18 @@ function buildChatReasoningDetails(blocks: ThinkingBlock[] | undefined): Array<R
 function applyOpenAIChatThinkingParams(
   body: Record<string, unknown>,
   config: LlmConfig,
+  options: BuildBodyOptions,
 ): void {
   const providerId = config.selectedProvider
+  const minimalReasoning = options.reasoningMode === "minimal"
   if (providerId === "kimi") {
-    body.reasoning_effort = normalizeModelEffortLevel(
-      providerId,
-      config.selectedModel,
-      config.effortLevel,
-    )
+    body.reasoning_effort = minimalReasoning
+      ? "low"
+      : normalizeModelEffortLevel(
+          providerId,
+          config.selectedModel,
+          config.effortLevel,
+        )
     return
   }
 
@@ -574,11 +581,13 @@ function applyOpenAIChatThinkingParams(
     body.thinking = { type: "enabled" }
     // DeepSeek maps the requested effort to each concrete model server-side.
     // The effort selector is the complete control: low/high/max always enables thinking.
-    body.reasoning_effort = normalizeModelEffortLevel(
-      providerId,
-      config.selectedModel,
-      config.effortLevel,
-    )
+    body.reasoning_effort = minimalReasoning
+      ? "low"
+      : normalizeModelEffortLevel(
+          providerId,
+          config.selectedModel,
+          config.effortLevel,
+        )
     return
   }
 
@@ -586,12 +595,12 @@ function applyOpenAIChatThinkingParams(
   const thinkingOn = thinkingActive(thinkingLevel)
 
   if (providerId === "glm") {
-    body.thinking = { type: thinkingOn ? "enabled" : "disabled" }
+    body.thinking = { type: !minimalReasoning && thinkingOn ? "enabled" : "disabled" }
     return
   }
 
   if (providerId === "minimax") {
-    body.reasoning_split = thinkingOn
+    body.reasoning_split = !minimalReasoning && thinkingOn
   }
 }
 
@@ -673,7 +682,7 @@ function buildChatCompletionsBody(
     body.max_tokens = maxOutputTokens
   }
 
-  applyOpenAIChatThinkingParams(body, config)
+  applyOpenAIChatThinkingParams(body, config, options)
 
   const chatTools: Array<Record<string, unknown>> = []
   if (options.tools?.length) {
@@ -906,7 +915,10 @@ function buildResponsesBody(
     input,
   }
 
-  body.reasoning = { effort: config.effortLevel, summary: "auto" }
+  body.reasoning = {
+    effort: options.reasoningMode === "minimal" ? "low" : config.effortLevel,
+    summary: "auto",
+  }
 
   if (systemParts.length > 0) {
     body.instructions = systemParts.join("\n\n")

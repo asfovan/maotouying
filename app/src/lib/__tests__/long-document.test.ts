@@ -68,10 +68,31 @@ describe("long-document", () => {
       text: "content",
       mode: "map-reduce",
       processChunk,
+      getRetryDelayMs: () => 0,
       merge: (results) => results.join(","),
     })
 
     expect(result).toBe("ok")
+    expect(processChunk).toHaveBeenCalledTimes(2)
+  })
+
+  it("retries a streaming response body decode failure once", async () => {
+    const processChunk = vi.fn(async (_chunk, context: { attempt: number }) => {
+      if (context.attempt === 1) {
+        throw new Error("Failed to read streaming response: error decoding response body")
+      }
+      return "recovered"
+    })
+
+    const result = await runLongDocumentTask({
+      text: "content",
+      mode: "ordered-transform",
+      processChunk,
+      getRetryDelayMs: () => 0,
+      merge: (results) => results.join(""),
+    })
+
+    expect(result).toBe("recovered")
     expect(processChunk).toHaveBeenCalledTimes(2)
   })
 
@@ -90,6 +111,73 @@ describe("long-document", () => {
     expect(merge).not.toHaveBeenCalled()
   })
 
+  it("settles queued chunk promises after a delayed failure instead of hanging", async () => {
+    const task = runLongDocumentTask({
+      text: "A".repeat(450),
+      mode: "structured-extract",
+      chunkOptions: { maxChunkChars: 100, overlapChars: 0, semanticMarkdown: false },
+      concurrency: 1,
+      processChunk: async (chunk) => {
+        if (chunk.index === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          throw new Error("delayed chunk failure")
+        }
+        return chunk.text
+      },
+      merge: (results) => results.join(""),
+    })
+
+    await expect(Promise.race([
+      task,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("executor hung")), 250)),
+    ])).rejects.toThrow("delayed chunk failure")
+  })
+
+  it("honors retry-after delays and keeps the delay cancellable", async () => {
+    vi.useFakeTimers()
+    try {
+      const processChunk = vi.fn(async (_chunk, context: { attempt: number }) => {
+        if (context.attempt === 1) {
+          throw new Error("Organization Rate limit exceeded, please try again after 1 seconds")
+        }
+        return "ok"
+      })
+      const task = runLongDocumentTask({
+        text: "content",
+        mode: "map-reduce",
+        processChunk,
+        merge: (results) => results.join(""),
+      })
+
+      await vi.advanceTimersByTimeAsync(0)
+      expect(processChunk).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(999)
+      expect(processChunk).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      await expect(task).resolves.toBe("ok")
+      expect(processChunk).toHaveBeenCalledTimes(2)
+
+      const controller = new AbortController()
+      const cancelledProcess = vi.fn(async () => {
+        throw new Error("network timeout")
+      })
+      const cancelledTask = runLongDocumentTask({
+        text: "content",
+        mode: "map-reduce",
+        signal: controller.signal,
+        processChunk: cancelledProcess,
+        getRetryDelayMs: () => 10_000,
+        merge: (results) => results.join(""),
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      controller.abort()
+      await expect(cancelledTask).rejects.toMatchObject({ name: "AbortError" })
+      expect(cancelledProcess).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it("batches structured items by weight and preserves result order", async () => {
     expect(buildLongDocumentItemBatches([4, 4, 7], 10, (item) => item)).toEqual([
       { index: 0, items: [4, 4], weight: 8 },
@@ -105,5 +193,27 @@ describe("long-document", () => {
       merge: (results) => results.join("|"),
     })
     expect(result).toBe("abb|ccc")
+  })
+
+  it("settles queued item batches after a delayed failure instead of hanging", async () => {
+    const task = runLongDocumentItemTask({
+      items: [1, 2, 3, 4],
+      maxBatchWeight: 1,
+      getItemWeight: () => 1,
+      concurrency: 1,
+      processBatch: async (batch) => {
+        if (batch.index === 0) {
+          await new Promise((resolve) => setTimeout(resolve, 10))
+          throw new Error("delayed batch failure")
+        }
+        return batch.items[0]
+      },
+      merge: (results) => results,
+    })
+
+    await expect(Promise.race([
+      task,
+      new Promise((_, reject) => setTimeout(() => reject(new Error("item executor hung")), 250)),
+    ])).rejects.toThrow("delayed batch failure")
   })
 })

@@ -6,6 +6,7 @@ pub mod fs;
 pub mod fts;
 pub mod llm;
 pub mod ocr_stats;
+pub mod pdf_page_edit;
 pub mod pdf_processing;
 pub mod pkulaw_mcp;
 pub mod search;

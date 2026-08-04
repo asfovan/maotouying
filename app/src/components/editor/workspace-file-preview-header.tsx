@@ -10,7 +10,7 @@ export interface WorkspaceFilePreviewHeaderProps {
   controls?: ReactNode
   action?: ReactNode
   status?: ReactNode
-  statusVariant?: "default" | "error"
+  statusVariant?: "default" | "warning" | "error"
 }
 
 export function WorkspaceFilePreviewHeader({
@@ -46,7 +46,11 @@ export function WorkspaceFilePreviewHeader({
           className={cn(
             "relative z-10 shrink-0 border-b bg-background py-1.5 pr-3 pl-5 text-xs",
             surfaceClassName,
-            statusVariant === "error" ? "text-destructive" : "text-muted-foreground",
+            statusVariant === "error"
+              ? "text-destructive"
+              : statusVariant === "warning"
+                ? "text-amber-700 dark:text-amber-400"
+                : "text-muted-foreground",
           )}
         >
           {status}

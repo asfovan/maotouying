@@ -5,14 +5,16 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
-use lopdf::content::{Content, Operation};
-use lopdf::{dictionary, xobject, Dictionary, Document, Object, ObjectId, Stream};
+use lopdf::{dictionary, xobject, Document, Object, ObjectId, Stream};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{Emitter, State, WebviewWindow};
 
 use crate::commands::baidu_ocr::{self, BaiduOcrConfig, BaiduOcrMode, BaiduOcrOutput};
 use crate::commands::fs::{atomic_write_bytes, preprocess_file};
+use crate::commands::pdf_page_edit::{
+    add_pdf_page_labels, PdfPageLabelAlignment, PdfPageLabelPosition,
+};
 use crate::commands::pdf_processing::{
     build_pdf_ocr_batches, extract_native_page_batch,
     get_pdf_page_count as get_oxidize_pdf_page_count, load_pdf_checkpoint, normalize_page_text,
@@ -101,6 +103,7 @@ struct GlmOcrResponse {
 enum OcrFailureKind {
     Aborted,
     Transient,
+    Authentication,
     Permanent,
 }
 
@@ -128,6 +131,54 @@ struct PdfOcrOutput {
     pages: BTreeMap<u32, String>,
     backend: String,
     warning: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct PdfOcrRouteState {
+    glm_authentication_failed: bool,
+}
+
+impl PdfOcrRouteState {
+    fn should_try_glm(&self, config: &OcrConfig) -> bool {
+        !self.glm_authentication_failed && config.glm.is_some()
+    }
+
+    fn record_glm_failure(&mut self, failure_kind: OcrFailureKind, has_baidu: bool) {
+        if has_baidu && failure_kind == OcrFailureKind::Authentication {
+            self.glm_authentication_failed = true;
+        }
+    }
+}
+
+fn should_fallback_to_baidu(failure_kind: OcrFailureKind, has_baidu: bool) -> bool {
+    has_baidu
+        && matches!(
+            failure_kind,
+            OcrFailureKind::Transient | OcrFailureKind::Authentication
+        )
+}
+
+fn glm_fallback_progress_message(failure_kind: OcrFailureKind) -> &'static str {
+    if failure_kind == OcrFailureKind::Authentication {
+        "GLM-OCR 鉴权失败，正在切换百度 OCR..."
+    } else {
+        "GLM-OCR 暂时不可用，正在切换百度 OCR..."
+    }
+}
+
+fn glm_fallback_warning(failure_kind: OcrFailureKind, remaining_document: bool) -> String {
+    if failure_kind == OcrFailureKind::Authentication {
+        if remaining_document {
+            "GLM-OCR 鉴权失败，本 PDF 剩余页面已自动改用百度 OCR；新任务仍会重新尝试 GLM-OCR。"
+                .to_string()
+        } else {
+            "GLM-OCR 鉴权失败，本次已自动改用百度 OCR。".to_string()
+        }
+    } else if remaining_document {
+        "GLM-OCR 暂时不可用，本批次已自动改用百度 OCR。".to_string()
+    } else {
+        "GLM-OCR 暂时不可用，本次已自动改用百度 OCR。".to_string()
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -365,6 +416,7 @@ async fn read_pdf_as_markdown(
     .await
     .map_err(|error| format!("FILE_IO: 大 PDF 检查点读取线程失败：{}", error))??;
     let mut warnings = Vec::new();
+    let mut ocr_route_state = PdfOcrRouteState::default();
     if prefer_ocr {
         checkpoint.pages.retain(|page_number, page| {
             !(*page_number >= first_page && *page_number <= last_page)
@@ -484,6 +536,7 @@ async fn read_pdf_as_markdown(
                         batch.bytes,
                         &batch.pages,
                         &config,
+                        &mut ocr_route_state,
                         &format!("正在识别 PDF {}...", page_label),
                     )
                     .await
@@ -561,6 +614,7 @@ async fn read_pdf_as_markdown(
                                 single_batch.bytes,
                                 &[page_number],
                                 &config,
+                                &mut ocr_route_state,
                                 &format!("正在重新识别 PDF 第 {} 页...", page_number),
                             )
                             .await?;
@@ -760,13 +814,18 @@ fn require_ocr_config(ocr_config: Option<OcrConfig>) -> Result<OcrConfig, String
         );
     }
     if config.accepted_backends.is_empty() {
-        config
-            .accepted_backends
-            .push(format!("glm:{}", DEFAULT_GLM_OCR_MODEL));
+        if let Some(glm) = &config.glm {
+            config.accepted_backends.push(format!("glm:{}", glm.model));
+        }
         if let Some(baidu) = &config.baidu {
             config
                 .accepted_backends
                 .push(baidu.mode.backend_id().to_string());
+            if let Some(compatibility_backend) = baidu.mode.compatibility_backend_id() {
+                config
+                    .accepted_backends
+                    .push(compatibility_backend.to_string());
+            }
         }
     }
     Ok(config)
@@ -850,12 +909,12 @@ async fn perform_ocr_file(
                 });
             }
             Err(error) if error.kind == OcrFailureKind::Aborted => return Err(error.message),
-            Err(error) if error.kind == OcrFailureKind::Transient && config.baidu.is_some() => {
+            Err(error) if should_fallback_to_baidu(error.kind, config.baidu.is_some()) => {
                 emit_progress(
                     window,
                     request_id,
                     "ocr-fallback",
-                    "GLM-OCR 暂时不可用，正在切换百度 OCR...",
+                    glm_fallback_progress_message(error.kind),
                 );
                 let output = baidu_ocr::recognize(
                     config.baidu.as_ref().expect("checked above"),
@@ -882,7 +941,7 @@ async fn perform_ocr_file(
                     markdown: output.markdown(),
                     used_ocr: true,
                     complete: true,
-                    warnings: vec!["GLM-OCR 暂时不可用，本次已自动改用百度 OCR。".to_string()],
+                    warnings: vec![glm_fallback_warning(error.kind, false)],
                     ocr_backends: vec![output.backend],
                 });
             }
@@ -929,8 +988,9 @@ async fn perform_baidu_pdf_batch(
     config: &BaiduOcrConfig,
 ) -> Result<BaiduOcrOutput, String> {
     let cancelled = || cancel_state.is_cancelled(request_id);
+    let mut batch_error = None;
     if config.mode == BaiduOcrMode::DocumentParse {
-        return baidu_ocr::recognize(
+        match baidu_ocr::recognize(
             config,
             batch_bytes,
             "ocr-batch.pdf",
@@ -939,7 +999,13 @@ async fn perform_baidu_pdf_batch(
             &cancelled,
         )
         .await
-        .map_err(|error| error.message);
+        {
+            Ok(output) => return Ok(output),
+            Err(error) if error.should_retry_page_by_page() && pages.len() > 1 => {
+                batch_error = Some(error.message);
+            }
+            Err(error) => return Err(error.message),
+        }
     }
 
     let mut combined = BTreeMap::new();
@@ -966,7 +1032,16 @@ async fn perform_baidu_pdf_batch(
             &cancelled,
         )
         .await
-        .map_err(|error| error.message)?;
+        .map_err(|error| {
+            if let Some(batch_error) = &batch_error {
+                format!(
+                    "{}；百度 OCR 单页重试第 {} 页仍失败：{}",
+                    batch_error, page_number, error.message
+                )
+            } else {
+                error.message
+            }
+        })?;
         backend = output.backend;
         combined.extend(output.pages);
     }
@@ -984,12 +1059,14 @@ async fn perform_pdf_ocr_batch(
     bytes: Vec<u8>,
     pages: &[u32],
     config: &OcrConfig,
+    route_state: &mut PdfOcrRouteState,
     start_message: &str,
 ) -> Result<PdfOcrOutput, String> {
     check_document_cancelled(cancel_state, request_id)?;
     emit_progress(window, request_id, "ocr-start", start_message);
     let baidu_fallback = config.baidu.as_ref();
-    if let Some(glm) = &config.glm {
+    if route_state.should_try_glm(config) {
+        let glm = config.glm.as_ref().expect("route checked above");
         match request_glm_ocr_bytes(
             window,
             cancel_state,
@@ -1015,12 +1092,13 @@ async fn perform_pdf_ocr_batch(
                 });
             }
             Err(error) if error.kind == OcrFailureKind::Aborted => return Err(error.message),
-            Err(error) if error.kind == OcrFailureKind::Transient && baidu_fallback.is_some() => {
+            Err(error) if should_fallback_to_baidu(error.kind, baidu_fallback.is_some()) => {
+                route_state.record_glm_failure(error.kind, baidu_fallback.is_some());
                 emit_progress(
                     window,
                     request_id,
                     "ocr-fallback",
-                    "GLM-OCR 暂时不可用，正在切换百度 OCR...",
+                    glm_fallback_progress_message(error.kind),
                 );
                 let output = perform_baidu_pdf_batch(
                     cancel_state,
@@ -1045,7 +1123,7 @@ async fn perform_pdf_ocr_batch(
                 return Ok(PdfOcrOutput {
                     pages: output.pages,
                     backend: output.backend,
-                    warning: Some("GLM-OCR 暂时不可用，本批次已自动改用百度 OCR。".to_string()),
+                    warning: Some(glm_fallback_warning(error.kind, true)),
                 });
             }
             Err(error) => return Err(error.message),
@@ -1188,6 +1266,16 @@ fn glm_request_error(error: reqwest::Error) -> OcrFailure {
 
 fn glm_http_error(status: reqwest::StatusCode, body: &str) -> OcrFailure {
     let normalized = body.to_ascii_lowercase();
+    let authentication_failed = matches!(
+        status,
+        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN
+    ) || normalized.contains("invalid api key")
+        || normalized.contains("invalid token")
+        || normalized.contains("token expired")
+        || normalized.contains("token has expired")
+        || normalized.contains("令牌已过期")
+        || normalized.contains("验证不正确")
+        || normalized.contains("鉴权失败");
     let rate_limited = status == reqwest::StatusCode::TOO_MANY_REQUESTS
         || normalized.contains("rate limit")
         || normalized.contains("too many requests")
@@ -1200,7 +1288,9 @@ fn glm_http_error(status: reqwest::StatusCode, body: &str) -> OcrFailure {
         || status.as_u16() == 425
         || status.is_server_error();
     OcrFailure::new(
-        if transient {
+        if authentication_failed {
+            OcrFailureKind::Authentication
+        } else if transient {
             OcrFailureKind::Transient
         } else {
             OcrFailureKind::Permanent
@@ -1440,376 +1530,23 @@ fn fit_image_into_page(
 }
 
 fn add_pdf_page_numbers(document: &mut Document) -> Result<(), String> {
-    let font_name = b"PgNumF1".to_vec();
-    let font_id = document.add_object(dictionary! {
-        "Type" => "Font",
-        "Subtype" => "Type1",
-        "BaseFont" => "Helvetica",
-    });
     let page_ids = document.get_pages().into_values().collect::<Vec<_>>();
     let total_pages = page_ids.len();
-
-    for (index, page_id) in page_ids.iter().enumerate() {
-        ensure_page_font_resource(document, *page_id, font_id, &font_name)?;
-
-        let (left, bottom, right, _) =
-            expand_page_for_footer(document, *page_id, PDF_PAGE_FOOTER_HEIGHT)?;
-        let page_width = right - left;
-        let page_label = format!("{} / {}", index + 1, total_pages);
-        let label_width = estimate_footer_label_width(&page_label, PDF_PAGE_FOOTER_FONT_SIZE);
-        let x = left + ((page_width - label_width) / 2.0).max(0.0);
-        let y = bottom + PDF_PAGE_FOOTER_BASELINE_OFFSET;
-        let footer_content = Content {
-            operations: vec![
-                Operation::new("BT", vec![]),
-                Operation::new(
-                    "Tf",
-                    vec![
-                        Object::Name(font_name.clone()),
-                        Object::Real(PDF_PAGE_FOOTER_FONT_SIZE as f32),
-                    ],
-                ),
-                Operation::new("Td", vec![Object::Real(x as f32), Object::Real(y as f32)]),
-                Operation::new("Tj", vec![Object::string_literal(page_label)]),
-                Operation::new("ET", vec![]),
-            ],
-        }
-        .encode()
-        .map_err(|error| format!("FILE_IO: 生成页脚内容失败：{}", error))?;
-        let footer_content_id = document.add_object(Object::Stream(Stream::new(
-            Dictionary::new(),
-            footer_content,
-        )));
-        wrap_page_contents_for_footer(
-            document,
-            *page_id,
-            PDF_PAGE_FOOTER_HEIGHT,
-            footer_content_id,
-        )?;
-    }
-
-    Ok(())
-}
-
-fn expand_page_for_footer(
-    document: &mut Document,
-    page_id: ObjectId,
-    footer_height: f64,
-) -> Result<(f64, f64, f64, f64), String> {
-    let (left, bottom, right, top) = get_page_media_box(document, page_id)?;
-    let expanded_top = top + footer_height.max(1.0);
-    set_page_box(
+    let labels = page_ids
+        .into_iter()
+        .enumerate()
+        .map(|(index, page_id)| (page_id, format!("{} / {}", index + 1, total_pages)))
+        .collect::<Vec<_>>();
+    add_pdf_page_labels(
         document,
-        page_id,
-        "MediaBox",
-        left,
-        bottom,
-        right,
-        expanded_top,
-    )?;
-    set_page_box(
-        document,
-        page_id,
-        "CropBox",
-        left,
-        bottom,
-        right,
-        expanded_top,
-    )?;
-    Ok((left, bottom, right, expanded_top))
-}
-
-fn wrap_page_contents_for_footer(
-    document: &mut Document,
-    page_id: ObjectId,
-    footer_height: f64,
-    footer_content_id: ObjectId,
-) -> Result<(), String> {
-    let translate_content = Content {
-        operations: vec![
-            Operation::new("q", vec![]),
-            Operation::new(
-                "cm",
-                vec![
-                    1.into(),
-                    0.into(),
-                    0.into(),
-                    1.into(),
-                    Object::Real(0.0_f32),
-                    Object::Real(footer_height as f32),
-                ],
-            ),
-        ],
-    }
-    .encode()
-    .map_err(|error| format!("FILE_IO: 生成正文平移内容失败：{}", error))?;
-    let restore_content = Content {
-        operations: vec![Operation::new("Q", vec![])],
-    }
-    .encode()
-    .map_err(|error| format!("FILE_IO: 生成正文恢复内容失败：{}", error))?;
-
-    let translate_id = document.add_object(Object::Stream(Stream::new(
-        Dictionary::new(),
-        translate_content,
-    )));
-    let restore_id = document.add_object(Object::Stream(Stream::new(
-        Dictionary::new(),
-        restore_content,
-    )));
-    let existing_contents = collect_page_content_references(document, page_id)?;
-    let mut wrapped_contents = Vec::with_capacity(existing_contents.len() + 3);
-    wrapped_contents.push(Object::Reference(translate_id));
-    wrapped_contents.extend(existing_contents.into_iter().map(Object::Reference));
-    wrapped_contents.push(Object::Reference(restore_id));
-    wrapped_contents.push(Object::Reference(footer_content_id));
-
-    let page = document
-        .get_dictionary_mut(page_id)
-        .map_err(|error| format!("FILE_IO: 写入页面内容失败：{}", error))?;
-    page.set("Contents", Object::Array(wrapped_contents));
-    Ok(())
-}
-
-fn collect_page_content_references(
-    document: &Document,
-    page_id: ObjectId,
-) -> Result<Vec<ObjectId>, String> {
-    let page = document
-        .get_dictionary(page_id)
-        .map_err(|error| format!("FILE_IO: 读取页面内容失败：{}", error))?;
-
-    match page.get(b"Contents") {
-        Ok(Object::Reference(id)) => Ok(vec![*id]),
-        Ok(Object::Array(items)) => items
-            .iter()
-            .map(|item| {
-                item.as_reference()
-                    .map_err(|error| format!("FILE_IO: 页面内容引用无效：{}", error))
-            })
-            .collect(),
-        Err(_) => Ok(Vec::new()),
-        Ok(_) => Ok(Vec::new()),
-    }
-}
-
-fn set_page_box(
-    document: &mut Document,
-    page_id: ObjectId,
-    box_name: &str,
-    left: f64,
-    bottom: f64,
-    right: f64,
-    top: f64,
-) -> Result<(), String> {
-    let page = document
-        .get_dictionary_mut(page_id)
-        .map_err(|error| format!("FILE_IO: 写入页面边界失败：{}", error))?;
-    page.set(
-        box_name,
-        vec![
-            Object::Real(left as f32),
-            Object::Real(bottom as f32),
-            Object::Real(right as f32),
-            Object::Real(top as f32),
-        ],
-    );
-    Ok(())
-}
-
-fn estimate_footer_label_width(text: &str, font_size: f64) -> f64 {
-    text.chars()
-        .map(|ch| match ch {
-            '0'..='9' => font_size * 0.56,
-            '/' => font_size * 0.32,
-            ' ' => font_size * 0.28,
-            _ => font_size,
-        })
-        .sum()
-}
-
-fn ensure_page_font_resource(
-    document: &mut Document,
-    page_id: ObjectId,
-    font_id: ObjectId,
-    font_name: &[u8],
-) -> Result<(), String> {
-    let local_resources = document
-        .get_dictionary(page_id)
-        .map_err(|error| format!("FILE_IO: 读取页面资源失败：{}", error))?
-        .get(b"Resources")
-        .ok()
-        .cloned();
-
-    match local_resources {
-        Some(Object::Reference(resources_id)) => {
-            insert_font_into_resource_dict(document, resources_id, font_id, font_name)
-        }
-        Some(Object::Dictionary(_)) => {
-            insert_font_into_inline_page_resources(document, page_id, font_id, font_name)
-        }
-        _ => {
-            let (_, resource_ids) = document
-                .get_page_resources(page_id)
-                .map_err(|error| format!("FILE_IO: 读取继承页面资源失败：{}", error))?;
-
-            if let Some(resources_id) = resource_ids.first().copied() {
-                insert_font_into_resource_dict(document, resources_id, font_id, font_name)
-            } else {
-                let page = document
-                    .get_dictionary_mut(page_id)
-                    .map_err(|error| format!("FILE_IO: 写入页面资源失败：{}", error))?;
-                let mut fonts = Dictionary::new();
-                fonts.set(font_name, Object::Reference(font_id));
-                let mut resources = Dictionary::new();
-                resources.set("Font", Object::Dictionary(fonts));
-                page.set("Resources", Object::Dictionary(resources));
-                Ok(())
-            }
-        }
-    }
-}
-
-fn insert_font_into_resource_dict(
-    document: &mut Document,
-    resources_id: ObjectId,
-    font_id: ObjectId,
-    font_name: &[u8],
-) -> Result<(), String> {
-    let existing_font_object = document
-        .get_dictionary(resources_id)
-        .map_err(|error| format!("FILE_IO: 读取 PDF 资源字典失败：{}", error))?
-        .get(b"Font")
-        .ok()
-        .cloned();
-
-    match existing_font_object {
-        Some(Object::Reference(fonts_id)) => {
-            let fonts = document
-                .get_dictionary_mut(fonts_id)
-                .map_err(|error| format!("FILE_IO: 写入 PDF 字体资源失败：{}", error))?;
-            fonts.set(font_name, Object::Reference(font_id));
-            Ok(())
-        }
-        Some(Object::Dictionary(_)) => {
-            let resources = document
-                .get_dictionary_mut(resources_id)
-                .map_err(|error| format!("FILE_IO: 写入 PDF 资源字典失败：{}", error))?;
-            let fonts = resources
-                .get_mut(b"Font")
-                .map_err(|error| format!("FILE_IO: 读取 PDF 字体资源失败：{}", error))?
-                .as_dict_mut()
-                .map_err(|error| format!("FILE_IO: 字体资源格式无效：{}", error))?;
-            fonts.set(font_name, Object::Reference(font_id));
-            Ok(())
-        }
-        _ => {
-            let resources = document
-                .get_dictionary_mut(resources_id)
-                .map_err(|error| format!("FILE_IO: 写入 PDF 资源字典失败：{}", error))?;
-            let mut fonts = Dictionary::new();
-            fonts.set(font_name, Object::Reference(font_id));
-            resources.set("Font", Object::Dictionary(fonts));
-            Ok(())
-        }
-    }
-}
-
-fn insert_font_into_inline_page_resources(
-    document: &mut Document,
-    page_id: ObjectId,
-    font_id: ObjectId,
-    font_name: &[u8],
-) -> Result<(), String> {
-    let existing_font_object = {
-        let page = document
-            .get_dictionary(page_id)
-            .map_err(|error| format!("FILE_IO: 读取页面资源失败：{}", error))?;
-        let resources = page
-            .get(b"Resources")
-            .map_err(|error| format!("FILE_IO: 读取页面资源失败：{}", error))?
-            .as_dict()
-            .map_err(|error| format!("FILE_IO: 页面资源格式无效：{}", error))?;
-
-        resources.get(b"Font").ok().cloned()
-    };
-
-    match existing_font_object {
-        Some(Object::Reference(fonts_id)) => {
-            let fonts = document
-                .get_dictionary_mut(fonts_id)
-                .map_err(|error| format!("FILE_IO: 写入 PDF 字体资源失败：{}", error))?;
-            fonts.set(font_name, Object::Reference(font_id));
-            Ok(())
-        }
-        Some(Object::Dictionary(_)) => {
-            let page = document
-                .get_dictionary_mut(page_id)
-                .map_err(|error| format!("FILE_IO: 写入页面资源失败：{}", error))?;
-            let resources = page
-                .get_mut(b"Resources")
-                .map_err(|error| format!("FILE_IO: 读取页面资源失败：{}", error))?
-                .as_dict_mut()
-                .map_err(|error| format!("FILE_IO: 页面资源格式无效：{}", error))?;
-            let fonts = resources
-                .get_mut(b"Font")
-                .map_err(|error| format!("FILE_IO: 读取页面字体资源失败：{}", error))?
-                .as_dict_mut()
-                .map_err(|error| format!("FILE_IO: 页面字体资源格式无效：{}", error))?;
-            fonts.set(font_name, Object::Reference(font_id));
-            Ok(())
-        }
-        _ => {
-            let page = document
-                .get_dictionary_mut(page_id)
-                .map_err(|error| format!("FILE_IO: 写入页面资源失败：{}", error))?;
-            let resources = page
-                .get_mut(b"Resources")
-                .map_err(|error| format!("FILE_IO: 读取页面资源失败：{}", error))?
-                .as_dict_mut()
-                .map_err(|error| format!("FILE_IO: 页面资源格式无效：{}", error))?;
-            let mut fonts = Dictionary::new();
-            fonts.set(font_name, Object::Reference(font_id));
-            resources.set("Font", Object::Dictionary(fonts));
-            Ok(())
-        }
-    }
-}
-
-fn get_page_media_box(
-    document: &Document,
-    page_id: ObjectId,
-) -> Result<(f64, f64, f64, f64), String> {
-    let mut current = Some(page_id);
-
-    while let Some(object_id) = current {
-        let page = document
-            .get_dictionary(object_id)
-            .map_err(|error| format!("FILE_IO: 读取页面尺寸失败：{}", error))?;
-
-        if let Ok(media_box) = page.get(b"MediaBox").and_then(Object::as_array) {
-            if media_box.len() == 4 {
-                return Ok((
-                    object_to_f64(&media_box[0])?,
-                    object_to_f64(&media_box[1])?,
-                    object_to_f64(&media_box[2])?,
-                    object_to_f64(&media_box[3])?,
-                ));
-            }
-        }
-
-        current = page.get(b"Parent").and_then(Object::as_reference).ok();
-    }
-
-    Ok((0.0, 0.0, 595.0, 842.0))
-}
-
-fn object_to_f64(object: &Object) -> Result<f64, String> {
-    match object {
-        Object::Integer(value) => Ok(*value as f64),
-        Object::Real(value) => Ok(*value as f64),
-        _ => Err("FILE_IO: PDF 页面尺寸格式无效。".to_string()),
-    }
+        &labels,
+        PDF_PAGE_FOOTER_HEIGHT,
+        PDF_PAGE_FOOTER_FONT_SIZE,
+        PDF_PAGE_FOOTER_BASELINE_OFFSET,
+        PdfPageLabelPosition::Bottom,
+        PdfPageLabelAlignment::Center,
+        b"PgNumF1",
+    )
 }
 
 fn merge_pdf_documents(documents: Vec<Document>) -> Result<Document, String> {
@@ -1994,8 +1731,8 @@ mod tests {
 
         let page_contents = document.get_page_contents(page_id);
         assert!(page_contents.len() >= 4);
-        let media_box =
-            get_page_media_box(&document, page_id).expect("page size should be readable");
+        let media_box = crate::commands::pdf_page_edit::get_page_media_box(&document, page_id)
+            .expect("page size should be readable");
         assert_eq!(media_box.1, 0.0);
         assert_eq!(media_box.3, 842.0 + PDF_PAGE_FOOTER_HEIGHT);
         let extracted = document
@@ -2041,14 +1778,56 @@ mod tests {
     }
 
     #[test]
-    fn glm_auth_and_input_errors_do_not_trigger_fallback() {
+    fn glm_auth_errors_are_distinct_from_permanent_input_errors() {
         assert_eq!(
             glm_http_error(reqwest::StatusCode::UNAUTHORIZED, "invalid api key").kind,
-            OcrFailureKind::Permanent
+            OcrFailureKind::Authentication
+        );
+        assert_eq!(
+            glm_http_error(reqwest::StatusCode::FORBIDDEN, "令牌已过期或验证不正确").kind,
+            OcrFailureKind::Authentication
         );
         assert_eq!(
             glm_http_error(reqwest::StatusCode::PAYLOAD_TOO_LARGE, "too large").kind,
             OcrFailureKind::Permanent
         );
+    }
+
+    #[test]
+    fn glm_auth_failure_falls_back_only_when_baidu_is_available() {
+        assert!(should_fallback_to_baidu(
+            OcrFailureKind::Authentication,
+            true
+        ));
+        assert!(!should_fallback_to_baidu(
+            OcrFailureKind::Authentication,
+            false
+        ));
+        assert!(!should_fallback_to_baidu(OcrFailureKind::Permanent, true));
+    }
+
+    #[test]
+    fn pdf_route_skips_glm_after_auth_failure_for_current_document() {
+        let config = OcrConfig {
+            glm: Some(GlmOcrConfig {
+                api_url: DEFAULT_GLM_OCR_API_URL.to_string(),
+                api_key: "invalid".to_string(),
+                model: DEFAULT_GLM_OCR_MODEL.to_string(),
+            }),
+            baidu: Some(BaiduOcrConfig {
+                api_key: "baidu-ak".to_string(),
+                secret_key: "baidu-sk".to_string(),
+                mode: BaiduOcrMode::DocumentParse,
+            }),
+            accepted_backends: Vec::new(),
+        };
+        let mut route = PdfOcrRouteState::default();
+
+        assert!(route.should_try_glm(&config));
+        route.record_glm_failure(OcrFailureKind::Authentication, true);
+        assert!(!route.should_try_glm(&config));
+
+        let new_task_route = PdfOcrRouteState::default();
+        assert!(new_task_route.should_try_glm(&config));
     }
 }

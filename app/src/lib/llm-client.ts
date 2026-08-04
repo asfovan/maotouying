@@ -278,6 +278,7 @@ interface TauriLlmStreamErrorPayload {
 interface StreamChatOptions extends BuildBodyOptions {
   signal?: AbortSignal
   timeoutMs?: number | null
+  idleTimeoutMs?: number | null
 }
 
 async function streamChatViaTauri(
@@ -557,6 +558,7 @@ async function streamChatViaTauri(
       headers: providerConfig.headers,
       body: requestBody,
       timeoutMs: options.timeoutMs === undefined ? DEFAULT_STREAM_TIMEOUT_MS : options.timeoutMs,
+      idleTimeoutMs: options.idleTimeoutMs,
     })
   } catch (err) {
     await finalizeError(err instanceof Error ? err.message : String(err))

@@ -69,9 +69,11 @@ export function getOcrAvailabilityFromConfig(llmConfig: LlmConfig): OcrAvailabil
   const apiUrl = llmConfig.ocrApiUrl.trim() || OCR_API_URL
   const model = llmConfig.ocrModel.trim() || OCR_MODEL
   const acceptedBackends = [
-    `glm:${model}`,
-    getBaiduOcrBackendId(llmConfig.baiduOcr.mode),
-    getBaiduOcrCompatibilityBackendId(llmConfig.baiduOcr.mode),
+    ...(glmApiKey ? [`glm:${model}`] : []),
+    ...(baiduComplete ? [
+      getBaiduOcrBackendId(llmConfig.baiduOcr.mode),
+      getBaiduOcrCompatibilityBackendId(llmConfig.baiduOcr.mode),
+    ] : []),
   ].filter((backend): backend is string => Boolean(backend))
 
   if (!glmApiKey && !baiduComplete) {

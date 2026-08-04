@@ -4,21 +4,38 @@ export interface ParsedTable {
   startLine: number
 }
 
-function parseTableLine(line: string): string[] {
-  return line
-    .trim()
-    .replace(/^\|/, "")
-    .replace(/\|$/, "")
-    .split("|")
-    .map((cell) => cell.trim())
+function splitTableCells(line: string): string[] {
+  const trimmed = line.trim().replace(/^\|/, "").replace(/\|$/, "")
+  const cells: string[] = []
+  let current = ""
+  let consecutiveBackslashes = 0
+
+  for (const character of trimmed) {
+    if (character === "|" && consecutiveBackslashes % 2 === 0) {
+      cells.push(current.trim().replace(/\\\|/g, "|"))
+      current = ""
+      consecutiveBackslashes = 0
+      continue
+    }
+
+    current += character
+    consecutiveBackslashes = character === "\\" ? consecutiveBackslashes + 1 : 0
+  }
+
+  cells.push(current.trim().replace(/\\\|/g, "|"))
+  return cells
 }
 
 function isTableLine(line: string): boolean {
   return /^\s*\|.+\|\s*$/.test(line)
 }
 
-function isDividerLine(line: string): boolean {
+export function isMarkdownTableDivider(line: string): boolean {
   return /^\s*\|(?:\s*:?-{3,}:?\s*\|)+\s*$/.test(line)
+}
+
+export function parseMarkdownTableRow(line: string): string[] | null {
+  return isTableLine(line) ? splitTableCells(line) : null
 }
 
 export function parseMarkdownTables(markdown: string): ParsedTable[] {
@@ -29,7 +46,7 @@ export function parseMarkdownTables(markdown: string): ParsedTable[] {
     const headerLine = lines[index] ?? ""
     const dividerLine = lines[index + 1] ?? ""
 
-    if (!isTableLine(headerLine) || !isDividerLine(dividerLine)) {
+    if (!isTableLine(headerLine) || !isMarkdownTableDivider(dividerLine)) {
       continue
     }
 
@@ -42,12 +59,12 @@ export function parseMarkdownTables(markdown: string): ParsedTable[] {
         break
       }
 
-      rows.push(parseTableLine(rowLine))
+      rows.push(splitTableCells(rowLine))
       rowIndex += 1
     }
 
     tables.push({
-      headers: parseTableLine(headerLine),
+      headers: splitTableCells(headerLine),
       rows,
       startLine: index,
     })

@@ -19,7 +19,7 @@ export interface SafePdfPreviewProps {
     action?: ReactNode
     status?: ReactNode
     surfaceClassName?: string
-    statusVariant?: "default" | "error"
+    statusVariant?: "default" | "warning" | "error"
   }
 }
 

@@ -6,6 +6,7 @@ export interface LlmStreamRequest {
   headers: Record<string, string>
   body: unknown
   timeoutMs?: number | null
+  idleTimeoutMs?: number | null
 }
 
 export async function startLlmStream(request: LlmStreamRequest): Promise<void> {

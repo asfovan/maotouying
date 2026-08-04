@@ -33,7 +33,10 @@ vi.mock("@/lib/llm-client", () => ({
   streamChat: mocks.streamChat,
 }))
 
-import { extractAndOrganizeDocument } from "@/lib/document-extract-pipeline"
+import {
+  buildDocumentOrganizationChunks,
+  extractAndOrganizeDocument,
+} from "@/lib/document-extract-pipeline"
 
 const currentCase: Case = {
   name: "Demo",
@@ -105,6 +108,7 @@ describe("document-extract-pipeline", () => {
       organizedMarkdown: "# 已整理正文",
       organizedFilePath: "/cases/demo/drafts/整理稿/materials/整理 - contract.pdf.md",
       source: "cache-file",
+      completionState: "organized",
     })
     expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
     expect(mocks.streamChat).not.toHaveBeenCalled()
@@ -179,6 +183,7 @@ describe("document-extract-pipeline", () => {
       organizedMarkdown: "# 整理后正文\n\n原始正文第一段。\n\n原始正文第二段。",
       organizedFilePath: "/cases/demo/drafts/整理稿/materials/整理 - contract.pdf.md",
       source: "fresh",
+      completionState: "organized",
     })
     expect(mocks.readCaseDocumentText).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -199,14 +204,27 @@ describe("document-extract-pipeline", () => {
       expect.objectContaining({
         sourceRelativePath: "materials/contract.pdf",
         sourceFingerprint,
+        completionState: "organized",
       }),
     )
     expect(progress).toContain("正在提取正文（OCR/解析）...")
-    expect(progress).toContain("正文提取完成，准备整理 1 段...")
+    expect(progress).toContain(
+      "正文提取完成，准备整理 1 段（最多 3 段并行） · 模型：OpenAI / gpt-5.6-luna...",
+    )
     expect(progress).toContain("正在整理 1/1 段...")
+    expect(mocks.streamChat).toHaveBeenCalledWith(
+      llmConfig,
+      expect.any(Array),
+      expect.any(Object),
+      expect.objectContaining({
+        timeoutMs: null,
+        idleTimeoutMs: 5 * 60 * 1000,
+        reasoningMode: "minimal",
+      }),
+    )
   })
 
-  it("organizes long documents in ordered chunks with at most three concurrent requests", async () => {
+  it("organizes long documents with three concurrent requests while preserving chunk order", async () => {
     const sourceText = "原文".repeat(13_000)
     let active = 0
     let maxActive = 0
@@ -231,6 +249,7 @@ describe("document-extract-pipeline", () => {
       filePath: "/cases/demo/materials/long.pdf",
       llmConfig,
       signal: new AbortController().signal,
+      organizationFailurePolicy: "save-source-fallback",
       onProgress: (message) => progress.push(message),
     })
 
@@ -240,12 +259,180 @@ describe("document-extract-pipeline", () => {
       .toBeLessThan(result.organizedMarkdown.indexOf("## 分段 2"))
     expect(result.organizedMarkdown.indexOf("## 分段 2"))
       .toBeLessThan(result.organizedMarkdown.indexOf("## 分段 3"))
-    expect(progress).toContain("正文提取完成，准备整理 3 段...")
+    expect(progress).toContain(
+      "正文提取完成，准备整理 3 段（最多 3 段并行） · 模型：OpenAI / gpt-5.6-luna...",
+    )
     expect(progress).toContain("正在整理 3/3 段...")
     expect(mocks.writeCaseFile).toHaveBeenCalledTimes(1)
   })
 
-  it("does not save partial organized text when one chunk fails", async () => {
+  it("uses smaller chunks for an 8K-output DeepSeek model", () => {
+    const deepseekConfig = {
+      ...llmConfig,
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-flash",
+    } as LlmConfig
+    const chunks = buildDocumentOrganizationChunks("正文".repeat(6_000), deepseekConfig)
+
+    expect(chunks.length).toBeGreaterThan(1)
+    expect(Math.max(...chunks.map((chunk) => chunk.length))).toBeLessThanOrEqual(5_324)
+  })
+
+  it("retries only the selected model after a transient failure", async () => {
+    vi.useFakeTimers()
+    try {
+      const currentModelConfig = {
+        ...llmConfig,
+        apiKeys: {
+          ...llmConfig.apiKeys,
+          glm: "glm-key",
+          deepseek: "deepseek-key",
+        },
+      } as LlmConfig
+      mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+        callbacks.onError(new Error(
+          "UPSTREAM_FAILURE: 无法连接到 LLM 服务，请检查网络后重试。",
+        ))
+      })
+
+      const task = extractAndOrganizeDocument({
+        currentCase,
+        filePath: "/cases/demo/materials/contract.pdf",
+        llmConfig: currentModelConfig,
+        signal: new AbortController().signal,
+        organizationFailurePolicy: "save-source-fallback",
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.streamChat).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2_000)
+      const result = await task
+
+      expect(mocks.streamChat.mock.calls.map(([config]) => config.selectedProvider)).toEqual([
+        "openai",
+        "openai",
+      ])
+      expect(result).toEqual(expect.objectContaining({
+        completionState: "source-fallback",
+        fallbackReason: "OpenAI / gpt-5.6-luna：模型服务连接失败，自动重试后仍未恢复",
+      }))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("does not switch away from DeepSeek when it reaches its output limit", async () => {
+    const fallbackConfig = {
+      ...llmConfig,
+      apiKeys: {
+        ...llmConfig.apiKeys,
+        deepseek: "deepseek-key",
+        glm: "glm-key",
+      },
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-flash",
+      effortLevel: "max",
+    } as LlmConfig
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "待整理正文".repeat(100),
+      source: "ocr",
+    })
+    mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+      callbacks.onToken("不完整输出")
+      callbacks.onFinishReason?.("length")
+      callbacks.onDone()
+    })
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/deepseek.pdf",
+      llmConfig: fallbackConfig,
+      signal: new AbortController().signal,
+      organizationFailurePolicy: "save-source-fallback",
+    })
+
+    expect(mocks.streamChat.mock.calls.map(([config]) => config.selectedProvider)).toEqual(["deepseek"])
+    expect(result).toEqual(expect.objectContaining({
+      completionState: "source-fallback",
+      fallbackReason: "DeepSeek / deepseek-v4-flash：模型整理正文时达到长度限制，当前输出可能不完整",
+    }))
+    expect(result.organizedMarkdown).toContain("待整理正文".repeat(100))
+  })
+
+  it("does not switch away from DeepSeek when its output fails the coverage check", async () => {
+    const fallbackConfig = {
+      ...llmConfig,
+      apiKeys: {
+        ...llmConfig.apiKeys,
+        deepseek: "deepseek-key",
+        glm: "glm-key",
+      },
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-flash",
+    } as LlmConfig
+    const sourceText = "完整正文".repeat(120)
+    mocks.readCaseDocumentText.mockResolvedValue({ text: sourceText, source: "ocr" })
+    mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+      callbacks.onToken("过短")
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+    })
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/deepseek-short.pdf",
+      llmConfig: fallbackConfig,
+      signal: new AbortController().signal,
+      organizationFailurePolicy: "save-source-fallback",
+    })
+
+    expect(mocks.streamChat.mock.calls.map(([config]) => config.selectedProvider)).toEqual(["deepseek"])
+    expect(result).toEqual(expect.objectContaining({
+      completionState: "source-fallback",
+      fallbackReason: expect.stringContaining(
+        "DeepSeek / deepseek-v4-flash：第 1/1 段模型整理结果未通过完整性检查",
+      ),
+    }))
+    expect(result.fallbackReason).toContain("表格感知覆盖率 0.4%")
+    expect(result.fallbackReason).toContain("整理结果 2 字 / 原文基准 480 字")
+    expect(result.organizedMarkdown).toContain(sourceText)
+  })
+
+  it("does not silently fall back on a provider authentication failure", async () => {
+    const fallbackConfig = {
+      ...llmConfig,
+      apiKeys: {
+        ...llmConfig.apiKeys,
+        glm: "glm-key",
+        deepseek: "deepseek-key",
+      },
+      selectedProvider: "deepseek",
+      selectedModel: "deepseek-v4-flash",
+    } as LlmConfig
+    mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+      callbacks.onError(new Error(
+        'HTTP 401: Unauthorized — {"error":{"code":"401","message":"令牌已过期或验证不正确"}}',
+      ))
+    })
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/contract.pdf",
+      llmConfig: fallbackConfig,
+      signal: new AbortController().signal,
+      organizationFailurePolicy: "save-source-fallback",
+    })
+
+    expect(mocks.streamChat).toHaveBeenCalledTimes(1)
+    expect(mocks.streamChat.mock.calls.map(([config]) => config.selectedProvider)).toEqual(["deepseek"])
+    expect(result).toEqual(expect.objectContaining({
+      completionState: "source-fallback",
+      fallbackReason: 'DeepSeek / deepseek-v4-flash：HTTP 401: Unauthorized — {"error":{"code":"401","message":"令牌已过期或验证不正确"}}',
+    }))
+    expect(result.organizedMarkdown).toContain("正文整理失败（DeepSeek / deepseek-v4-flash：HTTP 401")
+    expect(result.organizedMarkdown).not.toContain("GLM / glm-5.1")
+  })
+
+  it("saves the complete source text when one organization chunk fails", async () => {
     mocks.readCaseDocumentText.mockResolvedValue({
       text: "原文".repeat(13_000),
       source: "ocr",
@@ -264,12 +451,44 @@ describe("document-extract-pipeline", () => {
       callbacks.onDone()
     })
 
-    await expect(extractAndOrganizeDocument({
+    const result = await extractAndOrganizeDocument({
       currentCase,
       filePath: "/cases/demo/materials/long.pdf",
       llmConfig,
       signal: new AbortController().signal,
-    })).rejects.toThrow("chunk failed")
+      organizationFailurePolicy: "save-source-fallback",
+    })
+
+    expect(result).toEqual(expect.objectContaining({
+      completionState: "source-fallback",
+      failureStage: "llm",
+      fallbackReason: "OpenAI / gpt-5.6-luna：chunk failed",
+      usedSourceFallback: true,
+    }))
+    expect(result.organizedMarkdown).toContain("未完成智能整理")
+    expect(result.organizedMarkdown).toContain("原文".repeat(13_000))
+    expect(mocks.writeCaseFile).toHaveBeenCalledTimes(1)
+    expect(mocks.writeJsonFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/organized-drafts/materials/long.pdf.json",
+      expect.objectContaining({
+        completionState: "source-fallback",
+        failureStage: "llm",
+        fallbackReason: "OpenAI / gpt-5.6-luna：chunk failed",
+      }),
+    )
+  })
+
+  it("keeps organization failures fatal unless source fallback is explicitly enabled", async () => {
+    mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+      callbacks.onError(new Error("non-retryable organizer failure"))
+    })
+
+    await expect(extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/contract.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+    })).rejects.toThrow("OpenAI / gpt-5.6-luna：non-retryable organizer failure")
 
     expect(mocks.writeCaseFile).not.toHaveBeenCalled()
     expect(mocks.writeJsonFile).not.toHaveBeenCalled()
@@ -293,24 +512,143 @@ describe("document-extract-pipeline", () => {
       filePath: "/cases/demo/materials/contract.pdf",
       llmConfig,
       signal: new AbortController().signal,
+      organizationFailurePolicy: "save-source-fallback",
       onProgress: (message) => progress.push(message),
     })
 
     expect(result).toEqual(expect.objectContaining({
-      organizedMarkdown: sourceText,
+      completionState: "source-fallback",
+      fallbackReason: expect.stringContaining(
+        "OpenAI / gpt-5.6-luna：第 1/1 段模型整理结果未通过完整性检查",
+      ),
       usedSourceFallback: true,
     }))
+    expect(result.fallbackReason).toContain("表格感知覆盖率 0.6%")
+    expect(result.fallbackReason).toContain("整理结果 2 字 / 原文基准 360 字")
+    expect(result.organizedMarkdown).toContain("未完成智能整理")
+    expect(result.organizedMarkdown).toContain(sourceText)
     expect(progress).toContain("模型整理结果不完整，正在保留完整提取正文...")
     expect(mocks.writeCaseFile).toHaveBeenCalledWith(
       "/cases/demo",
       "/cases/demo/drafts/整理稿/materials/整理 - contract.pdf.md",
-      sourceText,
+      expect.stringContaining(sourceText),
       false,
     )
     expect(mocks.writeJsonFile).toHaveBeenCalledWith(
       "/cases/demo/.zhenguo/organized-drafts/materials/contract.pdf.json",
-      expect.objectContaining({ usedSourceFallback: true }),
+      expect.objectContaining({
+        completionState: "source-fallback",
+        failureStage: "llm",
+        usedSourceFallback: true,
+      }),
     )
+  })
+
+  it("does not reuse a source-fallback draft and retries intelligent organization", async () => {
+    mocks.fileExists.mockResolvedValue(true)
+    mocks.readFile.mockResolvedValue("> ⚠️ **未完成智能整理**\n\n旧的完整原文")
+    mocks.readJsonFile.mockResolvedValue({
+      schemaVersion: 1,
+      extractorVersion: "maotouying-organizer-2026-08-02-long-document-1",
+      sourceRelativePath: "materials/contract.pdf",
+      sourceFingerprint,
+      usedSourceFallback: true,
+      completionState: "source-fallback",
+      failureStage: "llm",
+      fallbackReason: "模型限流",
+      createdAt: "2026-08-03T00:00:00.000Z",
+    })
+    const progress: string[] = []
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/contract.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+      onProgress: (message) => progress.push(message),
+    })
+
+    expect(result.completionState).toBe("organized")
+    expect(progress).toContain("已有未完成智能整理草稿，正在重新尝试整理...")
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledTimes(1)
+    expect(mocks.streamChat).toHaveBeenCalledTimes(1)
+    expect(mocks.writeCaseFile).toHaveBeenCalledWith(
+      "/cases/demo",
+      "/cases/demo/drafts/整理稿/materials/整理 - contract.pdf.md",
+      expect.stringContaining("# 整理后正文"),
+      true,
+    )
+  })
+
+  it("retries an LLM 429 once, then saves a sanitized source fallback", async () => {
+    vi.useFakeTimers()
+    try {
+      const rawError = "HTTP 429: Too Many Requests — {\"error\":{\"message\":\"Your account org-035f572e102948fbb647bcb5ab06ca2c <ak-fbqz7zmcdx6111d5rbpi> is suspended due to insufficient balance, please recharge your account\",\"type\":\"exceeded_current_quota_error\"}}"
+      mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+        callbacks.onError(new Error(rawError))
+      })
+
+      const task = extractAndOrganizeDocument({
+        currentCase,
+        filePath: "/cases/demo/materials/contract.pdf",
+        llmConfig,
+        signal: new AbortController().signal,
+        organizationFailurePolicy: "save-source-fallback",
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.streamChat).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2_000)
+      const result = await task
+
+      expect(mocks.streamChat).toHaveBeenCalledTimes(2)
+      expect(result).toEqual(expect.objectContaining({
+        completionState: "source-fallback",
+        failureStage: "llm",
+        fallbackReason: "OpenAI / gpt-5.6-luna：模型服务返回额度或计费状态异常（HTTP 429）",
+      }))
+      expect(result.organizedMarkdown).not.toContain("org-035f")
+      expect(result.organizedMarkdown).not.toContain("ak-fbqz")
+      expect(mocks.writeJsonFile).toHaveBeenCalledWith(
+        "/cases/demo/.zhenguo/organized-drafts/materials/contract.pdf.json",
+        expect.objectContaining({
+          fallbackReason: "OpenAI / gpt-5.6-luna：模型服务返回额度或计费状态异常（HTTP 429）",
+        }),
+      )
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("retries a streaming body decode failure once and saves a friendly source fallback", async () => {
+    vi.useFakeTimers()
+    try {
+      mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+        callbacks.onError(new Error(
+          "UPSTREAM_FAILURE: Failed to read streaming response: error decoding response body",
+        ))
+      })
+
+      const task = extractAndOrganizeDocument({
+        currentCase,
+        filePath: "/cases/demo/materials/contract.pdf",
+        llmConfig,
+        signal: new AbortController().signal,
+        organizationFailurePolicy: "save-source-fallback",
+      })
+      await vi.advanceTimersByTimeAsync(0)
+      expect(mocks.streamChat).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2_000)
+      const result = await task
+
+      expect(mocks.streamChat).toHaveBeenCalledTimes(2)
+      expect(result.fallbackReason).toBe(
+        "OpenAI / gpt-5.6-luna：模型流式响应传输中断，自动重试后仍未恢复",
+      )
+      expect(result.organizedMarkdown).toContain("> ⚠️ **未完成智能整理**")
+      expect(result.organizedMarkdown).not.toContain("error decoding response body")
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it("does not count HTML table markup as missing document content", async () => {
@@ -336,4 +674,57 @@ describe("document-extract-pipeline", () => {
     expect(result.organizedMarkdown).toBe(visibleText)
     expect(mocks.writeCaseFile).toHaveBeenCalledTimes(1)
   })
+
+  it.each([5, 15])(
+    "accepts Baidu-style Markdown tables with the same merged cell repeated across %i columns",
+    async (columnCount) => {
+      const rowValues = Array.from(
+        { length: 18 },
+        (_, index) => `第${index + 1}项企业登记信息金额${10_000 + index}元`,
+      )
+      const repeatedRow = (value: string) => (
+        `| ${Array.from({ length: columnCount }, () => value).join(" | ")} |`
+      )
+      const sourceText = [
+        repeatedRow("企业登记事项"),
+        `| ${Array.from({ length: columnCount }, () => "---").join(" | ")} |`,
+        ...rowValues.map(repeatedRow),
+      ].join("\n")
+      const organizedMarkdown = [
+        "| 企业登记事项 |",
+        "| --- |",
+        ...rowValues.map((value) => `| ${value} |`),
+      ].join("\n")
+
+      mocks.readCaseDocumentText.mockResolvedValue({
+        text: sourceText,
+        source: "ocr",
+      })
+      mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+        callbacks.onToken(organizedMarkdown)
+        callbacks.onFinishReason?.("stop")
+        callbacks.onDone()
+      })
+
+      const result = await extractAndOrganizeDocument({
+        currentCase,
+        filePath: `/cases/demo/materials/baidu-${columnCount}-columns.pdf`,
+        llmConfig,
+        signal: new AbortController().signal,
+        organizationFailurePolicy: "save-source-fallback",
+      })
+
+      expect(result).toEqual(expect.objectContaining({
+        organizedMarkdown,
+        completionState: "organized",
+      }))
+      expect(result.usedSourceFallback).toBeUndefined()
+      expect(mocks.writeCaseFile).toHaveBeenCalledWith(
+        "/cases/demo",
+        `/cases/demo/drafts/整理稿/materials/整理 - baidu-${columnCount}-columns.pdf.md`,
+        organizedMarkdown,
+        false,
+      )
+    },
+  )
 })

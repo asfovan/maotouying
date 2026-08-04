@@ -304,6 +304,40 @@ describe("zhenguo body builders", () => {
     }
   })
 
+  it("uses minimal reasoning for deterministic document organization requests", () => {
+    const openaiBody = getProviderConfig(makeConfig("openai")).buildBody(
+      [{ role: "user", content: "整理正文" }],
+      { reasoningMode: "minimal" },
+    ) as Record<string, unknown>
+    const anthropicBody = getProviderConfig(makeConfig("anthropic")).buildBody(
+      [{ role: "user", content: "整理正文" }],
+      { reasoningMode: "minimal" },
+    ) as Record<string, unknown>
+    const deepseekBody = getProviderConfig(makeConfig("deepseek")).buildBody(
+      [{ role: "user", content: "整理正文" }],
+      { reasoningMode: "minimal" },
+    ) as Record<string, unknown>
+    const kimiBody = getProviderConfig(makeConfig("kimi")).buildBody(
+      [{ role: "user", content: "整理正文" }],
+      { reasoningMode: "minimal" },
+    ) as Record<string, unknown>
+    const glmBody = getProviderConfig(makeConfig("glm")).buildBody(
+      [{ role: "user", content: "整理正文" }],
+      { reasoningMode: "minimal" },
+    ) as Record<string, unknown>
+    const minimaxBody = getProviderConfig(makeConfig("minimax")).buildBody(
+      [{ role: "user", content: "整理正文" }],
+      { reasoningMode: "minimal" },
+    ) as Record<string, unknown>
+
+    expect(openaiBody.reasoning).toEqual({ effort: "low", summary: "auto" })
+    expect(anthropicBody.output_config).toEqual({ effort: "low" })
+    expect(deepseekBody.reasoning_effort).toBe("low")
+    expect(kimiBody.reasoning_effort).toBe("low")
+    expect(glmBody.thinking).toEqual({ type: "disabled" })
+    expect(minimaxBody.reasoning_split).toBe(false)
+  })
+
   it("does not send native search fields to unsupported models when the preference is on", () => {
     for (const providerId of ["anthropic", "kimi", "minimax", "deepseek"] as const) {
       const provider = getProviderConfig({

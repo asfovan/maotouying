@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -7,6 +7,8 @@ use reqwest::{Client, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
+
+use crate::commands::pdf_processing::parse_ocr_batch_markdown;
 
 const BAIDU_TOKEN_URL: &str = "https://aip.baidubce.com/oauth/2.0/token";
 const BAIDU_DOCUMENT_PARSE_SUBMIT_URL: &str =
@@ -19,6 +21,7 @@ const BAIDU_OFFICE_DOCUMENT_URL: &str =
 const BAIDU_CONNECT_TIMEOUT_SECONDS: u64 = 20;
 const BAIDU_REQUEST_TIMEOUT_SECONDS: u64 = 180;
 const BAIDU_DOCUMENT_POLL_INTERVAL_SECONDS: u64 = 5;
+const BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS: [u64; 2] = [1, 2];
 const BAIDU_SYNC_MIN_INTERVAL_MS: u64 = 500;
 const BAIDU_SYNC_RAW_MAX_BYTES: usize = 7 * 1024 * 1024;
 const BAIDU_DOCUMENT_RAW_MAX_BYTES: usize = 20 * 1024 * 1024;
@@ -48,7 +51,7 @@ impl BaiduOcrMode {
         }
     }
 
-    fn compatibility_backend_id(self) -> Option<&'static str> {
+    pub fn compatibility_backend_id(self) -> Option<&'static str> {
         match self {
             Self::DocumentParse => None,
             Self::AccurateBasic => Some("baidu:accurate_basic+document_parse"),
@@ -83,17 +86,30 @@ impl BaiduOcrOutput {
 #[derive(Debug, Clone)]
 pub struct BaiduOcrError {
     pub message: String,
+    retry_page_by_page: bool,
 }
 
 impl BaiduOcrError {
     fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            retry_page_by_page: false,
+        }
+    }
+
+    fn page_mapping(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            retry_page_by_page: true,
         }
     }
 
     fn aborted() -> Self {
         Self::new("ABORTED: aborted")
+    }
+
+    pub fn should_retry_page_by_page(&self) -> bool {
+        self.retry_page_by_page
     }
 }
 
@@ -447,17 +463,245 @@ fn map_pages(pages: Vec<(u32, String)>, expected_pages: Option<&[u32]>) -> BTree
         .collect()
 }
 
-#[derive(Debug, Deserialize)]
-struct DocumentParseFile {
-    #[serde(default)]
-    pages: Vec<DocumentParsePage>,
+fn document_markdown_pages(
+    markdown: &str,
+    expected_pages: Option<&[u32]>,
+) -> Result<BTreeMap<u32, String>, BaiduOcrError> {
+    let Some(expected_pages) = expected_pages else {
+        let text = normalize_text(markdown);
+        return Ok(if text.is_empty() {
+            BTreeMap::new()
+        } else {
+            BTreeMap::from([(1, text)])
+        });
+    };
+
+    let pages = parse_ocr_batch_markdown(markdown, expected_pages);
+    if !pages.is_empty() {
+        return Ok(pages);
+    }
+    if expected_pages.len() <= 1 {
+        return Ok(BTreeMap::new());
+    }
+
+    let text = normalize_text(markdown);
+    if text.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    Err(BaiduOcrError::page_mapping(format!(
+        "UPSTREAM_FAILURE: 百度文档解析已返回完整 Markdown，但无法恢复 {} 页的稳定页边界",
+        expected_pages.len()
+    )))
 }
 
-#[derive(Debug, Deserialize)]
-struct DocumentParsePage {
-    page_num: u32,
-    #[serde(default)]
-    text: String,
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+struct DocumentParseDiagnostics {
+    page_count: usize,
+    page_text_count: usize,
+    layout_text_count: usize,
+    table_markdown_count: usize,
+}
+
+impl DocumentParseDiagnostics {
+    fn summary(&self) -> String {
+        format!(
+            "页数 {}，page.text {}，layout.text {}，table.markdown {}",
+            self.page_count,
+            self.page_text_count,
+            self.layout_text_count,
+            self.table_markdown_count
+        )
+    }
+}
+
+fn document_parse_page_number(value: &Value) -> Option<u32> {
+    ["page_num", "page_no", "page_id", "page"]
+        .into_iter()
+        .find_map(|key| value.get(key).and_then(Value::as_u64))
+        .and_then(|number| u32::try_from(number).ok())
+}
+
+fn non_empty_field(value: &Value, field: &str) -> Option<String> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .map(normalize_text)
+        .filter(|text| !text.is_empty())
+}
+
+fn grouped_document_parse_texts(
+    items: Option<&Vec<Value>>,
+    field: &str,
+    default_page: Option<u32>,
+) -> (BTreeMap<u32, Vec<String>>, usize) {
+    let mut grouped = BTreeMap::<u32, Vec<String>>::new();
+    let mut count = 0;
+    for item in items.into_iter().flatten() {
+        let Some(text) = non_empty_field(item, field) else {
+            continue;
+        };
+        let Some(page_number) = document_parse_page_number(item).or(default_page) else {
+            continue;
+        };
+        grouped.entry(page_number).or_default().push(text);
+        count += 1;
+    }
+    (grouped, count)
+}
+
+fn document_parse_text_pages(payload: &Value) -> (Vec<(u32, String)>, DocumentParseDiagnostics) {
+    let root = payload.get("result").unwrap_or(payload);
+    let page_values = root
+        .get("pages")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut page_numbers = page_values
+        .iter()
+        .enumerate()
+        .map(|(index, page)| document_parse_page_number(page).unwrap_or(index as u32))
+        .collect::<BTreeSet<_>>();
+    let default_page = if page_numbers.len() == 1 {
+        page_numbers.first().copied()
+    } else {
+        None
+    };
+
+    let (mut layouts_by_page, top_level_layout_count) = grouped_document_parse_texts(
+        root.get("layouts").and_then(Value::as_array),
+        "text",
+        default_page,
+    );
+    let (mut tables_by_page, top_level_table_count) = grouped_document_parse_texts(
+        root.get("tables").and_then(Value::as_array),
+        "markdown",
+        default_page,
+    );
+
+    let mut direct_by_page = BTreeMap::<u32, String>::new();
+    let mut page_text_count = 0;
+    let mut nested_layout_count = 0;
+    let mut nested_table_count = 0;
+    for (index, page) in page_values.iter().enumerate() {
+        let page_number = document_parse_page_number(page).unwrap_or(index as u32);
+        page_numbers.insert(page_number);
+        if let Some(text) = non_empty_field(page, "text") {
+            direct_by_page.insert(page_number, text);
+            page_text_count += 1;
+        }
+        let (nested_layouts, layout_count) = grouped_document_parse_texts(
+            page.get("layouts").and_then(Value::as_array),
+            "text",
+            Some(page_number),
+        );
+        nested_layout_count += layout_count;
+        for (number, texts) in nested_layouts {
+            layouts_by_page.entry(number).or_default().extend(texts);
+        }
+        let (nested_tables, table_count) = grouped_document_parse_texts(
+            page.get("tables").and_then(Value::as_array),
+            "markdown",
+            Some(page_number),
+        );
+        nested_table_count += table_count;
+        for (number, texts) in nested_tables {
+            tables_by_page.entry(number).or_default().extend(texts);
+        }
+    }
+
+    page_numbers.extend(layouts_by_page.keys().copied());
+    page_numbers.extend(tables_by_page.keys().copied());
+    let pages = page_numbers
+        .iter()
+        .copied()
+        .map(|page_number| {
+            let text = direct_by_page
+                .remove(&page_number)
+                .or_else(|| {
+                    layouts_by_page
+                        .remove(&page_number)
+                        .map(|texts| texts.join("\n\n"))
+                        .filter(|text| !text.trim().is_empty())
+                })
+                .or_else(|| {
+                    tables_by_page
+                        .remove(&page_number)
+                        .map(|texts| texts.join("\n\n"))
+                        .filter(|text| !text.trim().is_empty())
+                })
+                .unwrap_or_default();
+            (page_number, text)
+        })
+        .collect::<Vec<_>>();
+
+    (
+        pages,
+        DocumentParseDiagnostics {
+            page_count: page_numbers.len(),
+            page_text_count,
+            layout_text_count: top_level_layout_count + nested_layout_count,
+            table_markdown_count: top_level_table_count + nested_table_count,
+        },
+    )
+}
+
+fn parse_official_baidu_result_url(url: &str) -> Result<Url, BaiduOcrError> {
+    let parsed_url = Url::parse(url)
+        .map_err(|_| BaiduOcrError::new("UPSTREAM_FAILURE: 百度文档解析结果地址无效"))?;
+    let host = parsed_url.host_str().unwrap_or_default();
+    if parsed_url.scheme() != "https"
+        || !(host == "bcebos.com"
+            || host.ends_with(".bcebos.com")
+            || host == "baidubce.com"
+            || host.ends_with(".baidubce.com"))
+    {
+        return Err(BaiduOcrError::new(
+            "UPSTREAM_FAILURE: 百度文档解析结果地址不在允许的官方域名内",
+        ));
+    }
+    Ok(parsed_url)
+}
+
+async fn download_baidu_result_once(
+    parsed_url: &Url,
+    service_name: &str,
+    is_cancelled: &(dyn Fn() -> bool + Sync),
+) -> Result<String, BaiduOcrError> {
+    ensure_not_cancelled(is_cancelled)?;
+    let request = http_client()?.get(parsed_url.clone()).send();
+    let response = tokio::select! {
+        response = request => response.map_err(|error| humanize_request_error(service_name, error))?,
+        _ = wait_until_cancelled(is_cancelled) => return Err(BaiduOcrError::aborted()),
+    };
+    let status = response.status();
+    let body = tokio::select! {
+        body = response.text() => body.map_err(|error| humanize_request_error(service_name, error))?,
+        _ = wait_until_cancelled(is_cancelled) => return Err(BaiduOcrError::aborted()),
+    };
+    if !status.is_success() {
+        return Err(http_status_error(service_name, status, &body));
+    }
+    Ok(body)
+}
+
+fn should_retry_document_result_error(error: &BaiduOcrError) -> bool {
+    let message = error.message.as_str();
+    if message.contains("请求超时")
+        || message.contains("无法连接")
+        || (message.contains("请求失败") && !message.contains("HTTP "))
+    {
+        return true;
+    }
+    let Some(http_index) = message.find("HTTP ") else {
+        return false;
+    };
+    let status = message[http_index + 5..]
+        .chars()
+        .take(3)
+        .collect::<String>()
+        .parse::<u16>()
+        .ok();
+    matches!(status, Some(408 | 429 | 500..=599))
 }
 
 async fn document_parse(
@@ -497,7 +741,7 @@ async fn document_parse(
         .to_string();
 
     let deadline = Instant::now() + Duration::from_secs(BAIDU_REQUEST_TIMEOUT_SECONDS);
-    let parse_result_url = loop {
+    let (parse_result_url, markdown_url) = loop {
         ensure_not_cancelled(is_cancelled)?;
         if Instant::now() >= deadline {
             return Err(BaiduOcrError::new(format!(
@@ -523,14 +767,22 @@ async fn document_parse(
         match result.get("status").and_then(Value::as_str).unwrap_or("") {
             "pending" | "running" => continue,
             "success" => {
-                let url = result
+                let parse_url = result
                     .get("parse_result_url")
                     .and_then(Value::as_str)
                     .filter(|value| !value.trim().is_empty())
-                    .ok_or_else(|| {
-                        BaiduOcrError::new("UPSTREAM_FAILURE: 百度文档解析未返回结果下载地址")
-                    })?;
-                break url.to_string();
+                    .map(str::to_string);
+                let markdown_url = result
+                    .get("markdown_url")
+                    .and_then(Value::as_str)
+                    .filter(|value| !value.trim().is_empty())
+                    .map(str::to_string);
+                if parse_url.is_none() && markdown_url.is_none() {
+                    return Err(BaiduOcrError::new(
+                        "UPSTREAM_FAILURE: 百度文档解析未返回结果下载地址",
+                    ));
+                }
+                break (parse_url, markdown_url);
             }
             "failed" => {
                 let task_error = result
@@ -551,55 +803,120 @@ async fn document_parse(
         }
     };
 
-    let parsed_url = Url::parse(&parse_result_url)
-        .map_err(|_| BaiduOcrError::new("UPSTREAM_FAILURE: 百度文档解析结果地址无效"))?;
-    let host = parsed_url.host_str().unwrap_or_default();
-    if parsed_url.scheme() != "https"
-        || !(host == "bcebos.com"
-            || host.ends_with(".bcebos.com")
-            || host == "baidubce.com"
-            || host.ends_with(".baidubce.com"))
-    {
-        return Err(BaiduOcrError::new(
-            "UPSTREAM_FAILURE: 百度文档解析结果地址不在允许的官方域名内",
-        ));
+    let mut diagnostics = DocumentParseDiagnostics::default();
+    let mut last_parse_error: Option<BaiduOcrError> = None;
+    let mut downloaded_parse_json = false;
+    if let Some(parse_result_url) = parse_result_url.as_deref() {
+        let parsed_url = parse_official_baidu_result_url(parse_result_url)?;
+        for attempt in 0..=BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS.len() {
+            if attempt > 0 {
+                sleep_with_cancel(
+                    Duration::from_secs(BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS[attempt - 1]),
+                    is_cancelled,
+                )
+                .await?;
+            }
+            let body =
+                match download_baidu_result_once(&parsed_url, "下载百度文档解析结果", is_cancelled)
+                    .await
+                {
+                    Ok(body) => body,
+                    Err(error) => {
+                        let retryable = should_retry_document_result_error(&error);
+                        last_parse_error = Some(error);
+                        if retryable && attempt < BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS.len() {
+                            continue;
+                        }
+                        break;
+                    }
+                };
+            let parsed = match serde_json::from_str::<Value>(&body) {
+                Ok(parsed) => parsed,
+                Err(error) => {
+                    last_parse_error = Some(BaiduOcrError::new(format!(
+                        "UPSTREAM_FAILURE: 解析百度文档解析结果失败：{}",
+                        error
+                    )));
+                    if attempt < BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS.len() {
+                        continue;
+                    }
+                    break;
+                }
+            };
+            downloaded_parse_json = true;
+            let (raw_pages, current_diagnostics) = document_parse_text_pages(&parsed);
+            diagnostics = current_diagnostics;
+            let pages = map_pages(raw_pages, expected_pages);
+            if !pages.is_empty() {
+                return Ok(BaiduOcrOutput {
+                    pages,
+                    backend: BaiduOcrMode::DocumentParse.backend_id().to_string(),
+                });
+            }
+        }
     }
-    let request = http_client()?.get(parsed_url).send();
-    let response = tokio::select! {
-        response = request => response.map_err(|error| humanize_request_error("下载百度文档解析结果", error))?,
-        _ = wait_until_cancelled(is_cancelled) => return Err(BaiduOcrError::aborted()),
-    };
-    let status = response.status();
-    let body = tokio::select! {
-        body = response.text() => body.map_err(|error| humanize_request_error("读取百度文档解析结果", error))?,
-        _ = wait_until_cancelled(is_cancelled) => return Err(BaiduOcrError::aborted()),
-    };
-    if !status.is_success() {
-        return Err(http_status_error("下载百度文档解析结果", status, &body));
+
+    if let Some(markdown_url) = markdown_url.as_deref() {
+        let parsed_url = parse_official_baidu_result_url(markdown_url)?;
+        let mut last_markdown_error = None;
+        for attempt in 0..=BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS.len() {
+            if attempt > 0 {
+                sleep_with_cancel(
+                    Duration::from_secs(BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS[attempt - 1]),
+                    is_cancelled,
+                )
+                .await?;
+            }
+            match download_baidu_result_once(
+                &parsed_url,
+                "下载百度文档解析 Markdown 结果",
+                is_cancelled,
+            )
+            .await
+            {
+                Ok(markdown) => {
+                    let pages = document_markdown_pages(&markdown, expected_pages)?;
+                    if !pages.is_empty() {
+                        return Ok(BaiduOcrOutput {
+                            pages,
+                            backend: BaiduOcrMode::DocumentParse.backend_id().to_string(),
+                        });
+                    }
+                }
+                Err(error) => {
+                    let retryable = should_retry_document_result_error(&error);
+                    last_markdown_error = Some(error);
+                    if !retryable {
+                        break;
+                    }
+                }
+            }
+        }
+        if !downloaded_parse_json {
+            if let Some(error) = last_markdown_error {
+                return Err(error);
+            }
+        }
     }
-    let parsed: DocumentParseFile = serde_json::from_str(&body).map_err(|error| {
-        BaiduOcrError::new(format!(
-            "UPSTREAM_FAILURE: 解析百度文档解析结果失败：{}",
-            error
-        ))
-    })?;
-    let pages = map_pages(
-        parsed
-            .pages
-            .into_iter()
-            .map(|page| (page.page_num, page.text))
-            .collect(),
-        expected_pages,
-    );
-    if pages.is_empty() {
-        return Err(BaiduOcrError::new(
-            "UPSTREAM_FAILURE: 百度文档解析未返回可用文本",
-        ));
+
+    if downloaded_parse_json {
+        let message = format!(
+            "UPSTREAM_FAILURE: 百度文档解析未返回可用文本（{}）",
+            diagnostics.summary()
+        );
+        if expected_pages.map(|pages| pages.len() > 1).unwrap_or(false) {
+            return Err(BaiduOcrError::page_mapping(message));
+        }
+        return Err(BaiduOcrError::new(message));
     }
-    Ok(BaiduOcrOutput {
-        pages,
-        backend: BaiduOcrMode::DocumentParse.backend_id().to_string(),
-    })
+    if let Some(error) = last_parse_error {
+        return Err(error);
+    }
+    let message = "UPSTREAM_FAILURE: 百度文档解析未返回可安全使用的结果";
+    if expected_pages.map(|pages| pages.len() > 1).unwrap_or(false) {
+        return Err(BaiduOcrError::page_mapping(message));
+    }
+    Err(BaiduOcrError::new(message))
 }
 
 fn sync_file_field(mime_type: &str) -> Option<&'static str> {
@@ -1008,5 +1325,100 @@ mod tests {
         );
         assert!(!pages.contains_key(&8));
         assert_eq!(pages.get(&9).map(String::as_str), Some("第二页"));
+    }
+
+    #[test]
+    fn document_parse_prefers_page_text() {
+        let payload = serde_json::json!({
+            "pages": [{
+                "page_num": 0,
+                "text": "页面正文",
+                "layouts": [{"text": "布局备用正文"}],
+                "tables": [{"markdown": "| 表格备用正文 |"}]
+            }]
+        });
+        let (pages, diagnostics) = document_parse_text_pages(&payload);
+        assert_eq!(pages, vec![(0, "页面正文".to_string())]);
+        assert_eq!(diagnostics.page_text_count, 1);
+        assert_eq!(diagnostics.layout_text_count, 1);
+        assert_eq!(diagnostics.table_markdown_count, 1);
+    }
+
+    #[test]
+    fn document_parse_uses_layout_text_when_page_text_is_empty() {
+        let payload = serde_json::json!({
+            "pages": [{"page_num": 0, "text": ""}],
+            "layouts": [
+                {"page_num": 0, "text": "第一段"},
+                {"page_num": 0, "text": "第二段"}
+            ],
+            "tables": [{"page_num": 0, "markdown": "| 不应重复加入 |"}]
+        });
+        let (pages, diagnostics) = document_parse_text_pages(&payload);
+        assert_eq!(pages, vec![(0, "第一段\n\n第二段".to_string())]);
+        assert_eq!(diagnostics.page_count, 1);
+        assert_eq!(diagnostics.layout_text_count, 2);
+    }
+
+    #[test]
+    fn document_parse_uses_table_markdown_as_final_text_fallback() {
+        let payload = serde_json::json!({
+            "result": {
+                "pages": [{"page_num": 1, "text": ""}],
+                "layouts": [{"page_num": 1, "text": ""}],
+                "tables": [{"page_num": 1, "markdown": "| 名称 | 金额 |\n| --- | --- |\n| 货款 | 100 |"}]
+            }
+        });
+        let (pages, diagnostics) = document_parse_text_pages(&payload);
+        assert_eq!(
+            pages,
+            vec![(
+                1,
+                "| 名称 | 金额 |\n| --- | --- |\n| 货款 | 100 |".to_string()
+            )]
+        );
+        assert_eq!(diagnostics.table_markdown_count, 1);
+    }
+
+    #[test]
+    fn document_result_retry_only_accepts_transient_failures() {
+        assert!(should_retry_document_result_error(&BaiduOcrError::new(
+            "UPSTREAM_FAILURE: 下载失败（HTTP 429）：限流"
+        )));
+        assert!(should_retry_document_result_error(&BaiduOcrError::new(
+            "UPSTREAM_FAILURE: 下载请求超时（180 秒）"
+        )));
+        assert!(!should_retry_document_result_error(&BaiduOcrError::new(
+            "UPSTREAM_FAILURE: 下载失败（HTTP 403）：拒绝访问"
+        )));
+    }
+
+    #[test]
+    fn multi_page_markdown_uses_embedded_page_markers() {
+        let pages = document_markdown_pages(
+            "MAOTOUYING_PAGE_0008\n第一页正文\n\nMAOTOUYING_PAGE_0009\n第二页正文",
+            Some(&[8, 9]),
+        )
+        .expect("page markers should be recoverable");
+
+        assert_eq!(pages.get(&8).map(String::as_str), Some("第一页正文"));
+        assert_eq!(pages.get(&9).map(String::as_str), Some("第二页正文"));
+    }
+
+    #[test]
+    fn multi_page_markdown_without_markers_requests_page_by_page_retry() {
+        let error = document_markdown_pages("这是整份文档的 Markdown", Some(&[8, 9]))
+            .expect_err("unmapped multi-page markdown must not be assigned to one page");
+
+        assert!(error.should_retry_page_by_page());
+        assert!(error.message.contains("无法恢复 2 页的稳定页边界"));
+    }
+
+    #[test]
+    fn single_page_markdown_can_be_safely_assigned_to_expected_page() {
+        let pages = document_markdown_pages("单页完整正文", Some(&[12]))
+            .expect("single-page markdown should be usable");
+
+        assert_eq!(pages.get(&12).map(String::as_str), Some("单页完整正文"));
     }
 }
