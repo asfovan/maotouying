@@ -12,6 +12,10 @@
 | CDN 前缀 | `https://download.zhenguo.ai/static/updater` |
 | 数据库 | `sub2api.desktop_releases` |
 | 数据库写入 | SSH + `psql`；admin POST 签名校验尚未修复 |
+| 官网首页 | `https://zhenguo.ai`，由 fengniao 内置页面提供 |
+| Manifest | 客户端使用 `api.zhenguo.ai`；首页使用 `zhenguo.ai` 同源路径；均由 fengniao 提供 |
+
+旧的独立 `E:\zhenguo\frontend` 已废弃，不参与本流程。桌面端版本信息由 manifest 动态驱动，常规发版不需要重新部署官网页面。
 
 ```bash
 CHANNEL=stable
@@ -28,7 +32,7 @@ MIN_VERSION='0.0.0'
 | `darwin-aarch64` | `maotouying_${VERSION}_aarch64.app.tar.gz + .sig` | `maotouying_${VERSION}_aarch64.dmg` |
 | `darwin-x86_64` | `maotouying_${VERSION}_x64.app.tar.gz + .sig` | `maotouying_${VERSION}_x64.dmg` |
 
-macOS 数据库 URL 必须指向 `.app.tar.gz`，不能指向 DMG。官网通过 manifest 的 `download_url` 获取 DMG。
+macOS 数据库 URL 必须指向 `.app.tar.gz`，不能指向 DMG。`zhenguo.ai` 首页（由 fengniao 内置页面提供）通过 manifest 的 `download_url` 获取 DMG。
 
 ## 3. 防止覆盖已发布产物
 
@@ -190,10 +194,13 @@ curl -fsS \
 检查：
 
 - `version=$VERSION`；
-- 只返回请求平台 target；
+- `platforms` 必须包含请求平台对应的 target；
+- 允许同时包含该版本的其他已发布 target，禁止据此误判为串平台发布；
 - URL、签名和 notes 正确；
 - `mandatory` 与 `min_version` 正确；
 - macOS 包含指向 DMG 的 `download_url`。
+
+请求中的 target 用于选择该平台的最新版本；manifest 随后会收集该版本所有已发布 target。因此，平台补发时应检查请求平台 target 的内容及数据库记录，不应要求响应只包含一个 `platforms` 成员。
 
 当前版本必须返回 204：
 
@@ -203,6 +210,26 @@ curl -sS -o /dev/null -w 'HTTP %{http_code}\n' \
 ```
 
 手动验证使用 GET，不使用 HEAD。
+
+### 8.1 `zhenguo.ai` 首页链路验证
+
+首页使用同源 manifest，至少按本次 target 验证一次。例如 Windows：
+
+```bash
+curl -fsS \
+  "https://zhenguo.ai/api/v1/desktop/update-manifest?target=windows&arch=x86_64&current=0.0.0" \
+  | python3 -m json.tool
+```
+
+然后在浏览器打开 `https://zhenguo.ai`：
+
+1. 点击本次发布平台对应的 Win/Mac 下载按钮；
+2. 确认按钮可用，且读取到的 manifest 版本为本次版本；
+3. 确认最终地址为本次发布的
+   `https://download.zhenguo.ai/static/updater/maotouying_${VERSION}_...` 产物；
+4. macOS 首页下载必须指向 DMG，不能指向 `.app.tar.gz`。
+
+该检查只验证动态 manifest 与下载链路，不需要重新部署 fengniao 首页。
 
 ## 9. 停发
 
@@ -228,3 +255,4 @@ ssh zhenguoapi-162 'nginx -t && systemctl reload nginx'
 ```
 
 Nginx vhost 位于 `/etc/nginx/sites-enabled/zhenguo.conf`。`sites-enabled` 中不得残留会被加载的 `.bak` 配置。
+`/var/www/zhenguo-updater/` 与已废弃的旧 frontend 相互独立，排错或清理旧站点时不得删除该目录。

@@ -1,6 +1,6 @@
 # 猫头鹰桌面端发布 Runbook
 
-> 当前生产发布入口，最后核对于 2026-07-15。
+> 当前生产发布入口，最后核对日期：2026-08-08。
 >
 > 仓库规则以 `../AGENTS.md` 为准；本文件只描述发布流程。
 
@@ -12,12 +12,24 @@
 - 服务器 SSH：`server-ssh-passwordless-login-162.md`
 - macOS Developer ID：`macos-signing-notarization.md`
 
+当前生产发布拓扑：
+
+- `zhenguo.ai` 首页由 fengniao 仓库内置页面提供，并通过同源
+  `/api/v1/desktop/update-manifest` 动态读取桌面端发布信息；
+- `api.zhenguo.ai` 提供桌面端 manifest API；
+- `download.zhenguo.ai/static/updater` 从服务器
+  `/var/www/zhenguo-updater/` 提供安装包和 updater 产物；
+- 旧的独立 `E:\zhenguo\frontend` 已废弃，不是桌面端发版依赖。常规桌面端发版
+  不需要重新构建或部署 fengniao 首页，但必须验证首页下载按钮已读取到本次发布。
+
+`/var/www/zhenguo-updater/` 是独立的生产安装包目录，不属于旧 frontend，清理旧站点时不得删除或迁移该目录。
+
 ## 0. 六条发布红线
 
 1. **全平台共用一条递增版本线**。平台可以跳过版本或事后补发，但不能各自维护版本号。
 2. **已发布产物不可覆盖**。替换安装包必须提升 patch 版本并重新签名发布。
 3. **数据库先插入 `published=false`，校验后再按 target 精确发布**。
-4. **macOS updater 与官网安装包不同**：在线升级用 `.app.tar.gz + .sig`，首次安装用 `.dmg`。
+4. **macOS updater 与 `zhenguo.ai` 首页首装包不同**：在线升级用 `.app.tar.gz + .sig`，首次安装用 `.dmg`；首页当前由 fengniao 内置页面提供。
 5. 任一步失败立即停止，不得继续上传、写数据库、打标签或公告。
 6. **自动发版不得升级或覆盖本机已安装应用**。Windows 与 macOS 发布机上的上一正式版本必须完整保留到生产发布成功，由用户通过真实 updater 手动完成升级回归；代理不得运行候选安装包、触发 updater、复制候选 `.app`，也不得覆盖、替换、卸载或删除现有安装。
 
@@ -237,8 +249,11 @@ git diff --exit-code "v${VERSION}^{}" HEAD -- app
 7. 验证上一版本返回新版本；
 8. 验证当前版本返回 204；
 9. 平台补发时确认其他 target 未被修改。
+10. 验证 `zhenguo.ai` 同源 manifest 能返回本次发布；
+11. 在浏览器中验证 `zhenguo.ai` 的 Win/Mac 下载按钮指向本次发布的 CDN 产物。
 
 当前生产数据库仍通过 SSH + `psql` 直接写入；admin POST 的 updater 签名校验尚未修复。
+桌面端发版数据由 manifest 动态驱动，不需要因版本变化重新部署 fengniao 首页。
 
 ---
 
@@ -329,6 +344,7 @@ RETURNING id, target, published;
 - [ ] 本地、服务器和 CDN SHA-256 一致
 - [ ] 数据库先 unpublished 插入，再精确发布 target
 - [ ] manifest 字段正确，当前版本请求返回 204
+- [ ] `zhenguo.ai` 同源 manifest 正常，首页对应平台下载按钮指向本次发布的 `download.zhenguo.ai` 产物
 - [ ] 同版本其他平台记录未被修改
 - [ ] 新版本已合并、打标签并推送；平台补发未重复打标签
 - [ ] 发布机上一正式版本未被安装、升级或覆盖，已保留给用户手动 updater 升级回归

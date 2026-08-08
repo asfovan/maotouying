@@ -43,13 +43,6 @@
 3. 确定方案后基于仓库改造;优先级 **改造 > 薄封装 > 重写**
 4. 基于第三方仓库改造时,记录上游版本与改造点
 
-### Resizable 组件边界
-
-- 业务代码只允许通过 `@/components/ui/resizable` 使用可调整分栏
-- `react-resizable-panels` 仅作为本地 shadcn Resizable 封装的底层运行时依赖,禁止在业务组件中直接导入
-- 分栏实现统一使用官方 `orientation`、`onLayoutChanged` 与 Panel ref API;布局持久化只响应 `meta.isUserInteraction`
-- 不引入 FlexLayout、Allotment 或其他重复的分栏依赖
-
 ### LLM 会员授权与工作流边界
 
 - 所有工作流和 LLM 能力均要求猫头鹰账号已登录;非会员仍可浏览本地案件、历史结果和执行不调用模型的确定性操作
@@ -78,14 +71,6 @@
 - 本地案件、最近案件和案件内文件仍归当前操作系统用户管理,不按猫头鹰账号隔离
 - 模型配置、第三方 API Key、OCR 凭据、账户能力和工作流授权必须按猫头鹰用户 ID 隔离;LLM 配置持久化只能使用显式用户 ID 接口,不得恢复设备级固定凭据键
 - 榛果API 的 OpenAI/Anthropic Key 来源为登录账户托管;GLM、MiniMax、DeepSeek 与百度 OCR 凭据来源为用户自带,业务层不得混淆两类凭据状态或静默切换默认模型
-
-### PHASE 1 UI 收口门禁
-
-- PHASE 1 到 PHASE 2 采用分批真机门禁:批次 1-4、默认窗口矩阵、自动检查和用户明确验收完成后可以进入 PHASE 2;批次 5-8 中尚未验证的项目必须在机器清单登记目标 PHASE 与原因,并在对应阶段完成前清零
-- UI 基础组件、消费者、Dialog/AlertDialog 和显式例外统一登记在 `docs/development/ui-convergence-inventory.json`;状态只使用`待处理`、`已同步`/`已迁移`、`已真机验证`
-- 延后验证只允许登记在清单的 `deferredVerification` 中;未登记的待处理项必须使门禁失败,不得直接标记为已真机验证
-- 业务代码禁止直接导入 Base UI 或 `react-resizable-panels`,禁止新增未登记的原生 Button/Input/Textarea/Select/Checkbox/Radio 和交互控件 `title`
-- UI 相关修改至少执行 `npm run audit:ui`;阶段切换前必须执行 `npm run audit:ui:gate`,该命令在当前门禁范围仍有待处理、延后项缺少阶段/原因、例外未解释或用户未明确验收时必须失败
 
 ### 规则维护
 
