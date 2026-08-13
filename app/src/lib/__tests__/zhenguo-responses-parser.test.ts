@@ -15,6 +15,24 @@ function makeOpenAiConfig(): LlmConfig {
 }
 
 describe("zhenguo responses parser", () => {
+  it("parses usage before the terminal responses event", () => {
+    const provider = getProviderConfig(makeOpenAiConfig())
+    expect(provider.parseStream(
+      `data: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":456,"output_tokens":78}}}`,
+    )).toEqual([
+      { type: "usage", inputTokens: 456, outputTokens: 78 },
+      { type: "finish", reason: "stop" },
+    ])
+  })
+
+  it("finishes completed responses with function calls as tool_calls", () => {
+    const provider = getProviderConfig(makeOpenAiConfig())
+
+    expect(provider.parseStream(
+      `data: {"type":"response.completed","response":{"status":"completed","output":[{"type":"function_call","call_id":"call_1","name":"read_file"}]}}`,
+    )).toEqual({ type: "finish", reason: "tool_calls" })
+  })
+
   it("parses responses streaming events into shared stream events", () => {
     const provider = getProviderConfig(makeOpenAiConfig())
     const events = [
@@ -80,6 +98,7 @@ describe("zhenguo responses parser", () => {
       }),
     ).toEqual({
       content: "已完成分析",
+      finishReason: "tool_calls",
       toolCalls: [
         {
           id: "call_xyz",

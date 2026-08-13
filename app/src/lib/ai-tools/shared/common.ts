@@ -3,6 +3,28 @@ import { getFileName } from "@/lib/path-utils"
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
 
+function isUtf8ContinuationByte(byte: number): boolean {
+  return (byte & 0xc0) === 0x80
+}
+
+export function alignUtf8ByteRange(
+  bytes: Uint8Array,
+  offset: number,
+  limit: number,
+): { start: number; end: number } {
+  let start = Math.min(Math.max(Math.trunc(offset), 0), bytes.length)
+  while (start < bytes.length && isUtf8ContinuationByte(bytes[start])) {
+    start += 1
+  }
+
+  let end = Math.min(start + Math.max(Math.trunc(limit), 0), bytes.length)
+  while (end > start && end < bytes.length && isUtf8ContinuationByte(bytes[end])) {
+    end -= 1
+  }
+
+  return { start, end }
+}
+
 export function clampInteger(value: unknown, fallback: number, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isFinite(value)) {
     return fallback
@@ -23,11 +45,10 @@ export function sliceTextByBytes(content: string, offset: number, limit: number)
   nextOffset: number
 } {
   const bytes = textEncoder.encode(content)
-  const clampedOffset = Math.min(Math.max(offset, 0), bytes.length)
-  const end = Math.min(clampedOffset + limit, bytes.length)
+  const { start, end } = alignUtf8ByteRange(bytes, offset, limit)
 
   return {
-    text: textDecoder.decode(bytes.slice(clampedOffset, end)),
+    text: textDecoder.decode(bytes.slice(start, end)),
     totalBytes: bytes.length,
     nextOffset: end,
   }

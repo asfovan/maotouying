@@ -30,7 +30,7 @@ const LEGACY_DOC_EXTS: &[&str] = &[
 ];
 const DIRECTORY_ENTRIES_DEFAULT_MAX: usize = 100;
 const DIRECTORY_ENTRIES_HARD_MAX: usize = 5_000;
-const TEXT_RANGE_DEFAULT_LIMIT: u64 = 8192;
+const TEXT_RANGE_DEFAULT_LIMIT: u64 = 32768;
 const TEXT_RANGE_HARD_LIMIT: u64 = 1024 * 1024;
 const MAX_DIRECT_TEXT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
@@ -1491,6 +1491,46 @@ mod tests {
         assert!(validate_case_name(&"案".repeat(120)).is_ok());
         assert!(validate_case_name(&"案".repeat(121)).is_err());
     }
+
+    #[test]
+    fn read_text_file_range_preserves_utf8_across_continuations() {
+        let directory = tempdir().expect("temp dir");
+        let target = directory.path().join("contract.txt");
+        let original = "中华人民共和国合同法".repeat(2000);
+        fs::write(&target, original.as_bytes()).expect("seed utf-8 file");
+
+        let mut offset = 0_u64;
+        let mut combined = String::new();
+        loop {
+            let range = read_text_file_range(
+                target.to_string_lossy().to_string(),
+                Some(offset),
+                Some(8192),
+            )
+            .expect("read text range");
+            assert!(!range.text.contains('\u{fffd}'));
+            assert!(range.next_offset >= offset);
+            combined.push_str(&range.text);
+            if range.next_offset >= range.total_bytes {
+                assert_eq!(range.next_offset, range.total_bytes);
+                break;
+            }
+            assert!(range.next_offset > offset);
+            offset = range.next_offset;
+        }
+
+        assert_eq!(combined, original);
+
+        let middle = read_text_file_range(
+            target.to_string_lossy().to_string(),
+            Some(1),
+            Some(8),
+        )
+        .expect("read from continuation byte");
+        assert!(!middle.text.contains('\u{fffd}'));
+        assert_eq!(middle.text, "华人");
+        assert_eq!(middle.next_offset, 9);
+    }
 }
 
 fn extract_pdf_text(path: &str) -> Result<String, String> {
@@ -2307,24 +2347,47 @@ pub fn read_text_file_range(
         }
     }
 
-    let offset = offset.unwrap_or(0).min(total_bytes);
+    let mut offset = offset.unwrap_or(0).min(total_bytes);
+    while offset < total_bytes {
+        file.seek(SeekFrom::Start(offset))
+            .map_err(|e| format!("FILE_IO: Failed to seek file '{}': {}", path, e))?;
+        let mut byte = [0_u8; 1];
+        file.read_exact(&mut byte)
+            .map_err(|e| format!("FILE_IO: Failed to inspect UTF-8 boundary '{}': {}", path, e))?;
+        if byte[0] & 0xc0 != 0x80 {
+            break;
+        }
+        offset += 1;
+    }
     let limit = limit
         .unwrap_or(TEXT_RANGE_DEFAULT_LIMIT)
         .clamp(1, TEXT_RANGE_HARD_LIMIT);
     let readable = (total_bytes - offset).min(limit) as usize;
-    let mut buffer = vec![0; readable];
+    let lookahead = usize::from(offset + (readable as u64) < total_bytes);
+    let mut buffer = vec![0; readable + lookahead];
 
     file.seek(SeekFrom::Start(offset))
         .map_err(|e| format!("FILE_IO: Failed to seek file '{}': {}", path, e))?;
     let read = file
         .read(&mut buffer)
         .map_err(|e| format!("FILE_IO: Failed to read file range '{}': {}", path, e))?;
-    buffer.truncate(read);
+    let mut actual_end = read.min(readable);
+    if read > readable && buffer[readable] & 0xc0 == 0x80 {
+        while actual_end > 0 && buffer[actual_end] & 0xc0 == 0x80 {
+            actual_end -= 1;
+        }
+    }
+    buffer.truncate(actual_end);
+
+    let text = match String::from_utf8(buffer) {
+        Ok(text) => text,
+        Err(error) => String::from_utf8_lossy(error.as_bytes()).into_owned(),
+    };
 
     Ok(TextFileRangeResult {
-        text: String::from_utf8_lossy(&buffer).into_owned(),
+        text,
         total_bytes,
-        next_offset: offset + read as u64,
+        next_offset: offset + actual_end as u64,
     })
 }
 

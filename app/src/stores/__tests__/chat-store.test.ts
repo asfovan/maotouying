@@ -7,9 +7,11 @@ import {
 } from "@/stores/chat-store"
 import {
   getToolResultByteLength,
-  TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
-  TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES,
+  resolveToolResultBudget,
 } from "@/lib/tool-result-budget"
+
+const TEST_EFFECTIVE_INPUT_TOKENS = 100_000
+const TEST_TOOL_RESULT_BUDGET = resolveToolResultBudget(TEST_EFFECTIVE_INPUT_TOKENS)
 
 describe("chat-store", () => {
   beforeEach(() => {
@@ -252,7 +254,10 @@ describe("chat-store", () => {
       }],
     })
     expect(useChatStore.getState().persistenceRevision).toBe(revisionBefore + 1)
-    expect(chatMessagesToLLM(useChatStore.getState().messages)).toEqual([
+    expect(chatMessagesToLLM(
+      useChatStore.getState().messages,
+      TEST_EFFECTIVE_INPUT_TOKENS,
+    )).toEqual([
       { role: "assistant", content: "根据《民法典》第二条。", tool_calls: undefined, thinkingBlocks: undefined },
     ])
     expect(useChatStore.getState().replaceAssistantMessageDisplayContent(
@@ -457,7 +462,7 @@ describe("chat-store", () => {
           },
         ],
       },
-    ])
+    ], TEST_EFFECTIVE_INPUT_TOKENS)
 
     expect(messages[messages.length - 1]).toMatchObject({
       role: "tool",
@@ -492,7 +497,7 @@ describe("chat-store", () => {
           },
         ],
       },
-    ])
+    ], TEST_EFFECTIVE_INPUT_TOKENS)
 
     expect(messages[0]).toMatchObject({
       role: "assistant",
@@ -535,7 +540,7 @@ describe("chat-store", () => {
           },
         ],
       },
-    ])
+    ], TEST_EFFECTIVE_INPUT_TOKENS)
 
     expect(messages).toEqual([
       {
@@ -548,7 +553,7 @@ describe("chat-store", () => {
   })
 
   it("compacts large tool results before adding them to LLM history", () => {
-    const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
+    const largeResult = "案情".repeat(TEST_TOOL_RESULT_BUDGET.perResultBytes)
     const messages = chatMessagesToLLM([
       {
         id: "m1",
@@ -568,7 +573,7 @@ describe("chat-store", () => {
           },
         ],
       },
-    ])
+    ], TEST_EFFECTIVE_INPUT_TOKENS)
 
     const toolMessage = messages[messages.length - 1]
     expect(toolMessage?.role).toBe("tool")
@@ -589,7 +594,7 @@ describe("chat-store", () => {
   })
 
   it("adds read_by_ref hints when old large tool results are omitted", () => {
-    const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
+    const largeResult = "案情".repeat(TEST_TOOL_RESULT_BUDGET.perResultBytes)
     const messages = chatMessagesToLLM([
       {
         id: "m1",
@@ -597,7 +602,7 @@ describe("chat-store", () => {
         content: "",
         timestamp: Date.now(),
         conversationId: "conv",
-        toolCalls: Array.from({ length: 5 }, (_, index) => ({
+        toolCalls: Array.from({ length: 10 }, (_, index) => ({
           id: `tool-${index}`,
           name: "read_file",
           arguments: { path: `materials/${index}.md` },
@@ -607,7 +612,7 @@ describe("chat-store", () => {
           endedAt: Date.now(),
         })),
       },
-    ])
+    ], 10_000)
 
     const omitted = messages.find(
       (message) => message.role === "tool" && message.content.includes("omitted_tool_result"),
@@ -641,7 +646,7 @@ describe("chat-store", () => {
           },
         ],
       },
-    ])
+    ], TEST_EFFECTIVE_INPUT_TOKENS)
 
     const assistantMessage = messages.find((message) => message.role === "assistant")
     const toolMessages = messages.filter((message) => message.role === "tool")
@@ -651,8 +656,8 @@ describe("chat-store", () => {
   })
 
   it("keeps total historical tool result content within the LLM history budget", () => {
-    const largeResult = "案情".repeat(TOOL_RESULT_LLM_HISTORY_MAX_BYTES)
-    const sourceMessages = Array.from({ length: 4 }, (_, index) => ({
+    const largeResult = "案情".repeat(TEST_TOOL_RESULT_BUDGET.perResultBytes)
+    const sourceMessages = Array.from({ length: 10 }, (_, index) => ({
       id: `m${index + 1}`,
       role: "assistant" as const,
       content: "",
@@ -670,7 +675,7 @@ describe("chat-store", () => {
       ],
     }))
 
-    const messages = chatMessagesToLLM(sourceMessages)
+    const messages = chatMessagesToLLM(sourceMessages, TEST_EFFECTIVE_INPUT_TOKENS)
     const toolMessages = messages.filter((message) => message.role === "tool")
     const totalBudgetedToolResultBytes = toolMessages
       .filter((message) => !message.content.startsWith("<omitted_tool_result"))
@@ -679,17 +684,19 @@ describe("chat-store", () => {
       0,
     )
 
-    expect(totalBudgetedToolResultBytes).toBeLessThanOrEqual(TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES)
+    expect(totalBudgetedToolResultBytes).toBeLessThanOrEqual(TEST_TOOL_RESULT_BUDGET.totalBytes)
 
-    const oldestToolMessage = toolMessages.find((message) => message.tool_call_id === "tool-1")
-    const newestToolMessage = toolMessages.find((message) => message.tool_call_id === "tool-4")
+    const omittedToolMessage = toolMessages.find(
+      (message) => message.content.startsWith("<omitted_tool_result"),
+    )
+    const newestToolMessage = toolMessages.find((message) => message.tool_call_id === "tool-10")
     const newestSummary = JSON.parse(newestToolMessage?.content ?? "{}") as {
       truncated?: boolean
       preview?: string
     }
 
-    expect(oldestToolMessage?.content).toContain("<omitted_tool_result")
-    expect(oldestToolMessage?.content).toContain("args_summary=\"materials/1.md:0-default\"")
+    expect(omittedToolMessage?.content).toContain("<omitted_tool_result")
+    expect(omittedToolMessage?.content).toContain("args_summary=\"materials/")
     expect(newestSummary.truncated).toBe(true)
     expect(newestSummary.preview).toBeTruthy()
 
@@ -717,7 +724,7 @@ describe("chat-store", () => {
         timestamp: 2,
         conversationId: "conv",
       },
-    ])
+    ], TEST_EFFECTIVE_INPUT_TOKENS)
 
     expect(messages).toEqual([{ role: "user", content: "继续分析" }])
   })
@@ -730,5 +737,24 @@ describe("chat-store", () => {
 
     expect(useChatStore.getState().messages).toEqual([])
     expect(useChatStore.getState().isStreaming).toBe(false)
+  })
+
+  it("tracks parallel streaming statuses independently", () => {
+    const state = useChatStore.getState()
+    state.setStreamingStatus("call-1", "正在读取 合同一.pdf")
+    state.setStreamingStatus("call-2", "正在读取 合同二.pdf")
+
+    expect(useChatStore.getState().streamingStatusById).toEqual({
+      "call-1": "正在读取 合同一.pdf",
+      "call-2": "正在读取 合同二.pdf",
+    })
+
+    state.clearStreamingStatus("call-1")
+    expect(useChatStore.getState().streamingStatusById).toEqual({
+      "call-2": "正在读取 合同二.pdf",
+    })
+
+    state.clearStreamingStatus()
+    expect(useChatStore.getState().streamingStatusById).toEqual({})
   })
 })

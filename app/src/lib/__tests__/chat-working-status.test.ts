@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 
-import { formatWorkingElapsed } from "@/lib/chat-working-status"
+import {
+  formatWorkingElapsed,
+  limitStreamingStatusLines,
+} from "@/lib/chat-working-status"
 
 describe("chat working status helpers", () => {
   it("formats elapsed seconds for compact status display", () => {
@@ -12,5 +15,15 @@ describe("chat working status helpers", () => {
 
   it("clamps invalid negative elapsed time", () => {
     expect(formatWorkingElapsed(-3)).toBe("0s")
+  })
+
+  it("shows at most four parallel statuses plus a remaining count", () => {
+    expect(limitStreamingStatusLines(["一", "二", "三", "四", "五", "六"])).toEqual([
+      "一",
+      "二",
+      "三",
+      "四",
+      "等 2 项",
+    ])
   })
 })

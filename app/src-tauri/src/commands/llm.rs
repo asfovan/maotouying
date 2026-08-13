@@ -3,18 +3,24 @@ use std::future::Future;
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
+use base64::{engine::general_purpose::STANDARD, Engine as _};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, WebviewWindow};
 
-static ACTIVE_LLM_STREAMS: OnceLock<Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>>> =
-    OnceLock::new();
+struct ActiveLlmStream {
+    handle: Option<tauri::async_runtime::JoinHandle<()>>,
+    cancelled: bool,
+}
+
+static ACTIVE_LLM_STREAMS: OnceLock<Mutex<HashMap<String, ActiveLlmStream>>> = OnceLock::new();
 static LLM_HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
 
 const LLM_STREAM_META_EVENT: &str = "llm-stream-meta";
 const LLM_STREAM_CHUNK_EVENT: &str = "llm-stream-chunk";
 const LLM_STREAM_DONE_EVENT: &str = "llm-stream-done";
 const LLM_STREAM_ERROR_EVENT: &str = "llm-stream-error";
+const LLM_ERROR_BODY_MAX_BYTES: usize = 256 * 1024;
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -95,14 +101,25 @@ where
 async fn read_response_body(
     response: &mut reqwest::Response,
     idle_timeout: Option<Duration>,
+    max_bytes: usize,
 ) -> Result<Vec<u8>, String> {
-    let mut body = Vec::new();
+    let mut body = Vec::with_capacity(max_bytes.min(16 * 1024));
     loop {
         match wait_for_llm_io(response.chunk(), idle_timeout, LlmWaitStage::ResponseChunk).await? {
-            Some(bytes) => body.extend_from_slice(&bytes),
+            Some(bytes) => {
+                if append_response_body_chunk(&mut body, &bytes, max_bytes) {
+                    return Ok(body);
+                }
+            }
             None => return Ok(body),
         }
     }
+}
+
+fn append_response_body_chunk(body: &mut Vec<u8>, chunk: &[u8], max_bytes: usize) -> bool {
+    let remaining = max_bytes.saturating_sub(body.len());
+    body.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+    body.len() >= max_bytes
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -116,7 +133,7 @@ struct LlmStreamMetaPayload {
 #[serde(rename_all = "camelCase")]
 struct LlmStreamChunkPayload {
     request_id: String,
-    bytes: Vec<u8>,
+    bytes: String,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -132,7 +149,7 @@ struct LlmStreamErrorPayload {
     message: String,
 }
 
-fn active_streams() -> &'static Mutex<HashMap<String, tauri::async_runtime::JoinHandle<()>>> {
+fn active_streams() -> &'static Mutex<HashMap<String, ActiveLlmStream>> {
     ACTIVE_LLM_STREAMS.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -150,17 +167,65 @@ fn llm_http_client() -> Result<&'static reqwest::Client, String> {
     }
 }
 
-fn take_active_stream(request_id: &str) -> Option<tauri::async_runtime::JoinHandle<()>> {
+fn insert_active_stream(request_id: String) {
+    if let Ok(mut streams) = active_streams().lock() {
+        if let Some(existing) = streams.insert(
+            request_id,
+            ActiveLlmStream {
+                handle: None,
+                cancelled: false,
+            },
+        ) {
+            if let Some(handle) = existing.handle {
+                handle.abort();
+            }
+        }
+    }
+}
+
+fn active_stream_cancelled(request_id: &str) -> bool {
     active_streams()
         .lock()
         .ok()
-        .and_then(|mut streams| streams.remove(request_id))
+        .and_then(|streams| streams.get(request_id).map(|stream| stream.cancelled))
+        .unwrap_or(true)
 }
 
-fn insert_active_stream(request_id: String, handle: tauri::async_runtime::JoinHandle<()>) {
+fn attach_active_stream_handle(request_id: String, handle: tauri::async_runtime::JoinHandle<()>) {
     if let Ok(mut streams) = active_streams().lock() {
-        if let Some(existing) = streams.insert(request_id, handle) {
-            existing.abort();
+        match streams.get_mut(&request_id) {
+            Some(stream) if stream.cancelled => {
+                streams.remove(&request_id);
+                handle.abort();
+            }
+            Some(stream) => {
+                stream.handle = Some(handle);
+            }
+            None => {
+                handle.abort();
+            }
+        }
+    }
+}
+
+fn finish_active_stream(request_id: &str) {
+    if let Ok(mut streams) = active_streams().lock() {
+        streams.remove(request_id);
+    }
+}
+
+fn cancel_active_stream(request_id: &str) {
+    if let Ok(mut streams) = active_streams().lock() {
+        let mut remove = false;
+        if let Some(stream) = streams.get_mut(request_id) {
+            stream.cancelled = true;
+            if let Some(handle) = stream.handle.take() {
+                handle.abort();
+                remove = true;
+            }
+        }
+        if remove {
+            streams.remove(request_id);
         }
     }
 }
@@ -210,7 +275,8 @@ fn build_headers(headers: HashMap<String, String>) -> Result<HeaderMap, String> 
 }
 
 fn emit_meta(window: &WebviewWindow, request_id: &str, content_type: String) {
-    let _ = window.emit(
+    let _ = window.emit_to(
+        "main",
         LLM_STREAM_META_EVENT,
         LlmStreamMetaPayload {
             request_id: request_id.to_string(),
@@ -220,17 +286,20 @@ fn emit_meta(window: &WebviewWindow, request_id: &str, content_type: String) {
 }
 
 fn emit_chunk(window: &WebviewWindow, request_id: &str, bytes: Vec<u8>) {
-    let _ = window.emit(
+    // IPC carries raw network bytes as base64; this does not encode or inspect image files.
+    let _ = window.emit_to(
+        "main",
         LLM_STREAM_CHUNK_EVENT,
         LlmStreamChunkPayload {
             request_id: request_id.to_string(),
-            bytes,
+            bytes: STANDARD.encode(bytes),
         },
     );
 }
 
 fn emit_done(window: &WebviewWindow, request_id: &str) {
-    let _ = window.emit(
+    let _ = window.emit_to(
+        "main",
         LLM_STREAM_DONE_EVENT,
         LlmStreamDonePayload {
             request_id: request_id.to_string(),
@@ -239,7 +308,8 @@ fn emit_done(window: &WebviewWindow, request_id: &str) {
 }
 
 fn emit_error(window: &WebviewWindow, request_id: &str, message: String) {
-    let _ = window.emit(
+    let _ = window.emit_to(
+        "main",
         LLM_STREAM_ERROR_EVENT,
         LlmStreamErrorPayload {
             request_id: request_id.to_string(),
@@ -262,9 +332,13 @@ pub async fn start_llm_stream(
     let request_idle_timeout = request.idle_timeout_ms.map(Duration::from_millis);
     let request_url = request.url;
     let window_for_task = window.clone();
+    insert_active_stream(request_id.clone());
 
     let handle = tauri::async_runtime::spawn(async move {
-        let result: Result<(), String> = async {
+        let result: Result<(), String> = if active_stream_cancelled(&request_id_for_task) {
+            Ok(())
+        } else {
+            async {
             let client = llm_http_client()?;
             let mut request_builder = client
                 .post(&request_url)
@@ -283,12 +357,26 @@ pub async fn start_llm_stream(
             if !response.status().is_success() {
                 let status = response.status();
                 let status_text = status.canonical_reason().unwrap_or("Unknown Status");
-                let body = String::from_utf8_lossy(
-                    &read_response_body(&mut response, request_idle_timeout).await?,
+                let body_result = read_response_body(
+                    &mut response,
+                    request_idle_timeout,
+                    LLM_ERROR_BODY_MAX_BYTES,
                 )
-                .into_owned();
+                .await;
+                let body = body_result
+                    .as_ref()
+                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                    .unwrap_or_default();
                 let detail = if body.trim().is_empty() {
-                    format!("HTTP {}: {}", status.as_u16(), status_text)
+                    match body_result {
+                        Ok(_) => format!("HTTP {}: {}", status.as_u16(), status_text),
+                        Err(error) => format!(
+                            "HTTP {}: {} — 响应体读取失败：{}",
+                            status.as_u16(),
+                            status_text,
+                            error
+                        ),
+                    }
                 } else {
                     format!("HTTP {}: {} — {}", status.as_u16(), status_text, body)
                 };
@@ -325,26 +413,25 @@ pub async fn start_llm_stream(
                     }
                 }
             }
-        }
-        .await;
+            }
+            .await
+        };
 
         if let Err(message) = result {
             emit_error(&window_for_task, &request_id_for_task, message);
         }
 
-        let _ = take_active_stream(&request_id_for_task);
+        finish_active_stream(&request_id_for_task);
     });
 
-    insert_active_stream(request_id, handle);
+    attach_active_stream_handle(request_id, handle);
 
     Ok(())
 }
 
 #[tauri::command]
 pub fn cancel_llm_stream(request_id: String) -> Result<(), String> {
-    if let Some(handle) = take_active_stream(&request_id) {
-        handle.abort();
-    }
+    cancel_active_stream(&request_id);
 
     Ok(())
 }
@@ -358,6 +445,14 @@ mod tests {
         let first = llm_http_client().expect("shared LLM client should build");
         let second = llm_http_client().expect("shared LLM client should be reused");
         assert!(std::ptr::eq(first, second));
+    }
+
+    #[test]
+    fn response_error_body_is_capped_at_the_configured_limit() {
+        let mut body = Vec::new();
+        assert!(!append_response_body_chunk(&mut body, b"1234", 6));
+        assert!(append_response_body_chunk(&mut body, b"56789", 6));
+        assert_eq!(body, b"123456");
     }
 
     #[tokio::test]

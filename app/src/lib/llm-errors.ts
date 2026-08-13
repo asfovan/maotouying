@@ -1,7 +1,7 @@
 const NO_ACCOUNTS_PATTERN = /HTTP\s*503[\s\S]*no\s*available\s*accounts/i
 const KEY_ROTATED_REMOTE_PATTERN = /API Key 已在其他设备更新/
 const STREAM_INTERRUPTED_PATTERN =
-  /(Failed to read streaming response|Failed to send request|timed out|connection.*(closed|reset)|network error|error sending request|request.*aborted)/i
+  /(UPSTREAM_FAILURE|Failed to read streaming response|Failed to send request|timed out|connection.*(closed|reset)|network error|error sending request|request.*aborted|流式响应传输中断|流式响应读取超时|流式响应空闲超时|无法连接到 LLM 服务|请求超时)/i
 const LLM_UNAUTHORIZED_PATTERN = /^HTTP\s+(401|403)\b/i
 const LLM_UPSTREAM_PATTERN = /^HTTP\s+5\d\d\b/i
 const INSUFFICIENT_BALANCE_PATTERN = /INSUFFICIENT_BALANCE/i
@@ -120,28 +120,29 @@ function upstreamHttpErrorSummary(raw: string): string {
 }
 
 export function friendlyChatErrorMessage(raw: string): string {
-  if (MEMBERSHIP_REQUIRED_PATTERN.test(raw)) {
-    return raw.replace(MEMBERSHIP_REQUIRED_PATTERN, "")
+  const normalizedRaw = raw.replace(/^UPSTREAM_FAILURE\s*[:：]\s*/i, "")
+  if (MEMBERSHIP_REQUIRED_PATTERN.test(normalizedRaw)) {
+    return normalizedRaw.replace(MEMBERSHIP_REQUIRED_PATTERN, "")
   }
-  if (INSUFFICIENT_BALANCE_PATTERN.test(raw)) {
+  if (INSUFFICIENT_BALANCE_PATTERN.test(normalizedRaw)) {
     return "榛果API 可用余额不足，请先充值"
   }
-  if (KEY_ROTATED_REMOTE_PATTERN.test(raw)) {
+  if (KEY_ROTATED_REMOTE_PATTERN.test(normalizedRaw)) {
     return "API Key 已在其他设备更新,已自动同步,请重新发送"
   }
-  if (NO_ACCOUNTS_PATTERN.test(raw)) {
+  if (NO_ACCOUNTS_PATTERN.test(normalizedRaw)) {
     return "当前模型已达负载上限，请稍后重试或联系客服。"
   }
-  if (STREAM_INTERRUPTED_PATTERN.test(raw)) {
+  if (STREAM_INTERRUPTED_PATTERN.test(normalizedRaw)) {
     return "LLM 连接中断,请重试"
   }
-  if (LLM_UNAUTHORIZED_PATTERN.test(raw)) {
+  if (LLM_UNAUTHORIZED_PATTERN.test(normalizedRaw)) {
     return "LLM 鉴权失败,请重新登录或同步 API Key 后重试"
   }
-  if (LLM_UPSTREAM_PATTERN.test(raw)) {
-    return `LLM 服务暂时不可用,请稍后重试（上游返回：${upstreamHttpErrorSummary(raw)}）`
+  if (LLM_UPSTREAM_PATTERN.test(normalizedRaw)) {
+    return `LLM 服务暂时不可用,请稍后重试（上游返回：${upstreamHttpErrorSummary(normalizedRaw)}）`
   }
-  return raw
+  return normalizedRaw
 }
 
 export function isRemoteKeyRotatedMessage(message: string): boolean {

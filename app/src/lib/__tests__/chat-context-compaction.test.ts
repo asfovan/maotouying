@@ -74,11 +74,43 @@ describe("chat-context-compaction", () => {
     const combined = result.messages.map((item) => item.content).join("\n")
     expect(combined).toContain("<conversation_summary>")
     expect(combined).not.toContain("问题1：")
-    expect(combined).toContain("问题3：")
+    expect(combined).toContain("问题4：")
     expect(combined).toContain("回答6：")
     expect(result.generationMeta).toMatchObject({
       contextCompacted: true,
       compactionFallback: false,
+    })
+    expect(result.generationMeta.estimatedInputTokensAfter)
+      .toBeLessThanOrEqual(Math.floor(32_768 * 0.9 * 0.6))
+  })
+
+  it("keeps display system messages attached to their adjacent turn during compaction", async () => {
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onToken("早期对话摘要")
+        callbacks.onFinishReason?.("stop")
+        callbacks.onDone()
+      },
+    )
+    const displayMessages = longConversation()
+    displayMessages.splice(9, 0, message(
+      "system-notice",
+      "system",
+      "OCR 已完成，可继续读取。",
+      10,
+    ))
+
+    const result = await prepareChatContext({
+      config: { ...DEFAULT_LLM_CONFIG, maxInputContextTokens: 32_768 },
+      systemMessages: [{ role: "system", content: "系统提示" }],
+      displayMessages,
+      tools: [],
+    })
+
+    const notice = result.messages.find((item) => item.content.includes("OCR 已完成"))
+    expect(notice).toEqual({
+      role: "user",
+      content: "<display_system_message>\nOCR 已完成，可继续读取。\n</display_system_message>",
     })
   })
 

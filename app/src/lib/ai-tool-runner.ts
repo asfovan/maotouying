@@ -1,26 +1,33 @@
 import type { LlmConfig } from "@/stores/app-store"
 import {
-  streamChat,
   type ChatMessage,
+  type LlmUsage,
   type ThinkingBlock,
   type ToolCallRequest,
   type ToolDefinition,
 } from "@/lib/llm-client"
+import { streamChatWithRetry } from "@/lib/llm-retry"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { Semaphore } from "@/lib/concurrency"
 import {
-  compactToolResultForBudget,
-  createOmittedToolResultForBudget,
-  getToolResultByteLength,
-  TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
+  budgetToolResultsForLlm,
+  type ToolResultBudgetEntry,
 } from "@/lib/tool-result-budget"
-import { LlmContextBudgetExceededError } from "@/lib/llm-context-budget"
+import {
+  estimateChatRequestTokens,
+  getEffectiveInputTokenBudget,
+  LlmContextBudgetExceededError,
+} from "@/lib/llm-context-budget"
+import { compactConversationMessages } from "@/lib/chat-context-compaction"
 
 const DOOM_LOOP_THRESHOLD = 3
 const TOOL_CONCURRENCY_PER_NAME = 4
-export const SOFT_TOOL_ROUND_LIMIT = 5
-export const HARD_TOOL_ROUND_LIMIT = 15
-const ACTIVE_TOOL_RESULT_CHAIN_MAX_BYTES = 96 * 1024
+export const TOOL_GLOBAL_CONCURRENCY = 6
+export const SOFT_TOOL_ROUND_LIMIT = 30
+export const HARD_TOOL_ROUND_LIMIT = 30
+const SOFT_TOOL_TOKEN_BUDGET_RATIO = 0.5
+const HARD_TOOL_TOKEN_BUDGET_RATIO = 0.8
+const MAX_OUTPUT_CONTINUATIONS = 2
 const signatureEncoder = new TextEncoder()
 
 interface RunConversationParams {
@@ -38,6 +45,7 @@ interface RunConversationParams {
     content: string,
     thinkingBlocks: ThinkingBlock[],
     round: number,
+    usage?: LlmUsage,
   ) => void
   onToolExecuting?: (call: ToolCallRequest, round: number, index: number, total: number) => void
   onToolResult?: (call: ToolCallRequest, result: string, round: number) => void
@@ -51,12 +59,14 @@ interface RunConversationParams {
     reason: "hard_limit"
   }) => void
   onOutputContinuation?: (attempt: number) => void
+  onNonFatalError?: (error: Error, round: number) => void
 }
 
 export interface RunConversationResult {
   finishReason: "stop" | "tool_calls" | "length" | null
   autoContinued: boolean
   incomplete: boolean
+  usage?: LlmUsage
 }
 
 function canonicalJson(value: unknown): string {
@@ -175,28 +185,61 @@ export async function runConversation({
   onRoundComplete,
   onToolCallLimitExceeded,
   onOutputContinuation,
+  onNonFatalError,
 }: RunConversationParams): Promise<RunConversationResult> {
-  const conversationMessages = [...messages]
+  let conversationMessages = [...messages]
   const repeatedToolCalls = new Map<string, number>()
-  const failedToolCallSignatures = new Set<string>()
+  const failedToolCallCounts = new Map<string, number>()
   const semaphoresByToolName = new Map<string, Semaphore>()
-  let activeToolResultBytes = 0
+  const globalToolSemaphore = new Semaphore(TOOL_GLOBAL_CONCURRENCY)
+  const effectiveInputTokens = getEffectiveInputTokenBudget(config)
+  const activeToolResults: Array<ToolResultBudgetEntry & { messageIndex: number }> = []
+  let cumulativeRequestTokens = 0
+  let softPromptInserted = false
+  let stoppedAtRound = HARD_TOOL_ROUND_LIMIT
   let lastToolCalls: ToolCallRequest[] = []
   let lastAssistantContent = ""
 
   for (let round = 1; round <= HARD_TOOL_ROUND_LIMIT; round += 1) {
+    for (const [signature, count] of repeatedToolCalls) {
+      const decayed = Math.floor(count / 2)
+      if (decayed > 0) repeatedToolCalls.set(signature, decayed)
+      else repeatedToolCalls.delete(signature)
+    }
     let assistantContent = ""
     let thinkingBlocks: ThinkingBlock[] = []
     let toolCalls: ToolCallRequest[] = []
     let finishReason: "stop" | "tool_calls" | "length" | null = null
+    let usage: LlmUsage | undefined
     let streamError: Error | null = null
-    const crossedSoftBoundary = round > 1 && (round - 1) % SOFT_TOOL_ROUND_LIMIT === 0
-
-    if (crossedSoftBoundary) {
-      conversationMessages.push(createSoftLimitPrompt(round - 1))
+    const nextRequestTokens = estimateChatRequestTokens(
+      conversationMessages,
+      tools,
+      config.selectedProvider,
+    ).total
+    if (
+      round > 1
+      && cumulativeRequestTokens + nextRequestTokens >= effectiveInputTokens * HARD_TOOL_TOKEN_BUDGET_RATIO
+    ) {
+      stoppedAtRound = round - 1
+      break
     }
+    if (
+      !softPromptInserted
+      && cumulativeRequestTokens + nextRequestTokens >= effectiveInputTokens * SOFT_TOOL_TOKEN_BUDGET_RATIO
+    ) {
+      conversationMessages.push(createSoftLimitPrompt(round - 1))
+      softPromptInserted = true
+    }
+    cumulativeRequestTokens += estimateChatRequestTokens(
+      conversationMessages,
+      tools,
+      config.selectedProvider,
+    ).total
 
-    await streamChat(
+    let compressedThisRound = false
+    while (true) {
+      await streamChatWithRetry(
       config,
       conversationMessages,
       {
@@ -219,6 +262,10 @@ export async function runConversation({
         onFinishReason: (reason) => {
           finishReason = reason
         },
+        onUsage: (nextUsage) => {
+          usage = nextUsage
+        },
+        onNonFatalError: (error) => onNonFatalError?.(error, round),
         onDone: () => {},
         onError: (error) => {
           streamError = error
@@ -231,11 +278,31 @@ export async function runConversation({
       },
     )
 
+      if (streamError && isContextBudgetExceeded(streamError) && !compressedThisRound) {
+        conversationMessages = await compactConversationMessages({
+          config,
+          messages: conversationMessages,
+          tools,
+          signal,
+        })
+        activeToolResults.length = 0
+        assistantContent = ""
+        thinkingBlocks = []
+        toolCalls = []
+        finishReason = null
+        usage = undefined
+        streamError = null
+        compressedThisRound = true
+        continue
+      }
+      break
+    }
+
     if (streamError) {
       throw streamError
     }
     if (signal?.aborted) {
-      return { finishReason, autoContinued: false, incomplete: false }
+      return { finishReason, autoContinued: false, incomplete: false, usage }
     }
 
     if (thinkingBlocks.length > 0) {
@@ -245,7 +312,12 @@ export async function runConversation({
     if (toolCalls.length === 0) {
       onRoundComplete?.(round, HARD_TOOL_ROUND_LIMIT)
       if (finishReason !== "length") {
-        return { finishReason: finishReason ?? "stop", autoContinued: false, incomplete: false }
+        return {
+          finishReason: finishReason ?? "stop",
+          autoContinued: false,
+          incomplete: false,
+          usage,
+        }
       }
 
       conversationMessages.push({
@@ -253,55 +325,57 @@ export async function runConversation({
         content: assistantContent,
         thinkingBlocks,
       })
-      conversationMessages.push(createOutputContinuationPrompt())
-      onOutputContinuation?.(1)
-
-      let continuationError: Error | null = null
-      let continuationFinishReason: "stop" | "tool_calls" | "length" | null = null
-      await streamChat(
-        config,
-        conversationMessages,
-        {
-          onToken: (token) => onAssistantContent?.(token, round),
-          onThinkingBlocks: (blocks) => {
-            if (blocks.length > 0) {
-              onAssistantThinkingBlocks?.(blocks, round)
-            }
+      let latestUsage = usage
+      for (let attempt = 1; attempt <= MAX_OUTPUT_CONTINUATIONS; attempt += 1) {
+        conversationMessages.push(createOutputContinuationPrompt())
+        onOutputContinuation?.(attempt)
+        let continuationContent = ""
+        let continuationError: Error | null = null
+        let continuationFinishReason: "stop" | "tool_calls" | "length" | null = null
+        await streamChatWithRetry(
+          config,
+          conversationMessages,
+          {
+            onToken: (token) => {
+              continuationContent += token
+              onAssistantContent?.(token, round)
+            },
+            onThinkingBlocks: (blocks) => {
+              if (blocks.length > 0) onAssistantThinkingBlocks?.(blocks, round)
+            },
+            onToolCallDelta: () => {},
+            onToolCalls: () => {},
+            onFinishReason: (reason) => { continuationFinishReason = reason },
+            onUsage: (nextUsage) => { latestUsage = nextUsage },
+            onNonFatalError: (error) => onNonFatalError?.(error, round),
+            onDone: () => {},
+            onError: (error) => { continuationError = error },
           },
-          onToolCallDelta: () => {},
-          onToolCalls: () => {},
-          onFinishReason: (reason) => {
-            continuationFinishReason = reason
-          },
-          onDone: () => {},
-          onError: (error) => {
-            continuationError = error
-          },
-        },
-        {
-          signal,
-          tools,
-          toolChoice: "none",
-        },
-      )
-
-      if (continuationError) {
-        if (isContextBudgetExceeded(continuationError)) {
-          return { finishReason: "length", autoContinued: true, incomplete: true }
+          { signal },
+        )
+        if (continuationError) {
+          if (isContextBudgetExceeded(continuationError)) {
+            return { finishReason: "length", autoContinued: true, incomplete: true, usage: latestUsage }
+          }
+          throw continuationError
         }
-        throw continuationError
+        if (continuationFinishReason !== "length") {
+          return {
+            finishReason: continuationFinishReason ?? "stop",
+            autoContinued: true,
+            incomplete: false,
+            usage: latestUsage,
+          }
+        }
+        conversationMessages.push({ role: "assistant", content: continuationContent })
       }
-      return {
-        finishReason: continuationFinishReason ?? "stop",
-        autoContinued: true,
-        incomplete: continuationFinishReason === "length",
-      }
+      return { finishReason: "length", autoContinued: true, incomplete: true, usage: latestUsage }
     }
 
     lastToolCalls = toolCalls
     lastAssistantContent = assistantContent
 
-    onAssistantToolCalls?.(toolCalls, assistantContent, thinkingBlocks, round)
+    onAssistantToolCalls?.(toolCalls, assistantContent, thinkingBlocks, round, usage)
     conversationMessages.push({
       role: "assistant",
       content: assistantContent,
@@ -324,7 +398,7 @@ export async function runConversation({
 
     const toolResults = await Promise.all(
       preparedToolCalls.map(async ({ call, signature, doomLoop }, index) => {
-        if (failedToolCallSignatures.has(signature)) {
+        if ((failedToolCallCounts.get(signature) ?? 0) >= 2) {
           const result = createRepeatedFailureResult()
           onToolResult?.(call, result, round)
           return {
@@ -345,26 +419,31 @@ export async function runConversation({
         const semaphore = semaphoresByToolName.get(toolName) ?? new Semaphore(TOOL_CONCURRENCY_PER_NAME)
         semaphoresByToolName.set(toolName, semaphore)
         await semaphore.acquire()
-        onToolExecuting?.(call, round, index + 1, toolCalls.length)
 
         try {
-          const result = await executeToolCall(call)
-          onToolResult?.(call, result, round)
-          return {
-            call,
-            content: result,
-          }
-        } catch (error) {
-          const accessError = normalizeLlmAccessError(error)
-          if (accessError) {
-            throw accessError
-          }
-          const message = error instanceof Error ? error.message : String(error)
-          failedToolCallSignatures.add(signature)
-          onToolError?.(call, message, round)
-          return {
-            call,
-            content: JSON.stringify({ error: message }),
+          await globalToolSemaphore.acquire()
+          try {
+            onToolExecuting?.(call, round, index + 1, toolCalls.length)
+            const result = await executeToolCall(call)
+            onToolResult?.(call, result, round)
+            return {
+              call,
+              content: result,
+            }
+          } catch (error) {
+            const accessError = normalizeLlmAccessError(error)
+            if (accessError) {
+              throw accessError
+            }
+            const message = error instanceof Error ? error.message : String(error)
+            failedToolCallCounts.set(signature, (failedToolCallCounts.get(signature) ?? 0) + 1)
+            onToolError?.(call, message, round)
+            return {
+              call,
+              content: JSON.stringify({ error: message }),
+            }
+          } finally {
+            globalToolSemaphore.release()
           }
         } finally {
           semaphore.release()
@@ -373,28 +452,27 @@ export async function runConversation({
     )
 
     for (const toolResult of toolResults) {
-      const remainingBytes = Math.max(0, ACTIVE_TOOL_RESULT_CHAIN_MAX_BYTES - activeToolResultBytes)
-      const content = remainingBytes < 512
-        ? createOmittedToolResultForBudget(
-            toolResult.call.function.name,
-            toolResult.content,
-            parseToolArguments(toolResult.call.function.arguments),
-          )
-        : compactToolResultForBudget(
-            toolResult.call.function.name,
-            toolResult.content,
-            Math.min(TOOL_RESULT_LLM_HISTORY_MAX_BYTES, remainingBytes),
-          )
-      activeToolResultBytes += getToolResultByteLength(content)
+      const messageIndex = conversationMessages.length
+      activeToolResults.push({
+        key: toolResult.call.id,
+        toolName: toolResult.call.function.name,
+        result: toolResult.content,
+        argumentsValue: parseToolArguments(toolResult.call.function.arguments),
+        messageIndex,
+      })
       conversationMessages.push({
         role: "tool",
         tool_call_id: toolResult.call.id,
-        content,
+        content: "",
       })
+    }
+    const budgetedResults = budgetToolResultsForLlm(activeToolResults, effectiveInputTokens)
+    for (const result of activeToolResults) {
+      conversationMessages[result.messageIndex]!.content = budgetedResults.get(result.key) ?? ""
     }
 
     if (signal?.aborted) {
-      return { finishReason, autoContinued: false, incomplete: false }
+      return { finishReason, autoContinued: false, incomplete: false, usage }
     }
 
     onRoundComplete?.(round, HARD_TOOL_ROUND_LIMIT)
@@ -403,17 +481,18 @@ export async function runConversation({
   onToolCallLimitExceeded?.({
     calls: lastToolCalls,
     content: lastAssistantContent,
-    round: HARD_TOOL_ROUND_LIMIT,
+    round: stoppedAtRound,
     hardLimit: HARD_TOOL_ROUND_LIMIT,
     reason: "hard_limit",
   })
-  conversationMessages.push(createToolLimitFinalAnswerPrompt(HARD_TOOL_ROUND_LIMIT))
+  conversationMessages.push(createToolLimitFinalAnswerPrompt(stoppedAtRound))
 
   let finalStreamError: Error | null = null
   let finalThinkingBlocks: ThinkingBlock[] = []
   let finalFinishReason: "stop" | "tool_calls" | "length" | null = null
   let finalContent = ""
-  await streamChat(
+  let finalUsage: LlmUsage | undefined
+  await streamChatWithRetry(
     config,
     conversationMessages,
     {
@@ -432,6 +511,10 @@ export async function runConversation({
       onFinishReason: (reason) => {
         finalFinishReason = reason
       },
+      onUsage: (usage) => {
+        finalUsage = usage
+      },
+      onNonFatalError: (error) => onNonFatalError?.(error, HARD_TOOL_ROUND_LIMIT + 1),
       onDone: () => {},
       onError: (error) => {
         finalStreamError = error
@@ -439,8 +522,6 @@ export async function runConversation({
     },
     {
       signal,
-      tools,
-      toolChoice: "none",
     },
   )
 
@@ -448,7 +529,12 @@ export async function runConversation({
     throw finalStreamError
   }
   if (signal?.aborted) {
-    return { finishReason: finalFinishReason, autoContinued: false, incomplete: false }
+    return {
+      finishReason: finalFinishReason,
+      autoContinued: false,
+      incomplete: false,
+      usage: finalUsage,
+    }
   }
   if (finalThinkingBlocks.length > 0) {
     onAssistantThinkingBlocks?.(finalThinkingBlocks, HARD_TOOL_ROUND_LIMIT + 1)
@@ -459,45 +545,54 @@ export async function runConversation({
       finishReason: finalFinishReason ?? "stop",
       autoContinued: false,
       incomplete: false,
+      usage: finalUsage,
     }
   }
 
   conversationMessages.push({ role: "assistant", content: finalContent, thinkingBlocks: finalThinkingBlocks })
-  conversationMessages.push(createOutputContinuationPrompt())
-  onOutputContinuation?.(1)
-  let continuationError: Error | null = null
-  let continuationFinishReason: "stop" | "tool_calls" | "length" | null = null
-  await streamChat(
-    config,
-    conversationMessages,
-    {
-      onToken: (token) => onAssistantContent?.(token, HARD_TOOL_ROUND_LIMIT + 1),
-      onThinkingBlocks: (blocks) => {
-        if (blocks.length > 0) {
-          onAssistantThinkingBlocks?.(blocks, HARD_TOOL_ROUND_LIMIT + 1)
-        }
+  let latestUsage = finalUsage
+  for (let attempt = 1; attempt <= MAX_OUTPUT_CONTINUATIONS; attempt += 1) {
+    conversationMessages.push(createOutputContinuationPrompt())
+    onOutputContinuation?.(attempt)
+    let continuationContent = ""
+    let continuationError: Error | null = null
+    let continuationFinishReason: "stop" | "tool_calls" | "length" | null = null
+    await streamChatWithRetry(
+      config,
+      conversationMessages,
+      {
+        onToken: (token) => {
+          continuationContent += token
+          onAssistantContent?.(token, HARD_TOOL_ROUND_LIMIT + 1)
+        },
+        onThinkingBlocks: (blocks) => {
+          if (blocks.length > 0) onAssistantThinkingBlocks?.(blocks, HARD_TOOL_ROUND_LIMIT + 1)
+        },
+        onToolCallDelta: () => {},
+        onToolCalls: () => {},
+        onFinishReason: (reason) => { continuationFinishReason = reason },
+        onUsage: (usage) => { latestUsage = usage },
+        onNonFatalError: (error) => onNonFatalError?.(error, HARD_TOOL_ROUND_LIMIT + 1),
+        onDone: () => {},
+        onError: (error) => { continuationError = error },
       },
-      onToolCallDelta: () => {},
-      onToolCalls: () => {},
-      onFinishReason: (reason) => {
-        continuationFinishReason = reason
-      },
-      onDone: () => {},
-      onError: (error) => {
-        continuationError = error
-      },
-    },
-    { signal, tools, toolChoice: "none" },
-  )
-  if (continuationError) {
-    if (isContextBudgetExceeded(continuationError)) {
-      return { finishReason: "length", autoContinued: true, incomplete: true }
+      { signal },
+    )
+    if (continuationError) {
+      if (isContextBudgetExceeded(continuationError)) {
+        return { finishReason: "length", autoContinued: true, incomplete: true, usage: latestUsage }
+      }
+      throw continuationError
     }
-    throw continuationError
+    if (continuationFinishReason !== "length") {
+      return {
+        finishReason: continuationFinishReason ?? "stop",
+        autoContinued: true,
+        incomplete: false,
+        usage: latestUsage,
+      }
+    }
+    conversationMessages.push({ role: "assistant", content: continuationContent })
   }
-  return {
-    finishReason: continuationFinishReason ?? "stop",
-    autoContinued: true,
-    incomplete: continuationFinishReason === "length",
-  }
+  return { finishReason: "length", autoContinued: true, incomplete: true, usage: latestUsage }
 }

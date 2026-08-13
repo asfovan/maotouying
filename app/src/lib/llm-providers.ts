@@ -60,6 +60,24 @@ export interface ChatMessage {
   tool_calls?: ToolCallRequest[]
   tool_call_id?: string
   thinkingBlocks?: ThinkingBlock[]
+  usage?: LlmUsage
+}
+
+export interface LlmUsage {
+  inputTokens?: number
+  outputTokens?: number
+}
+
+function normalizeUsage(inputTokens: unknown, outputTokens: unknown): LlmUsage | undefined {
+  const input = typeof inputTokens === "number" && Number.isFinite(inputTokens)
+    ? Math.max(0, Math.floor(inputTokens))
+    : undefined
+  const output = typeof outputTokens === "number" && Number.isFinite(outputTokens)
+    ? Math.max(0, Math.floor(outputTokens))
+    : undefined
+  return input === undefined && output === undefined
+    ? undefined
+    : { inputTokens: input, outputTokens: output }
 }
 
 export type StreamEvent =
@@ -74,7 +92,7 @@ export type StreamEvent =
   | { type: "tool_call"; index: number; id?: string; name?: string; argumentsDelta?: string }
   | { type: "finish"; reason: "stop" | "tool_calls" | "length" }
   | { type: "error"; message: string }
-  | null
+  | { type: "usage"; inputTokens?: number; outputTokens?: number }
 
 export interface BuildBodyOptions {
   toolChoice?: "auto" | "none" | "required"
@@ -84,6 +102,7 @@ export interface BuildBodyOptions {
 }
 
 interface ResponseChoice {
+  finish_reason?: unknown
   message?: {
     content?: string | null
     reasoning_content?: string | null
@@ -99,15 +118,17 @@ interface ResponseChoice {
   }
 }
 
-interface ProviderConfig {
+export interface ProviderConfig {
   url: string
   headers: Record<string, string>
   buildBody: (messages: ChatMessage[], options?: BuildBodyOptions) => unknown
-  parseStream: (line: string) => StreamEvent
+  parseStream: (line: string) => StreamEvent | StreamEvent[] | null
   parseResponse: (payload: unknown) => {
     content: string
     toolCalls: ToolCallRequest[]
     thinkingBlocks?: ThinkingBlock[]
+    usage?: LlmUsage
+    finishReason?: "stop" | "tool_calls" | "length"
   }
 }
 
@@ -182,6 +203,7 @@ function buildAnthropicMessagesBody(
   const systemParts: string[] = []
   const anthropicMessages: Array<{ role: "user" | "assistant"; content: Array<Record<string, unknown>> }> = []
   let pendingToolResults: Array<Record<string, unknown>> = []
+  let seenConversationMessage = false
 
   const flushToolResults = () => {
     if (pendingToolResults.length === 0) {
@@ -198,12 +220,24 @@ function buildAnthropicMessagesBody(
   for (const message of messages) {
     if (message.role === "system") {
       if (message.content) {
-        systemParts.push(message.content)
+        if (!seenConversationMessage) {
+          systemParts.push(message.content)
+        } else {
+          flushToolResults()
+          anthropicMessages.push({
+            role: "user",
+            content: [{
+              type: "text",
+              text: `<system_instruction>\n${message.content}\n</system_instruction>`,
+            }],
+          })
+        }
       }
       continue
     }
 
     if (message.role === "tool") {
+      seenConversationMessage = true
       if (!message.tool_call_id) {
         continue
       }
@@ -217,6 +251,7 @@ function buildAnthropicMessagesBody(
     }
 
     flushToolResults()
+    seenConversationMessage = true
 
     if (message.role === "user") {
       if (!message.content) {
@@ -329,7 +364,10 @@ function mapAnthropicStopReason(reason: unknown): "stop" | "tool_calls" | "lengt
   }
 }
 
-function parseAnthropicLine(line: string, thinkingEnabled: boolean = false): StreamEvent {
+function parseAnthropicLine(
+  line: string,
+  thinkingEnabled: boolean = false,
+): StreamEvent | StreamEvent[] | null {
   if (line.startsWith("event:")) return null
   if (!line.startsWith("data:")) return null
 
@@ -358,18 +396,38 @@ function parseAnthropicLine(line: string, thinkingEnabled: boolean = false): Str
         partial_json?: string
         stop_reason?: unknown
       }
+      error?: {
+        message?: string
+        type?: string
+      }
+      message?: {
+        usage?: { input_tokens?: number; output_tokens?: number }
+      }
+      usage?: { input_tokens?: number; output_tokens?: number }
     }
 
     switch (parsed.type) {
       case "message_start": {
+        const events: StreamEvent[] = []
         if (thinkingEnabled) {
-          return {
+          events.push({
             type: "thinking",
             index: 0,
             block: { type: "thinking", thinking: "" },
-          }
+          })
         }
-        return null
+        const usage = normalizeUsage(
+          parsed.message?.usage?.input_tokens,
+          parsed.message?.usage?.output_tokens,
+        )
+        if (usage) {
+          events.push({
+            type: "usage",
+            ...usage,
+          })
+        }
+        if (events.length === 0) return null
+        return events.length === 1 ? events[0] : events
       }
       case "content_block_start": {
         if (parsed.content_block?.type === "thinking") {
@@ -468,14 +526,32 @@ function parseAnthropicLine(line: string, thinkingEnabled: boolean = false): Str
 
         return null
       }
-      case "message_delta":
+      case "message_delta": {
+        const events: StreamEvent[] = []
+        const usage = normalizeUsage(parsed.usage?.input_tokens, parsed.usage?.output_tokens)
+        if (usage) {
+          events.push({
+            type: "usage",
+            ...usage,
+          })
+        }
         if (parsed.delta && "stop_reason" in parsed.delta) {
-          return {
+          events.push({
             type: "finish",
             reason: mapAnthropicStopReason(parsed.delta.stop_reason),
-          }
+          })
         }
-        return null
+        if (events.length === 0) return null
+        return events.length === 1 ? events[0] : events
+      }
+      case "error": {
+        const message = parsed.error?.message?.trim()
+        const type = parsed.error?.type?.trim()
+        return {
+          type: "error",
+          message: message && type ? `${message} (${type})` : message || type || "LLM 服务返回错误",
+        }
+      }
       default:
         return null
     }
@@ -488,6 +564,8 @@ function parseAnthropicResponse(payload: unknown): {
   content: string
   toolCalls: ToolCallRequest[]
   thinkingBlocks?: ThinkingBlock[]
+  usage?: LlmUsage
+  finishReason?: "stop" | "tool_calls" | "length"
 } {
   const parsed = payload as {
     content?: Array<{
@@ -500,6 +578,8 @@ function parseAnthropicResponse(payload: unknown): {
       name?: string
       input?: unknown
     }>
+    usage?: { input_tokens?: number; output_tokens?: number }
+    stop_reason?: unknown
   }
 
   const content = (parsed.content ?? [])
@@ -542,6 +622,10 @@ function parseAnthropicResponse(payload: unknown): {
     content,
     toolCalls,
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+    ...(normalizeUsage(parsed.usage?.input_tokens, parsed.usage?.output_tokens)
+      ? { usage: normalizeUsage(parsed.usage?.input_tokens, parsed.usage?.output_tokens) }
+      : {}),
+    finishReason: mapAnthropicStopReason(parsed.stop_reason),
   }
 }
 
@@ -676,6 +760,7 @@ function buildChatCompletionsBody(
     model,
     messages: chatMessages,
     stream: true,
+    stream_options: { include_usage: true },
   }
 
   const maxOutputTokens = getMaxOutputTokens(config, options.maxOutputTokens)
@@ -727,7 +812,7 @@ function mapChatCompletionsFinishReason(reason: unknown): "stop" | "tool_calls" 
   }
 }
 
-function parseChatCompletionsLine(line: string): StreamEvent {
+function parseChatCompletionsLine(line: string): StreamEvent | StreamEvent[] | null {
   if (line.startsWith("event:")) return null
   if (!line.startsWith("data:")) return null
 
@@ -736,6 +821,10 @@ function parseChatCompletionsLine(line: string): StreamEvent {
 
   try {
     const parsed = JSON.parse(data) as {
+      error?: {
+        message?: string
+        type?: string
+      }
       choices?: Array<{
         finish_reason?: unknown
         delta?: {
@@ -752,42 +841,70 @@ function parseChatCompletionsLine(line: string): StreamEvent {
           }>
         }
       }>
+      usage?: { prompt_tokens?: number; completion_tokens?: number }
     }
     const choice = parsed.choices?.[0]
-    if (!choice) return null
+    if (!choice) {
+      const usage = normalizeUsage(
+        parsed.usage?.prompt_tokens,
+        parsed.usage?.completion_tokens,
+      )
+      if (usage) {
+        return {
+          type: "usage",
+          ...usage,
+        }
+      }
+      const message = parsed.error?.message?.trim()
+      const type = parsed.error?.type?.trim()
+      return parsed.error
+        ? {
+            type: "error",
+            message: message && type ? `${message} (${type})` : message || type || "LLM 服务返回错误",
+          }
+        : null
+    }
 
+    const events: StreamEvent[] = []
+    const usage = normalizeUsage(parsed.usage?.prompt_tokens, parsed.usage?.completion_tokens)
+    if (usage) {
+      events.push({
+        type: "usage",
+        ...usage,
+      })
+    }
     const reasoningDelta = parseOpenAIChatThinkingDelta(choice.delta)
     if (reasoningDelta) {
-      return {
+      events.push({
         type: "thinking",
         index: 0,
         thinkingDelta: reasoningDelta,
-      }
+      })
     }
 
-    const toolCall = choice.delta?.tool_calls?.[0]
-    if (toolCall) {
-      return {
+    for (const toolCall of choice.delta?.tool_calls ?? []) {
+      events.push({
         type: "tool_call",
         index: typeof toolCall.index === "number" ? toolCall.index : 0,
         id: toolCall.id,
         name: toolCall.function?.name,
         argumentsDelta: toolCall.function?.arguments ?? "",
-      }
+      })
     }
 
     if (choice.delta?.content) {
-      return { type: "content", delta: choice.delta.content }
+      events.push({ type: "content", delta: choice.delta.content })
     }
 
     if (choice.finish_reason) {
-      return {
+      events.push({
         type: "finish",
         reason: mapChatCompletionsFinishReason(choice.finish_reason),
-      }
+      })
     }
 
-    return null
+    if (events.length === 0) return null
+    return events.length === 1 ? events[0] : events
   } catch {
     return null
   }
@@ -839,8 +956,13 @@ function parseChatCompletionsResponse(payload: unknown): {
   content: string
   toolCalls: ToolCallRequest[]
   thinkingBlocks?: ThinkingBlock[]
+  usage?: LlmUsage
+  finishReason?: "stop" | "tool_calls" | "length"
 } {
-  const parsed = payload as { choices?: ResponseChoice[] }
+  const parsed = payload as {
+    choices?: ResponseChoice[]
+    usage?: { prompt_tokens?: number; completion_tokens?: number }
+  }
   const message = parsed.choices?.[0]?.message
   const thinkingBlocks = parseOpenAIChatThinkingBlocks(message)
   const rawContent = typeof message?.content === "string" ? message.content : ""
@@ -852,6 +974,12 @@ function parseChatCompletionsResponse(payload: unknown): {
     content: stripContentToolCallBlocks(rawContent),
     toolCalls: [...parseToolCallsFromResponse(payload), ...contentToolCalls],
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+    ...(normalizeUsage(parsed.usage?.prompt_tokens, parsed.usage?.completion_tokens)
+      ? { usage: normalizeUsage(parsed.usage?.prompt_tokens, parsed.usage?.completion_tokens) }
+      : {}),
+    ...(parsed.choices?.[0]?.finish_reason
+      ? { finishReason: mapChatCompletionsFinishReason(parsed.choices[0].finish_reason) }
+      : {}),
   }
 }
 
@@ -863,14 +991,27 @@ function buildResponsesBody(
   const model = normalizeModel(config.selectedProvider, config.selectedModel)
   const systemParts: string[] = []
   const input: Array<Record<string, unknown>> = []
+  let seenConversationMessage = false
 
   for (const message of messages) {
     if (message.role === "system") {
       if (message.content) {
-        systemParts.push(message.content)
+        if (!seenConversationMessage) {
+          systemParts.push(message.content)
+        } else {
+          input.push({
+            type: "message",
+            role: "user",
+            content: [{
+              type: "input_text",
+              text: `<system_instruction>\n${message.content}\n</system_instruction>`,
+            }],
+          })
+        }
       }
       continue
     }
+    seenConversationMessage = true
 
     if (message.role === "user" && message.content) {
       input.push({
@@ -955,7 +1096,7 @@ function buildResponsesBody(
   return body
 }
 
-function parseResponsesLine(line: string): StreamEvent {
+function parseResponsesLine(line: string): StreamEvent | StreamEvent[] | null {
   if (line.startsWith("event:")) return null
   if (!line.startsWith("data:")) return null
 
@@ -980,6 +1121,9 @@ function parseResponsesLine(line: string): StreamEvent {
       }
       response?: {
         status?: string
+        output?: Array<{
+          type?: string
+        }>
         error?: {
           code?: string
           message?: string
@@ -990,6 +1134,8 @@ function parseResponsesLine(line: string): StreamEvent {
           summary?: unknown
         }
         usage?: {
+          input_tokens?: number
+          output_tokens?: number
           output_tokens_details?: {
             reasoning_tokens?: unknown
           }
@@ -1090,7 +1236,25 @@ function parseResponsesLine(line: string): StreamEvent {
         if (status === "incomplete") {
           return responsesIncompleteEvent(parsed)
         }
-        return { type: "finish", reason: "stop" }
+        const events: StreamEvent[] = []
+        const usage = normalizeUsage(
+          parsed.response?.usage?.input_tokens,
+          parsed.response?.usage?.output_tokens,
+        )
+        if (usage) {
+          events.push({
+            type: "usage",
+            ...usage,
+          })
+        }
+        const hasFunctionCall = parsed.response?.output?.some(
+          (item) => item.type === "function_call",
+        ) ?? false
+        events.push({
+          type: "finish",
+          reason: hasFunctionCall ? "tool_calls" : "stop",
+        })
+        return events.length === 1 ? events[0] : events
       }
       case "response.incomplete":
         return responsesIncompleteEvent(parsed)
@@ -1185,6 +1349,8 @@ function parseResponsesResponse(payload: unknown): {
   content: string
   toolCalls: ToolCallRequest[]
   thinkingBlocks?: ThinkingBlock[]
+  usage?: LlmUsage
+  finishReason?: "stop" | "tool_calls" | "length"
 } {
   const parsed = payload as {
     output?: Array<{
@@ -1207,10 +1373,14 @@ function parseResponsesResponse(payload: unknown): {
       summary?: unknown
     }
     usage?: {
+      input_tokens?: number
+      output_tokens?: number
       output_tokens_details?: {
         reasoning_tokens?: unknown
       }
     }
+    status?: string
+    incomplete_details?: { reason?: string }
   }
 
   const output = parsed.output ?? []
@@ -1254,10 +1424,19 @@ function parseResponsesResponse(payload: unknown): {
     content: stripContentToolCallBlocks(content),
     toolCalls: [...toolCalls, ...contentToolCalls],
     ...(thinkingBlocks.length > 0 ? { thinkingBlocks } : {}),
+    ...(normalizeUsage(parsed.usage?.input_tokens, parsed.usage?.output_tokens)
+      ? { usage: normalizeUsage(parsed.usage?.input_tokens, parsed.usage?.output_tokens) }
+      : {}),
+    ...(parsed.status === "incomplete" && parsed.incomplete_details?.reason === "max_output_tokens"
+      ? { finishReason: "length" as const }
+      : toolCalls.length > 0
+        ? { finishReason: "tool_calls" as const }
+        : parsed.status === "completed" ? { finishReason: "stop" as const } : {}),
   }
 }
 
 function buildAnthropicProvider(config: LlmConfig, provider: ProviderDef): ProviderConfig {
+  let thinkingEnabled = true
   return {
     url: buildProviderUrl(provider, "/v1/messages"),
     headers: {
@@ -1265,8 +1444,11 @@ function buildAnthropicProvider(config: LlmConfig, provider: ProviderDef): Provi
       "x-api-key": getSelectedApiKey(config),
       "anthropic-version": "2023-06-01",
     },
-    buildBody: (messages, options) => buildAnthropicMessagesBody(config, messages, options),
-    parseStream: (line) => parseAnthropicLine(line, true),
+    buildBody: (messages, options) => {
+      thinkingEnabled = options?.reasoningMode !== "disabled"
+      return buildAnthropicMessagesBody(config, messages, options)
+    },
+    parseStream: (line) => parseAnthropicLine(line, thinkingEnabled),
     parseResponse: parseAnthropicResponse,
   }
 }

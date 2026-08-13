@@ -1,5 +1,5 @@
 import { create } from "zustand"
-import type { ChatMessage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
+import type { ChatMessage, LlmUsage, ThinkingBlock, ToolCallRequest } from "@/lib/llm-client"
 import type { MessagePart } from "@/lib/message-parts"
 import type { ProviderId } from "@/lib/zhenguo-models"
 import type { EffortLevel } from "@/stores/app-store"
@@ -9,11 +9,7 @@ import type {
   FolderSkillExecutionPlan,
 } from "@/lib/folder-skill-types"
 import {
-  compactToolResultForBudget,
-  createOmittedToolResultForBudget,
-  getToolResultByteLength,
-  TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
-  TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES,
+  budgetToolResultsForLlm,
 } from "@/lib/tool-result-budget"
 import { clearToolResultRefs } from "@/lib/tool-result-refs"
 
@@ -44,6 +40,7 @@ export interface MessageGenerationMeta {
   estimatedInputTokensAfter?: number
   autoContinued?: boolean
   incomplete?: boolean
+  nonFatalError?: string
 }
 
 export interface MessageReference {
@@ -94,6 +91,7 @@ export interface DisplayMessage {
   parts?: MessagePart[]
   modelMeta?: MessageModelMeta
   generationMeta?: MessageGenerationMeta
+  usage?: LlmUsage
 }
 
 export interface AddMessageOptions {
@@ -106,6 +104,7 @@ export interface AddMessageOptions {
   parts?: MessagePart[]
   modelMeta?: MessageModelMeta
   generationMeta?: MessageGenerationMeta
+  usage?: LlmUsage
 }
 
 export interface StartNewConversationResult {
@@ -136,7 +135,7 @@ interface ChatState {
   streamingStartedAt: number | null
   streamingContent: string
   streamingThinkingBlocks: ThinkingBlock[]
-  streamingStatusText: string
+  streamingStatusById: Record<string, string>
   streamingModelMeta: MessageModelMeta | null
   ocrCachingFile: string | null
   maxHistoryMessages: number
@@ -190,8 +189,8 @@ interface ChatState {
     conversationId?: string | null,
     modelMeta?: MessageModelMeta | null,
   ) => void
-  setStreamingStatusText: (status: string) => void
-  clearStreamingStatusText: () => void
+  setStreamingStatus: (statusId: string, status: string) => void
+  clearStreamingStatus: (statusId?: string) => void
   setOcrCachingFile: (file: string | null) => void
   appendStreamToken: (token: string) => void
   clearStreamingContent: () => void
@@ -225,8 +224,6 @@ interface ChatState {
 }
 
 let messageCounter = 0
-const TOOL_RESULT_LLM_HISTORY_MIN_PREVIEW_EXTRA_BYTES = 1024
-
 function nextId(): string {
   messageCounter += 1
   return String(messageCounter)
@@ -302,7 +299,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
   streamingStartedAt: null,
   streamingContent: "",
   streamingThinkingBlocks: [],
-  streamingStatusText: "",
+  streamingStatusById: {},
   streamingModelMeta: null,
   ocrCachingFile: null,
   maxHistoryMessages: 10,
@@ -581,7 +578,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingStartedAt: null,
       streamingContent: "",
       streamingThinkingBlocks: [],
-      streamingStatusText: "",
+      streamingStatusById: {},
       streamingModelMeta: null,
       ocrCachingFile: null,
     }))
@@ -629,15 +626,24 @@ export const useChatStore = create<ChatState>((set, get) => ({
       isStreaming,
       streamingConversationId: isStreaming ? conversationId : null,
       streamingStartedAt: isStreaming ? Date.now() : null,
-      streamingStatusText: isStreaming ? get().streamingStatusText : "",
+      streamingStatusById: isStreaming ? get().streamingStatusById : {},
       streamingThinkingBlocks: isStreaming ? get().streamingThinkingBlocks : [],
       streamingModelMeta: isStreaming ? modelMeta : null,
       ocrCachingFile: isStreaming ? get().ocrCachingFile : null,
     }),
 
-  setStreamingStatusText: (streamingStatusText) => set({ streamingStatusText }),
+  setStreamingStatus: (statusId, status) => set((state) => ({
+    streamingStatusById: {
+      ...state.streamingStatusById,
+      [statusId]: status,
+    },
+  })),
 
-  clearStreamingStatusText: () => set({ streamingStatusText: "" }),
+  clearStreamingStatus: (statusId) => set((state) => {
+    if (!statusId) return { streamingStatusById: {} }
+    const { [statusId]: _removed, ...streamingStatusById } = state.streamingStatusById
+    return { streamingStatusById }
+  }),
 
   setOcrCachingFile: (ocrCachingFile) => set({ ocrCachingFile }),
 
@@ -666,7 +672,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingStartedAt: null,
           streamingContent: "",
           streamingThinkingBlocks: [],
-          streamingStatusText: "",
+          streamingStatusById: {},
           streamingModelMeta: null,
           ocrCachingFile: null,
         }
@@ -679,7 +685,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
           streamingStartedAt: null,
           streamingContent: "",
           streamingThinkingBlocks: [],
-          streamingStatusText: "",
+          streamingStatusById: {},
           streamingModelMeta: null,
           ocrCachingFile: null,
         }
@@ -696,7 +702,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
         streamingStartedAt: null,
         streamingContent: "",
         streamingThinkingBlocks: [],
-        streamingStatusText: "",
+        streamingStatusById: {},
         streamingModelMeta: null,
         ocrCachingFile: null,
         messages: [...state.messages, newMessage],
@@ -928,7 +934,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
       streamingStartedAt: null,
       streamingContent: "",
       streamingThinkingBlocks: [],
-      streamingStatusText: "",
+      streamingStatusById: {},
       streamingModelMeta: null,
       ocrCachingFile: null,
     }))
@@ -965,13 +971,11 @@ function getToolResultKey(messageId: string, toolCallId: string): string {
   return `${messageId}:${toolCallId}`
 }
 
-function getToolResultContentByKey(messages: DisplayMessage[]): Map<string, string> {
-  const entries: Array<{
-    key: string
-    toolCall: ToolCallRecord
-    baselineContent: string
-    baselineBytes: number
-  }> = []
+function getToolResultContentByKey(
+  messages: DisplayMessage[],
+  effectiveInputTokens: number,
+): Map<string, string> {
+  const entries = []
 
   for (const message of messages) {
     if (message.role !== "assistant") {
@@ -983,70 +987,28 @@ function getToolResultContentByKey(messages: DisplayMessage[]): Map<string, stri
         continue
       }
 
-      const baselineContent = toolCall.error
-        ? JSON.stringify({ error: toolCall.error })
-        : createOmittedToolResultForBudget(
-          toolCall.name,
-          toolCall.result ?? "",
-          toolCall.arguments,
-          toolCall.refId,
-        )
-
       entries.push({
         key: getToolResultKey(message.id, toolCall.id),
-        toolCall,
-        baselineContent,
-        baselineBytes: toolCall.error ? getToolResultByteLength(baselineContent) : 0,
+        toolName: toolCall.name,
+        result: toolCall.result,
+        error: toolCall.error,
+        argumentsValue: toolCall.arguments,
+        refId: toolCall.refId,
       })
     }
   }
-
-  const contentByKey = new Map<string, string>()
-  const baselineBytes = entries.reduce((total, entry) => total + entry.baselineBytes, 0)
-  let extraBudget = Math.max(0, TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES - baselineBytes)
-
-  for (const entry of entries) {
-    contentByKey.set(entry.key, entry.baselineContent)
-  }
-
-  for (const entry of [...entries].reverse()) {
-    const result = entry.toolCall.result
-    if (typeof result !== "string") {
-      continue
-    }
-
-    const originalBytes = getToolResultByteLength(result)
-    if (
-      originalBytes > TOOL_RESULT_LLM_HISTORY_MAX_BYTES &&
-      extraBudget < TOOL_RESULT_LLM_HISTORY_MIN_PREVIEW_EXTRA_BYTES
-    ) {
-      continue
-    }
-
-    const maxBytesForEntry = Math.min(
-      TOOL_RESULT_LLM_HISTORY_MAX_BYTES,
-      entry.baselineBytes + extraBudget,
-    )
-    const candidateContent = compactToolResultForBudget(
-      entry.toolCall.name,
-      result,
-      maxBytesForEntry,
-    )
-    const candidateBytes = getToolResultByteLength(candidateContent)
-    const budgetDelta = candidateBytes - entry.baselineBytes
-
-    if (budgetDelta <= extraBudget) {
-      contentByKey.set(entry.key, candidateContent)
-      extraBudget -= budgetDelta
-    }
-  }
-
-  return contentByKey
+  return budgetToolResultsForLlm(entries, effectiveInputTokens)
 }
 
-export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
+export function chatMessagesToLLM(
+  messages: DisplayMessage[],
+  effectiveInputTokens: number,
+  options: { includeDisplaySystemMessages?: boolean } = {},
+): ChatMessage[] {
+  // Display-only system notices are excluded by default; compaction opts in and
+  // wraps them as user-visible history so they cannot regain system privileges.
   const llmMessages: ChatMessage[] = []
-  const toolResultContentByKey = getToolResultContentByKey(messages)
+  const toolResultContentByKey = getToolResultContentByKey(messages, effectiveInputTokens)
 
   for (const message of messages) {
     if (message.role === "assistant") {
@@ -1060,6 +1022,7 @@ export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
         content: message.content,
         tool_calls: toolCalls,
         thinkingBlocks: message.thinkingBlocks,
+        usage: message.usage,
       })
 
       for (const toolCall of message.toolCalls ?? []) {
@@ -1082,8 +1045,15 @@ export function chatMessagesToLLM(messages: DisplayMessage[]): ChatMessage[] {
         role: "user",
         content: message.content,
       })
+      continue
+    }
+
+    if (message.role === "system" && options.includeDisplaySystemMessages) {
+      llmMessages.push({
+        role: "user",
+        content: `<display_system_message>\n${message.content}\n</display_system_message>`,
+      })
     }
   }
-
   return llmMessages
 }

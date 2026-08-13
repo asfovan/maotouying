@@ -50,6 +50,10 @@ import {
   executePkulawChatCommand,
   parsePkulawChatCommand,
 } from "@/lib/pkulaw-chat-commands"
+import {
+  getToolResultByteLength,
+  summarizeToolArguments,
+} from "@/lib/tool-result-budget"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -97,6 +101,7 @@ let activeStreamBuffer:
 export const MANUAL_STOP_TOOL_ERROR = "aborted"
 export const MANUAL_STOP_NOTICE = "已停止生成。当前请求未继续执行。"
 export const CHAT_SESSION_CANCELLED_MESSAGE = "登录状态已变化，请重新登录后重试"
+const PRIMARY_STREAM_STATUS_ID = "primary"
 
 export function cancelActiveChatForAuthChange(
   message = CHAT_SESSION_CANCELLED_MESSAGE,
@@ -113,7 +118,7 @@ export function cancelActiveChatForAuthChange(
   if (partialContent.trim()) {
     state.finalizeStream(partialContent, undefined, conversationId)
   } else {
-    state.clearStreamingStatusText()
+    state.clearStreamingStatus()
     state.clearStreamingContent()
     state.setStreaming(false)
   }
@@ -131,7 +136,7 @@ export function cancelActiveChatForConversationDeletion(conversationId: string):
   activeAbortController?.abort()
   activeAbortController = null
   state.failPendingToolCallsInConversation(conversationId, "conversation deleted")
-  state.clearStreamingStatusText()
+  state.clearStreamingStatus()
   state.clearStreamingContent()
   state.clearStreamingThinkingBlocks()
   state.setStreaming(false)
@@ -203,6 +208,8 @@ export function formatToolStatusLabel(toolName: string, argumentsJson: string): 
       return fileName ? `正在搜索 ${fileName}` : "正在搜索"
     case "write_text_file":
       return fileName ? `正在生成 ${fileName}` : "正在生成文本产出物"
+    case "write_docx_file":
+      return fileName ? `正在生成 ${fileName}` : "正在生成文书"
     case "propose_text_patch":
       return fileName ? `正在生成 ${fileName} 的补丁` : "正在生成文本补丁"
     case "run_document_desensitization":
@@ -217,8 +224,14 @@ export function formatToolStatusLabel(toolName: string, argumentsJson: string): 
       return "正在读取记忆文件"
     case "write_memory":
       return "正在维护记忆文件"
-    default:
-      return `正在 ${toolName}`
+    case "read_by_ref":
+      return "正在续读工具结果"
+    case "web_search":
+      return "正在联网搜索"
+    default: {
+      const summary = summarizeToolArguments(toolName, safeParseToolArgs(argumentsJson))
+      return summary ? `正在执行工具：${summary}` : "正在执行工具"
+    }
   }
 }
 
@@ -234,6 +247,8 @@ export function formatToolPreparingStatusLabel(toolName: string, argumentsJson: 
       return fileName ? `正在准备搜索 ${fileName}` : "正在准备搜索"
     case "write_text_file":
       return fileName ? `正在准备生成 ${fileName}` : "正在准备生成文本产出物"
+    case "write_docx_file":
+      return fileName ? `正在准备生成 ${fileName}` : "正在准备生成文书"
     case "propose_text_patch":
       return fileName ? `正在准备生成 ${fileName} 的补丁` : "正在准备生成文本补丁"
     case "run_document_desensitization":
@@ -248,8 +263,14 @@ export function formatToolPreparingStatusLabel(toolName: string, argumentsJson: 
       return "正在准备读取记忆"
     case "write_memory":
       return "正在准备维护记忆"
-    default:
-      return `正在准备 ${toolName}`
+    case "read_by_ref":
+      return "正在准备续读工具结果"
+    case "web_search":
+      return "正在准备联网搜索"
+    default: {
+      const summary = summarizeToolArguments(toolName, safeParseToolArgs(argumentsJson))
+      return summary ? `正在准备执行工具：${summary}` : "正在准备执行工具"
+    }
   }
 }
 
@@ -403,6 +424,10 @@ function buildAssistantParts(content: string, calls: ToolCallRequest[]): Message
       toolCallId: call.id,
       name: call.function.name,
       status: "pending",
+      argumentsSummary: summarizeToolArguments(
+        call.function.name,
+        safeParseToolArgs(call.function.arguments),
+      ),
     })
     if (call.function.name === "run_timeline_extraction" || call.function.name === "run_batch_analysis") {
       parts.push({
@@ -424,10 +449,11 @@ function updateToolPartStatus(
   parts: MessagePart[] | undefined,
   toolCallId: string,
   status: Extract<MessagePart, { type: "tool" }>["status"],
+  patch: Pick<Extract<MessagePart, { type: "tool" }>, "resultBytes"> = {},
 ): MessagePart[] {
   return (parts ?? []).map((part) =>
     part.type === "tool" && part.toolCallId === toolCallId
-      ? { ...part, status }
+      ? { ...part, status, ...patch }
       : part,
   )
 }
@@ -495,6 +521,7 @@ function appendArtifactPartForToolResult(
     parts,
     call.id,
     resultHasError(result) ? "error" : "completed",
+    { resultBytes: getToolResultByteLength(result) },
   )
   if (call.function.name === "run_timeline_extraction") {
     nextParts = updateTaskProgressPart(nextParts, call.id, {
@@ -937,8 +964,8 @@ export function useChatSend() {
   const addMessage = useChatStore((state) => state.addMessage)
   const addMessageToConversation = useChatStore((state) => state.addMessageToConversation)
   const setStreaming = useChatStore((state) => state.setStreaming)
-  const setStreamingStatusText = useChatStore((state) => state.setStreamingStatusText)
-  const clearStreamingStatusText = useChatStore((state) => state.clearStreamingStatusText)
+  const setStreamingStatus = useChatStore((state) => state.setStreamingStatus)
+  const clearStreamingStatus = useChatStore((state) => state.clearStreamingStatus)
   const appendStreamToken = useChatStore((state) => state.appendStreamToken)
   const clearStreamingContent = useChatStore((state) => state.clearStreamingContent)
   const setStreamingThinkingBlocks = useChatStore((state) => state.setStreamingThinkingBlocks)
@@ -1052,9 +1079,9 @@ export function useChatSend() {
       usePermissionStore.getState().clearSessionDenied()
       clearStreamingContent()
       clearStreamingThinkingBlocks()
-      clearStreamingStatusText()
+      clearStreamingStatus()
       setStreaming(true, conversationId, requestModelMeta)
-      setStreamingStatusText("思考中...")
+      setStreamingStatus(PRIMARY_STREAM_STATUS_ID, "思考中...")
       activeAbortController?.abort()
       const controller = new AbortController()
       activeAbortController = controller
@@ -1122,7 +1149,7 @@ export function useChatSend() {
             signal: controller.signal,
             onStatus: (message) => {
               if (shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
-                setStreamingStatusText(message)
+                setStreamingStatus(PRIMARY_STREAM_STATUS_ID, message)
               }
             },
           })
@@ -1140,7 +1167,7 @@ export function useChatSend() {
           return
         }
 
-        setStreamingStatusText("正在整理案件上下文...")
+        setStreamingStatus(PRIMARY_STREAM_STATUS_ID, "正在整理案件上下文...")
         const timelineWriteAllowed = getWorkflowActionDecision("timeline", "execute").allowed
         const history = useChatStore.getState().messages.filter(
           (message) => message.conversationId === conversationId,
@@ -1159,7 +1186,7 @@ export function useChatSend() {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
-            setStreamingStatusText(message)
+            setStreamingStatus(PRIMARY_STREAM_STATUS_ID, message)
           },
         })
         if (directDocumentDesensitization) {
@@ -1200,7 +1227,7 @@ export function useChatSend() {
           signal: controller.signal,
           onProgress: (message) => {
             if (shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
-              setStreamingStatusText(message)
+              setStreamingStatus(PRIMARY_STREAM_STATUS_ID, message)
             }
           },
         })
@@ -1239,7 +1266,7 @@ export function useChatSend() {
                   return
                 }
                 const progress = normalizeToolProgress(progressUpdate)
-                setStreamingStatusText(progress.message)
+                setStreamingStatus(call.id, progress.message)
                 const userNotice = consumeToolUserNotice(
                   progress,
                   emittedToolUserNoticeKeys,
@@ -1269,7 +1296,8 @@ export function useChatSend() {
             ) {
               return
             }
-            setStreamingStatusText(
+            setStreamingStatus(
+              call.id,
               formatToolPreparingStatusLabel(call.function.name, call.function.arguments),
             )
           },
@@ -1282,13 +1310,14 @@ export function useChatSend() {
               updateMessageParts(messageId, (parts) => updateToolPartStatus(parts, call.id, "running"))
             }
             const label = formatToolStatusLabel(call.function.name, call.function.arguments)
-            setStreamingStatusText(total > 1 ? `正在处理工具 ${index}/${total}：${label}` : label)
+            clearStreamingStatus(PRIMARY_STREAM_STATUS_ID)
+            setStreamingStatus(call.id, total > 1 ? `正在处理工具 ${index}/${total}：${label}` : label)
           },
           onAssistantContent: (token) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
-            clearStreamingStatusText()
+            clearStreamingStatus()
             finalContent += token
             streamBuffer += token
             scheduleStreamFlush()
@@ -1303,17 +1332,20 @@ export function useChatSend() {
             finalThinkingBlocks = blocks
             setStreamingThinkingBlocks(blocks)
           },
-          onAssistantToolCalls: (calls, content, thinkingBlocks) => {
+          onAssistantToolCalls: (calls, content, thinkingBlocks, _round, usage) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
-            const activeCall = calls[calls.length - 1]
-            if (activeCall) {
-              setStreamingStatusText(
-                formatToolStatusLabel(activeCall.function.name, activeCall.function.arguments),
-              )
+            clearStreamingStatus()
+            if (calls.length > 0) {
+              for (const call of calls) {
+                setStreamingStatus(
+                  call.id,
+                  formatToolStatusLabel(call.function.name, call.function.arguments),
+                )
+              }
             } else {
-              setStreamingStatusText("正在处理")
+              setStreamingStatus(PRIMARY_STREAM_STATUS_ID, "正在处理")
             }
             discardStreamBuffer()
             clearStreamingContent()
@@ -1329,6 +1361,7 @@ export function useChatSend() {
               skillMeta: options.skillMeta,
               parts: buildAssistantParts(content, calls),
               modelMeta: requestModelMeta,
+              usage,
             })
             if (!messageId) {
               return
@@ -1342,6 +1375,7 @@ export function useChatSend() {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
+            clearStreamingStatus(call.id)
             const messageId = toolCallMessageIds.get(call.id)
             if (!messageId) {
               return
@@ -1387,6 +1421,7 @@ export function useChatSend() {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
+            clearStreamingStatus(call.id)
             const messageId = toolCallMessageIds.get(call.id)
             if (!messageId) {
               return
@@ -1411,14 +1446,25 @@ export function useChatSend() {
           },
           onOutputContinuation: () => {
             if (shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
-              setStreamingStatusText("输出较长，正在自动续写…")
+              clearStreamingStatus()
+              setStreamingStatus(PRIMARY_STREAM_STATUS_ID, "输出较长，正在自动续写…")
+            }
+          },
+          onNonFatalError: (error) => {
+            generationMeta = {
+              ...generationMeta,
+              nonFatalError: friendlyChatErrorMessage(error.message),
             }
           },
           onRoundComplete: (round, hardLimit) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
-            setStreamingStatusText(`已用 ${Math.min(round, hardLimit)} / ${hardLimit} 轮工具调用`)
+            clearStreamingStatus()
+            setStreamingStatus(
+              PRIMARY_STREAM_STATUS_ID,
+              `已用 ${Math.min(round, hardLimit)} / ${hardLimit} 轮工具调用`,
+            )
           },
         })
         generationMeta = {
@@ -1426,6 +1472,7 @@ export function useChatSend() {
           autoContinued: conversationResult.autoContinued,
           incomplete: conversationResult.incomplete,
         }
+        options.usage = conversationResult.usage
 
         if (!isCurrentChatRequest(requestId, activeRequestId)) {
           discardStreamBuffer()
@@ -1446,7 +1493,7 @@ export function useChatSend() {
               conversationId,
             )
           } else {
-            clearStreamingStatusText()
+            clearStreamingStatus()
             clearStreamingContent()
             setStreaming(false)
           }
@@ -1496,7 +1543,7 @@ export function useChatSend() {
               conversationId,
             )
           } else {
-            clearStreamingStatusText()
+            clearStreamingStatus()
             clearStreamingContent()
             setStreaming(false)
           }
@@ -1505,7 +1552,7 @@ export function useChatSend() {
 
         console.error("Chat request failed:", error)
         flushStreamBuffer()
-        clearStreamingStatusText()
+        clearStreamingStatus()
         const failure = formatChatRequestFailure(error)
         const { friendlyMessage } = failure
         useChatStore.getState().failPendingToolCallsInConversation(conversationId, friendlyMessage)
@@ -1547,13 +1594,13 @@ export function useChatSend() {
       addMessageToConversation,
       appendStreamToken,
       clearStreamingContent,
-      clearStreamingStatusText,
+      clearStreamingStatus,
       createConversation,
       finalizeAssistantResponse,
       finalizeStream,
       setCompactionCheckpoint,
       setStreaming,
-      setStreamingStatusText,
+      setStreamingStatus,
       updateMessageToolCall,
       updateMessageParts,
     ],
@@ -1570,7 +1617,7 @@ export function useChatSend() {
     if (streamingContent.trim()) {
       state.finalizeStream(streamingContent, undefined, streamingConversationId)
     } else {
-      state.clearStreamingStatusText()
+      state.clearStreamingStatus()
       state.clearStreamingContent()
       state.setStreaming(false)
       if (streamingConversationId) {

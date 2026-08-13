@@ -16,6 +16,8 @@ export type MessagePart =
       name: string
       status: "pending" | "running" | "completed" | "error"
       titleOverride?: string
+      argumentsSummary?: string
+      resultBytes?: number
     }
   | { type: "patch"; patchId: string; path: string; summary: string }
   | {

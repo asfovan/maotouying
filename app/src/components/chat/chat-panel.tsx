@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChatStore, type DisplayMessage } from "@/stores/chat-store"
 import { useChatSend } from "@/lib/use-chat-send"
-import { formatWorkingElapsed } from "@/lib/chat-working-status"
+import { formatWorkingElapsed, limitStreamingStatusLines } from "@/lib/chat-working-status"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"
 import {
@@ -46,7 +46,7 @@ export function ChatPanel() {
   const streamingStartedAt = useChatStore((state) => state.streamingStartedAt)
   const streamingContent = useChatStore((state) => state.streamingContent)
   const streamingThinkingBlocks = useChatStore((state) => state.streamingThinkingBlocks)
-  const streamingStatusText = useChatStore((state) => state.streamingStatusText)
+  const streamingStatusById = useChatStore((state) => state.streamingStatusById)
   const streamingModelMeta = useChatStore((state) => state.streamingModelMeta)
   const ocrCachingFile = useChatStore((state) => state.ocrCachingFile)
   const scrollContainerRef = useRef<HTMLDivElement | null>(null)
@@ -101,9 +101,12 @@ export function ChatPanel() {
     { kind: "permission" as const },
   ], [activeMessages, showStreamingMessage])
 
-  const statusContent = ocrCachingFile
-    ? `正在 OCR 缓存 ${ocrCachingFile}，首次读取较慢…`
-    : streamingStatusText
+  const statusLines = useMemo(() => {
+    const lines = ocrCachingFile
+      ? [`正在 OCR 缓存 ${ocrCachingFile}，首次读取较慢…`]
+      : Object.values(streamingStatusById).filter((status) => status.trim())
+    return limitStreamingStatusLines(lines)
+  }, [ocrCachingFile, streamingStatusById])
   const workingElapsedSeconds = isActiveConversationStreaming && streamingStartedAt
     ? Math.max(0, Math.floor((timerNow - streamingStartedAt) / 1000))
     : 0
@@ -210,7 +213,7 @@ export function ChatPanel() {
           <StreamingMessage
             content={streamingContent}
             thinkingBlocks={streamingThinkingBlocks}
-            statusText={statusContent}
+            statusLines={statusLines}
             workingStatusText={workingStatusText}
             modelMeta={streamingModelMeta}
           />
@@ -249,7 +252,7 @@ export function ChatPanel() {
     lastAssistantId,
     llmAccess.allowed,
     roundDateMarkerVisibility,
-    statusContent,
+    statusLines,
     streamingContent,
     streamingModelMeta,
     streamingThinkingBlocks,

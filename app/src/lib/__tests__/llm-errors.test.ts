@@ -30,6 +30,21 @@ describe("friendlyChatErrorMessage", () => {
     )
   })
 
+  it.each([
+    "UPSTREAM_FAILURE: LLM 流式响应传输中断，请重试。",
+    "UPSTREAM_FAILURE: LLM 流式响应读取超时，请重试。",
+    "UPSTREAM_FAILURE: 无法连接到 LLM 服务，请检查网络后重试。",
+    "UPSTREAM_FAILURE: LLM 请求超时，请重试。",
+  ])("maps Rust transport wording without leaking its machine prefix: %s", (raw) => {
+    const message = friendlyChatErrorMessage(raw)
+    expect(message).toBe("LLM 连接中断,请重试")
+    expect(message).not.toContain("UPSTREAM_FAILURE")
+  })
+
+  it("strips the upstream machine prefix from otherwise unknown errors", () => {
+    expect(friendlyChatErrorMessage("UPSTREAM_FAILURE: 自定义上游错误")).toBe("自定义上游错误")
+  })
+
   it("extracts structured upstream error fields for diagnostics", () => {
     const raw = 'HTTP 500: Internal Server Error — {"error":{"message":"upstream processing failed","type":"api_error","code":"model_error"},"request_id":"req_123"}'
 

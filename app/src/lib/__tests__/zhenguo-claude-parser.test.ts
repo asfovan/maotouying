@@ -27,6 +27,32 @@ function makeOpenAIConfig(): LlmConfig {
 }
 
 describe("zhenguo claude parser", () => {
+  it("parses anthropic error frames", () => {
+    const provider = getProviderConfig(makeClaudeConfig())
+    expect(provider.parseStream(
+      `data: {"type":"error","error":{"message":"overloaded","type":"overloaded_error"}}`,
+    )).toEqual({
+      type: "error",
+      message: "overloaded (overloaded_error)",
+    })
+  })
+
+  it("parses anthropic input and output usage", () => {
+    const provider = getProviderConfig(makeClaudeConfig())
+    expect(provider.parseStream(
+      `data: {"type":"message_start","message":{"usage":{"input_tokens":321}}}`,
+    )).toEqual([
+      { type: "thinking", index: 0, block: { type: "thinking", thinking: "" } },
+      { type: "usage", inputTokens: 321, outputTokens: undefined },
+    ])
+    expect(provider.parseStream(
+      `data: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":54}}`,
+    )).toEqual([
+      { type: "usage", inputTokens: undefined, outputTokens: 54 },
+      { type: "finish", reason: "stop" },
+    ])
+  })
+
   it("parses anthropic streaming events into shared stream events", () => {
     const provider = getProviderConfig(makeClaudeConfig())
     const events = [
@@ -118,6 +144,14 @@ describe("zhenguo claude parser", () => {
       index: 0,
       block: { type: "thinking", thinking: "" },
     })
+  })
+
+  it("does not emit an empty thinking block when reasoning is disabled", () => {
+    const provider = getProviderConfig(makeClaudeConfig())
+    provider.buildBody([{ role: "user", content: "test" }], { reasoningMode: "disabled" })
+    expect(provider.parseStream(
+      `data: {"type":"message_start","message":{"id":"msg_1"}}`,
+    )).toBeNull()
   })
 
   it("keeps Claude thinking enabled regardless of the ordinary-model switch", () => {
@@ -286,6 +320,7 @@ describe("zhenguo claude parser", () => {
       }),
     ).toEqual({
       content: "分析完成",
+      finishReason: "tool_calls",
       toolCalls: [
         {
           id: "toolu_456",

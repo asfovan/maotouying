@@ -1,5 +1,9 @@
 import type { ChatMessage, ToolDefinition } from "@/lib/llm-providers"
-import { getModel } from "@/lib/zhenguo-models"
+import {
+  getModel,
+  PROVIDER_CJK_TOKEN_RATIOS,
+  type ProviderId,
+} from "@/lib/zhenguo-models"
 import type { LlmConfig } from "@/stores/app-store"
 
 export const DEFAULT_MAX_INPUT_CONTEXT_TOKENS = 204_800
@@ -76,66 +80,108 @@ export function getMaxOutputTokens(
  * counted roughly one-to-one while Latin text receives the usual ~4 chars per
  * token allowance. Extra structural overhead is added by the callers below.
  */
-export function estimateTextTokens(text: string): number {
-  if (!text) return 0
-
-  let ascii = 0
-  let nonAscii = 0
-  for (const character of text) {
-    if (character.codePointAt(0)! <= 0x7f) {
-      ascii += 1
-    } else {
-      nonAscii += 1
-    }
-  }
-
-  return Math.ceil(ascii / 4 + nonAscii * 1.1)
+function isCjkLike(character: string): boolean {
+  const code = character.codePointAt(0) ?? 0
+  return (
+    (code >= 0x4e00 && code <= 0x9fff)
+    || (code >= 0x3400 && code <= 0x4dbf)
+    || (code >= 0x3000 && code <= 0x303f)
+    || (code >= 0x3040 && code <= 0x30ff)
+    || (code >= 0xac00 && code <= 0xd7af)
+  )
 }
 
-function estimateUnknownTokens(value: unknown): number {
+function estimateNonCjkTokens(segment: string): number {
+  const normalized = segment.trim()
+  if (!normalized) return 0
+  const words = normalized.match(/[A-Za-z0-9]+(?:[-_./][A-Za-z0-9]+)*/g) ?? []
+  const punctuation = normalized.match(/[^\sA-Za-z0-9]/g) ?? []
+  return words.length * 1.3 + punctuation.length * 0.35
+}
+
+export function estimateTextTokens(text: string, providerId: ProviderId = "openai"): number {
+  if (!text) return 0
+  let tokens = 0
+  let nonCjkBuffer = ""
+  const cjkRatio = PROVIDER_CJK_TOKEN_RATIOS[providerId]
+
+  for (const character of text) {
+    if (isCjkLike(character)) {
+      tokens += estimateNonCjkTokens(nonCjkBuffer)
+      nonCjkBuffer = ""
+      tokens += cjkRatio
+    } else {
+      nonCjkBuffer += character
+    }
+  }
+  tokens += estimateNonCjkTokens(nonCjkBuffer)
+  return Math.max(1, Math.ceil(tokens))
+}
+
+function estimateUnknownTokens(value: unknown, providerId: ProviderId): number {
   try {
-    return estimateTextTokens(JSON.stringify(value))
+    return estimateTextTokens(JSON.stringify(value), providerId)
   } catch {
     return 16
   }
 }
 
-export function estimateChatMessageTokens(message: ChatMessage): number {
-  let tokens = 8 + estimateTextTokens(message.content)
+export function estimateChatMessageTokens(
+  message: ChatMessage,
+  providerId: ProviderId = "openai",
+): number {
+  let tokens = 8 + estimateTextTokens(message.content, providerId)
   if (message.tool_call_id) {
-    tokens += 4 + estimateTextTokens(message.tool_call_id)
+    tokens += 4 + estimateTextTokens(message.tool_call_id, providerId)
   }
   for (const call of message.tool_calls ?? []) {
     tokens += 12
-      + estimateTextTokens(call.id)
-      + estimateTextTokens(call.function.name)
-      + estimateTextTokens(call.function.arguments)
+      + estimateTextTokens(call.id, providerId)
+      + estimateTextTokens(call.function.name, providerId)
+      + estimateTextTokens(call.function.arguments, providerId)
   }
   for (const block of message.thinkingBlocks ?? []) {
     tokens += 8 + estimateTextTokens(
       block.type === "thinking" ? block.thinking : block.data,
+      providerId,
     )
   }
   return tokens
 }
 
-export function estimateToolDefinitionTokens(tool: ToolDefinition): number {
+export function estimateToolDefinitionTokens(
+  tool: ToolDefinition,
+  providerId: ProviderId = "openai",
+): number {
   return 20
-    + estimateTextTokens(tool.function.name)
-    + estimateTextTokens(tool.function.description)
-    + estimateUnknownTokens(tool.function.parameters)
+    + estimateTextTokens(tool.function.name, providerId)
+    + estimateTextTokens(tool.function.description, providerId)
+    + estimateUnknownTokens(tool.function.parameters, providerId)
 }
 
 export function estimateChatRequestTokens(
   messages: readonly ChatMessage[],
   tools: readonly ToolDefinition[] = [],
+  providerId: ProviderId = "openai",
 ): ChatRequestTokenEstimate {
-  const messageTokens = messages.reduce(
-    (total, message) => total + estimateChatMessageTokens(message),
+  let anchorIndex = -1
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]
+    if (message?.role === "assistant" && typeof message.usage?.inputTokens === "number") {
+      anchorIndex = index
+      break
+    }
+  }
+  const anchoredInputTokens = anchorIndex >= 0
+    ? Math.max(0, Math.floor(messages[anchorIndex]!.usage!.inputTokens!))
+    : 0
+  const estimatedMessages = anchorIndex >= 0 ? messages.slice(anchorIndex) : messages
+  const messageTokens = anchoredInputTokens + estimatedMessages.reduce(
+    (total, message) => total + estimateChatMessageTokens(message, providerId),
     0,
   )
-  const toolTokens = tools.reduce(
-    (total, tool) => total + estimateToolDefinitionTokens(tool),
+  const toolTokens = anchorIndex >= 0 ? 0 : tools.reduce(
+    (total, tool) => total + estimateToolDefinitionTokens(tool, providerId),
     0,
   )
   return {
@@ -153,7 +199,11 @@ export function getChatContextBudget(
   const configuredInputTokens = normalizeMaxInputContextTokens(config.maxInputContextTokens)
   const modelInputTokens = getModelInputTokenLimit(config)
   const effectiveInputTokens = getEffectiveInputTokenBudget(config)
-  const estimatedInputTokens = estimateChatRequestTokens(messages, tools).total
+  const estimatedInputTokens = estimateChatRequestTokens(
+    messages,
+    tools,
+    config.selectedProvider,
+  ).total
   return {
     configuredInputTokens,
     modelInputTokens,

@@ -13,6 +13,15 @@ export type ReasoningEffort = "low" | "high" | "xhigh" | "max"
 export type WebSearchMode = "native" | "application" | "unsupported"
 export type ProviderCredentialSource = "account-managed" | "user-provided"
 export type ProviderApiKeys = Record<ProviderId, string>
+
+export const PROVIDER_CJK_TOKEN_RATIOS: Record<ProviderId, number> = {
+  openai: 1,
+  anthropic: 1,
+  glm: 0.75,
+  kimi: 0.75,
+  minimax: 0.75,
+  deepseek: 0.75,
+}
 export type ProviderAccessState =
   | "available"
   | "available-cached-syncing"

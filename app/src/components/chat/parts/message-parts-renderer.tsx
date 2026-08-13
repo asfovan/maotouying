@@ -17,9 +17,7 @@ interface MessagePartsRendererProps {
 }
 
 export function hasRenderableParts(parts?: MessagePart[]): boolean {
-  return Boolean(
-    parts?.some((part) => part.type !== "tool" || part.status !== "completed"),
-  )
+  return Boolean(parts?.length)
 }
 
 export function MessagePartsRenderer({

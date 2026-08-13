@@ -25,7 +25,7 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
         properties: {
           path: { type: "string", description: "文件路径，支持绝对路径或相对当前案件目录的路径" },
           offset: { type: "integer", description: "起始字节偏移，默认 0", default: 0 },
-          limit: { type: "integer", description: "最多读取字节数，默认 8192，上限 65536", default: 8192 },
+          limit: { type: "integer", description: "最多读取字节数，默认 32768，上限 65536", default: 32768 },
           start_page: { type: "integer", description: "PDF 起始页（从 1 开始）；超长 PDF 建议按页读取" },
           end_page: { type: "integer", description: "PDF 结束页（含），单次最多读取 32 页" },
         },

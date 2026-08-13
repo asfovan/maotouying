@@ -76,6 +76,41 @@ function makeConfig(
 }
 
 describe("zhenguo body builders", () => {
+  it("keeps only leading system messages privileged for Anthropic and Responses", () => {
+    const messages: ChatMessage[] = [
+      { role: "system", content: "首部系统" },
+      { role: "user", content: "问题" },
+      { role: "assistant", content: "未完正文" },
+      { role: "system", content: "请继续且不要调用工具" },
+    ]
+    const anthropic = getProviderConfig(makeConfig("anthropic")).buildBody(messages) as {
+      system?: string
+      messages?: Array<{ role: string; content: Array<{ text?: string }> }>
+    }
+    const responses = getProviderConfig(makeConfig("openai")).buildBody(messages) as {
+      instructions?: string
+      input?: Array<{ role?: string; content?: Array<{ text?: string }> }>
+    }
+
+    expect(anthropic.system).toBe("首部系统")
+    expect(anthropic.messages?.at(-1)).toEqual({
+      role: "user",
+      content: [{
+        type: "text",
+        text: "<system_instruction>\n请继续且不要调用工具\n</system_instruction>",
+      }],
+    })
+    expect(responses.instructions).toBe("首部系统")
+    expect(responses.input?.at(-1)).toEqual({
+      type: "message",
+      role: "user",
+      content: [{
+        type: "input_text",
+        text: "<system_instruction>\n请继续且不要调用工具\n</system_instruction>",
+      }],
+    })
+  })
+
   it("builds anthropic messages with system extraction and merged tool results", () => {
     const provider = getProviderConfig(makeConfig("anthropic"))
     const body = provider.buildBody(mixedMessages, {

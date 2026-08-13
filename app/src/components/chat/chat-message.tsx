@@ -1,5 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react"
-import { BookOpenCheck, Check, Copy, Info, Loader2, RefreshCw, TextSelect } from "lucide-react"
+import { BookOpenCheck, Check, Copy, Info, Loader2, RefreshCw, TextSelect, TriangleAlert } from "lucide-react"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
 import {
@@ -249,6 +249,13 @@ export const ChatMessage = memo(function ChatMessage({
           {!hasParts && showToolCards ? (
             <ToolCallCards message={message} />
           ) : null}
+
+          {isAssistant && message.generationMeta?.nonFatalError ? (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-300/60 bg-amber-50/70 px-3 py-2 text-xs leading-5 text-amber-900">
+              <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+              <span>回答正文已保留，但流结束时出现异常：{message.generationMeta.nonFatalError}</span>
+            </div>
+          ) : null}
         </div>
 
         {isAssistant && message.content.trim() && (
@@ -420,13 +427,13 @@ function ToolCallCards({
 export function StreamingMessage({
   content,
   thinkingBlocks,
-  statusText,
+  statusLines,
   workingStatusText,
   modelMeta,
 }: {
   content: string
   thinkingBlocks?: import("@/lib/llm-providers").ThinkingBlock[]
-  statusText?: string
+  statusLines?: string[]
   workingStatusText?: string | null
   modelMeta?: import("@/stores/chat-store").MessageModelMeta | null
 }) {
@@ -459,13 +466,17 @@ export function StreamingMessage({
             <MarkerIcon className="size-3.5">
               <Loader2 className="size-3.5 animate-spin" />
             </MarkerIcon>
-            <MarkerContent>
-              {statusText || "思考中..."}
-              {workingStatusText ? (
-                <span className="ml-2 font-mono text-[11px] text-muted-foreground/70">
-                  {workingStatusText}
+            <MarkerContent className="space-y-0.5">
+              {(statusLines?.length ? statusLines : ["思考中..."]).map((status, index) => (
+                <span className="block" key={`${status}-${index}`}>
+                  {status}
+                  {index === 0 && workingStatusText ? (
+                    <span className="ml-2 font-mono text-[11px] text-muted-foreground/70">
+                      {workingStatusText}
+                    </span>
+                  ) : null}
                 </span>
-              ) : null}
+              ))}
             </MarkerContent>
           </Marker>
         )}

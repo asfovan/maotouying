@@ -431,7 +431,7 @@ describe("ai-tools", () => {
       ),
     ).resolves.toContain("cached markdown")
 
-    expect(useChatStore.getState().streamingStatusText).toBe("已命中 OCR 缓存：contract.pdf")
+    expect(useChatStore.getState().streamingStatusById.primary).toBe("已命中 OCR 缓存：contract.pdf")
     expect(mocks.readCaseDocumentText).toHaveBeenCalledTimes(1)
   })
 
@@ -633,7 +633,7 @@ describe("ai-tools", () => {
       ),
     ).resolves.toBe("hello")
 
-    expect(mocks.readTextFileRange).toHaveBeenCalledWith("/cases/demo/notes/sample.md", 0, 8192)
+    expect(mocks.readTextFileRange).toHaveBeenCalledWith("/cases/demo/notes/sample.md", 0, 32768)
     expect(mocks.readFile).not.toHaveBeenCalled()
   })
 
@@ -678,7 +678,7 @@ describe("ai-tools", () => {
       ),
     ).resolves.toBe("hello")
 
-    expect(mocks.readTextFileRange).toHaveBeenCalledWith("/cases/demo/notes/sample.md", 0, 8192)
+    expect(mocks.readTextFileRange).toHaveBeenCalledWith("/cases/demo/notes/sample.md", 0, 32768)
   })
 
   it("falls back to materials category paths when the model omits the materials prefix", async () => {
@@ -703,7 +703,7 @@ describe("ai-tools", () => {
     expect(mocks.readTextFileRange).toHaveBeenCalledWith(
       "/cases/demo/materials/evidence/sample.md",
       0,
-      8192,
+      32768,
     )
   })
 
@@ -757,7 +757,7 @@ describe("ai-tools", () => {
     expect(mocks.readTextFileRange).toHaveBeenCalledWith(
       "/cases/demo/materials/evidence/sample.md",
       0,
-      8192,
+      32768,
     )
   })
 

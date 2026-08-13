@@ -16,3 +16,13 @@ export function formatWorkingElapsed(totalSeconds: number): string {
 
   return `${seconds}s`
 }
+
+export function limitStreamingStatusLines(
+  statuses: readonly string[],
+  maxVisible = 4,
+): string[] {
+  const normalized = statuses.map((status) => status.trim()).filter(Boolean)
+  const limit = Math.max(1, Math.floor(maxVisible))
+  if (normalized.length <= limit) return normalized
+  return [...normalized.slice(0, limit), `等 ${normalized.length - limit} 项`]
+}

@@ -143,6 +143,70 @@ describe("OpenAI-compatible chat provider", () => {
     })
   })
 
+  it("parses every parallel tool call delta in array order", () => {
+    const cfg = getProviderConfig(makeConfig())
+    const events = cfg.parseStream(
+      `data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_a","function":{"name":"read_file","arguments":"{\\"path\\":\\"a"}},{"index":1,"id":"call_b","function":{"name":"list_directory","arguments":"{\\"path\\":\\"b"}}]}}]}`,
+    )
+
+    expect(events).toEqual([
+      {
+        type: "tool_call",
+        index: 0,
+        id: "call_a",
+        name: "read_file",
+        argumentsDelta: "{\"path\":\"a",
+      },
+      {
+        type: "tool_call",
+        index: 1,
+        id: "call_b",
+        name: "list_directory",
+        argumentsDelta: "{\"path\":\"b",
+      },
+    ])
+  })
+
+  it("emits content before the finish event from the same chunk", () => {
+    const cfg = getProviderConfig(makeConfig())
+    expect(cfg.parseStream(
+      `data: {"choices":[{"delta":{"content":"结论"},"finish_reason":"stop"}]}`,
+    )).toEqual([
+      { type: "content", delta: "结论" },
+      { type: "finish", reason: "stop" },
+    ])
+  })
+
+  it("emits reasoning before content from the same chunk", () => {
+    const cfg = getProviderConfig(makeConfig())
+    expect(cfg.parseStream(
+      `data: {"choices":[{"delta":{"reasoning_content":"分析","content":"结论"}}]}`,
+    )).toEqual([
+      { type: "thinking", index: 0, thinkingDelta: "分析" },
+      { type: "content", delta: "结论" },
+    ])
+  })
+
+  it("parses top-level chat-completions error frames", () => {
+    const cfg = getProviderConfig(makeConfig())
+    expect(cfg.parseStream(
+      `data: {"error":{"message":"upstream overloaded","type":"server_error"}}`,
+    )).toEqual({
+      type: "error",
+      message: "upstream overloaded (server_error)",
+    })
+  })
+
+  it("requests and parses chat-completions usage", () => {
+    const cfg = getProviderConfig(makeConfig())
+    expect(cfg.buildBody([{ role: "user", content: "test" }])).toMatchObject({
+      stream_options: { include_usage: true },
+    })
+    expect(cfg.parseStream(
+      `data: {"choices":[],"usage":{"prompt_tokens":123,"completion_tokens":45}}`,
+    )).toEqual({ type: "usage", inputTokens: 123, outputTokens: 45 })
+  })
+
   it("parses tool calls from a non-stream response", () => {
     expect(
       parseToolCallsFromResponse({
@@ -235,5 +299,12 @@ describe("OpenAI-compatible chat provider", () => {
         },
       ],
     })
+  })
+
+  it("parses non-stream finish reasons", () => {
+    const cfg = getProviderConfig(makeConfig())
+    expect(cfg.parseResponse({
+      choices: [{ finish_reason: "length", message: { content: "partial" } }],
+    })).toMatchObject({ finishReason: "length" })
   })
 })

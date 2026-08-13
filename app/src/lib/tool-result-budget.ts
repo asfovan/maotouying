@@ -1,10 +1,41 @@
+import { alignUtf8ByteRange } from "@/lib/ai-tools/shared/common"
+
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
 
-export const TOOL_RESULT_LLM_HISTORY_MAX_BYTES = 12 * 1024
-export const TOOL_RESULT_LLM_HISTORY_TOTAL_MAX_BYTES = 32 * 1024
 export const TOOL_RESULT_PERSIST_MAX_BYTES = 24 * 1024
 const OMITTED_TOOL_RESULT_MAX_BYTES = 256
+const MAX_TOOL_RESULT_BYTES = 48 * 1024
+const TOOL_RESULT_BUDGET_RATIO = 0.35
+const APPROX_BYTES_PER_TOKEN = 3
+const TOOL_RESULT_MIN_PREVIEW_EXTRA_BYTES = 1024
+
+export interface ToolResultBudget {
+  perResultBytes: number
+  totalBytes: number
+}
+
+export interface ToolResultBudgetEntry {
+  key: string
+  toolName: string
+  result?: string
+  error?: string
+  argumentsValue?: Record<string, unknown>
+  refId?: string
+}
+
+export function resolveToolResultBudget(effectiveInputTokens: number): ToolResultBudget {
+  const normalizedTokens = Number.isFinite(effectiveInputTokens)
+    ? Math.max(0, Math.floor(effectiveInputTokens))
+    : 0
+  const totalBytes = Math.floor(
+    normalizedTokens * TOOL_RESULT_BUDGET_RATIO * APPROX_BYTES_PER_TOKEN,
+  )
+  return {
+    totalBytes,
+    perResultBytes: Math.min(Math.floor(totalBytes / 4), MAX_TOOL_RESULT_BYTES),
+  }
+}
 
 function encode(text: string): Uint8Array {
   return encoder.encode(text)
@@ -28,7 +59,8 @@ function sliceByBytes(text: string, maxBytes: number): string {
     return text
   }
 
-  return decoder.decode(bytes.slice(0, maxBytes))
+  const { end } = alignUtf8ByteRange(bytes, 0, maxBytes)
+  return decoder.decode(bytes.subarray(0, end))
 }
 
 export function compactToolResultForBudget(
@@ -62,7 +94,7 @@ function truncateText(text: string, maxChars: number): string {
   return text.length > maxChars ? `${text.slice(0, maxChars)}...` : text
 }
 
-function summarizeToolArguments(
+export function summarizeToolArguments(
   toolName: string,
   argumentsValue?: Record<string, unknown>,
 ): string {
@@ -131,4 +163,51 @@ export function createOmittedToolResultForBudget(
     : "call this tool again with the same arguments to re-read"
   const placeholder = `<omitted_tool_result${refAttr} tool="${escapeAttribute(toolName)}" args_summary="${escapeAttribute(summarizeToolArguments(toolName, argumentsValue))}" reason="history_budget" hint="${escapeAttribute(hint)}">`
   return ensureMaxBytes(placeholder, OMITTED_TOOL_RESULT_MAX_BYTES)
+}
+
+export function budgetToolResultsForLlm(
+  entries: readonly ToolResultBudgetEntry[],
+  effectiveInputTokens: number,
+): Map<string, string> {
+  const { perResultBytes, totalBytes } = resolveToolResultBudget(effectiveInputTokens)
+  const prepared = entries.map((entry) => {
+    const baselineContent = entry.error
+      ? JSON.stringify({ error: entry.error })
+      : createOmittedToolResultForBudget(
+          entry.toolName,
+          entry.result ?? "",
+          entry.argumentsValue,
+          entry.refId,
+        )
+    return {
+      ...entry,
+      baselineContent,
+      baselineBytes: entry.error ? byteLength(baselineContent) : 0,
+    }
+  })
+  const contentByKey = new Map<string, string>()
+  for (const entry of prepared) {
+    contentByKey.set(entry.key, entry.baselineContent)
+  }
+
+  const baselineBytes = prepared.reduce((total, entry) => total + entry.baselineBytes, 0)
+  let extraBudget = Math.max(0, totalBytes - baselineBytes)
+  for (const entry of [...prepared].reverse()) {
+    if (typeof entry.result !== "string") continue
+    const originalBytes = byteLength(entry.result)
+    if (originalBytes > perResultBytes && extraBudget < TOOL_RESULT_MIN_PREVIEW_EXTRA_BYTES) {
+      continue
+    }
+
+    const maxBytesForEntry = Math.min(perResultBytes, entry.baselineBytes + extraBudget)
+    const candidate = compactToolResultForBudget(entry.toolName, entry.result, maxBytesForEntry)
+    const candidateBytes = byteLength(candidate)
+    const budgetDelta = candidateBytes - entry.baselineBytes
+    if (budgetDelta <= extraBudget) {
+      contentByKey.set(entry.key, candidate)
+      extraBudget -= budgetDelta
+    }
+  }
+
+  return contentByKey
 }

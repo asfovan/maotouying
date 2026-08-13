@@ -24,7 +24,7 @@ import {
   throwIfAborted,
 } from "@/lib/ai-tools/shared/common"
 
-const READ_FILE_DEFAULT_LIMIT = 8192
+const READ_FILE_DEFAULT_LIMIT = 32768
 const READ_FILE_MAX_LIMIT = 65536
 const PDF_AUTO_PAGE_MODE_THRESHOLD = 50
 const PDF_DEFAULT_PAGE_WINDOW = 20
@@ -110,13 +110,13 @@ async function readDocumentContent(
 ): Promise<string> {
   const fileName = getFileName(path)
   const ext = getExtension(path).slice(1).toUpperCase()
-  const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
+  const { setOcrCachingFile, setStreamingStatus } = useChatStore.getState()
   const updateDocumentStatus = (message: string) => {
     if (options.signal?.aborted) {
       return
     }
     options.onProgress?.(message)
-    setStreamingStatusText(message)
+    if (!options.onProgress) setStreamingStatus("primary", message)
   }
 
   try {
@@ -159,7 +159,7 @@ async function readPdfPageContent(
   options: ToolExecutionOptions,
 ): Promise<string> {
   const fileName = getFileName(path)
-  const { setOcrCachingFile, setStreamingStatusText } = useChatStore.getState()
+  const { setOcrCachingFile, setStreamingStatus } = useChatStore.getState()
   const timeoutController = new AbortController()
   let timedOut = false
   const abortFromParent = () => timeoutController.abort()
@@ -175,7 +175,7 @@ async function readPdfPageContent(
   const updateStatus = (message: string) => {
     if (!options.signal?.aborted) {
       options.onProgress?.(message)
-      setStreamingStatusText(message)
+      if (!options.onProgress) setStreamingStatus("primary", message)
     }
   }
 
@@ -204,7 +204,7 @@ async function readPdfPageContent(
           message: `文件“${fileName}”的 OCR 在聊天读取中等待超过 60 秒，系统已停止继续等待，并保留了已经完成的页面。建议打开“OCR 预处理”，单独完成该文件的 OCR 后再继续提问。`,
         },
       })
-      setStreamingStatusText(timeoutMessage)
+      if (!options.onProgress) setStreamingStatus("primary", timeoutMessage)
       result = await readPdfPagesAsMarkdown(path, undefined, {
         casePath,
         startPage,

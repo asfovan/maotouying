@@ -3,7 +3,7 @@ import type {
   DocumentDesensitizationFieldResult,
   DocumentDesensitizationResult,
 } from "@/lib/document-desensitization-prompts"
-import { estimateTokens } from "@/lib/cjk-token-estimator"
+import { estimateTextTokens } from "@/lib/llm-context-budget"
 import { buildLongDocumentChunks } from "@/lib/long-document"
 
 export const DOCUMENT_DESENSITIZATION_LENGTH_LIMIT_MESSAGE =
@@ -39,7 +39,7 @@ export function getDocumentDesensitizationChunkSize(
     return Math.max(MIN_CHUNK_CHARS, Math.floor(targetTokens / 0.8))
   }
 
-  const totalTokens = estimateTokens(text)
+  const totalTokens = estimateTextTokens(text)
   if (totalTokens <= targetTokens) {
     return Math.max(MIN_CHUNK_CHARS, text.length)
   }

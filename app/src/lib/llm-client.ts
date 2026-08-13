@@ -7,6 +7,7 @@ import {
   getProviderConfig,
   type BuildBodyOptions,
   type ChatMessage,
+  type LlmUsage,
   type StreamEvent,
   type ThinkingBlock,
   type ToolCallRequest,
@@ -19,7 +20,7 @@ import {
 import { assertChatRequestFitsContext } from "@/lib/llm-context-budget"
 import { assertLlmAccess, normalizeLlmAccessError } from "@/lib/llm-access"
 
-export type { ChatMessage, ThinkingBlock, ToolCallRequest, ToolDefinition } from "./llm-providers"
+export type { ChatMessage, LlmUsage, ThinkingBlock, ToolCallRequest, ToolDefinition } from "./llm-providers"
 
 export interface StreamCallbacks {
   onToken: (token: string) => void
@@ -27,11 +28,14 @@ export interface StreamCallbacks {
   onToolCallDelta?: (call: ToolCallRequest) => void
   onToolCalls?: (calls: ToolCallRequest[]) => void
   onFinishReason?: (reason: "stop" | "tool_calls" | "length") => void
+  onUsage?: (usage: LlmUsage) => void
+  onNonFatalError?: (error: Error) => void
   onDone: () => void
   onError: (error: Error) => void
 }
 
 const DEFAULT_STREAM_TIMEOUT_MS = 15 * 60 * 1000
+export const DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000
 const ZHENGUO_GATEWAY_URL_PREFIX = `${UNIFIED_ENDPOINT}/`
 const KEY_ROTATED_REMOTE_MESSAGE = "API Key 已在其他设备更新,已自动同步,请重新发送"
 let remoteKeyRotation: Promise<boolean> | null = null
@@ -223,6 +227,7 @@ function emitParsedEvent(
 ):
   | { type: "finish"; reason: "stop" | "tool_calls" | "length" }
   | { type: "error"; message: string }
+  | { type: "usage"; usage: LlmUsage }
   | null {
   if (!event) {
     return null
@@ -251,6 +256,14 @@ function emitParsedEvent(
       return event
     case "error":
       return event
+    case "usage":
+      return {
+        type: "usage",
+        usage: {
+          inputTokens: event.inputTokens,
+          outputTokens: event.outputTokens,
+        },
+      }
     default:
       return null
   }
@@ -263,7 +276,7 @@ interface TauriLlmStreamMetaPayload {
 
 interface TauriLlmStreamChunkPayload {
   requestId: string
-  bytes: number[]
+  bytes: string
 }
 
 interface TauriLlmStreamDonePayload {
@@ -275,10 +288,20 @@ interface TauriLlmStreamErrorPayload {
   message: string
 }
 
-interface StreamChatOptions extends BuildBodyOptions {
+export interface StreamChatOptions extends BuildBodyOptions {
   signal?: AbortSignal
   timeoutMs?: number | null
   idleTimeoutMs?: number | null
+}
+
+export function decodeLlmStreamBase64(encoded: string): Uint8Array {
+  if (!encoded) return new Uint8Array()
+  const binary = atob(encoded)
+  const bytes = new Uint8Array(binary.length)
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index)
+  }
+  return bytes
 }
 
 async function streamChatViaTauri(
@@ -287,7 +310,15 @@ async function streamChatViaTauri(
   callbacks: StreamCallbacks,
   options: StreamChatOptions = {},
 ): Promise<void> {
-  const { onToken, onToolCalls, onFinishReason, onDone, onError } = callbacks
+  const {
+    onToken,
+    onToolCalls,
+    onFinishReason,
+    onUsage,
+    onNonFatalError,
+    onDone,
+    onError,
+  } = callbacks
   const { onThinkingBlocks, onToolCallDelta } = callbacks
   const requestId = crypto.randomUUID()
   const pendingCalls = new Map<number, ToolCallRequest>()
@@ -339,22 +370,28 @@ async function streamChatViaTauri(
     addContentToolCalls(extracted.toolCalls)
   }
 
-  const handleParsedEvent = (event: StreamEvent) => {
+  const handleParsedEvent = (parsed: StreamEvent | StreamEvent[] | null) => {
     if (streamErrorMessage) {
       return
     }
-    const terminal = emitParsedEvent(
-      event,
-      pendingCalls,
-      pendingThinkingBlocks,
-      handleContentDelta,
-      onToolCallDelta,
-      onThinkingBlocks,
-    )
-    if (terminal?.type === "finish") {
-      finishReason = terminal.reason
-    } else if (terminal?.type === "error") {
-      streamErrorMessage = terminal.message
+    const events = parsed ? (Array.isArray(parsed) ? parsed : [parsed]) : []
+    for (const event of events) {
+      const terminal = emitParsedEvent(
+        event,
+        pendingCalls,
+        pendingThinkingBlocks,
+        handleContentDelta,
+        onToolCallDelta,
+        onThinkingBlocks,
+      )
+      if (terminal?.type === "finish") {
+        finishReason = terminal.reason
+      } else if (terminal?.type === "error") {
+        streamErrorMessage = terminal.message
+        break
+      } else if (terminal?.type === "usage") {
+        onUsage?.(terminal.usage)
+      }
     }
   }
 
@@ -371,7 +408,8 @@ async function streamChatViaTauri(
         return
       }
 
-      const chunk = Uint8Array.from(event.payload.bytes)
+      // IPC carries raw network response bytes as base64; this is not image-file handling.
+      const chunk = decodeLlmStreamBase64(event.payload.bytes)
 
       if (contentType.includes("application/json") && !contentType.includes("text/event-stream")) {
         jsonBuffer += decoder.decode(chunk, { stream: true })
@@ -427,6 +465,12 @@ async function streamChatViaTauri(
         if (parsed.thinkingBlocks?.length) {
           onThinkingBlocks?.(parsed.thinkingBlocks)
         }
+        if (parsed.usage) {
+          onUsage?.(parsed.usage)
+        }
+        if (parsed.finishReason) {
+          onFinishReason?.(parsed.finishReason)
+        }
         const toolCalls = filterStructuredToolCalls(parsed.toolCalls, options.tools)
         if (toolCalls.length > 0) {
           onToolCalls?.(toolCalls)
@@ -459,13 +503,20 @@ async function streamChatViaTauri(
       handleParsedEvent(providerConfig.parseStream(lineBuffer.trim()))
     }
 
+    flushContentToolExtractor()
+
     if (streamErrorMessage) {
+      if (deliveredContent) {
+        onNonFatalError?.(new Error(streamErrorMessage))
+        onFinishReason?.("stop")
+        onDone()
+        resolveDone()
+        return
+      }
       await reportFinalError(streamErrorMessage)
       resolveDone()
       return
     }
-
-    flushContentToolExtractor()
 
     if (pendingThinkingBlocks.size > 0) {
       onThinkingBlocks?.(getSortedThinkingBlocks(pendingThinkingBlocks))
@@ -558,8 +609,13 @@ async function streamChatViaTauri(
       headers: providerConfig.headers,
       body: requestBody,
       timeoutMs: options.timeoutMs === undefined ? DEFAULT_STREAM_TIMEOUT_MS : options.timeoutMs,
-      idleTimeoutMs: options.idleTimeoutMs,
+      idleTimeoutMs: options.idleTimeoutMs === undefined
+        ? DEFAULT_STREAM_IDLE_TIMEOUT_MS
+        : options.idleTimeoutMs,
     })
+    if (options.signal?.aborted && !settled) {
+      abortHandler()
+    }
   } catch (err) {
     await finalizeError(err instanceof Error ? err.message : String(err))
   }

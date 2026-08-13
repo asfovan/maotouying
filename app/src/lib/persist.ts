@@ -10,6 +10,7 @@ import type {
   ToolCallRecord,
 } from "@/stores/chat-store"
 import type { MessagePart } from "@/lib/message-parts"
+import type { LlmUsage } from "@/lib/llm-client"
 import { normalizePath } from "@/lib/path-utils"
 import { isProviderId } from "@/lib/zhenguo-models"
 import {
@@ -193,6 +194,19 @@ function normalizeMessageModelMeta(
   }
 }
 
+function normalizeLlmUsage(usage?: LlmUsage): LlmUsage | undefined {
+  if (!usage || typeof usage !== "object") return undefined
+  const inputTokens = typeof usage.inputTokens === "number" && Number.isFinite(usage.inputTokens)
+    ? Math.max(0, Math.floor(usage.inputTokens))
+    : undefined
+  const outputTokens = typeof usage.outputTokens === "number" && Number.isFinite(usage.outputTokens)
+    ? Math.max(0, Math.floor(usage.outputTokens))
+    : undefined
+  return inputTokens === undefined && outputTokens === undefined
+    ? undefined
+    : { inputTokens, outputTokens }
+}
+
 function normalizeMessageParts(parts?: MessagePart[]): MessagePart[] | undefined {
   if (!parts) {
     return undefined
@@ -253,6 +267,7 @@ function normalizeMessage(message: DisplayMessage): DisplayMessage {
     skillMeta: normalizeSkillMeta(message.skillMeta),
     parts: normalizeMessageParts(message.parts),
     modelMeta: normalizeMessageModelMeta(message.modelMeta),
+    usage: normalizeLlmUsage(message.usage),
   }
 }
 

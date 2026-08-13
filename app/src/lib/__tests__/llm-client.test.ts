@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import { startLlmStream } from "@/commands/llm"
-import { streamChat } from "@/lib/llm-client"
+import {
+  decodeLlmStreamBase64,
+  DEFAULT_STREAM_IDLE_TIMEOUT_MS,
+  streamChat,
+} from "@/lib/llm-client"
 import type { WorkflowEntitlementVerification } from "@/lib/workflow-entitlement"
 import { DEFAULT_LLM_CONFIG, type LlmConfig } from "@/stores/app-store"
 import { useAuthStore } from "@/stores/auth-store"
@@ -13,6 +17,13 @@ const mocks = vi.hoisted(() => ({
   listeners: new Map<string, EventHandler>(),
   lines: [] as string[],
 }))
+
+function encodeBase64(text: string): string {
+  const bytes = new TextEncoder().encode(text)
+  let binary = ""
+  for (const byte of bytes) binary += String.fromCharCode(byte)
+  return btoa(binary)
+}
 
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn(async (name: string, handler: EventHandler) => {
@@ -32,7 +43,7 @@ vi.mock("@/commands/llm", () => ({
     })
     const body = `${mocks.lines.join("\n")}\n`
     mocks.listeners.get("llm-stream-chunk")?.({
-      payload: { requestId, bytes: [...new TextEncoder().encode(body)] },
+      payload: { requestId, bytes: encodeBase64(body) },
     })
     mocks.listeners.get("llm-stream-done")?.({ payload: { requestId } })
   }),
@@ -102,6 +113,11 @@ describe("llm-client streaming terminal handling", () => {
     setLlmAccess()
   })
 
+  it("decodes base64 IPC network chunks without changing UTF-8 bytes", () => {
+    const text = "中华人民共和国合同"
+    expect(new TextDecoder().decode(decodeLlmStreamBase64(encodeBase64(text)))).toBe(text)
+  })
+
   it("reports response.failed after reasoning instead of completing silently", async () => {
     mocks.lines = [
       "data: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"reasoning\"}}",
@@ -125,6 +141,36 @@ describe("llm-client streaming terminal handling", () => {
     expect(onDone).not.toHaveBeenCalled()
     expect(onError).toHaveBeenCalledOnce()
     expect(onError.mock.calls[0]?.[0]).toMatchObject({ message: "upstream processing failed" })
+  })
+
+  it("keeps delivered content when a terminal stream error arrives afterward", async () => {
+    mocks.lines = [
+      "data: {\"choices\":[{\"delta\":{\"content\":\"已完成正文\"}}]}",
+      "data: {\"error\":{\"message\":\"尾部连接错误\",\"type\":\"server_error\"}}",
+    ]
+    const onDone = vi.fn()
+    const onError = vi.fn()
+    const onNonFatalError = vi.fn()
+    const onFinishReason = vi.fn()
+
+    await streamChat(
+      makeChatConfig("kimi", "kimi-k3"),
+      [{ role: "user", content: "测试" }],
+      {
+        onToken: vi.fn(),
+        onDone,
+        onError,
+        onNonFatalError,
+        onFinishReason,
+      },
+    )
+
+    expect(onError).not.toHaveBeenCalled()
+    expect(onNonFatalError).toHaveBeenCalledWith(expect.objectContaining({
+      message: "尾部连接错误 (server_error)",
+    }))
+    expect(onFinishReason).toHaveBeenCalledWith("stop")
+    expect(onDone).toHaveBeenCalledOnce()
   })
 
   it("normalizes a gateway membership rejection into a structured access error", async () => {
@@ -209,6 +255,40 @@ describe("llm-client streaming terminal handling", () => {
     expect(onError).not.toHaveBeenCalled()
   })
 
+  it("accepts content and finish_reason delivered in the same chat chunk", async () => {
+    mocks.lines = [
+      "data: {\"choices\":[{\"delta\":{\"content\":\"完整回答\"},\"finish_reason\":\"stop\"}]}",
+    ]
+    const onToken = vi.fn()
+    const onDone = vi.fn()
+    const onError = vi.fn()
+
+    await streamChat(
+      makeChatConfig("kimi", "kimi-k3"),
+      [{ role: "user", content: "测试" }],
+      { onToken, onDone, onError },
+    )
+
+    expect(onToken).toHaveBeenCalledWith("完整回答")
+    expect(onDone).toHaveBeenCalledOnce()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it("forwards parsed usage callbacks", async () => {
+    mocks.lines = [
+      "data: {\"choices\":[{\"delta\":{\"content\":\"完整回答\"},\"finish_reason\":\"stop\"}]}",
+      "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":120,\"completion_tokens\":30}}",
+    ]
+    const onUsage = vi.fn()
+    await streamChat(
+      makeChatConfig("kimi", "kimi-k3"),
+      [{ role: "user", content: "测试" }],
+      { onToken: vi.fn(), onUsage, onDone: vi.fn(), onError: vi.fn() },
+    )
+
+    expect(onUsage).toHaveBeenCalledWith({ inputTokens: 120, outputTokens: 30 })
+  })
+
   it("rebuilds URL, credentials, and model body after switching providers", async () => {
     mocks.lines = [
       "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"}}]}",
@@ -247,6 +327,21 @@ describe("llm-client streaming terminal handling", () => {
         thinking: { type: "enabled" },
         reasoning_effort: "high",
       },
+    })
+  })
+
+  it("uses the default chat idle timeout when no override is provided", async () => {
+    mocks.lines = [
+      "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}",
+    ]
+    await streamChat(
+      makeChatConfig("kimi", "kimi-k3"),
+      [{ role: "user", content: "测试" }],
+      { onToken: vi.fn(), onDone: vi.fn(), onError: vi.fn() },
+    )
+
+    expect(vi.mocked(startLlmStream).mock.calls[0]?.[0]).toMatchObject({
+      idleTimeoutMs: DEFAULT_STREAM_IDLE_TIMEOUT_MS,
     })
   })
 

@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button"
 import { Tabs, TabsContent, TabsIndicator, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Textarea } from "@/components/ui/textarea"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { estimateTokens } from "@/lib/cjk-token-estimator"
+import { estimateTextTokens } from "@/lib/llm-context-budget"
 import { invalidateMemoryCache } from "@/lib/memory-runtime"
 import { EMPTY_MEMORY_REVISION, readMemory, StaleMemoryRevisionError, writeMemory } from "@/lib/memory-store"
 import { useAppStore } from "@/stores/app-store"
@@ -124,7 +124,7 @@ export function MemoryPanel() {
   }
 
   const tokenBudget = scope === "global" ? 600 : 1_000
-  const tokenCount = estimateTokens(draft)
+  const tokenCount = estimateTextTokens(draft)
   const tokenRatio = Math.min(100, Math.round((tokenCount / tokenBudget) * 100))
   const overBudget = tokenCount > tokenBudget
   const scopeDescription = scope === "global"

@@ -1,12 +1,19 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LlmConfig } from "@/stores/app-store"
 import type { StreamCallbacks } from "@/lib/llm-client"
-import { runConversation } from "@/lib/ai-tool-runner"
+import {
+  HARD_TOOL_ROUND_LIMIT,
+  runConversation,
+  TOOL_GLOBAL_CONCURRENCY,
+} from "@/lib/ai-tool-runner"
 import { LlmContextBudgetExceededError } from "@/lib/llm-context-budget"
 import { createAppError } from "@/lib/app-error"
+import { chatMessagesToLLM } from "@/stores/chat-store"
+import { getEffectiveInputTokenBudget } from "@/lib/llm-context-budget"
 
 const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
+  compactConversationMessages: vi.fn(),
 }))
 
 vi.mock("@/lib/llm-client", async () => {
@@ -16,6 +23,10 @@ vi.mock("@/lib/llm-client", async () => {
     streamChat: mocks.streamChat,
   }
 })
+
+vi.mock("@/lib/chat-context-compaction", () => ({
+  compactConversationMessages: mocks.compactConversationMessages,
+}))
 
 const config = {
   apiKeys: {
@@ -47,6 +58,49 @@ function readCall(id: string, path = "materials/a.md") {
 describe("ai-tool-runner", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.compactConversationMessages.mockImplementation(async ({ messages }) => messages.slice(-2))
+  })
+
+  it("compacts once and retries the same round after a context budget error", async () => {
+    let request = 0
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        request += 1
+        if (request === 1) {
+          callbacks.onError(new LlmContextBudgetExceededError(40_000, 30_000))
+        } else {
+          callbacks.onToken("done")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await expect(runConversation({
+      config,
+      messages: [{ role: "user", content: "long task" }],
+      tools: [],
+      executeToolCall: vi.fn(),
+    })).resolves.toMatchObject({ finishReason: "stop" })
+    expect(mocks.compactConversationMessages).toHaveBeenCalledOnce()
+    expect(mocks.streamChat).toHaveBeenCalledTimes(2)
+  })
+
+  it("does not compact the same round twice", async () => {
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onError(new LlmContextBudgetExceededError(40_000, 30_000))
+        callbacks.onDone()
+      },
+    )
+
+    await expect(runConversation({
+      config,
+      messages: [{ role: "user", content: "long task" }],
+      tools: [],
+      executeToolCall: vi.fn(),
+    })).rejects.toBeInstanceOf(LlmContextBudgetExceededError)
+    expect(mocks.compactConversationMessages).toHaveBeenCalledOnce()
+    expect(mocks.streamChat).toHaveBeenCalledTimes(2)
   })
 
   it("forces the configured tool choice only on the first round", async () => {
@@ -101,7 +155,7 @@ describe("ai-tool-runner", () => {
     })
 
     expect(content.join("")).toBe("前半段后半段")
-    expect(toolChoices).toEqual([undefined, "none"])
+    expect(toolChoices).toEqual([undefined, undefined])
     expect(result).toEqual({
       finishReason: "stop",
       autoContinued: true,
@@ -109,7 +163,7 @@ describe("ai-tool-runner", () => {
     })
   })
 
-  it("marks an answer incomplete when the single automatic continuation is also truncated", async () => {
+  it("marks an answer incomplete after two automatic continuations are also truncated", async () => {
     mocks.streamChat.mockImplementation(
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
         callbacks.onToken("partial")
@@ -125,7 +179,7 @@ describe("ai-tool-runner", () => {
       executeToolCall: vi.fn(async () => ""),
     })
 
-    expect(mocks.streamChat).toHaveBeenCalledTimes(2)
+    expect(mocks.streamChat).toHaveBeenCalledTimes(3)
     expect(result).toMatchObject({ autoContinued: true, incomplete: true })
   })
 
@@ -161,16 +215,18 @@ describe("ai-tool-runner", () => {
     })
   })
 
-  it("returns a DOOM_LOOP tool result on the third identical tool call", async () => {
-    let round = 0
+  it("returns a DOOM_LOOP tool result on the third identical call in one parallel round", async () => {
     const toolResults: string[] = []
     const executeToolCall = vi.fn(async () => "ok")
 
     mocks.streamChat.mockImplementation(
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
-        round += 1
-        if (round <= 3) {
-          callbacks.onToolCalls?.([readCall(`call-${round}`)])
+        if (executeToolCall.mock.calls.length === 0) {
+          callbacks.onToolCalls?.([
+            readCall("call-1"),
+            readCall("call-2"),
+            readCall("call-3"),
+          ])
           callbacks.onDone()
           return
         }
@@ -191,12 +247,13 @@ describe("ai-tool-runner", () => {
     })
 
     expect(executeToolCall).toHaveBeenCalledTimes(2)
-    expect(JSON.parse(toolResults[2])).toMatchObject({
+    const doomResult = toolResults.find((result) => result.includes("DOOM_LOOP"))
+    expect(JSON.parse(doomResult ?? "{}")).toMatchObject({
       error: "DOOM_LOOP",
     })
   })
 
-  it("does not automatically execute the same failed tool call twice", async () => {
+  it("allows one retry before blocking the same failed tool call", async () => {
     let round = 0
     const toolResults: string[] = []
     const toolErrors: string[] = []
@@ -207,7 +264,7 @@ describe("ai-tool-runner", () => {
     mocks.streamChat.mockImplementation(
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
         round += 1
-        if (round <= 2) {
+        if (round <= 3) {
           callbacks.onToolCalls?.([readCall(`call-${round}`, "materials/large.pdf")])
           callbacks.onDone()
           return
@@ -226,8 +283,8 @@ describe("ai-tool-runner", () => {
       onToolError: (_call, error) => toolErrors.push(error),
     })
 
-    expect(executeToolCall).toHaveBeenCalledTimes(1)
-    expect(toolErrors).toEqual(["OCR timeout"])
+    expect(executeToolCall).toHaveBeenCalledTimes(2)
+    expect(toolErrors).toEqual(["OCR timeout", "OCR timeout"])
     expect(JSON.parse(toolResults[0] ?? "{}")).toMatchObject({
       error: "REPEATED_TOOL_FAILURE",
     })
@@ -294,6 +351,71 @@ describe("ai-tool-runner", () => {
     expect(maxActive).toBeLessThanOrEqual(4)
   })
 
+  it("limits total concurrent calls across tool names to six", async () => {
+    let round = 0
+    let active = 0
+    let maxActive = 0
+    const calls = Array.from({ length: 12 }, (_, index) => ({
+      ...readCall(`global-call-${index}`, `materials/${index}.md`),
+      function: {
+        name: `tool_${index % 12}`,
+        arguments: JSON.stringify({ index }),
+      },
+    }))
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) callbacks.onToolCalls?.(calls)
+        else callbacks.onToken("done")
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "并行处理" }],
+      tools: [],
+      executeToolCall: async () => {
+        active += 1
+        maxActive = Math.max(maxActive, active)
+        await new Promise((resolve) => setTimeout(resolve, 5))
+        active -= 1
+        return "ok"
+      },
+    })
+
+    expect(maxActive).toBeLessThanOrEqual(TOOL_GLOBAL_CONCURRENCY)
+    expect(maxActive).toBeGreaterThan(4)
+  })
+
+  it("releases tool permits when the executing callback throws", async () => {
+    const calls = Array.from({ length: 5 }, (_, index) =>
+      readCall(`callback-call-${index}`, `materials/${index}.md`),
+    )
+    mocks.streamChat.mockImplementationOnce(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onToolCalls?.(calls)
+        callbacks.onDone()
+      },
+    )
+    const executeToolCall = vi.fn(async () => "ok")
+
+    await expect(runConversation({
+      config,
+      messages: [{ role: "user", content: "批量读取" }],
+      tools: [],
+      executeToolCall,
+      onToolExecuting: (_call, _round, index) => {
+        if (index <= 4) throw new Error("UI callback failed")
+      },
+    })).resolves.toMatchObject({ finishReason: "stop" })
+
+    await vi.waitFor(() => {
+      expect(executeToolCall).toHaveBeenCalledOnce()
+    })
+  })
+
   it("continues automatically after the five-round soft boundary", async () => {
     let round = 0
     const executeToolCall = vi.fn(async () => "ok")
@@ -325,7 +447,7 @@ describe("ai-tool-runner", () => {
     expect(onToolCallLimitExceeded).not.toHaveBeenCalled()
   })
 
-  it("executes fifteen tool rounds and then forces a final no-tool answer", async () => {
+  it("uses the thirty-round safety limit for small tool results", async () => {
     let round = 0
     const content: string[] = []
     const toolChoices: Array<unknown> = []
@@ -336,7 +458,7 @@ describe("ai-tool-runner", () => {
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks, options?: { toolChoice?: string }) => {
         toolChoices.push(options?.toolChoice)
         round += 1
-        if (round <= 15) {
+        if (round <= HARD_TOOL_ROUND_LIMIT) {
           callbacks.onToolCalls?.([readCall(`call-${round}`, `materials/${round}.md`)])
           callbacks.onDone()
           return
@@ -358,14 +480,43 @@ describe("ai-tool-runner", () => {
       onToolCallLimitExceeded,
     })
 
-    expect(executeToolCall).toHaveBeenCalledTimes(15)
+    expect(executeToolCall).toHaveBeenCalledTimes(HARD_TOOL_ROUND_LIMIT)
     expect(onToolCallLimitExceeded).toHaveBeenCalledTimes(1)
     expect(onToolCallLimitExceeded.mock.calls[0]?.[0]).toMatchObject({
-      hardLimit: 15,
+      hardLimit: HARD_TOOL_ROUND_LIMIT,
       reason: "hard_limit",
     })
-    expect(toolChoices.at(-1)).toBe("none")
+    expect(toolChoices.at(-1)).toBeUndefined()
     expect(content.join("")).toBe("基于已读取材料给出结论。")
+  })
+
+  it("stops on cumulative request tokens before the round safety limit", async () => {
+    let request = 0
+    const executeToolCall = vi.fn(async () => "案情".repeat(20_000))
+    const onToolCallLimitExceeded = vi.fn()
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        request += 1
+        if (request <= HARD_TOOL_ROUND_LIMIT) {
+          callbacks.onToolCalls?.([readCall(`large-${request}`, `materials/${request}.md`)])
+        } else {
+          callbacks.onToken("final")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "处理大量材料" }],
+      tools: [],
+      executeToolCall,
+      onToolCallLimitExceeded,
+    })
+
+    expect(executeToolCall.mock.calls.length).toBeLessThan(HARD_TOOL_ROUND_LIMIT)
+    expect(onToolCallLimitExceeded).toHaveBeenCalledOnce()
   })
 
   it("compacts large tool results before the next round", async () => {
@@ -396,5 +547,63 @@ describe("ai-tool-runner", () => {
 
     expect(nextRoundToolContent.length).toBeLessThan(100_000)
     expect(nextRoundToolContent).toContain('"truncated": true')
+  })
+
+  it("budgets active and rebuilt tool results byte-for-byte identically", async () => {
+    const results = ["甲方".repeat(40_000), "乙方".repeat(40_000)]
+    let activeToolMessages: Array<{ role: string; content: string; tool_call_id?: string }> = []
+    let round = 0
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, messages: typeof activeToolMessages, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([
+            readCall("same-1", "materials/1.md"),
+            readCall("same-2", "materials/2.md"),
+          ])
+        } else {
+          activeToolMessages = messages.filter((message) => message.role === "tool")
+          callbacks.onToken("done")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "读取两份材料" }],
+      tools: [],
+      executeToolCall: async (call) => results[call.id === "same-1" ? 0 : 1]!,
+    })
+
+    const rebuilt = chatMessagesToLLM([
+      {
+        id: "assistant-1",
+        role: "assistant",
+        content: "",
+        timestamp: 1,
+        conversationId: "conv",
+        toolCalls: [
+          {
+            id: "same-1",
+            name: "read_file",
+            arguments: { path: "materials/1.md", offset: 0, limit: 100 },
+            result: results[0],
+            startedAt: 1,
+            endedAt: 2,
+          },
+          {
+            id: "same-2",
+            name: "read_file",
+            arguments: { path: "materials/2.md", offset: 0, limit: 100 },
+            result: results[1],
+            startedAt: 1,
+            endedAt: 2,
+          },
+        ],
+      },
+    ], getEffectiveInputTokenBudget(config)).filter((message) => message.role === "tool")
+
+    expect(activeToolMessages).toEqual(rebuilt)
   })
 })

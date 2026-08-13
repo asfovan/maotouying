@@ -187,7 +187,12 @@ describe("use-chat-send helpers", () => {
     expect(formatToolStatusLabel("list_directory", JSON.stringify({ query: "付款" }))).toBe(
       "正在列出目录",
     )
-    expect(formatToolStatusLabel("unknown_tool", "{}")).toBe("正在 unknown_tool")
+    expect(formatToolStatusLabel("unknown_tool", JSON.stringify({ path: "合同.pdf" }))).toBe(
+      "正在执行工具：{\"path\":\"合同.pdf\"}",
+    )
+    expect(formatToolPreparingStatusLabel("unknown_tool", "{}")).toBe(
+      "正在准备执行工具：{}",
+    )
   })
 
   it("formats early tool preparation labels", () => {

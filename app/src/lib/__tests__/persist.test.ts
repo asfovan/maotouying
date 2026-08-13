@@ -277,6 +277,38 @@ describe("chat v3 persistence", () => {
     expect(snapshot[1]?.modelMeta).toBeUndefined()
   })
 
+  it("round-trips optional LLM usage and normalizes invalid legacy values", async () => {
+    const usageMessages = [
+      {
+        ...messages[0]!,
+        id: "assistant-with-usage",
+        role: "assistant" as const,
+        usage: { inputTokens: 123.9, outputTokens: 45.2 },
+      },
+      {
+        ...messages[0]!,
+        id: "assistant-with-invalid-usage",
+        role: "assistant" as const,
+        usage: { inputTokens: Number.NaN, outputTokens: -5 },
+      },
+    ]
+    mocks.readJsonFile.mockImplementation(async (path: string) => {
+      if (path.endsWith("conversations.json")) {
+        return { schemaVersion: 2, revision: "a", conversations }
+      }
+      return usageMessages
+    })
+
+    const loaded = await loadChatHistory("/cases/demo")
+    expect(loaded.messages[0]?.usage).toEqual({ inputTokens: 123, outputTokens: 45 })
+    expect(loaded.messages[1]?.usage).toEqual({ inputTokens: undefined, outputTokens: 0 })
+
+    mocks.readJsonFile.mockResolvedValue(null)
+    await saveChatHistory("/cases/demo", conversations, usageMessages)
+    const snapshot = (mocks.writeJsonFile.mock.calls[0]?.[1] as { messages: DisplayMessage[] }).messages
+    expect(snapshot[0]?.usage).toEqual({ inputTokens: 123, outputTokens: 45 })
+  })
+
   it("rejects an incomplete committed snapshot instead of returning empty chat", async () => {
     mocks.readJsonFile.mockImplementation(async (path: string) => {
       if (path.endsWith("conversations.json")) {

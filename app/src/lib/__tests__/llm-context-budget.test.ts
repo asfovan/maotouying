@@ -68,4 +68,25 @@ describe("llm-context-budget", () => {
       [{ role: "user", content: "案".repeat(40_000) }],
     )).toThrow(LlmContextBudgetExceededError)
   })
+
+  it("uses the latest assistant input usage as an anchor for later messages", () => {
+    const anchored = estimateChatRequestTokens([
+      { role: "user", content: "旧历史".repeat(10_000) },
+      { role: "assistant", content: "已处理", usage: { inputTokens: 2_000, outputTokens: 100 } },
+      { role: "user", content: "新增问题" },
+    ])
+    const fallback = estimateChatRequestTokens([
+      { role: "user", content: "旧历史".repeat(10_000) },
+      { role: "assistant", content: "已处理" },
+      { role: "user", content: "新增问题" },
+    ])
+
+    expect(anchored.total).toBeGreaterThan(2_000)
+    expect(anchored.total).toBeLessThan(fallback.total)
+  })
+
+  it("uses provider-specific CJK ratios", () => {
+    expect(estimateTextTokens("中华人民共和国", "openai"))
+      .toBeGreaterThan(estimateTextTokens("中华人民共和国", "deepseek"))
+  })
 })

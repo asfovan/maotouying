@@ -1,13 +1,16 @@
-import { streamChat, type ChatMessage, type ToolDefinition } from "@/lib/llm-client"
+import type { ChatMessage, ToolDefinition } from "@/lib/llm-client"
+import { streamChatWithRetry } from "@/lib/llm-retry"
 import { isLlmAccessError } from "@/lib/llm-access"
 import {
   CHAT_COMPACTION_TARGET_RATIO,
   CHAT_COMPACTION_TRIGGER_RATIO,
   MAX_COMPACTION_SUMMARY_TOKENS,
+  LlmContextBudgetExceededError,
   estimateChatRequestTokens,
   estimateTextTokens,
   getEffectiveInputTokenBudget,
 } from "@/lib/llm-context-budget"
+import { budgetToolResultsForLlm } from "@/lib/tool-result-budget"
 import { normalizeModel } from "@/lib/zhenguo-models"
 import type { LlmConfig } from "@/stores/app-store"
 import {
@@ -46,21 +49,59 @@ interface DisplayTurn {
   messages: DisplayMessage[]
 }
 
+interface ChatTurn {
+  messages: ChatMessage[]
+}
+
 function splitIntoTurns(messages: readonly DisplayMessage[]): DisplayTurn[] {
   const turns: DisplayTurn[] = []
   let current: DisplayMessage[] = []
+  let pendingSystem: DisplayMessage[] = []
 
   for (const message of messages) {
-    if (message.role === "system") continue
+    if (message.role === "system") {
+      if (current.length > 0) current.push(message)
+      else pendingSystem.push(message)
+      continue
+    }
     if (message.role === "user") {
       if (current.length > 0) turns.push({ messages: current })
+      current = [...pendingSystem, message]
+      pendingSystem = []
+    } else if (current.length > 0 || pendingSystem.length > 0) {
+      current = [...pendingSystem, ...current, message]
+      pendingSystem = []
+    }
+  }
+  if (current.length === 0 && pendingSystem.length > 0) current = pendingSystem
+  if (current.length > 0) turns.push({ messages: current })
+  return turns
+}
+
+function splitChatTurns(messages: readonly ChatMessage[]): {
+  leadingSystem: ChatMessage[]
+  turns: ChatTurn[]
+} {
+  const leadingSystem: ChatMessage[] = []
+  const turns: ChatTurn[] = []
+  let current: ChatMessage[] = []
+  let seenConversation = false
+
+  for (const message of messages) {
+    if (!seenConversation && message.role === "system") {
+      leadingSystem.push(message)
+      continue
+    }
+    seenConversation = true
+    if (message.role === "user" && current.length > 0) {
+      turns.push({ messages: current })
       current = [message]
-    } else if (current.length > 0) {
+    } else {
       current.push(message)
     }
   }
   if (current.length > 0) turns.push({ messages: current })
-  return turns
+  return { leadingSystem, turns }
 }
 
 function flattenTurns(turns: readonly DisplayTurn[]): DisplayMessage[] {
@@ -78,8 +119,13 @@ function messagesAfterCheckpoint(
   return index >= 0 ? messages.slice(index + 1) : [...messages]
 }
 
-function serializeSummarySource(messages: readonly DisplayMessage[]): string {
-  return chatMessagesToLLM([...messages])
+function serializeSummarySource(
+  messages: readonly DisplayMessage[],
+  effectiveInputTokens: number,
+): string {
+  return chatMessagesToLLM([...messages], effectiveInputTokens, {
+    includeDisplaySystemMessages: true,
+  })
     .map((message) => {
       if (message.role === "tool") {
         return `[工具结果 ${message.tool_call_id ?? "unknown"}]\n${message.content}`
@@ -92,7 +138,7 @@ function serializeSummarySource(messages: readonly DisplayMessage[]): string {
         .filter(Boolean)
         .join("\n")
       return [
-        `[${message.role === "user" ? "用户" : "助手"}]`,
+        `[${message.role === "user" ? "用户" : message.role === "system" ? "系统提示" : "助手"}]`,
         message.content,
         thinking ? `[推理摘要]\n${thinking}` : "",
         toolCalls ? `[工具调用]\n${toolCalls}` : "",
@@ -133,6 +179,146 @@ function splitTextByTokenBudget(text: string, maxTokens: number): string[] {
   return chunks
 }
 
+function serializeChatMessages(messages: readonly ChatMessage[]): string {
+  return messages.map((message) => {
+    const toolCalls = (message.tool_calls ?? [])
+      .map((call) => `${call.function.name}(${call.function.arguments})`)
+      .join("\n")
+    return [
+      `[${message.role}]`,
+      message.content,
+      toolCalls ? `[工具调用]\n${toolCalls}` : "",
+    ].filter(Boolean).join("\n")
+  }).join("\n\n")
+}
+
+function rebudgetChatToolMessages(
+  messages: readonly ChatMessage[],
+  effectiveInputTokens: number,
+): ChatMessage[] {
+  const entries = messages.flatMap((message, index) => message.role === "tool"
+    ? [{
+        key: `${message.tool_call_id ?? "tool"}:${index}`,
+        toolName: "historical_tool",
+        result: message.content,
+      }]
+    : [])
+  const budgeted = budgetToolResultsForLlm(entries, effectiveInputTokens)
+  return messages.map((message, index) => {
+    if (message.role !== "tool") return message
+    const key = `${message.tool_call_id ?? "tool"}:${index}`
+    return { ...message, content: budgeted.get(key) ?? message.content }
+  })
+}
+
+async function requestChatSummary(
+  config: LlmConfig,
+  sourceMessages: readonly ChatMessage[],
+  signal?: AbortSignal,
+): Promise<string> {
+  const effectiveBudget = getEffectiveInputTokenBudget(config)
+  const chunks = splitTextByTokenBudget(
+    serializeChatMessages(sourceMessages),
+    Math.max(4_000, Math.floor(effectiveBudget * SUMMARY_INPUT_RATIO)),
+  )
+  let summary = ""
+  for (const [index, chunk] of chunks.entries()) {
+    let content = ""
+    let streamError: Error | null = null
+    let finishReason: "stop" | "tool_calls" | "length" | null = null
+    await streamChatWithRetry(
+      config,
+      [
+        { role: "system", content: SUMMARY_SYSTEM_PROMPT },
+        {
+          role: "user",
+          content: [
+            summary ? `<previous_summary>\n${summary}\n</previous_summary>` : "<previous_summary>无</previous_summary>",
+            `<new_history_part index="${index + 1}" total="${chunks.length}">\n${chunk}\n</new_history_part>`,
+            "请合并为一份完整替代摘要。",
+          ].join("\n\n"),
+        },
+      ],
+      {
+        onToken: (token) => { content += token },
+        onDone: () => {},
+        onError: (error) => { streamError = error },
+        onFinishReason: (reason) => { finishReason = reason },
+      },
+      {
+        signal,
+        maxOutputTokens: Math.min(MAX_COMPACTION_SUMMARY_TOKENS, Math.floor(effectiveBudget * 0.08)),
+        reasoningMode: "minimal",
+      },
+    )
+    if (streamError) throw streamError
+    if (finishReason === "length" || !content.trim()) {
+      throw new Error("上下文压缩摘要未完整生成")
+    }
+    summary = content.trim()
+  }
+  return summary
+}
+
+export async function compactConversationMessages({
+  config,
+  messages,
+  tools,
+  signal,
+}: {
+  config: LlmConfig
+  messages: ChatMessage[]
+  tools: ToolDefinition[]
+  signal?: AbortSignal
+}): Promise<ChatMessage[]> {
+  const effectiveBudget = getEffectiveInputTokenBudget(config)
+  const targetTokens = Math.floor(effectiveBudget * CHAT_COMPACTION_TARGET_RATIO)
+  if (estimateChatRequestTokens(messages, tools, config.selectedProvider).total <= targetTokens) {
+    return messages
+  }
+
+  const { leadingSystem, turns } = splitChatTurns(messages)
+  const recentCount = Math.min(2, turns.length)
+  const sourceTurns = turns.slice(0, Math.max(0, turns.length - recentCount))
+  let retainedTurns = turns.slice(sourceTurns.length)
+  if (sourceTurns.length === 0) {
+    const rebudgeted = rebudgetChatToolMessages(messages, Math.floor(effectiveBudget * 0.25))
+    const estimate = estimateChatRequestTokens(rebudgeted, tools, config.selectedProvider).total
+    if (estimate > effectiveBudget) {
+      throw new LlmContextBudgetExceededError(estimate, effectiveBudget)
+    }
+    return rebudgeted
+  }
+
+  const summary = await requestChatSummary(
+    config,
+    sourceTurns.flatMap((turn) => turn.messages),
+    signal,
+  )
+  let compacted = [
+    ...leadingSystem,
+    ...summaryMessages(summary),
+    ...retainedTurns.flatMap((turn) => turn.messages),
+  ]
+  while (
+    retainedTurns.length > 1
+    && estimateChatRequestTokens(compacted, tools, config.selectedProvider).total > targetTokens
+  ) {
+    retainedTurns = retainedTurns.slice(1)
+    compacted = [
+      ...leadingSystem,
+      ...summaryMessages(summary),
+      ...retainedTurns.flatMap((turn) => turn.messages),
+    ]
+  }
+  compacted = rebudgetChatToolMessages(compacted, Math.floor(effectiveBudget * 0.5))
+  const estimate = estimateChatRequestTokens(compacted, tools, config.selectedProvider).total
+  if (estimate > effectiveBudget) {
+    throw new LlmContextBudgetExceededError(estimate, effectiveBudget)
+  }
+  return compacted
+}
+
 async function requestIncrementalSummary(
   config: LlmConfig,
   previousSummary: string,
@@ -142,7 +328,7 @@ async function requestIncrementalSummary(
 ): Promise<string> {
   const effectiveBudget = getEffectiveInputTokenBudget(config)
   const sourceBudget = Math.max(4_000, Math.floor(effectiveBudget * SUMMARY_INPUT_RATIO))
-  const source = serializeSummarySource(sourceMessages)
+  const source = serializeSummarySource(sourceMessages, effectiveBudget)
   const chunks = splitTextByTokenBudget(source, sourceBudget)
   let summary = previousSummary
 
@@ -159,7 +345,7 @@ async function requestIncrementalSummary(
       "请合并旧摘要和本段历史，输出一份完整替代摘要。",
     ].join("\n\n")
 
-    await streamChat(
+    await streamChatWithRetry(
       config,
       [
         { role: "system", content: SUMMARY_SYSTEM_PROMPT },
@@ -198,11 +384,14 @@ function buildRequestMessages(
   systemMessages: readonly ChatMessage[],
   summary: string,
   recentMessages: readonly DisplayMessage[],
+  effectiveInputTokens: number,
 ): ChatMessage[] {
   return [
     ...systemMessages,
     ...summaryMessages(summary),
-    ...chatMessagesToLLM([...recentMessages]),
+    ...chatMessagesToLLM([...recentMessages], effectiveInputTokens, {
+      includeDisplaySystemMessages: true,
+    }),
   ]
 }
 
@@ -214,15 +403,26 @@ function trimTurnsToBudget(
   targetTokens: number,
   hardTokens: number,
   minimumTurns: number,
+  effectiveInputTokens: number,
 ): DisplayTurn[] {
   let retained = [...turns]
   while (retained.length > Math.max(1, minimumTurns)) {
-    const candidate = buildRequestMessages(systemMessages, summary, flattenTurns(retained))
+    const candidate = buildRequestMessages(
+      systemMessages,
+      summary,
+      flattenTurns(retained),
+      effectiveInputTokens,
+    )
     if (estimateChatRequestTokens(candidate, tools).total <= targetTokens) break
     retained = retained.slice(1)
   }
   while (retained.length > 1) {
-    const candidate = buildRequestMessages(systemMessages, summary, flattenTurns(retained))
+    const candidate = buildRequestMessages(
+      systemMessages,
+      summary,
+      flattenTurns(retained),
+      effectiveInputTokens,
+    )
     if (estimateChatRequestTokens(candidate, tools).total <= hardTokens) break
     retained = retained.slice(1)
   }
@@ -262,10 +462,15 @@ export async function prepareChatContext({
   const currentSummary = usableCheckpoint?.summary ?? ""
   const uncompressedMessages = [
     ...systemMessages,
-    ...chatMessagesToLLM(displayMessages),
+    ...chatMessagesToLLM(displayMessages, effectiveBudget),
   ]
   const estimatedBefore = estimateChatRequestTokens(uncompressedMessages, tools).total
-  const initialMessages = buildRequestMessages(systemMessages, currentSummary, currentMessages)
+  const initialMessages = buildRequestMessages(
+    systemMessages,
+    currentSummary,
+    currentMessages,
+    effectiveBudget,
+  )
   const initialEstimate = estimateChatRequestTokens(initialMessages, tools).total
 
   if (initialEstimate <= effectiveBudget * CHAT_COMPACTION_TRIGGER_RATIO) {
@@ -288,6 +493,13 @@ export async function prepareChatContext({
   const targetTokens = Math.floor(effectiveBudget * CHAT_COMPACTION_TARGET_RATIO)
 
   if (sourceTurns.length === 0) {
+    const reducedBudget = Math.max(1, Math.floor(effectiveBudget * 0.25))
+    let fallbackMessages = buildRequestMessages(
+      systemMessages,
+      currentSummary,
+      flattenTurns(retainedTurns),
+      reducedBudget,
+    )
     retainedTurns = trimTurnsToBudget(
       systemMessages,
       currentSummary,
@@ -295,24 +507,30 @@ export async function prepareChatContext({
       tools,
       targetTokens,
       effectiveBudget,
-      minimumKeep,
+      1,
+      reducedBudget,
     )
-    const fallbackMessages = buildRequestMessages(
+    fallbackMessages = buildRequestMessages(
       systemMessages,
       currentSummary,
       flattenTurns(retainedTurns),
+      reducedBudget,
     )
-    fallbackMessages.splice(systemMessages.length, 0, {
-      role: "system",
-      content: "本次请求因近期单轮内容过长，已按完整对话轮次省略更早内容；本地原始消息未删除。",
-    })
+    const fallbackEstimate = estimateChatRequestTokens(
+      fallbackMessages,
+      tools,
+      config.selectedProvider,
+    ).total
+    if (fallbackEstimate > effectiveBudget) {
+      throw new LlmContextBudgetExceededError(fallbackEstimate, effectiveBudget)
+    }
     return {
       messages: fallbackMessages,
       generationMeta: {
         contextCompacted: true,
         compactionFallback: true,
         estimatedInputTokensBefore: estimatedBefore,
-        estimatedInputTokensAfter: estimateChatRequestTokens(fallbackMessages, tools).total,
+        estimatedInputTokensAfter: fallbackEstimate,
       },
     }
   }
@@ -339,9 +557,15 @@ export async function prepareChatContext({
       tools,
       targetTokens,
       effectiveBudget,
-      minimumKeep,
+      1,
+      effectiveBudget,
     )
-    const messages = buildRequestMessages(systemMessages, summary, flattenTurns(retainedTurns))
+    const messages = buildRequestMessages(
+      systemMessages,
+      summary,
+      flattenTurns(retainedTurns),
+      effectiveBudget,
+    )
     const now = Date.now()
     const nextCheckpoint: ChatCompactionCheckpoint = {
       schemaVersion: 1,
@@ -376,12 +600,14 @@ export async function prepareChatContext({
       tools,
       targetTokens,
       effectiveBudget,
-      minimumKeep,
+      1,
+      effectiveBudget,
     )
     const messages = buildRequestMessages(
       systemMessages,
       currentSummary,
       flattenTurns(retainedTurns),
+      effectiveBudget,
     )
     messages.splice(systemMessages.length, 0, {
       role: "system",
