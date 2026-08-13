@@ -1,11 +1,15 @@
 import { Button } from "@/components/ui/button"
-import type { ReactNode } from "react"
+import { useMemo, useRef, type ReactNode } from "react"
 import { List } from "lucide-react"
+import { ContextUsageRing } from "@/components/chat/context-usage-ring"
 import { LlmModelSelector } from "@/components/llm/llm-model-selector"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { deriveChatContextUsage } from "@/lib/chat-context-usage"
+import type { ChatContextBudget } from "@/lib/llm-context-budget"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import type { LlmConfig } from "@/stores/app-store"
+import { useChatStore } from "@/stores/chat-store"
 
 interface ChatModelToolbarProps {
   action?: ReactNode
@@ -61,6 +65,36 @@ export function ChatModelToolbar({
 }: ChatModelToolbarProps) {
   const chatMentionMultiSelect = useAppStore((state) => state.chatMentionMultiSelect)
   const setChatMentionMultiSelect = useAppStore((state) => state.setChatMentionMultiSelect)
+  const activeConversationId = useChatStore((state) => state.activeConversationId)
+  const allMessages = useChatStore((state) => state.messages)
+  const isStreaming = useChatStore((state) => state.isStreaming)
+  const { selectedProvider, selectedModel, maxInputContextTokens } = config
+
+  // Recomputing walks the whole history through the tool-result budget, so the
+  // last value is held while a turn streams and refreshed once it settles.
+  const lastBudgetRef = useRef<ChatContextBudget | null>(null)
+  const contextBudget = useMemo(() => {
+    if (isStreaming && lastBudgetRef.current) {
+      return lastBudgetRef.current
+    }
+    const activeMessages = activeConversationId
+      ? allMessages.filter((message) => message.conversationId === activeConversationId)
+      : []
+    const budget = deriveChatContextUsage(activeMessages, {
+      selectedProvider,
+      selectedModel,
+      maxInputContextTokens,
+    })
+    lastBudgetRef.current = budget
+    return budget
+  }, [
+    isStreaming,
+    activeConversationId,
+    allMessages,
+    selectedProvider,
+    selectedModel,
+    maxInputContextTokens,
+  ])
 
   return (
     <LlmModelSelector
@@ -69,6 +103,12 @@ export function ChatModelToolbar({
       onChange={onChange}
       trailingContent={
         <div className="ml-auto inline-flex shrink-0 items-center gap-1">
+          <ContextUsageRing
+            usageRatio={contextBudget.usageRatio}
+            estimatedInputTokens={contextBudget.estimatedInputTokens}
+            effectiveInputTokens={contextBudget.effectiveInputTokens}
+          />
+
           <ToolbarIconButton
             active={chatMentionMultiSelect}
             ariaLabel={chatMentionMultiSelect ? "关闭多选引用" : "开启多选引用"}
