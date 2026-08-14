@@ -52,6 +52,11 @@
   min-width: 0;
   min-height: 100%;
   padding: 24px 28px 160px;
+  /* GLM-OCR 的整理稿含 <table border="1"> 这类 raw HTML，Milkdown 会把它降级成
+     inline html 文本节点而非表格；工程量清单这类纯数字长行没有天然断点，
+     不给内容区兜底断词就会横向撑破编辑器。 */
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .zhenguo-milkdown-editor .milkdown .ProseMirror .tableWrapper,
