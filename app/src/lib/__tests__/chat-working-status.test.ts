@@ -6,15 +6,15 @@ import {
 } from "@/lib/chat-working-status"
 
 describe("chat working status helpers", () => {
-  it("formats elapsed seconds for compact status display", () => {
-    expect(formatWorkingElapsed(0)).toBe("0s")
-    expect(formatWorkingElapsed(9.8)).toBe("9s")
-    expect(formatWorkingElapsed(80)).toBe("1m20s")
-    expect(formatWorkingElapsed(3723)).toBe("1h02m03s")
+  it("formats elapsed seconds in Chinese for the status line", () => {
+    expect(formatWorkingElapsed(0)).toBe("0 秒")
+    expect(formatWorkingElapsed(9.8)).toBe("9 秒")
+    expect(formatWorkingElapsed(80)).toBe("1 分 20 秒")
+    expect(formatWorkingElapsed(3723)).toBe("1 小时 2 分")
   })
 
   it("clamps invalid negative elapsed time", () => {
-    expect(formatWorkingElapsed(-3)).toBe("0s")
+    expect(formatWorkingElapsed(-3)).toBe("0 秒")
   })
 
   it("shows at most four parallel statuses plus a remaining count", () => {

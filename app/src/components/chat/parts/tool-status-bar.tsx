@@ -1,26 +1,19 @@
-import { AlertTriangle, CheckCircle2, ChevronDown, Loader2, Wrench } from "lucide-react"
-import {
-  Marker,
-  MarkerContent,
-  MarkerIcon,
-} from "@/components/ui/marker"
+import { Wrench } from "lucide-react"
+import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import type { MessagePart } from "@/lib/message-parts"
-import { cn } from "@/lib/utils"
 
 interface ToolStatusBarProps {
   part: Extract<MessagePart, { type: "tool" }>
 }
 
-function getToolLabel(part: Extract<MessagePart, { type: "tool" }>): string {
-  if (part.titleOverride) {
-    return part.titleOverride
-  }
+type ToolPart = Extract<MessagePart, { type: "tool" }>
 
+function getToolLabel(part: ToolPart): string {
   switch (part.name) {
     case "read_file":
       return "正在读取文件"
     case "list_directory":
-      return "正在列出目录"
+      return "正在读取目录"
     case "search_in_directory":
       return "正在搜索材料"
     case "write_text_file":
@@ -36,9 +29,9 @@ function getToolLabel(part: Extract<MessagePart, { type: "tool" }>): string {
     case "run_batch_analysis":
       return "正在批量分析案件材料"
     case "read_memory":
-      return "正在读取记忆文件"
+      return "正在读取记忆"
     case "write_memory":
-      return "正在维护记忆文件"
+      return "正在维护记忆"
     case "write_docx_file":
       return "正在生成文书"
     case "read_by_ref":
@@ -46,15 +39,11 @@ function getToolLabel(part: Extract<MessagePart, { type: "tool" }>): string {
     case "web_search":
       return "正在联网搜索"
     default:
-      return part.argumentsSummary
-        ? `正在执行工具：${part.argumentsSummary}`
-        : "正在执行工具"
+      return "正在执行工具"
   }
 }
 
-function getCompletedToolName(part: Extract<MessagePart, { type: "tool" }>): string {
-  if (part.titleOverride) return part.titleOverride
-
+function getCompletedToolName(part: ToolPart): string {
   switch (part.name) {
     case "read_file":
       return "文件读取"
@@ -96,50 +85,39 @@ function formatBytes(bytes?: number): string | null {
   return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
+export function formatToolDuration(durationMs?: number): string | null {
+  if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) return null
+  if (durationMs < 1000) return `${Math.round(durationMs)} 毫秒`
+  const seconds = durationMs / 1000
+  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} 秒`
+  const minutes = Math.floor(seconds / 60)
+  return `${minutes} 分 ${Math.round(seconds % 60)} 秒`
+}
+
 export function ToolStatusBar({ part }: ToolStatusBarProps) {
   if (part.status === "completed") {
-    const resultSize = formatBytes(part.resultBytes)
+    const summary = part.argumentsSummary?.trim()
     return (
-      <details className="w-fit min-w-56 text-xs text-muted-foreground">
-        <summary className="flex cursor-pointer list-none items-center gap-2 rounded-md py-1.5 [&::-webkit-details-marker]:hidden">
-          <CheckCircle2 className="size-3.5 shrink-0 text-emerald-600" aria-hidden="true" />
-          <span className="font-medium text-foreground/80">{getCompletedToolName(part)}</span>
-          {part.argumentsSummary ? (
-            <span className="max-w-80 truncate" title={part.argumentsSummary}>
-              {part.argumentsSummary}
-            </span>
-          ) : null}
-          {resultSize ? <span className="shrink-0 tabular-nums">{resultSize}</span> : null}
-          <ChevronDown className="size-3 shrink-0" aria-hidden="true" />
-        </summary>
-        <div className="ml-5 border-l border-border pl-3 py-1 text-[11px]">
-          工具调用已完成；展开项保留本次调用摘要。
-        </div>
-      </details>
+      <ChatProcessLine
+        status="completed"
+        title={`${getCompletedToolName(part)}已完成`}
+        meta={[summary, formatBytes(part.resultBytes), formatToolDuration(part.durationMs)]}
+      >
+        {/* Only worth expanding when the header had to truncate the arguments. */}
+        {summary && summary.length > 32 ? (
+          <p className="break-words">{summary}</p>
+        ) : null}
+      </ChatProcessLine>
     )
   }
 
   const isError = part.status === "error"
   return (
-    <Marker
-      variant="border"
-      role={isError ? "alert" : "status"}
-      aria-live={isError ? "assertive" : "polite"}
-      className={cn(
-        "w-fit min-w-56 pb-1.5 text-xs",
-        isError ? "border-destructive/25 text-destructive" : "text-muted-foreground",
-      )}
-    >
-      <MarkerIcon className="size-3.5">
-        {isError ? (
-          <AlertTriangle className="size-3.5" />
-        ) : part.status === "running" ? (
-          <Loader2 className="size-3.5 animate-spin" />
-        ) : (
-          <Wrench className="size-3.5" />
-        )}
-      </MarkerIcon>
-      <MarkerContent>{isError ? `${getCompletedToolName(part)}调用失败` : getToolLabel(part)}</MarkerContent>
-    </Marker>
+    <ChatProcessLine
+      status={isError ? "error" : "running"}
+      icon={part.status === "pending" ? Wrench : undefined}
+      title={isError ? `${getCompletedToolName(part)}失败` : getToolLabel(part)}
+      meta={[part.argumentsSummary]}
+    />
   )
 }

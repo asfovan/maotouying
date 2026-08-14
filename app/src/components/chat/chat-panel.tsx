@@ -7,6 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { useChatStore, type DisplayMessage } from "@/stores/chat-store"
 import { useChatSend } from "@/lib/use-chat-send"
+import { cn } from "@/lib/utils"
 import { formatWorkingElapsed, limitStreamingStatusLines } from "@/lib/chat-working-status"
 import { ChatInput } from "./chat-input"
 import { ChatMessage, StreamingMessage } from "./chat-message"
@@ -85,6 +86,16 @@ export function ChatPanel() {
     () => getChatDateMarkerVisibility(activeMessages),
     [activeMessages],
   )
+  // A tool round and the answer that follows it are stored as separate assistant
+  // messages; back to back they are one reply, so only the first carries a header.
+  const turnContinuation = useMemo(
+    () => activeMessages.map((message, index) => (
+      message.role === "assistant" && activeMessages[index - 1]?.role === "assistant"
+    )),
+    [activeMessages],
+  )
+  // The live block is part of that same reply whenever the turn already emitted one.
+  const streamingIsTurnContinuation = activeMessages[activeMessages.length - 1]?.role === "assistant"
   const isActiveConversationStreaming = isStreaming
     && streamingConversationId !== null
     && streamingConversationId === activeConversationId
@@ -111,7 +122,7 @@ export function ChatPanel() {
     ? Math.max(0, Math.floor((timerNow - streamingStartedAt) / 1000))
     : 0
   const workingStatusText = isActiveConversationStreaming && streamingStartedAt
-    ? `working... ${formatWorkingElapsed(workingElapsedSeconds)}`
+    ? `已用时 ${formatWorkingElapsed(workingElapsedSeconds)}`
     : null
 
   const handleAtBottomStateChange = useCallback((atBottom: boolean) => {
@@ -209,13 +220,19 @@ export function ChatPanel() {
   const renderVirtualItem = useCallback((_index: number, item: VirtualChatItem) => {
     if (item.kind === "streaming") {
       return (
-        <div className="mx-auto w-full max-w-6xl px-4 pb-7 sm:px-6">
+        <div
+          className={cn(
+            "mx-auto w-full max-w-6xl px-4 sm:px-6",
+            streamingIsTurnContinuation ? "pb-2" : "pb-7",
+          )}
+        >
           <StreamingMessage
             content={streamingContent}
             thinkingBlocks={streamingThinkingBlocks}
             statusLines={statusLines}
             workingStatusText={workingStatusText}
             modelMeta={streamingModelMeta}
+            isTurnContinuation={streamingIsTurnContinuation}
           />
         </div>
       )
@@ -229,8 +246,9 @@ export function ChatPanel() {
     }
 
     const { message, messageIndex } = item
+    const isContinuation = turnContinuation[messageIndex] ?? false
     return (
-      <div className="mx-auto w-full max-w-6xl px-4 pb-7 sm:px-6">
+      <div className={cn("mx-auto w-full max-w-6xl px-4 sm:px-6", isContinuation ? "pb-2" : "pb-7")}>
         <div className={message.role === "user" ? "space-y-3" : undefined}>
           {roundDateMarkerVisibility[messageIndex] ? (
             <ChatRoundDate timestamp={message.timestamp} />
@@ -238,6 +256,7 @@ export function ChatPanel() {
           <ChatMessage
             message={message}
             isLastAssistant={message.id === lastAssistantId}
+            isTurnContinuation={isContinuation}
             onRegenerate={llmAccess.allowed ? handleRegenerate : undefined}
             onContinue={llmAccess.allowed ? handleContinue : undefined}
             onSaved={handleSaved}
@@ -254,8 +273,10 @@ export function ChatPanel() {
     roundDateMarkerVisibility,
     statusLines,
     streamingContent,
+    streamingIsTurnContinuation,
     streamingModelMeta,
     streamingThinkingBlocks,
+    turnContinuation,
     workingStatusText,
   ])
 

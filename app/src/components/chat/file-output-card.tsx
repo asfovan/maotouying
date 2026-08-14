@@ -1,6 +1,9 @@
-import { AlertTriangle, FileText } from "lucide-react"
+import { FileText } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
+import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import type { ToolCallRecord } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import type { MessagePart } from "@/lib/message-parts"
@@ -57,26 +60,15 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
   const error = toolCall?.error || result?.error
 
   if (toolCall && !toolCall.endedAt) {
-    return (
-      <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm dark:bg-muted">
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <FileText className="h-4 w-4" />
-          <span>正在生成文本产出物</span>
-        </div>
-      </div>
-    )
+    return <ChatProcessLine status="running" title="正在生成文本产出物" />
   }
 
   if (error) {
     const displayError = formatAppErrorDetail(toAppError(result?.message ?? error))
     return (
-      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
-        <div className="flex items-center gap-2 font-medium text-destructive">
-          <AlertTriangle className="h-4 w-4" />
-          <span>文本产出物生成失败</span>
-        </div>
-        <p className="mt-2 break-words text-muted-foreground">{displayError}</p>
-      </div>
+      <ChatResultCard icon={FileText} title="文本产出物生成失败" tone="error">
+        <p className="break-words text-muted-foreground">{displayError}</p>
+      </ChatResultCard>
     )
   }
 
@@ -84,34 +76,22 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
   const displayPath = result?.relativePath ?? result?.outputPath ?? "未返回路径"
 
   return (
-    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-2 font-medium">
-            <FileText className="h-4 w-4 text-emphasis" />
-            <span>{result?.mode === "overwrite_draft" ? "已覆盖草稿" : "已生成草稿"}</span>
-            <Badge variant="success" size="xs">{formatBytes(result?.bytesWritten)}</Badge>
-          </div>
-          {result?.summary ? (
-            <p className="text-muted-foreground">{result.summary}</p>
-          ) : null}
-        </div>
-        {targetPath ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            onClick={() => {
-              openFileTab(targetPath)
-            }}
-          >
-            打开
-          </Button>
-        ) : null}
-      </div>
-      <p className="mt-2 break-all rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-2 py-1 font-mono text-xs text-muted-foreground dark:bg-background">
-        {displayPath}
-      </p>
-    </div>
+    <ChatResultCard
+      icon={FileText}
+      title={result?.mode === "overwrite_draft" ? "已覆盖草稿" : "已生成草稿"}
+      headerMeta={<Badge variant="success" size="xs">{formatBytes(result?.bytesWritten)}</Badge>}
+      subtitle={result?.summary}
+      actions={targetPath ? (
+        <Button type="button" variant="outline" size="sm" onClick={() => openFileTab(targetPath)}>
+          打开
+        </Button>
+      ) : null}
+    >
+      <ChatFileRef
+        path={displayPath}
+        showFullPath
+        onOpen={targetPath ? () => openFileTab(targetPath) : undefined}
+      />
+    </ChatResultCard>
   )
 }

@@ -5,16 +5,14 @@ export function formatWorkingElapsed(totalSeconds: number): string {
   const seconds = normalizedSeconds % 60
 
   if (hours > 0) {
-    return `${hours}h${minutes.toString().padStart(2, "0")}m${seconds
-      .toString()
-      .padStart(2, "0")}s`
+    return `${hours} 小时 ${minutes} 分`
   }
 
   if (minutes > 0) {
-    return `${minutes}m${seconds.toString().padStart(2, "0")}s`
+    return `${minutes} 分 ${seconds} 秒`
   }
 
-  return `${seconds}s`
+  return `${seconds} 秒`
 }
 
 export function limitStreamingStatusLines(

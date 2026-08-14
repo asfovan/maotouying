@@ -1,5 +1,7 @@
 import { BrainCircuit, CheckCircle2 } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import type { MessagePart } from "@/lib/message-parts"
 import type { ToolCallRecord } from "@/stores/chat-store"
 
@@ -29,23 +31,26 @@ export function MemoryUpdateCard({
   const updatedAt = result.updatedAt ? new Date(result.updatedAt).toLocaleString("zh-CN") : null
 
   return (
-    <div className="space-y-2 rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <div className="flex items-center gap-2 font-medium">
-            <BrainCircuit className="size-4 text-emphasis" aria-hidden="true" />
-            <span>记忆已更新</span>
-            <Badge variant="success" size="xs"><CheckCircle2 />已写入</Badge>
-            <Badge variant="neutral" size="xs">{global ? "全局记忆" : "案件记忆"}</Badge>
-          </div>
-          <p className="text-xs text-muted-foreground">{result.summary || "AI 已维护 Markdown 记忆文件"}</p>
-        </div>
-        {updatedAt ? <span className="text-xs text-muted-foreground">{updatedAt}</span> : null}
+    <ChatResultCard
+      icon={BrainCircuit}
+      title="记忆已更新"
+      headerMeta={
+        <>
+          <Badge variant="success" size="xs"><CheckCircle2 />已写入</Badge>
+          <Badge variant="neutral" size="xs">{global ? "全局记忆" : "案件记忆"}</Badge>
+        </>
+      }
+      subtitle={
+        <>
+          {result.summary || "AI 已维护 Markdown 记忆文件"}
+          {updatedAt ? <span className="ml-2 opacity-80">{updatedAt}</span> : null}
+        </>
+      }
+    >
+      <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+        <ChatFileRef path={result.path} showFullPath />
+        <span className="tabular-nums">revision {result.revision.slice(0, 12)}</span>
       </div>
-      <div className="rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-2.5 py-2 text-xs text-muted-foreground dark:bg-background">
-        <p className="break-all font-mono">{result.path}</p>
-        <p className="mt-1">revision {result.revision.slice(0, 12)}</p>
-      </div>
-    </div>
+    </ChatResultCard>
   )
 }

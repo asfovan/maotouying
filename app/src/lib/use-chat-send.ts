@@ -21,7 +21,6 @@ import { canRegisterToolResultRef, registerToolResultRef } from "@/lib/tool-resu
 import { useAppStore } from "@/stores/app-store"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { showToast } from "@/stores/toast-store"
-import { useToolBudgetDialogStore } from "@/stores/tool-budget-dialog-store"
 import {
   createPermissionDeniedToolResult,
   usePermissionStore,
@@ -144,8 +143,30 @@ export function cancelActiveChatForConversationDeletion(conversationId: string):
 
 registerAuthenticationRuntimeStopHandler(cancelActiveChatForAuthChange)
 
-export function notifyToolCallLimitExceeded(hardLimit: number): void {
-  useToolBudgetDialogStore.getState().show(hardLimit)
+export function buildContextCompactedNotice(round: number): string {
+  return `材料较多，已将第 ${round} 批工具调用之前的对话压缩为摘要，以便继续查找。摘要会损失细节，本地原始消息未删除，可向上翻阅核对。`
+}
+
+export function buildToolCallLimitNotice(rounds: number): string {
+  // `rounds` is what actually ran, not the cap: one round can dispatch several
+  // tools at once, so this must not read as a count of individual tool calls.
+  return `本次提问已连续执行 ${rounds} 批工具调用，达到上限。以下回答基于已获取的材料整理，可能未覆盖全部内容；如需继续，可缩小范围后再次提问。`
+}
+
+/**
+ * Said inline, in order, right before the answer it qualifies — a modal here
+ * interrupts reading without giving the reader anything to decide.
+ */
+export function notifyToolCallLimitExceeded(
+  hardLimit: number,
+  conversationId: string | null,
+): void {
+  if (!conversationId) return
+  useChatStore.getState().addMessageToConversation(
+    conversationId,
+    "system",
+    buildToolCallLimitNotice(hardLimit),
+  )
 }
 
 export function formatChatRequestFailure(error: unknown): {
@@ -449,7 +470,7 @@ function updateToolPartStatus(
   parts: MessagePart[] | undefined,
   toolCallId: string,
   status: Extract<MessagePart, { type: "tool" }>["status"],
-  patch: Pick<Extract<MessagePart, { type: "tool" }>, "resultBytes"> = {},
+  patch: Pick<Extract<MessagePart, { type: "tool" }>, "resultBytes" | "durationMs"> = {},
 ): MessagePart[] {
   return (parts ?? []).map((part) =>
     part.type === "tool" && part.toolCallId === toolCallId
@@ -516,12 +537,13 @@ function appendArtifactPartForToolResult(
   parts: MessagePart[] | undefined,
   call: ToolCallRequest,
   result: string,
+  durationMs?: number,
 ): MessagePart[] {
   let nextParts = updateToolPartStatus(
     parts,
     call.id,
     resultHasError(result) ? "error" : "completed",
-    { resultBytes: getToolResultByteLength(result) },
+    { resultBytes: getToolResultByteLength(result), durationMs },
   )
   if (call.function.name === "run_timeline_extraction") {
     nextParts = updateTaskProgressPart(nextParts, call.id, {
@@ -744,6 +766,7 @@ export async function buildSystemMessages(params: {
   const systemParts = [
     "你是猫头鹰 AI 办案助手，面向律师和法律从业者的本地优先案件工作台助手。",
     "你服务于律师和法律从业者，优先围绕当前案件、案件材料、证据、事实时间线、合同审查、文书起草和办案策略辅助回答。",
+    "全程使用简体中文，包括推理过程与思考内容；用户会看到你的推理过程，除非引用材料原文，否则不要用英文思考或作答。",
     "回答应清晰、谨慎、可执行。",
     "如果上下文不足，要明确指出。",
     "使用材料内容时，应区分“材料载明事实”“基于材料的分析/推断”“仍需核实事项”。",
@@ -1087,7 +1110,10 @@ export function useChatSend() {
       activeAbortController = controller
 
       const toolCallMessageIds = new Map<string, string>()
+      const toolCallStartedAt = new Map<string, number>()
       const emittedToolUserNoticeKeys = new Set<string>()
+      // Compaction can run several times in one turn; say it once.
+      let contextCompactionNoticed = false
       let finalContent = ""
       let finalThinkingBlocks: ThinkingBlock[] = []
       let toolLimitExceeded = false
@@ -1305,6 +1331,7 @@ export function useChatSend() {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
+            toolCallStartedAt.set(call.id, Date.now())
             const messageId = toolCallMessageIds.get(call.id)
             if (messageId) {
               updateMessageParts(messageId, (parts) => updateToolPartStatus(parts, call.id, "running"))
@@ -1415,7 +1442,11 @@ export function useChatSend() {
               }
               useChatStore.getState().updateMessageToolCall(messageId, call.id, { refId })
             })
-            updateMessageParts(messageId, (parts) => appendArtifactPartForToolResult(parts, call, result))
+            const startedAt = toolCallStartedAt.get(call.id)
+            const durationMs = typeof startedAt === "number" ? Date.now() - startedAt : undefined
+            toolCallStartedAt.delete(call.id)
+            updateMessageParts(messageId, (parts) =>
+              appendArtifactPartForToolResult(parts, call, result, durationMs))
           },
           onToolError: (call, error) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -1432,7 +1463,7 @@ export function useChatSend() {
             })
             updateMessageParts(messageId, (parts) => updateToolPartStatus(parts, call.id, "error"))
           },
-          onToolCallLimitExceeded: ({ hardLimit }) => {
+          onToolCallLimitExceeded: ({ round }) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
@@ -1442,7 +1473,7 @@ export function useChatSend() {
             clearStreamingThinkingBlocks()
             finalContent = ""
             finalThinkingBlocks = []
-            notifyToolCallLimitExceeded(hardLimit)
+            notifyToolCallLimitExceeded(round, conversationId)
           },
           onOutputContinuation: () => {
             if (shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -1456,15 +1487,30 @@ export function useChatSend() {
               nonFatalError: friendlyChatErrorMessage(error.message),
             }
           },
-          onRoundComplete: (round, hardLimit) => {
+          onRoundComplete: (round) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
             clearStreamingStatus()
-            setStreamingStatus(
-              PRIMARY_STREAM_STATUS_ID,
-              `已用 ${Math.min(round, hardLimit)} / ${hardLimit} 轮工具调用`,
-            )
+            // No denominator: the cap is a runaway backstop, not a quota to watch.
+            setStreamingStatus(PRIMARY_STREAM_STATUS_ID, `已完成 ${round} 批工具调用`)
+          },
+          onContextCompacted: (round) => {
+            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
+              return
+            }
+            clearStreamingStatus()
+            setStreamingStatus(PRIMARY_STREAM_STATUS_ID, "材料较多，正在压缩较早的对话以继续查找…")
+            // Leave a durable trace: later conclusions rest on a summarised
+            // context, and a reviewer has to be able to see that.
+            if (!contextCompactionNoticed) {
+              contextCompactionNoticed = true
+              addMessageToConversation(
+                conversationId,
+                "system",
+                buildContextCompactedNotice(round),
+              )
+            }
           },
         })
         generationMeta = {
@@ -1519,7 +1565,7 @@ export function useChatSend() {
             addMessageToConversation(
               conversationId,
               "system",
-              "已达到工具硬预算，但模型未返回最终文本；当前任务未完整完成。",
+              "本轮没有产出回答，任务未完成。可缩小范围后重新提问。",
             )
           }
         }

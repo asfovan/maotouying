@@ -15,9 +15,9 @@ export type MessagePart =
       toolCallId: string
       name: string
       status: "pending" | "running" | "completed" | "error"
-      titleOverride?: string
       argumentsSummary?: string
       resultBytes?: number
+      durationMs?: number
     }
   | { type: "patch"; patchId: string; path: string; summary: string }
   | {

@@ -1,6 +1,8 @@
 import { useState } from "react"
 import { CircleAlert, CircleCheck, Search, Files } from "lucide-react"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { buildFolderSkillExecutionAddon } from "@/lib/folder-skill-plan"
 import type { MessagePart } from "@/lib/message-parts"
 import { useChatSend } from "@/lib/use-chat-send"
@@ -77,57 +79,17 @@ export function FolderSkillCoverageCard({
   }
 
   return (
-    <div className="rounded-xl border bg-[#EEEEEA] p-3 text-xs dark:bg-muted">
-      <div className="flex items-start gap-2">
-        <div className="mt-0.5 rounded-md bg-[#FAF9F5] p-1.5 text-muted-foreground dark:bg-background">
-          <Icon className="size-4" aria-hidden="true" />
-        </div>
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="font-medium text-foreground">{coverage.label}</p>
-            <span className={complete ? "text-emerald-700" : "text-amber-700"}>
-              {complete ? "已完成" : coverage.status === "paused" ? "已暂停" : "部分结果"}
-            </span>
-          </div>
-          <p className="mt-1 text-muted-foreground">
-            {part.plan.strategyReason}
-          </p>
-        </div>
-      </div>
-
-      <div className="mt-3 grid grid-cols-2 gap-2 min-[560px]:grid-cols-5">
-        {[
-          ["总数", coverage.total],
-          ["完成", coverage.completed],
-          ["失败", coverage.failed],
-          ["跳过", coverage.skipped],
-          ["待处理", coverage.pending],
-        ].map(([label, value]) => (
-          <div key={label} className="rounded-lg border border-[#D6D3CC] bg-[#FAF9F5] px-2 py-1.5 dark:bg-background">
-            <p className="text-muted-foreground">{label}</p>
-            <p className="mt-0.5 text-sm font-medium text-foreground">{value}</p>
-          </div>
-        ))}
-      </div>
-
-      {coverage.pauseReason ? (
-        <div className="mt-3 flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-amber-900">
-          <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
-          <p>{coverage.pauseReason}</p>
-        </div>
-      ) : complete ? (
-        <div className="mt-3 flex gap-2 text-emerald-700">
-          <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
-          <p>
-            {coverage.mode === "comprehensive"
-              ? "已满足全面模式完成条件。"
-              : "相关材料分析已结束；该结果不代表完整覆盖全部材料。"}
-          </p>
-        </div>
-      ) : null}
-
-      {part.continuation ? (
-        <div className="mt-3 flex flex-wrap justify-end gap-2">
+    <ChatResultCard
+      icon={Icon}
+      title={coverage.label}
+      headerMeta={
+        <Badge variant={complete ? "success" : "warning"} size="xs">
+          {complete ? "已完成" : coverage.status === "paused" ? "已暂停" : "部分结果"}
+        </Badge>
+      }
+      subtitle={part.plan.strategyReason}
+      actions={part.continuation ? (
+        <>
           <Button
             type="button"
             variant="outline"
@@ -145,8 +107,39 @@ export function FolderSkillCoverageCard({
           >
             {continuing ? "正在继续..." : "继续处理"}
           </Button>
+        </>
+      ) : null}
+    >
+      <div className="grid grid-cols-2 gap-2 text-xs min-[560px]:grid-cols-5">
+        {[
+          ["总数", coverage.total],
+          ["完成", coverage.completed],
+          ["失败", coverage.failed],
+          ["跳过", coverage.skipped],
+          ["待处理", coverage.pending],
+        ].map(([label, value]) => (
+          <div key={label} className="rounded-lg border border-border bg-card px-2 py-1.5">
+            <p className="text-muted-foreground">{label}</p>
+            <p className="mt-0.5 text-sm font-medium text-foreground">{value}</p>
+          </div>
+        ))}
+      </div>
+
+      {coverage.pauseReason ? (
+        <div className="mt-3 flex gap-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-900/40 dark:bg-amber-950/30 dark:text-amber-200">
+          <CircleAlert className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <p>{coverage.pauseReason}</p>
+        </div>
+      ) : complete ? (
+        <div className="mt-3 flex gap-2 text-xs text-emerald-700 dark:text-emerald-400">
+          <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
+          <p>
+            {coverage.mode === "comprehensive"
+              ? "已满足全面模式完成条件。"
+              : "相关材料分析已结束；该结果不代表完整覆盖全部材料。"}
+          </p>
         </div>
       ) : null}
-    </div>
+    </ChatResultCard>
   )
 }

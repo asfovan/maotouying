@@ -490,16 +490,18 @@ describe("ai-tool-runner", () => {
     expect(content.join("")).toBe("基于已读取材料给出结论。")
   })
 
-  it("stops on cumulative request tokens before the round safety limit", async () => {
+  it("keeps gathering while the context window is still mostly empty", async () => {
+    // Each result is small enough that 30 rounds stay far under the window, but
+    // their sum across rounds is not — summing was stopping the loop early.
     let request = 0
-    const executeToolCall = vi.fn(async () => "案情".repeat(20_000))
+    const executeToolCall = vi.fn(async () => "案".repeat(1_000))
     const onToolCallLimitExceeded = vi.fn()
 
     mocks.streamChat.mockImplementation(
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
         request += 1
         if (request <= HARD_TOOL_ROUND_LIMIT) {
-          callbacks.onToolCalls?.([readCall(`large-${request}`, `materials/${request}.md`)])
+          callbacks.onToolCalls?.([readCall(`small-${request}`, `materials/${request}.md`)])
         } else {
           callbacks.onToken("final")
         }
@@ -509,7 +511,99 @@ describe("ai-tool-runner", () => {
 
     await runConversation({
       config,
-      messages: [{ role: "user", content: "处理大量材料" }],
+      messages: [{ role: "user", content: "逐个读取材料" }],
+      tools: [],
+      executeToolCall,
+      onToolCallLimitExceeded,
+    })
+
+    expect(executeToolCall).toHaveBeenCalledTimes(HARD_TOOL_ROUND_LIMIT)
+  })
+
+  it("reports the round it actually stopped at, so the notice cannot overstate it", async () => {
+    let request = 0
+    const executeToolCall = vi.fn(async () => "ok")
+    const onToolCallLimitExceeded = vi.fn()
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        request += 1
+        if (request <= HARD_TOOL_ROUND_LIMIT) {
+          callbacks.onToolCalls?.([readCall(`call-${request}`, `materials/${request}.md`)])
+        } else {
+          callbacks.onToken("final")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "逐个读取材料" }],
+      tools: [],
+      executeToolCall,
+      onToolCallLimitExceeded,
+    })
+
+    const reported = onToolCallLimitExceeded.mock.calls[0]![0] as { round: number }
+    expect(reported.round).toBe(executeToolCall.mock.calls.length)
+  })
+
+  it("compacts a crowded window and keeps gathering instead of giving up", async () => {
+    let request = 0
+    const executeToolCall = vi.fn(async () => "ok")
+    const onContextCompacted = vi.fn()
+    const onToolCallLimitExceeded = vi.fn()
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        request += 1
+        if (request <= 5) {
+          callbacks.onToolCalls?.([readCall(`call-${request}`, `materials/${request}.md`)])
+        } else {
+          callbacks.onToken("final")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    const result = await runConversation({
+      config,
+      messages: [{ role: "user", content: "案".repeat(80_000) }],
+      tools: [],
+      executeToolCall,
+      onContextCompacted,
+      onToolCallLimitExceeded,
+    })
+
+    expect(onContextCompacted).toHaveBeenCalled()
+    // It ran to its own natural end rather than being cut short.
+    expect(executeToolCall).toHaveBeenCalledTimes(5)
+    expect(result.finishReason).toBe("stop")
+    expect(onToolCallLimitExceeded).not.toHaveBeenCalled()
+  })
+
+  it("stops when compaction cannot free anything, rather than looping forever", async () => {
+    mocks.compactConversationMessages.mockImplementation(async ({ messages }) => messages)
+    let request = 0
+    const executeToolCall = vi.fn(async () => "ok")
+    const onToolCallLimitExceeded = vi.fn()
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        request += 1
+        if (request <= HARD_TOOL_ROUND_LIMIT) {
+          callbacks.onToolCalls?.([readCall(`call-${request}`, `materials/${request}.md`)])
+        } else {
+          callbacks.onToken("final")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "案".repeat(80_000) }],
       tools: [],
       executeToolCall,
       onToolCallLimitExceeded,

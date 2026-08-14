@@ -16,10 +16,32 @@ describe("MarkdownContentRenderer", () => {
       />,
     )
 
-    expect(html).toContain("<strong>法院：</strong>成都市武侯区人民法院")
-    expect(html).toContain("<strong>案由：</strong>离婚后财产纠纷")
-    expect(html).toContain("<strong>询问时间：</strong>2023年11月1日11时30分")
+    expect(html).toContain("法院：</strong>成都市武侯区人民法院")
+    expect(html).toContain("案由：</strong>离婚后财产纠纷")
+    expect(html).toContain("询问时间：</strong>2023年11月1日11时30分")
     expect(html).not.toContain("**法院：**")
+  })
+
+  it("does not leak react-markdown's node prop into the DOM", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer
+        content={"# 标题\n\n正文 **加粗**。\n\n- 列表\n\n| 字段 | 内容 |\n| --- | --- |\n| 法院 | 成都 |"}
+      />,
+    )
+
+    expect(html).not.toContain("node=")
+  })
+
+  it("draws table borders once by splitting the frame from the inner grid", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer content={"| 字段 | 内容 |\n| --- | --- |\n| 法院 | 成都 |"} />,
+    )
+
+    // A full border on both the wrapper and every cell is what doubled the outline.
+    expect(html).toContain("overflow-hidden rounded-lg border")
+    expect(html).toContain("border-b border-r")
+    expect(html).toContain("last:border-r-0")
+    expect(html).not.toMatch(/<t[hd] class="border /)
   })
 
   it("preserves existing GFM rendering", () => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import { ApiError } from "@/lib/api-client"
 import {
@@ -11,16 +11,13 @@ import {
   isCurrentChatRequest,
   MANUAL_STOP_NOTICE,
   MANUAL_STOP_TOOL_ERROR,
-  notifyToolCallLimitExceeded,
+  buildContextCompactedNotice,
+  buildToolCallLimitNotice,
   consumeToolUserNotice,
   shouldApplyChatRequestUpdate,
 } from "@/lib/use-chat-send"
-import { useToolBudgetDialogStore } from "@/stores/tool-budget-dialog-store"
 
 describe("use-chat-send helpers", () => {
-  beforeEach(() => {
-    useToolBudgetDialogStore.getState().close()
-  })
 
   it("keeps legal-practice boundaries in the base system prompt", async () => {
     const [systemMessage] = await buildSystemMessages({ currentCase: null })
@@ -278,10 +275,25 @@ describe("use-chat-send helpers", () => {
     })
   })
 
-  it("opens the tool budget dialog without adding a warning toast", () => {
-    notifyToolCallLimitExceeded(15)
+  it("records that a summarised context stands behind later conclusions", () => {
+    const notice = buildContextCompactedNotice(12)
 
-    expect(useToolBudgetDialogStore.getState().hardLimit).toBe(15)
+    expect(notice).toContain("第 12 批工具调用")
+    expect(notice).toContain("摘要会损失细节")
+    // A reviewer must know the originals are still there to check against.
+    expect(notice).toContain("本地原始消息未删除")
+  })
+
+  it("explains the tool limit in plain terms, without internal jargon", () => {
+    const notice = buildToolCallLimitNotice(30)
+
+    expect(notice).toContain("30 批工具调用")
+    expect(notice).toContain("可能未覆盖全部内容")
+    // The limit counts rounds, and a round can dispatch several tools at once.
+    expect(notice).not.toContain("30 次工具")
+    // The old modal spoke in terms the reader had no way to act on.
+    expect(notice).not.toContain("预算")
+    expect(notice).not.toContain("taskId")
   })
 
   it("keeps remote key rotation failures out of toast", () => {

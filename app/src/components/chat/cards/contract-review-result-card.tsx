@@ -1,15 +1,19 @@
 import { useMemo, useState } from "react"
 import {
   AlertTriangle,
-  CheckCircle2,
   Clipboard,
-  ExternalLink,
   FileDown,
   FileText,
+  ListChecks,
   PenLine,
+  ShieldAlert,
 } from "lucide-react"
 import { fileExists, listDirectory, writeFile } from "@/commands/fs"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
+import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { sanitizeFilename } from "@/lib/file-name"
 import { getFileName, getFileStem, joinPath } from "@/lib/path-utils"
 import { useChatSend } from "@/lib/use-chat-send"
@@ -178,56 +182,59 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
   }
 
   return (
-    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <FileText className="h-4 w-4 text-emphasis" />
-            <span className="font-medium text-foreground">合同审查</span>
-            {SEVERITIES.map((severity) => (
-              <span
-                key={severity}
-                className={`rounded-md px-2 py-0.5 text-xs font-medium ${severityClassName(severity)}`}
-              >
-                {severityLabel(severity)} {counts[severity]}
-              </span>
-            ))}
-          </div>
-          <Button unstyled
-            variant="ghost"
-            type="button"
-            onClick={openSourceFile}
-            className="inline-flex max-w-full items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
-          >
-            <span className="truncate">{data.result.fileLabel || getFileName(data.sourceFilePath)}</span>
-            <ExternalLink className="h-3 w-3 shrink-0" />
-          </Button>
-          <div className="text-xs text-muted-foreground">
-            {formatReviewedAt(data.result.reviewedAt)} · {formatDuration(data.result.durationMs)}
-          </div>
+    <ChatResultCard
+      icon={FileText}
+      title="合同审查"
+      headerMeta={SEVERITIES.map((severity) => (
+        <span
+          key={severity}
+          className={`rounded-md px-2 py-0.5 text-xs font-medium ${severityClassName(severity)}`}
+        >
+          {severityLabel(severity)} {counts[severity]}
+        </span>
+      ))}
+      subtitle={
+        <div className="flex flex-wrap items-center gap-2">
+          <ChatFileRef path={data.sourceFilePath} onOpen={openSourceFile} />
+          <span>{formatReviewedAt(data.result.reviewedAt)} · {formatDuration(data.result.durationMs)}</span>
         </div>
-      </div>
-
-      <p className="mt-3 whitespace-pre-wrap leading-6 text-foreground">
+      }
+      actions={
+        <>
+          <Button type="button" variant="outline" size="sm" onClick={() => void handleCopy()} disabled={copying}>
+            <Clipboard className="h-4 w-4" />
+            {copying ? "复制中..." : "复制全部"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={() => void handleExport()} disabled={exporting}>
+            <FileDown className="h-4 w-4" />
+            {exporting ? "导出中..." : "导出为 .md"}
+          </Button>
+          <Button type="button" size="sm" onClick={() => void handleDraftSuggestions()}>
+            <PenLine className="h-4 w-4" />
+            起草修改建议
+          </Button>
+        </>
+      }
+    >
+      <p className="whitespace-pre-wrap leading-6 text-foreground">
         {data.result.summary || "未生成摘要。"}
       </p>
 
-      <details className="mt-3 rounded-md border border-[#D6D3CC] bg-transparent p-3" open>
-        <summary className="cursor-pointer select-none text-sm font-medium text-foreground">
-          关键条款
-        </summary>
-        <div className="mt-3 grid gap-2 md:grid-cols-3">
-          {(visibleKeyTerms.length > 0 ? visibleKeyTerms : data.result.keyTerms).map((term) => (
-            <div key={`${term.label}-${term.value}`} className="rounded-md border border-[#E0DDD6] bg-[#FAF9F5] px-3 py-2 dark:bg-background">
-              <div className="text-xs text-muted-foreground">{term.label}</div>
-              <div className="mt-1 break-words font-medium text-foreground">{term.value}</div>
-            </div>
-          ))}
-          {data.result.keyTerms.length === 0 ? (
-            <div className="text-sm text-muted-foreground">未提取到关键条款</div>
-          ) : null}
-        </div>
-      </details>
+      <div className="mt-3">
+        <ChatProcessLine status="neutral" icon={ListChecks} title="关键条款" defaultOpen>
+          <div className="grid gap-2 pt-1 md:grid-cols-3">
+            {(visibleKeyTerms.length > 0 ? visibleKeyTerms : data.result.keyTerms).map((term) => (
+              <div key={`${term.label}-${term.value}`} className="rounded-md border border-border bg-card px-3 py-2">
+                <div className="text-xs text-muted-foreground">{term.label}</div>
+                <div className="mt-1 break-words font-medium text-foreground">{term.value}</div>
+              </div>
+            ))}
+            {data.result.keyTerms.length === 0 ? (
+              <div className="text-sm text-muted-foreground">未提取到关键条款</div>
+            ) : null}
+          </div>
+        </ChatProcessLine>
+      </div>
 
       <div className="mt-3 space-y-2">
         {SEVERITIES.map((severity) => {
@@ -237,13 +244,17 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
           }
 
           return (
-            <details key={severity} className="rounded-md border border-[#D6D3CC] bg-transparent p-3" open={severity !== "low"}>
-              <summary className="cursor-pointer select-none text-sm font-medium text-foreground">
-                {severityLabel(severity)}风险 {risks.length}
-              </summary>
-              <div className="mt-3 space-y-2">
+            <ChatProcessLine
+              key={severity}
+              status="neutral"
+              icon={ShieldAlert}
+              title={`${severityLabel(severity)}风险`}
+              meta={[`${risks.length} 项`]}
+              defaultOpen={severity !== "low"}
+            >
+              <div className="space-y-2 pt-1">
                 {risks.map((risk, index) => (
-                  <div key={`${risk.clauseRef}-${index}`} className="rounded-md border border-[#E0DDD6] bg-[#FAF9F5] p-3 dark:bg-background">
+                  <div key={`${risk.clauseRef}-${index}`} className="rounded-md border border-border bg-card p-3">
                     <div className="flex flex-wrap items-center gap-2">
                       <span
                         className={`rounded-md px-2 py-0.5 text-xs font-medium ${severityClassName(risk.severity)}`}
@@ -262,7 +273,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
                     </div>
                     <p className="mt-2 leading-6 text-foreground">{risk.issue}</p>
                     {risk.suggestion ? (
-                      <div className="mt-2 border-l-2 border-[#D6D3CC] bg-transparent py-1 pl-3 text-muted-foreground">
+                      <div className="mt-2 border-l-2 border-border py-1 pl-3 text-muted-foreground">
                         建议：{risk.suggestion}
                       </div>
                     ) : null}
@@ -272,7 +283,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
                   </div>
                 ))}
               </div>
-            </details>
+            </ChatProcessLine>
           )
         })}
         {data.result.riskList.length === 0 ? (
@@ -281,22 +292,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
           </div>
         ) : null}
       </div>
-
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => void handleCopy()} disabled={copying}>
-          <Clipboard className="h-4 w-4" />
-          {copying ? "复制中..." : "复制全部"}
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => void handleExport()} disabled={exporting}>
-          <FileDown className="h-4 w-4" />
-          {exporting ? "导出中..." : "导出为 .md"}
-        </Button>
-        <Button type="button" size="sm" onClick={() => void handleDraftSuggestions()}>
-          <PenLine className="h-4 w-4" />
-          起草修改建议
-        </Button>
-      </div>
-    </div>
+    </ChatResultCard>
   )
 }
 
@@ -306,17 +302,17 @@ export function DegradedContractReviewResultCard({
   summary: string
 }) {
   return (
-    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="flex items-center gap-2 font-medium text-foreground">
-        <CheckCircle2 className="h-4 w-4 text-emphasis" />
-        合同审查
-      </div>
-      <div className="mt-2 flex items-start gap-2 rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-3 py-2 text-muted-foreground dark:bg-background">
+    <ChatResultCard
+      icon={FileText}
+      title="合同审查"
+      headerMeta={<Badge variant="warning" size="xs">详情不可用</Badge>}
+    >
+      <div className="flex items-start gap-2 rounded-md border border-border bg-card px-3 py-2 text-muted-foreground">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
         <p className="whitespace-pre-wrap leading-6">
           {summary || "审查结果详情暂不可用，可根据上方摘要继续追问。"}
         </p>
       </div>
-    </div>
+    </ChatResultCard>
   )
 }

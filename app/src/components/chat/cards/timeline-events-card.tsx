@@ -2,15 +2,18 @@ import { useMemo, useState } from "react"
 import {
   AlertTriangle,
   CalendarDays,
-  CheckCircle2,
-  ExternalLink,
   FileDown,
+  Files,
   FolderOpen,
 } from "lucide-react"
 import { fileExists, listDirectory, writeFile } from "@/commands/fs"
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
+import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { readTimelineEvents } from "@/lib/timeline-events-persistence"
-import { getFileName, joinPath } from "@/lib/path-utils"
+import { joinPath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import type { TimelineExtractionAnalysisData } from "@/stores/analysis-result-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -144,56 +147,47 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
   }
 
   return (
-    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <CalendarDays className="h-4 w-4 text-emphasis" />
-            <span className="font-medium text-foreground">时间线提取</span>
-            <span className="rounded-md bg-[#E2E2DE] px-2 py-0.5 text-xs font-medium text-emphasis">
-              本次 +{data.result.extractedCount}
-            </span>
-            <span className="rounded-md bg-[#E2E2DE] px-2 py-0.5 text-xs text-muted-foreground">
-              累计 {data.result.mergedCount}
-            </span>
-          </div>
-          <div className="text-xs text-muted-foreground">
-            跨度 {formatTimeRange(data)} · 来源 {data.result.sourceFiles.length} 个文件 · {formatDuration(data.result.durationMs)}
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-3 space-y-2">
+    <ChatResultCard
+      icon={CalendarDays}
+      title="时间线提取"
+      headerMeta={
+        <>
+          <Badge variant="primary" size="xs">本次 +{data.result.extractedCount}</Badge>
+          <Badge variant="muted" size="xs">累计 {data.result.mergedCount}</Badge>
+        </>
+      }
+      subtitle={`跨度 ${formatTimeRange(data)} · 来源 ${data.result.sourceFiles.length} 个文件 · ${formatDuration(data.result.durationMs)}`}
+      actions={
+        <>
+          <Button type="button" variant="outline" size="sm" onClick={() => void handleExport()} disabled={exporting}>
+            <FileDown className="h-4 w-4" />
+            {exporting ? "导出中..." : "导出为 .md"}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={openTimeline}>
+            <FolderOpen className="h-4 w-4" />
+            查看完整时间线
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-2">
         {sampleEvents.length > 0 ? (
           sampleEvents.map((event) => (
-            <div key={event.id} className="rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-3 py-2 dark:bg-background">
+            <div key={event.id} className="rounded-md border border-border bg-card px-3 py-2">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-md bg-[#E2E2DE] px-2 py-0.5 text-xs font-medium text-foreground">
-                  {event.date}
-                </span>
+                <Badge variant="primary" size="sm">{event.date}</Badge>
                 <span className={`rounded-md px-2 py-0.5 text-xs ${confidenceClassName(event.dateConfidence)}`}>
                   {confidenceLabel(event.dateConfidence)}
                 </span>
               </div>
               <p className="mt-2 leading-6 text-foreground">{event.event}</p>
               {(event.parties.length > 0 || event.refs.length > 0) ? (
-                <div className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
                   {event.parties.slice(0, 5).map((party) => (
-                    <span key={party} className="rounded-md bg-[#EAEAE7] px-2 py-0.5 text-muted-foreground">
-                      {party}
-                    </span>
+                    <Badge key={party} variant="muted" size="sm">{party}</Badge>
                   ))}
                   {event.refs.slice(0, 2).map((ref) => (
-                    <Button unstyled
-                      variant="ghost"
-                      key={ref}
-                      type="button"
-                      onClick={() => openSourceFile(ref)}
-                      className="inline-flex max-w-full items-center gap-1 rounded-md bg-[#EAEAE7] px-2 py-0.5 text-muted-foreground hover:text-foreground"
-                    >
-                      <span className="truncate">{getFileName(ref)}</span>
-                      <ExternalLink className="h-3 w-3 shrink-0" />
-                    </Button>
+                    <ChatFileRef key={ref} path={ref} onOpen={openSourceFile} />
                   ))}
                 </div>
               ) : null}
@@ -204,57 +198,39 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
             未提取到明确时间事件
           </div>
         )}
-      </div>
 
       {sourceFiles.length > 0 ? (
-        <details className="mt-3 rounded-md border border-[#D6D3CC] bg-transparent p-3">
-          <summary className="cursor-pointer select-none text-sm font-medium text-foreground">
-            来源文件 {sourceFiles.length}
-          </summary>
-          <div className="mt-3 flex flex-wrap gap-2">
+        <ChatProcessLine
+          status="neutral"
+          icon={Files}
+          title="来源文件"
+          meta={[`${sourceFiles.length} 个`]}
+        >
+          <div className="flex flex-wrap gap-2 pt-1">
             {sourceFiles.map((filePath) => (
-              <Button unstyled
-                variant="ghost"
-                key={filePath}
-                type="button"
-                onClick={() => openSourceFile(filePath)}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#E0DDD6] bg-[#FAF9F5] px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground dark:bg-background"
-              >
-                <span className="truncate">{filePath}</span>
-                <ExternalLink className="h-3 w-3 shrink-0" />
-              </Button>
+              <ChatFileRef key={filePath} path={filePath} showFullPath onOpen={openSourceFile} />
             ))}
           </div>
-        </details>
+        </ChatProcessLine>
       ) : null}
-
-      <div className="mt-3 flex flex-wrap justify-end gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={openTimeline}>
-          <FolderOpen className="h-4 w-4" />
-          查看完整时间线
-        </Button>
-        <Button type="button" variant="outline" size="sm" onClick={() => void handleExport()} disabled={exporting}>
-          <FileDown className="h-4 w-4" />
-          {exporting ? "导出中..." : "导出为 .md"}
-        </Button>
       </div>
-    </div>
+    </ChatResultCard>
   )
 }
 
 export function DegradedTimelineEventsCard({ summary }: { summary: string }) {
   return (
-    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="flex items-center gap-2 font-medium text-foreground">
-        <CheckCircle2 className="h-4 w-4 text-emphasis" />
-        时间线提取
-      </div>
-      <div className="mt-2 flex items-start gap-2 rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-3 py-2 text-muted-foreground dark:bg-background">
+    <ChatResultCard
+      icon={CalendarDays}
+      title="时间线提取"
+      headerMeta={<Badge variant="warning" size="xs">详情不可用</Badge>}
+    >
+      <div className="flex items-start gap-2 rounded-md border border-border bg-card px-3 py-2 text-muted-foreground">
         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
         <p className="whitespace-pre-wrap leading-6">
           {summary || "时间线提取结果详情暂不可用，可前往时间线面板查看完整事件。"}
         </p>
       </div>
-    </div>
+    </ChatResultCard>
   )
 }

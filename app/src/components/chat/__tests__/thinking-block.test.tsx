@@ -21,7 +21,27 @@ describe("ThinkingBlock", () => {
       />,
     )
 
-    expect(html).toContain(`${expected} · 6 字`)
+    expect(html).toContain(expected)
+    expect(html).toContain("6 字")
+  })
+
+  it("renders nothing when the provider sent an empty reasoning block", () => {
+    const html = renderToStaticMarkup(
+      <ThinkingBlock blocks={[{ type: "thinking", thinking: "" }]} labelPrefix="推理过程" />,
+    )
+
+    expect(html).toBe("")
+  })
+
+  it("collapses behind the shared process-line disclosure", () => {
+    const html = renderToStaticMarkup(
+      <ThinkingBlock blocks={BLOCKS} labelPrefix="推理过程" />,
+    )
+
+    // The chat area used to hand-roll three different disclosures; this one is
+    // the shared Collapsible, so it reports its open state like the others.
+    expect(html).toContain("data-slot=\"collapsible-trigger\"")
+    expect(html).not.toContain("<details")
   })
 
   it("uses compact muted typography for the reasoning process", () => {

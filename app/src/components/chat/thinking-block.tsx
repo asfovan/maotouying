@@ -1,12 +1,6 @@
-import { Button } from "@/components/ui/button"
-import { useState } from "react"
-import { Brain, ChevronDown, ChevronRight } from "lucide-react"
+import { Brain } from "lucide-react"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
-import {
-  Marker,
-  MarkerContent,
-  MarkerIcon,
-} from "@/components/ui/marker"
+import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import { cn } from "@/lib/utils"
 import type { ThinkingBlock as ThinkingBlockData } from "@/lib/llm-providers"
 import type { ProviderId } from "@/lib/zhenguo-models"
@@ -36,8 +30,6 @@ export function ThinkingBlock({
   className,
   labelPrefix = "深度思考",
 }: ThinkingBlockProps) {
-  const [expanded, setExpanded] = useState(defaultExpanded)
-
   if (!blocks.length) return null
 
   const text = blocks
@@ -46,55 +38,27 @@ export function ThinkingBlock({
     .join("\n\n")
 
   const charCount = text.length
-  const hasText = charCount > 0
-  const label = hasText ? `${labelPrefix} · ${charCount} 字` : `${labelPrefix} · 已开启`
+  // Providers routinely emit an empty reasoning block; announcing "已开启" with
+  // nothing behind it is a row of noise on every message, so drop it.
+  if (charCount === 0) return null
 
   return (
-    <div
-      className={cn(
-        "space-y-2 text-[12px] font-normal leading-[1.5] text-muted-foreground",
-        className,
-      )}
-    >
-      {hasText ? (
-        <Marker
-          render={
-            <Button unstyled
-              variant="ghost"
-              type="button"
-              onClick={() => setExpanded((value) => !value)}
-              aria-expanded={expanded}
-            />
-          }
-          className="w-fit rounded-md px-1.5 py-1 font-mono text-[12px] font-normal leading-[1.5] uppercase tracking-wide transition-colors hover:bg-[#EEEEEA]"
-        >
-          <MarkerIcon className="size-3">
-            <Brain className="size-3" />
-          </MarkerIcon>
-          <MarkerContent>{label}</MarkerContent>
-          {expanded ? (
-            <ChevronDown className="size-3" aria-hidden="true" />
-          ) : (
-            <ChevronRight className="size-3" aria-hidden="true" />
-          )}
-        </Marker>
-      ) : (
-        <Marker className="w-fit gap-1.5 font-mono text-[12px] font-normal leading-[1.5] uppercase tracking-wide">
-          <MarkerIcon className="size-3">
-            <Brain className="size-3" />
-          </MarkerIcon>
-          <MarkerContent>{label}</MarkerContent>
-        </Marker>
-      )}
-      {hasText && expanded && (
-        <div className="border-l border-border pl-3 text-[12px] font-normal normal-case leading-[1.5] text-muted-foreground">
+    <div className={cn("text-xs", className)}>
+      <ChatProcessLine
+        status="neutral"
+        icon={Brain}
+        title={labelPrefix}
+        meta={[`${charCount.toLocaleString()} 字`]}
+        defaultOpen={defaultExpanded}
+      >
+        {charCount > 0 ? (
           <MarkdownContent
             className="space-y-2 text-[12px] font-normal leading-[1.5] text-muted-foreground [&_a]:text-muted-foreground [&_b]:font-normal [&_blockquote]:text-muted-foreground [&_h1]:text-[12px] [&_h1]:font-normal [&_h1]:leading-[1.5] [&_h2]:text-[12px] [&_h2]:font-normal [&_h2]:leading-[1.5] [&_h3]:text-[12px] [&_h3]:font-normal [&_h3]:leading-[1.5] [&_pre]:text-[12px] [&_pre]:font-normal [&_pre]:leading-[1.5] [&_strong]:font-normal [&_table]:text-[12px] [&_table]:font-normal [&_table]:leading-[1.5] [&_th]:font-normal"
             content={text}
             preserveSoftBreaks
           />
-        </div>
-      )}
+        ) : null}
+      </ChatProcessLine>
     </div>
   )
 }

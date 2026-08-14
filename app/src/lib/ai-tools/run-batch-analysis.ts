@@ -492,14 +492,14 @@ async function reduceResults(
   options: ReduceResultsOptions = {},
 ): Promise<BatchAnalysisResult> {
   if (items.length === 0) {
-    options.onProgress?.({ message: "没有可归并的成功结果。", progressRatio: 1 })
+    options.onProgress?.({ message: "没有可汇总的成功结果。", progressRatio: 1 })
     return normalizeAnalysisResult({
       summary: "没有成功处理的文件。",
-      limitations: ["没有可用于归并的成功结果。"],
+      limitations: ["没有可用于汇总的成功结果。"],
     })
   }
   if (items.length === 1) {
-    options.onProgress?.({ message: "单一结果无需再次归并。", progressRatio: 1 })
+    options.onProgress?.({ message: "只有一份结果，无需汇总。", progressRatio: 1 })
     return items[0]!.result
   }
   let current = items
@@ -528,7 +528,9 @@ async function reduceResults(
     const next = await Promise.all(groups.map(async (group, index) => {
       throwIfAborted(signal)
       options.onProgress?.({
-        message: `正在归并第 ${level} 层第 ${index + 1}/${groups.length} 组...`,
+        // The merge tier is an implementation detail; the reader only needs to
+        // know results are being consolidated and how far along that is.
+        message: `正在汇总各份材料的分析结果（第 ${index + 1}/${groups.length} 组）`,
         progressRatio: levelBase + levelSpan * (completedGroups / Math.max(1, groups.length)),
       })
       const task = () => collectModelResult(
@@ -545,7 +547,7 @@ async function reduceResults(
         : await task()
       completedGroups += 1
       options.onProgress?.({
-        message: `归并第 ${level} 层：已完成 ${completedGroups}/${groups.length} 组`,
+        message: `已汇总 ${completedGroups}/${groups.length} 组分析结果`,
         progressRatio: levelBase + levelSpan * (completedGroups / Math.max(1, groups.length)),
       })
       return { path: `reduce-level-${level}-${index + 1}`, result }
@@ -553,7 +555,7 @@ async function reduceResults(
     current = next
     level += 1
     if (current.length === 1) {
-      options.onProgress?.({ message: "归并结果已生成。", progressRatio: 1 })
+      options.onProgress?.({ message: "分析结果已汇总完成。", progressRatio: 1 })
       return current[0]!.result
     }
   }
@@ -641,7 +643,7 @@ async function analyzeText(
       }
       if (progress.phase === "merging") {
         onProgress?.({
-          message: `文本块分析完成，正在归并 ${sourceLabel}...`,
+          message: `分段分析完成，正在汇总 ${sourceLabel}`,
           progressRatio: 0.82,
         })
         return

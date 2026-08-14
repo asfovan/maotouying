@@ -1,4 +1,6 @@
+import { FileSearch } from "lucide-react"
 import type { MessagePart } from "@/lib/message-parts"
+import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import {
   ContractReviewResultCard,
   DegradedContractReviewResultCard,
@@ -16,12 +18,11 @@ interface AnalysisResultPartProps {
 
 function UnknownAnalysisResultCard({ summary }: { summary: string }) {
   return (
-    <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="font-medium text-foreground">分析结果</div>
-      <p className="mt-2 whitespace-pre-wrap leading-6 text-muted-foreground">
+    <ChatResultCard icon={FileSearch} title="分析结果">
+      <p className="whitespace-pre-wrap leading-6 text-muted-foreground">
         {summary || "当前版本暂不支持展示这类分析结果详情。"}
       </p>
-    </div>
+    </ChatResultCard>
   )
 }
 

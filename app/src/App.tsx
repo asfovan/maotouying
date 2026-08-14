@@ -31,7 +31,6 @@ import {
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { AuthGate } from "@/components/auth/auth-gate"
-import { ToolBudgetDialog } from "@/components/chat/tool-budget-dialog"
 import { MandatoryUpdateDialog } from "@/components/update/mandatory-update-dialog"
 import { checkForUpdate } from "@/lib/updater"
 import { useUpdateStore } from "@/stores/update-store"
@@ -578,7 +577,6 @@ function App() {
       <Toaster />
       <AuthGate>
         <AuthenticatedApp />
-        <ToolBudgetDialog />
       </AuthGate>
       <MandatoryUpdateDialog />
     </TooltipProvider>

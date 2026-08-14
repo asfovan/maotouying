@@ -1,5 +1,9 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react"
 import { BookOpenCheck, Check, Copy, Info, Loader2, RefreshCw, TextSelect, TriangleAlert } from "lucide-react"
+import {
+  StatusIndicator,
+  statusIndicatorVariantFor,
+} from "@/components/chat/blocks/status-indicator"
 import { ChatMessageActionButton } from "@/components/chat/chat-message-action-button"
 import { SaveAssistantActions } from "@/components/chat/save-assistant-actions"
 import {
@@ -49,6 +53,12 @@ import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
 interface ChatMessageProps {
   message: DisplayMessage
   isLastAssistant?: boolean
+  /**
+   * This assistant message continues the previous one within the same turn. A
+   * tool round and its final answer are stored as separate messages so the LLM
+   * history stays well-formed, but they are one reply to the reader.
+   */
+  isTurnContinuation?: boolean
   onRegenerate?: () => void
   onContinue?: () => void
   onSaved?: (savedPath: string) => void
@@ -56,14 +66,6 @@ interface ChatMessageProps {
 
 const ARTIFACT_TOOL_NAMES = new Set(["write_text_file", "propose_text_patch", "write_memory"])
 const CHAT_SELECTION_ACTIONS = ["verify_provisions"] as const
-const CHAT_MARKDOWN_SURFACE_CLASS_NAME = [
-  "[--markdown-blockquote-background:#F6F4F4]",
-  "[--markdown-inline-code-background:#E2E2DE]",
-  "[--markdown-table-body-background:#FAF9F5]",
-  "[--markdown-table-border:#D6D3CC]",
-  "[--markdown-table-header-background:#E2E2DE]",
-].join(" ")
-
 function parseToolResultError(result?: string): string | undefined {
   if (!result) {
     return undefined
@@ -94,6 +96,7 @@ function shouldRenderToolCallMessage(message: DisplayMessage): boolean {
 export const ChatMessage = memo(function ChatMessage({
   message,
   isLastAssistant = false,
+  isTurnContinuation = false,
   onRegenerate,
   onContinue,
   onSaved,
@@ -178,11 +181,10 @@ export const ChatMessage = memo(function ChatMessage({
       <div
         className={cn(
           "min-w-0 space-y-2",
-          isAssistant && CHAT_MARKDOWN_SURFACE_CLASS_NAME,
           isUser ? "max-w-[90%] sm:max-w-[75%]" : "w-full",
         )}
       >
-        {isAssistant ? (
+        {isAssistant && !isTurnContinuation ? (
           <div className="flex flex-wrap items-center gap-2">
             <ChatModelMarker modelMeta={message.modelMeta} />
             <ChatContextMarker message={message} />
@@ -258,23 +260,23 @@ export const ChatMessage = memo(function ChatMessage({
           ) : null}
         </div>
 
-        {isAssistant && message.content.trim() && (
+        {/* Only a finished answer can be copied, saved or remembered. A tool
+            round mid-turn is not something the reader can act on. */}
+        {isFinalTextOutput && (
           <div className="flex items-center gap-1">
             <CopyButton content={assistantDisplayContent} />
-            {isFinalTextOutput ? (
-              <ChatMessageActionButton
-                icon={isPkulawVerificationRunning ? Loader2 : BookOpenCheck}
-                iconClassName={isPkulawVerificationRunning ? "animate-spin" : undefined}
-                label={isPkulawVerificationRunning ? "校验中" : "法条校验"}
-                onClick={handleVerifyProvisions}
-                disabled={isPkulawVerificationRunning}
-              />
-            ) : null}
+            <ChatMessageActionButton
+              icon={isPkulawVerificationRunning ? Loader2 : BookOpenCheck}
+              iconClassName={isPkulawVerificationRunning ? "animate-spin" : undefined}
+              label={isPkulawVerificationRunning ? "校验中" : "法条校验"}
+              onClick={handleVerifyProvisions}
+              disabled={isPkulawVerificationRunning}
+            />
             {currentCase && <SaveAssistantActions onSelectTarget={setSaveTarget} />}
             {currentCase && (
               <CommitToMemoryButton casePath={currentCase.path} content={assistantDisplayContent} />
             )}
-            {isFinalTextOutput && isLastAssistant && onRegenerate && (
+            {isLastAssistant && onRegenerate && (
               <ChatMessageActionButton
                 icon={RefreshCw}
                 label="重新生成"
@@ -285,16 +287,14 @@ export const ChatMessage = memo(function ChatMessage({
                 ariaHidden={!hovered}
               />
             )}
-            {isFinalTextOutput && isLastAssistant && message.generationMeta?.incomplete && onContinue ? (
+            {isLastAssistant && message.generationMeta?.incomplete && onContinue ? (
               <ChatMessageActionButton
                 icon={TextSelect}
                 label="继续生成"
                 onClick={onContinue}
               />
             ) : null}
-            {isFinalTextOutput ? (
-              <AssistantMessageTimestamp timestamp={message.timestamp} />
-            ) : null}
+            <AssistantMessageTimestamp timestamp={message.timestamp} />
           </div>
         )}
       </div>
@@ -430,19 +430,22 @@ export function StreamingMessage({
   statusLines,
   workingStatusText,
   modelMeta,
+  isTurnContinuation = false,
 }: {
   content: string
   thinkingBlocks?: import("@/lib/llm-providers").ThinkingBlock[]
   statusLines?: string[]
   workingStatusText?: string | null
   modelMeta?: import("@/stores/chat-store").MessageModelMeta | null
+  /** The turn already rendered a message above; this block continues it. */
+  isTurnContinuation?: boolean
 }) {
   const hasContent = Boolean(content.trim())
 
   return (
     <div className="flex w-full justify-start">
-      <div className={cn("w-full min-w-0 space-y-2", CHAT_MARKDOWN_SURFACE_CLASS_NAME)}>
-        <ChatModelMarker modelMeta={modelMeta ?? undefined} />
+      <div className="w-full min-w-0 space-y-2">
+        {isTurnContinuation ? null : <ChatModelMarker modelMeta={modelMeta ?? undefined} />}
         {thinkingBlocks?.length ? (
           <ThinkingBlock
             blocks={thinkingBlocks}
@@ -458,27 +461,26 @@ export function StreamingMessage({
             )}
           </div>
         ) : (
-          <Marker
-            role="status"
-            aria-live="polite"
-            className="w-fit gap-1.5 text-xs text-muted-foreground"
-          >
-            <MarkerIcon className="size-3.5">
-              <Loader2 className="size-3.5 animate-spin" />
-            </MarkerIcon>
-            <MarkerContent className="space-y-0.5">
-              {(statusLines?.length ? statusLines : ["思考中..."]).map((status, index) => (
-                <span className="block" key={`${status}-${index}`}>
-                  {status}
+          <div role="status" aria-live="polite" className="space-y-1">
+            {(statusLines?.length ? statusLines : ["思考中"]).map((status, index) => (
+              <Marker
+                key={`${status}-${index}`}
+                className="w-fit gap-1.5 text-xs text-muted-foreground"
+              >
+                <MarkerIcon className="size-3.5">
+                  <StatusIndicator variant={statusIndicatorVariantFor(index)} />
+                </MarkerIcon>
+                <MarkerContent>
+                  <span className="status-shimmer">{status}</span>
                   {index === 0 && workingStatusText ? (
-                    <span className="ml-2 font-mono text-[11px] text-muted-foreground/70">
+                    <span className="ml-2 tabular-nums text-muted-foreground/60">
                       {workingStatusText}
                     </span>
                   ) : null}
-                </span>
-              ))}
-            </MarkerContent>
-          </Marker>
+                </MarkerContent>
+              </Marker>
+            ))}
+          </div>
         )}
       </div>
     </div>

@@ -1,7 +1,10 @@
 import { useMemo, useState } from "react"
-import { AlertTriangle, Check, FilePenLine, X } from "lucide-react"
+import { Check, FilePenLine, X } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
+import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { DiffPreview } from "@/components/chat/diff-preview"
 import { applyPendingPatch, usePendingPatchStore } from "@/stores/pending-patch-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -88,26 +91,15 @@ export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
   )
 
   if (toolCall && !toolCall.endedAt) {
-    return (
-      <div className="rounded-lg border bg-[#EEEEEA] p-3 text-sm dark:bg-muted">
-        <div className="flex items-center gap-2 text-muted-foreground">
-          <FilePenLine className="h-4 w-4" />
-          <span>正在生成文本补丁</span>
-        </div>
-      </div>
-    )
+    return <ChatProcessLine status="running" title="正在生成文本补丁" />
   }
 
   if (error) {
     const displayError = formatAppErrorDetail(toAppError(result?.message ?? error))
     return (
-      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm">
-        <div className="flex items-center gap-2 font-medium text-destructive">
-          <AlertTriangle className="h-4 w-4" />
-          <span>文本补丁生成失败</span>
-        </div>
-        <p className="mt-2 break-words text-muted-foreground">{displayError}</p>
-      </div>
+      <ChatResultCard icon={FilePenLine} title="文本补丁生成失败" tone="error">
+        <p className="break-words text-muted-foreground">{displayError}</p>
+      </ChatResultCard>
     )
   }
 
@@ -136,36 +128,24 @@ export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
   }
 
   return (
-    <div className="space-y-3 rounded-lg border bg-[#EEEEEA] p-3 text-sm shadow-sm dark:bg-muted">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="min-w-0 space-y-1">
-          <div className="flex flex-wrap items-center gap-2 font-medium">
-            <FilePenLine className="h-4 w-4 text-emphasis" />
-            <span>文本补丁</span>
-            {statusBadge(status)}
-            <Badge variant="muted" size="xs">
-              {result?.replacementsApplied ?? patch?.replacements.length ?? 0} 处命中
-            </Badge>
-          </div>
-          {result?.summary ? (
-            <p className="text-muted-foreground">{result.summary}</p>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-1">
-          <Button
-            type="button"
-            variant="outline"
-            size="xs"
-            disabled={!isPending || applying || !result?.patchId}
-            onClick={() => void handleApply()}
-          >
-            <Check />
-            应用
-          </Button>
+    <ChatResultCard
+      icon={FilePenLine}
+      title="文本补丁"
+      headerMeta={
+        <>
+          {statusBadge(status)}
+          <Badge variant="muted" size="xs">
+            {result?.replacementsApplied ?? patch?.replacements.length ?? 0} 处命中
+          </Badge>
+        </>
+      }
+      subtitle={result?.summary}
+      actions={
+        <>
           <Button
             type="button"
             variant="ghost"
-            size="xs"
+            size="sm"
             disabled={!isPending || !result?.patchId}
             onClick={() => {
               if (result?.patchId) {
@@ -176,12 +156,21 @@ export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
             <X />
             拒绝
           </Button>
-        </div>
-      </div>
-
-      <p className="break-all rounded-md border border-[#D6D3CC] bg-[#FAF9F5] px-2 py-1 font-mono text-xs text-muted-foreground dark:bg-background">
-        {result?.relativePath ?? result?.path ?? "未返回路径"}
-      </p>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!isPending || applying || !result?.patchId}
+            onClick={() => void handleApply()}
+          >
+            <Check />
+            应用
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+      <ChatFileRef path={result?.relativePath ?? result?.path ?? "未返回路径"} showFullPath />
 
       {status === "expired" ? (
         <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">
@@ -206,7 +195,7 @@ export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
       ) : null}
 
       {tooLargeForInlineDiff ? (
-        <div className="rounded-md border border-[#D6D3CC] bg-[#FAF9F5] p-2 text-xs text-muted-foreground dark:bg-background">
+        <div className="rounded-md border border-border bg-card p-2 text-xs text-muted-foreground">
           <p>
             diff 较大：共 {result?.diffTotalLines ?? 0} 行，已折叠预览。
           </p>
@@ -221,6 +210,7 @@ export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
       ) : result?.diffPreview || patch?.diffPreview ? (
         <DiffPreview diff={result?.diffPreview ?? patch?.diffPreview ?? ""} />
       ) : null}
-    </div>
+      </div>
+    </ChatResultCard>
   )
 }

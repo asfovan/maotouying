@@ -13,42 +13,85 @@ interface MarkdownContentRendererProps {
 }
 
 const markdownComponents: Components = {
-  h1: ({ children, ...props }) => (
+  h1: ({ children, node: _node, ...props }) => (
     <h1 className="mt-6 border-b pb-2 text-3xl font-semibold tracking-tight first:mt-0" {...props}>
       {children}
     </h1>
   ),
-  h2: ({ children, ...props }) => (
+  h2: ({ children, node: _node, ...props }) => (
     <h2 className="mt-6 border-b pb-2 text-2xl font-semibold tracking-tight first:mt-0" {...props}>
       {children}
     </h2>
   ),
-  h3: ({ children, ...props }) => (
+  h3: ({ children, node: _node, ...props }) => (
     <h3 className="mt-5 text-xl font-semibold tracking-tight first:mt-0" {...props}>
       {children}
     </h3>
   ),
-  p: ({ children, ...props }) => (
+  h4: ({ children, node: _node, ...props }) => (
+    <h4 className="mt-4 text-base font-semibold tracking-tight first:mt-0" {...props}>
+      {children}
+    </h4>
+  ),
+  h5: ({ children, node: _node, ...props }) => (
+    <h5 className="mt-4 text-sm font-semibold tracking-tight first:mt-0" {...props}>
+      {children}
+    </h5>
+  ),
+  h6: ({ children, node: _node, ...props }) => (
+    <h6 className="mt-4 text-sm font-semibold tracking-tight text-muted-foreground first:mt-0" {...props}>
+      {children}
+    </h6>
+  ),
+  p: ({ children, node: _node, ...props }) => (
     <p className="whitespace-pre-wrap break-words" {...props}>
       {children}
     </p>
   ),
-  ul: ({ children, ...props }) => (
-    <ul className="list-disc space-y-1 pl-6" {...props}>
+  strong: ({ children, node: _node, ...props }) => (
+    <strong className="font-semibold text-foreground" {...props}>
+      {children}
+    </strong>
+  ),
+  em: ({ children, node: _node, ...props }) => (
+    <em className="italic" {...props}>
+      {children}
+    </em>
+  ),
+  del: ({ children, node: _node, ...props }) => (
+    <del className="text-muted-foreground line-through" {...props}>
+      {children}
+    </del>
+  ),
+  input: ({ node: _node, ...props }) => (
+    // GFM task lists render disabled checkboxes; keep them aligned with the text.
+    <input className="mr-1.5 translate-y-[1px] accent-emphasis" {...props} />
+  ),
+  // remark-gfm puts `contains-task-list` / `task-list-item` on props.className,
+  // so merge rather than let the spread replace the layout classes.
+  ul: ({ children, className, node: _node, ...props }) => (
+    <ul
+      className={cn(
+        "list-disc space-y-1 pl-6",
+        className,
+        className?.includes("contains-task-list") && "list-none pl-1",
+      )}
+      {...props}
+    >
       {children}
     </ul>
   ),
-  ol: ({ children, ...props }) => (
-    <ol className="list-decimal space-y-1 pl-6" {...props}>
+  ol: ({ children, className, node: _node, ...props }) => (
+    <ol className={cn("list-decimal space-y-1 pl-6", className)} {...props}>
       {children}
     </ol>
   ),
-  li: ({ children, ...props }) => (
-    <li className="pl-1" {...props}>
+  li: ({ children, className, node: _node, ...props }) => (
+    <li className={cn("pl-1", className)} {...props}>
       {children}
     </li>
   ),
-  blockquote: ({ children, ...props }) => (
+  blockquote: ({ children, node: _node, ...props }) => (
     <blockquote
       className="border-l-4 border-border py-1 pl-4 italic text-muted-foreground"
       style={{
@@ -59,7 +102,7 @@ const markdownComponents: Components = {
       {children}
     </blockquote>
   ),
-  a: ({ children, href, ...props }) => (
+  a: ({ children, href, node: _node, ...props }) => (
     <a
       className="text-emphasis underline underline-offset-4"
       href={href}
@@ -72,13 +115,13 @@ const markdownComponents: Components = {
       {children}
     </a>
   ),
-  hr: (props) => <hr className="border-border" {...props} />,
-  pre: ({ children, ...props }) => (
+  hr: ({ node: _node, ...props }) => <hr className="border-t border-border" {...props} />,
+  pre: ({ children, node: _node, ...props }) => (
     <pre className="overflow-x-auto rounded-lg bg-muted/60 p-4 font-mono text-sm leading-6" {...props}>
       {children}
     </pre>
   ),
-  code: ({ children, className, ...props }) => {
+  code: ({ children, className, node: _node, ...props }) => {
     const isInline = !className
     if (isInline) {
       return (
@@ -98,18 +141,23 @@ const markdownComponents: Components = {
       </code>
     )
   },
-  table: ({ children, ...props }) => (
+  // The wrapper draws the outer frame; cells draw only the inner grid. Giving
+  // both a full border doubles the outline, because border-collapse merges
+  // neighbouring cells but cannot merge across the wrapper.
+  table: ({ children, node: _node, ...props }) => (
     <div
-      className="my-2 overflow-x-auto rounded-lg border"
+      className="my-2 overflow-hidden rounded-lg border"
       style={{
         backgroundColor: "var(--markdown-table-body-background, transparent)",
         borderColor: "var(--markdown-table-border, var(--border))",
       }}
     >
-      <table className="w-full border-collapse text-xs" {...props}>{children}</table>
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs" {...props}>{children}</table>
+      </div>
     </div>
   ),
-  thead: ({ children, ...props }) => (
+  thead: ({ children, node: _node, ...props }) => (
     <thead
       style={{
         backgroundColor: "var(--markdown-table-header-background, var(--muted))",
@@ -119,26 +167,28 @@ const markdownComponents: Components = {
       {children}
     </thead>
   ),
-  th: ({ children, ...props }) => (
+  th: ({ children, node: _node, ...props }) => (
     <th
-      className="border px-3 py-2 text-left font-semibold"
-      style={{
-        backgroundColor: "var(--markdown-table-header-background, var(--muted))",
-        borderColor: "var(--markdown-table-border, var(--border))",
-      }}
+      className="border-b border-r px-3 py-2 text-left font-semibold last:border-r-0"
+      style={{ borderColor: "var(--markdown-table-border, var(--border))" }}
       {...props}
     >
       {children}
     </th>
   ),
-  td: ({ children, ...props }) => (
+  td: ({ children, node: _node, ...props }) => (
     <td
-      className="border px-3 py-2"
+      className="border-b border-r px-3 py-2 last:border-r-0"
       style={{ borderColor: "var(--markdown-table-border, var(--border))" }}
       {...props}
     >
       {children}
     </td>
+  ),
+  tbody: ({ children, node: _node, ...props }) => (
+    <tbody className="[&>tr:last-child>td]:border-b-0" {...props}>
+      {children}
+    </tbody>
   ),
 }
 

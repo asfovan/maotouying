@@ -24,7 +24,12 @@ const DOOM_LOOP_THRESHOLD = 3
 const TOOL_CONCURRENCY_PER_NAME = 4
 export const TOOL_GLOBAL_CONCURRENCY = 6
 export const SOFT_TOOL_ROUND_LIMIT = 30
-export const HARD_TOOL_ROUND_LIMIT = 30
+/**
+ * A runaway backstop, not a working limit. Context pressure is handled by
+ * compacting mid-task, and repeated or failing calls are blocked separately, so
+ * a legitimate investigation should finish long before it counts this high.
+ */
+export const HARD_TOOL_ROUND_LIMIT = 120
 const SOFT_TOOL_TOKEN_BUDGET_RATIO = 0.5
 const HARD_TOOL_TOKEN_BUDGET_RATIO = 0.8
 const MAX_OUTPUT_CONTINUATIONS = 2
@@ -51,6 +56,8 @@ interface RunConversationParams {
   onToolResult?: (call: ToolCallRequest, result: string, round: number) => void
   onToolError?: (call: ToolCallRequest, error: string, round: number) => void
   onRoundComplete?: (round: number, hardLimit: number) => void
+  /** Fired when history was summarised mid-task to keep gathering material. */
+  onContextCompacted?: (round: number, tokensBefore: number, tokensAfter: number) => void
   onToolCallLimitExceeded?: (info: {
     calls: ToolCallRequest[]
     content: string
@@ -121,22 +128,24 @@ function createRepeatedFailureResult(): string {
   })
 }
 
-function createSoftLimitPrompt(limit: number): ChatMessage {
+// Fired on context pressure, not on a round count: the point is to get the
+// model batching its calls before the history has to be summarised.
+function createSoftLimitPrompt(completedRounds: number): ChatMessage {
   return {
     role: "system",
     content: [
-      `你已经使用了 ${limit} 轮工具调用，系统已在总计 ${HARD_TOOL_ROUND_LIMIT} 轮的硬预算内自动允许继续。`,
-      "请先检查尚未处理的文件或步骤；同一轮尽量批量调用多个工具，不要一轮只处理一个文件。",
-      "如果已有信息足够，请立即产出最终结果；如果仍需工具，请继续调用，无需输出任何续轮标记。",
+      `你已经执行了 ${completedRounds} 批工具调用，当前对话已占用约一半的上下文窗口。`,
+      "请先检查尚未处理的文件或步骤；同一批尽量并行调用多个工具，不要一次只处理一个文件。",
+      "如果已有信息足够，请立即产出最终结果；如果仍需工具，可以继续调用，无需输出任何续轮标记。",
     ].join("\n"),
   }
 }
 
-function createToolLimitFinalAnswerPrompt(limit: number): ChatMessage {
+function createToolLimitFinalAnswerPrompt(completedRounds: number): ChatMessage {
   return {
     role: "system",
     content: [
-      `工具调用已达到 ${limit} 轮上限，本轮新的工具调用不会执行。`,
+      `已执行 ${completedRounds} 批工具调用并达到本次提问的上限，新的工具调用不会执行。`,
       "请立即基于已经取得的上下文和工具结果给出最终回答。",
       "如果信息不足，请说明已经完成的核查、缺少的信息，以及建议用户如何缩小任务；不要再调用工具或申请追加轮次。",
     ].join("\n"),
@@ -183,6 +192,7 @@ export async function runConversation({
   onToolResult,
   onToolError,
   onRoundComplete,
+  onContextCompacted,
   onToolCallLimitExceeded,
   onOutputContinuation,
   onNonFatalError,
@@ -194,7 +204,6 @@ export async function runConversation({
   const globalToolSemaphore = new Semaphore(TOOL_GLOBAL_CONCURRENCY)
   const effectiveInputTokens = getEffectiveInputTokenBudget(config)
   const activeToolResults: Array<ToolResultBudgetEntry & { messageIndex: number }> = []
-  let cumulativeRequestTokens = 0
   let softPromptInserted = false
   let stoppedAtRound = HARD_TOOL_ROUND_LIMIT
   let lastToolCalls: ToolCallRequest[] = []
@@ -212,32 +221,38 @@ export async function runConversation({
     let finishReason: "stop" | "tool_calls" | "length" | null = null
     let usage: LlmUsage | undefined
     let streamError: Error | null = null
-    const nextRequestTokens = estimateChatRequestTokens(
+    // The context limit bounds how large a single request may be, so it is
+    // measured per request rather than summed across rounds.
+    const requestTokens = () => estimateChatRequestTokens(
       conversationMessages,
       tools,
       config.selectedProvider,
     ).total
-    if (
-      round > 1
-      && cumulativeRequestTokens + nextRequestTokens >= effectiveInputTokens * HARD_TOOL_TOKEN_BUDGET_RATIO
-    ) {
-      stoppedAtRound = round - 1
-      break
+    let compressedThisRound = false
+
+    // Crowding the window is a reason to make room, not a reason to give up.
+    // Only an unshrinkable history ends the loop here.
+    if (round > 1 && requestTokens() >= effectiveInputTokens * HARD_TOOL_TOKEN_BUDGET_RATIO) {
+      const before = requestTokens()
+      conversationMessages = await compactConversationMessages({
+        config,
+        messages: conversationMessages,
+        tools,
+        signal,
+      })
+      compressedThisRound = true
+      const after = requestTokens()
+      if (after >= before || after >= effectiveInputTokens * HARD_TOOL_TOKEN_BUDGET_RATIO) {
+        stoppedAtRound = round - 1
+        break
+      }
+      onContextCompacted?.(round, before, after)
     }
-    if (
-      !softPromptInserted
-      && cumulativeRequestTokens + nextRequestTokens >= effectiveInputTokens * SOFT_TOOL_TOKEN_BUDGET_RATIO
-    ) {
+
+    if (!softPromptInserted && requestTokens() >= effectiveInputTokens * SOFT_TOOL_TOKEN_BUDGET_RATIO) {
       conversationMessages.push(createSoftLimitPrompt(round - 1))
       softPromptInserted = true
     }
-    cumulativeRequestTokens += estimateChatRequestTokens(
-      conversationMessages,
-      tools,
-      config.selectedProvider,
-    ).total
-
-    let compressedThisRound = false
     while (true) {
       await streamChatWithRetry(
       config,

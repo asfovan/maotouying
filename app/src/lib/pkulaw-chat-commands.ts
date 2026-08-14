@@ -498,7 +498,7 @@ async function routePkulawRequest(options: {
 }
 
 function progressStatus(progress: LongDocumentProgress) {
-  if (progress.phase === "merging") return "正在归并长文检索上下文..."
+  if (progress.phase === "merging") return "正在汇总长文检索结果..."
   if (progress.totalChunks <= 1) return "正在整理检索上下文..."
   return `正在整理长文检索上下文（${progress.completedChunks}/${progress.totalChunks}）...`
 }
