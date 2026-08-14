@@ -230,7 +230,7 @@ function createSearchRequestId(): string {
 }
 
 export async function cancelSearchRequest(requestId: string): Promise<void> {
-  await invoke<void>("cancel_search_request", { request_id: requestId })
+  await invoke<void>("cancel_search_request", { requestId })
 }
 
 export async function searchInDirectory(
@@ -274,10 +274,10 @@ export async function searchInDirectory(
     return await invoke<SearchDirectoryResult>("search_in_directory", {
       path,
       query,
-      case_sensitive: caseSensitive,
-      max_results: maxResults,
-      case_path: casePath,
-      request_id: requestId,
+      caseSensitive,
+      maxResults,
+      casePath,
+      requestId,
     })
   } finally {
     settled = true

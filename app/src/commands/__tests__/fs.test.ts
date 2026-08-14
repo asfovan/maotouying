@@ -353,3 +353,36 @@ describe("commands/fs case writes", () => {
     })
   })
 })
+
+describe("commands/fs search IPC contract", () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    mocks.listen.mockResolvedValue(vi.fn())
+    mocks.invoke.mockResolvedValue({ results: [], truncated: false })
+  })
+
+  it("sends the camelCase requestId expected by Tauri search cancellation", async () => {
+    const { cancelSearchRequest } = await import("@/commands/fs")
+    await cancelSearchRequest("abc")
+
+    expect(mocks.invoke).toHaveBeenCalledWith("cancel_search_request", { requestId: "abc" })
+  })
+
+  it("sends camelCase keys so optional search parameters actually reach the backend", async () => {
+    const { searchInDirectory } = await import("@/commands/fs")
+    await searchInDirectory("/cases/demo", "合同", true, 20, "/cases/demo", {
+      signal: new AbortController().signal,
+    })
+
+    expect(mocks.invoke).toHaveBeenCalledWith("search_in_directory", expect.objectContaining({
+      caseSensitive: true,
+      maxResults: 20,
+      casePath: "/cases/demo",
+      requestId: expect.stringMatching(/^search_/),
+    }))
+    for (const [, payload] of mocks.invoke.mock.calls) {
+      if (!payload || typeof payload !== "object") continue
+      expect(Object.keys(payload).every((key) => !key.includes("_"))).toBe(true)
+    }
+  })
+})
