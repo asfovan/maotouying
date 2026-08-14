@@ -201,10 +201,14 @@ fn collect_source_files(
             .strip_prefix(case_root)
             .map(normalize_path_string)
             .map_err(|error| format!("FILE_IO: 计算 OCR 文件相对路径失败：{}", error))?;
+        let modified_ns = match modified_ns(&metadata, entry.path()) {
+            Ok(modified_ns) => modified_ns,
+            Err(_) => continue,
+        };
         files.push(SourceFileMetadata {
             relative_path,
             size_bytes: metadata.len(),
-            modified_ns: modified_ns(&metadata, entry.path())?,
+            modified_ns,
         });
     }
 

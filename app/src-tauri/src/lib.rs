@@ -15,6 +15,7 @@ pub fn run() {
 
     builder
         .manage(commands::documents::DocumentCancelState::default())
+        .manage(commands::documents::PdfCheckpointLocks::default())
         .manage(commands::search::SearchCancelState::default())
         .manage(commands::pkulaw_mcp::PkulawMcpProbeState::default())
         .manage(commands::pkulaw_mcp::PkulawMcpCallState::default())

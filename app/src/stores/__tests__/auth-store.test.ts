@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
   clearEntitlement: vi.fn(),
   markRefreshError: vi.fn(),
   invalidateWorkflowRunPermits: vi.fn(),
+  discardWorkbenchForAccountSwitch: vi.fn(),
 }))
 
 const entitlementState = {
@@ -81,6 +82,10 @@ vi.mock("@/lib/project-store", () => ({
 
 vi.mock("@/lib/workflow-run-permit-registry", () => ({
   invalidateWorkflowRunPermits: mocks.invalidateWorkflowRunPermits,
+}))
+
+vi.mock("@/lib/workbench-account-switch", () => ({
+  discardWorkbenchForAccountSwitch: mocks.discardWorkbenchForAccountSwitch,
 }))
 
 vi.mock("@/stores/app-store", () => ({
@@ -252,6 +257,28 @@ describe("auth store persistence races", () => {
 
     expect(mocks.setLlmConfig).not.toHaveBeenCalled()
     expect(mocks.clearManagedLlmCredentials).not.toHaveBeenCalled()
+  })
+
+  it("discards in-memory user OCR and LLM credentials on full logout only", async () => {
+    const { useAuthStore } = await import("@/stores/auth-store")
+    useAuthStore.setState({
+      generation: 3,
+      status: "authenticated",
+      user: { id: 7, email: "user@example.com", username: "user" },
+    })
+
+    await useAuthStore.getState().clearSession({ preserveWorkbench: false })
+
+    expect(mocks.discardWorkbenchForAccountSwitch).toHaveBeenCalledTimes(1)
+    expect(mocks.clearAccount).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    mocks.clearAuthTokens.mockResolvedValue(undefined)
+    useAuthStore.setState({ generation: 5, status: "authenticated" })
+    await useAuthStore.getState().clearSession({ preserveWorkbench: true })
+
+    expect(mocks.discardWorkbenchForAccountSwitch).not.toHaveBeenCalled()
+    expect(mocks.clearAuthTokens).toHaveBeenCalledTimes(1)
   })
 
   it("clears stale managed keys when the account confirms no active key", async () => {

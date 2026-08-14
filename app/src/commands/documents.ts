@@ -119,7 +119,9 @@ export async function readDocumentAsMarkdown(
   let settled = false
   const abortHandler = () => {
     if (!settled) {
-      void cancelDocumentRead(requestId).catch(() => {})
+      void cancelDocumentRead(requestId).catch((error) => {
+        console.warn("Failed to cancel document read:", error)
+      })
     }
   }
 
@@ -166,7 +168,9 @@ export async function readPdfPagesAsMarkdown(
   let settled = false
   const abortHandler = () => {
     if (!settled) {
-      void cancelDocumentRead(requestId).catch(() => {})
+      void cancelDocumentRead(requestId).catch((error) => {
+        console.warn("Failed to cancel document read:", error)
+      })
     }
   }
   options.signal?.addEventListener("abort", abortHandler, { once: true })
@@ -195,7 +199,7 @@ export async function readPdfPagesAsMarkdown(
 export type LlmConfigForOcr = OcrConfig
 
 export async function cancelDocumentRead(requestId: string): Promise<void> {
-  await invoke<void>("cancel_document_read", { request_id: requestId })
+  await invoke<void>("cancel_document_read", { requestId })
 }
 
 export async function getPdfPageCount(path: string): Promise<number> {

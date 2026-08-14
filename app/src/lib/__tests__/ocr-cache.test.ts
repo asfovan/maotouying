@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
+  deleteFile: vi.fn(),
+  fileExists: vi.fn(),
   preprocessFile: vi.fn(),
   readDocumentAsMarkdown: vi.fn(),
   ftsIndexFile: vi.fn(),
@@ -20,8 +22,8 @@ vi.mock("@/commands/fts", () => ({
 }))
 
 vi.mock("@/commands/fs", () => ({
-  deleteFile: vi.fn(),
-  fileExists: vi.fn(),
+  deleteFile: mocks.deleteFile,
+  fileExists: mocks.fileExists,
   getFileFingerprint: mocks.getFileFingerprint,
   listDirectory: mocks.listDirectory,
   preprocessFile: mocks.preprocessFile,
@@ -40,6 +42,8 @@ vi.mock("@/stores/app-store", () => ({
 import {
   OCR_CACHE_EXTRACTOR_VERSION,
   beginSharedOcrBatch,
+  clearGlobalOcrCacheForDirectory,
+  countGlobalOcrCacheEntriesForDirectory,
   ensureSharedOcrText,
   finishSharedOcrBatch,
   isOcrSupportedFile,
@@ -48,11 +52,23 @@ import {
   runOcrCache,
 } from "@/lib/ocr-cache"
 
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (error: unknown) => void
+  const promise = new Promise<T>((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise
+    reject = rejectPromise
+  })
+  return { promise, resolve, reject }
+}
+
 describe("ocr-cache shared coordination", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetSharedOcrRuntimeForTests()
     mocks.readFile.mockRejectedValue(new Error("cache miss"))
+    mocks.deleteFile.mockResolvedValue(undefined)
+    mocks.fileExists.mockResolvedValue(true)
     mocks.writeFile.mockResolvedValue(undefined)
     mocks.ftsIndexFile.mockResolvedValue(undefined)
     mocks.preprocessFile.mockResolvedValue("native text")
@@ -104,6 +120,121 @@ describe("ocr-cache shared coordination", () => {
     expect(mocks.writeFile).toHaveBeenCalledTimes(2)
     expect(mocks.ftsIndexFile).toHaveBeenCalledTimes(1)
     expect(mocks.bumpDataVersion).toHaveBeenCalledTimes(1)
+  })
+
+  it("lets a joiner abort its own wait without cancelling the shared OCR run", async () => {
+    const shared = deferred<{
+      markdown: string
+      usedOcr: boolean
+      complete: boolean
+      warnings: string[]
+    }>()
+    mocks.readDocumentAsMarkdown.mockReturnValue(shared.promise)
+    const firstController = new AbortController()
+    const joinerController = new AbortController()
+
+    const first = ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      ocrConfig: { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      owner: "assistant",
+      signal: firstController.signal,
+    })
+    await vi.waitFor(() => expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(1))
+    const joiner = ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      ocrConfig: { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      owner: "timeline",
+      signal: joinerController.signal,
+    })
+
+    joinerController.abort()
+    await expect(joiner).rejects.toThrow("OCR cancelled")
+    expect(firstController.signal.aborted).toBe(false)
+
+    shared.resolve({ markdown: "OCR text", usedOcr: true, complete: true, warnings: [] })
+    await expect(first).resolves.toEqual(expect.objectContaining({ text: "OCR text" }))
+  })
+
+  it("does not reuse a non-force pending read for a force run", async () => {
+    const firstRun = deferred<{
+      markdown: string
+      usedOcr: boolean
+      complete: boolean
+      warnings: string[]
+    }>()
+    mocks.readDocumentAsMarkdown
+      .mockReturnValueOnce(firstRun.promise)
+      .mockResolvedValueOnce({ markdown: "forced text", usedOcr: true, complete: true, warnings: [] })
+
+    const first = ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      ocrConfig: { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      owner: "assistant",
+    })
+    await vi.waitFor(() => expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(1))
+
+    await expect(ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      ocrConfig: { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      owner: "ocr-cache",
+      force: true,
+    })).resolves.toEqual(expect.objectContaining({ text: "forced text" }))
+    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(2)
+
+    firstRun.resolve({ markdown: "first text", usedOcr: true, complete: true, warnings: [] })
+    await first
+  })
+
+  it("records another callers abort as a file failure and continues the batch", async () => {
+    const ownerController = new AbortController()
+    mocks.listDirectory.mockResolvedValue([
+      { path: "/cases/demo/materials/a.pdf", name: "a.pdf", is_dir: false, size: 10 },
+      { path: "/cases/demo/materials/b.pdf", name: "b.pdf", is_dir: false, size: 10 },
+    ])
+    mocks.readDocumentAsMarkdown
+      .mockImplementationOnce(async (_path, _config, options) => (
+        new Promise((_resolve, reject) => {
+          options.signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")))
+        })
+      ))
+      .mockResolvedValueOnce({ markdown: "second text", usedOcr: true, complete: true, warnings: [] })
+
+    const owner = ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/a.pdf",
+      ocrConfig: { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      owner: "assistant",
+      signal: ownerController.signal,
+    })
+    await vi.waitFor(() => expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(1))
+
+    const progress = vi.fn()
+    const batch = runOcrCache(
+      "/cases/demo",
+      "/cases/demo/materials",
+      { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      { mode: "incremental", onProgress: progress },
+    )
+    await vi.waitFor(() => expect(progress).toHaveBeenCalledWith(expect.objectContaining({
+      currentFile: "materials/a.pdf",
+      detail: "正在读取文件并检查正文缓存...",
+    })))
+    await new Promise((resolve) => globalThis.setTimeout(resolve, 10))
+    ownerController.abort()
+
+    await expect(owner).rejects.toThrow()
+    await expect(batch).resolves.toEqual({
+      succeededCount: 1,
+      failures: [{
+        filePath: "materials/a.pdf",
+        fileName: "a.pdf",
+        message: "共享 OCR 读取被其他任务取消，可重试。",
+      }],
+    })
   })
 
   it("passes abort signal to document OCR reads", async () => {
@@ -533,5 +664,37 @@ describe("ocr-cache shared coordination", () => {
 
     expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
     finishSharedOcrBatch(activeBatch)
+  })
+
+  it("clears every cache entry in scope including old backends, native extensions and orphan metadata", async () => {
+    const cacheFiles = [
+      "/cases/demo/.zhenguo/ocr/materials/normal.pdf.txt",
+      "/cases/demo/.zhenguo/ocr/materials/normal.pdf.txt.meta.json",
+      "/cases/demo/.zhenguo/ocr/materials/old-backend.jpg.txt",
+      "/cases/demo/.zhenguo/ocr/materials/old-backend.jpg.txt.meta.json",
+      "/cases/demo/.zhenguo/ocr/materials/table.xlsx.txt",
+      "/cases/demo/.zhenguo/ocr/materials/table.xlsx.txt.meta.json",
+      "/cases/demo/.zhenguo/ocr/materials/orphan.png.txt.meta.json",
+      "/cases/demo/.zhenguo/ocr/outside/keep.pdf.txt",
+      "/cases/demo/.zhenguo/ocr/outside/keep.pdf.txt.meta.json",
+    ]
+    mocks.listDirectory.mockResolvedValue(cacheFiles.map((path) => ({
+      path,
+      name: path.split("/").at(-1) ?? path,
+      is_dir: false,
+      size: 1,
+    })))
+
+    await expect(countGlobalOcrCacheEntriesForDirectory(
+      "/cases/demo",
+      "/cases/demo/materials",
+    )).resolves.toBe(4)
+    await expect(clearGlobalOcrCacheForDirectory(
+      "/cases/demo",
+      "/cases/demo/materials",
+    )).resolves.toEqual({ deletedCount: 4 })
+
+    expect(mocks.deleteFile).toHaveBeenCalledTimes(7)
+    expect(mocks.deleteFile).not.toHaveBeenCalledWith(expect.stringContaining("/outside/"))
   })
 })

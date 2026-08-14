@@ -37,6 +37,7 @@ export interface ReadCaseDocumentTextOptions {
   owner: SharedOcrOwner
   emptyTextFallback?: string
   bumpDataVersion?: boolean
+  preferOcr?: boolean
   signal?: AbortSignal
   onCacheMiss?: () => void
   onProgress?: (progress: DocumentReadProgress) => void
@@ -58,6 +59,7 @@ export async function readCaseDocumentText(
     owner,
     emptyTextFallback,
     bumpDataVersion = false,
+    preferOcr,
     signal,
     onCacheMiss,
     onProgress,
@@ -68,6 +70,7 @@ export async function readCaseDocumentText(
     casePath,
     absoluteFilePath,
     getOcrCacheExpectation(ocrConfig),
+    signal,
   )
   throwIfAborted(signal)
   if (cached) {
@@ -126,7 +129,7 @@ export async function readCaseDocumentText(
     absoluteFilePath,
     ocrConfig,
     owner,
-    preferOcr: isImageOcrExtension(extension),
+    preferOcr: preferOcr ?? isImageOcrExtension(extension),
     emptyTextFallback,
     bumpDataVersion,
     ...(signal ? { signal } : {}),
@@ -140,13 +143,8 @@ export async function readCaseDocumentText(
   }
 }
 
-interface ReadCaseDocumentTextFromCacheOrSharedOcrOptions extends ReadCaseDocumentTextOptions {
-  preferOcr?: boolean
-}
-
 export async function readCaseDocumentTextFromCacheOrSharedOcr(
-  options: ReadCaseDocumentTextFromCacheOrSharedOcrOptions,
+  options: ReadCaseDocumentTextOptions,
 ): Promise<CaseDocumentTextReadResult> {
-  const { preferOcr: _preferOcr, ...nextOptions } = options
-  return readCaseDocumentText(nextOptions)
+  return readCaseDocumentText(options)
 }

@@ -558,9 +558,8 @@ export async function ensureSharedOcrText(
 
   const pendingKey = buildPendingOcrKey(casePath, absoluteFilePath)
   const existing = pendingSharedOcrReads.get(pendingKey)
-  if (existing) {
-    throwIfAborted(signal)
-    return existing
+  if (existing && !force) {
+    return awaitWithAbort(existing, signal)
   }
 
   const activeBatch = getActiveSharedOcrBatch(casePath)
@@ -668,7 +667,7 @@ export async function ensureSharedOcrText(
   pendingSharedOcrReads.set(pendingKey, run)
 
   try {
-    return await run
+    return await awaitWithAbort(run, signal)
   } finally {
     if (pendingSharedOcrReads.get(pendingKey) === run) {
       pendingSharedOcrReads.delete(pendingKey)
@@ -697,30 +696,9 @@ export async function deleteGlobalOcrCache(
   }
 }
 
-/**
- * 清除目录内所有 OCR 候选文件的全局缓存。
- * 若目录为空或缓存文件不存在，静默忽略。
- */
-export async function clearGlobalOcrCacheForDirectory(
-  casePath: string,
-  absoluteTargetDir: string,
-): Promise<{ deletedCount: number }> {
-  const candidates = await listOcrCandidates(absoluteTargetDir, casePath)
-  let deletedCount = 0
-
-  for (const file of candidates) {
-    const existed = await hasGlobalOcrCache(casePath, file.absolutePath)
-    if (existed) {
-      await deleteGlobalOcrCache(casePath, file.absolutePath)
-      deletedCount += 1
-    }
-  }
-
-  return { deletedCount }
-}
-
 interface GlobalOcrCacheEntry {
-  absoluteCachePath: string
+  absoluteCachePath: string | null
+  absoluteMetadataPath: string | null
   relativeSourcePath: string
   absoluteSourcePath: string
 }
@@ -732,23 +710,72 @@ function isPathWithinDirectory(directoryPath: string, targetPath: string): boole
 async function listGlobalOcrCacheEntries(casePath: string): Promise<GlobalOcrCacheEntry[]> {
   const cacheRoot = joinPath(casePath, ".zhenguo/ocr")
   const entries = flattenFileTree(await listDirectory(cacheRoot).catch(() => [] as FileNode[]))
+  const grouped = new Map<string, GlobalOcrCacheEntry>()
 
-  return entries
-    .filter((entry) => !entry.is_dir && entry.name.toLowerCase().endsWith(".txt"))
-    .map((entry) => {
-      const relativeCachePath = relativePath(cacheRoot, entry.path)
-      if (relativeCachePath === null) {
-        return null
-      }
+  for (const entry of entries) {
+    if (entry.is_dir) continue
+    const relativeCachePath = relativePath(cacheRoot, entry.path)
+    if (relativeCachePath === null) continue
+    const normalizedCachePath = normalizePath(relativeCachePath)
+    const isMetadata = normalizedCachePath.toLowerCase().endsWith(".txt.meta.json")
+    const isBody = normalizedCachePath.toLowerCase().endsWith(".txt")
+    if (!isMetadata && !isBody) continue
 
-      const relativeSourcePath = normalizePath(relativeCachePath).replace(/\.txt$/i, "")
-      return {
-        absoluteCachePath: entry.path,
-        relativeSourcePath,
-        absoluteSourcePath: joinPath(casePath, relativeSourcePath),
+    const relativeSourcePath = normalizedCachePath.replace(
+      isMetadata ? /\.txt\.meta\.json$/i : /\.txt$/i,
+      "",
+    )
+    const current = grouped.get(relativeSourcePath) ?? {
+      absoluteCachePath: null,
+      absoluteMetadataPath: null,
+      relativeSourcePath,
+      absoluteSourcePath: joinPath(casePath, relativeSourcePath),
+    }
+    if (isMetadata) current.absoluteMetadataPath = entry.path
+    else current.absoluteCachePath = entry.path
+    grouped.set(relativeSourcePath, current)
+  }
+
+  return [...grouped.values()]
+}
+
+async function listGlobalOcrCacheEntriesForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<GlobalOcrCacheEntry[]> {
+  const entries = await listGlobalOcrCacheEntries(casePath)
+  return entries.filter((entry) =>
+    isPathWithinDirectory(absoluteTargetDir, entry.absoluteSourcePath),
+  )
+}
+
+export async function countGlobalOcrCacheEntriesForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<number> {
+  return (await listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir)).length
+}
+
+/**
+ * 按缓存条目清除目录范围内全部正文与元数据，包括旧 backend、失效指纹和孤儿文件。
+ */
+export async function clearGlobalOcrCacheForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<{ deletedCount: number }> {
+  const entries = await listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir)
+
+  for (const entry of entries) {
+    for (const artifactPath of [entry.absoluteCachePath, entry.absoluteMetadataPath]) {
+      if (artifactPath) {
+        await deleteFile(artifactPath).catch((error) => {
+          if (!isCacheMissError(error)) throw error
+        })
       }
-    })
-    .filter((entry): entry is GlobalOcrCacheEntry => entry !== null)
+    }
+  }
+
+  return { deletedCount: entries.length }
 }
 
 async function listInvalidGlobalOcrCacheEntriesForDirectory(
@@ -757,7 +784,8 @@ async function listInvalidGlobalOcrCacheEntriesForDirectory(
 ): Promise<GlobalOcrCacheEntry[]> {
   const entries = await listGlobalOcrCacheEntries(casePath)
   const scopedEntries = entries.filter((entry) =>
-    isPathWithinDirectory(absoluteTargetDir, entry.absoluteSourcePath),
+    entry.absoluteCachePath !== null
+      && isPathWithinDirectory(absoluteTargetDir, entry.absoluteSourcePath),
   )
   const invalidEntries = await Promise.all(
     scopedEntries.map(async (entry) =>
@@ -779,8 +807,12 @@ export async function clearInvalidGlobalOcrCacheForDirectory(
   const invalidEntries = await listInvalidGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir)
 
   for (const entry of invalidEntries) {
-    await deleteFile(entry.absoluteCachePath).catch(() => {})
-    await deleteFile(`${entry.absoluteCachePath}.meta.json`).catch(() => {})
+    if (entry.absoluteCachePath) {
+      await deleteFile(entry.absoluteCachePath).catch(() => {})
+    }
+    if (entry.absoluteMetadataPath) {
+      await deleteFile(entry.absoluteMetadataPath).catch(() => {})
+    }
   }
 
   return { deletedCount: invalidEntries.length }
@@ -901,14 +933,21 @@ export async function runOcrCache(
       succeededCount += 1
     } catch (error) {
       if (isAbortError(error)) {
-        throw error
+        if (options.signal?.aborted) {
+          throw error
+        }
+        failures.push({
+          filePath: file.relativePath,
+          fileName: file.name,
+          message: "共享 OCR 读取被其他任务取消，可重试。",
+        })
+      } else {
+        failures.push({
+          filePath: file.relativePath,
+          fileName: file.name,
+          message: formatAppErrorDetail(toAppError(error)),
+        })
       }
-
-      failures.push({
-        filePath: file.relativePath,
-        fileName: file.name,
-        message: formatAppErrorDetail(toAppError(error)),
-      })
     }
 
     throwIfAborted(options.signal)

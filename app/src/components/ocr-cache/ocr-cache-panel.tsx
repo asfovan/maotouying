@@ -259,6 +259,7 @@ export function OcrCachePanel() {
   const targetDir = useOcrCacheStore((state) => state.targetDir)
   const progress = useOcrCacheStore((state) => state.progress)
   const executionError = useOcrCacheStore((state) => state.executionError)
+  const cacheEntryCount = useOcrCacheStore((state) => state.cacheEntryCount)
   const statsStatus = useOcrCacheStore((state) => state.statsStatus)
   const statsSnapshot = useOcrCacheStore((state) => state.statsSnapshot)
   const scanError = useOcrCacheStore((state) => state.scanError)
@@ -409,7 +410,7 @@ export function OcrCachePanel() {
     try {
       const result = await clearCacheForDir(casePath)
       setClearConfirmOpen(false)
-      showToast(`已清除 ${result.deletedCount} 个 OCR 缓存文件。`, "success")
+      showToast(`已清除 ${result.deletedCount} 项 OCR 缓存。`, "success")
     } catch (error) {
       showErrorToast(error)
     } finally {
@@ -454,7 +455,7 @@ export function OcrCachePanel() {
           <AlertDialogHeader>
             <AlertDialogTitle>清除 OCR 缓存</AlertDialogTitle>
             <AlertDialogDescription>
-              即将清除「{targetDisplayLabel}」范围内 {cachedFiles} 个已缓存文件。清除后再次预处理时会重新生成正文缓存。
+              将清除「{targetDisplayLabel}」范围内的全部 OCR 缓存（含旧配置与已失效条目），共 {cacheEntryCount} 项。清除后再次预处理时会重新生成正文缓存。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -631,6 +632,12 @@ export function OcrCachePanel() {
           </section>
         ) : null}
 
+        {ocrAvailability.config && ocrAvailability.message ? (
+          <p className="px-1 text-xs text-[var(--skill-muted-foreground)]">
+            {ocrAvailability.message}
+          </p>
+        ) : null}
+
         {scanError ? (
           <section className="flex flex-col gap-3 rounded-[18px] border border-destructive/30 bg-destructive/5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex min-w-0 gap-3">
@@ -778,7 +785,7 @@ export function OcrCachePanel() {
         <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2 text-[11px] text-[var(--skill-muted-foreground)]">
           <span>统计只读取文件元数据；实际使用缓存时仍会校验完整 SHA-256。</span>
           <div className="flex items-center gap-2">
-            {cachedFiles > 0 && !isProcessing ? (
+            {cacheEntryCount > 0 && !isProcessing ? (
               <Button type="button" variant="ghost" size="sm" onClick={() => setClearConfirmOpen(true)}>清除缓存</Button>
             ) : null}
             {staleCacheFiles > 0 && !isProcessing ? (

@@ -6,6 +6,8 @@ import {
   SettingsView,
   ZHENGUO_MANAGED_KEY_DESCRIPTION,
   ZHENGUO_MODEL_SCOPE_DESCRIPTION,
+  getEditableLlmConfigSnapshot,
+  shouldSyncIncomingLlmConfig,
 } from "@/components/settings/settings-view"
 import { useAppStore } from "@/stores/app-store"
 import { getProvider } from "@/lib/zhenguo-models"
@@ -109,5 +111,21 @@ describe("SettingsView", () => {
     expect(html).toContain("配置指南")
     expect(html.indexOf("配置指南")).toBeLessThan(html.indexOf('id="baiduOcrApiKey"'))
     expect(html).toContain("border-0")
+  })
+
+  it("does not overwrite an edited credential draft until the blur commit becomes the saved snapshot", () => {
+    const saved = getEditableLlmConfigSnapshot(
+      initialLlmConfig.apiKeys,
+      initialLlmConfig.baiduOcr,
+      initialLlmConfig.maxInputContextTokens ?? 204800,
+    )
+    const editing = getEditableLlmConfigSnapshot(
+      initialLlmConfig.apiKeys,
+      { ...initialLlmConfig.baiduOcr, apiKey: "editing-ak" },
+      initialLlmConfig.maxInputContextTokens ?? 204800,
+    )
+
+    expect(shouldSyncIncomingLlmConfig(editing, saved)).toBe(false)
+    expect(shouldSyncIncomingLlmConfig(editing, editing)).toBe(true)
   })
 })

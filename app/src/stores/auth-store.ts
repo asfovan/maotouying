@@ -792,6 +792,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           ? accountStore.clearAuthTokens()
           : accountStore.clearAccount()
       ))
+      if (!preserveWorkbench && get().generation === generation) {
+        const { discardWorkbenchForAccountSwitch } = await import("@/lib/workbench-account-switch")
+        if (get().generation === generation) {
+          discardWorkbenchForAccountSwitch()
+        }
+      }
       useWorkflowEntitlementStore.setState({
         status: "missing",
         lease: null,

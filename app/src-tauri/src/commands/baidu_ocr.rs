@@ -3,6 +3,7 @@ use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use regex::Regex;
 use reqwest::{Client, StatusCode, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -20,10 +21,16 @@ const BAIDU_OFFICE_DOCUMENT_URL: &str =
     "https://aip.baidubce.com/rest/2.0/ocr/v1/doc_analysis_office";
 const BAIDU_CONNECT_TIMEOUT_SECONDS: u64 = 20;
 const BAIDU_REQUEST_TIMEOUT_SECONDS: u64 = 180;
+const BAIDU_DOCUMENT_POLL_BASE_BUDGET_SECONDS: u64 = 600;
+const BAIDU_DOCUMENT_POLL_PER_EXTRA_PAGE_SECONDS: u64 = 20;
+const BAIDU_DOCUMENT_POLL_MAX_BUDGET_SECONDS: u64 = 1200;
 const BAIDU_DOCUMENT_POLL_INTERVAL_SECONDS: u64 = 5;
 const BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS: [u64; 2] = [1, 2];
 const BAIDU_SYNC_MIN_INTERVAL_MS: u64 = 500;
-const BAIDU_SYNC_RAW_MAX_BYTES: usize = 7 * 1024 * 1024;
+// 百度 accurate_basic 的图片参数经 base64 后上限约 4 MB，原始字节保守限制为 3 MB。
+const BAIDU_ACCURATE_BASIC_RAW_MAX_BYTES: usize = 3 * 1024 * 1024;
+// 百度 office_document 的文件参数允许约 10 MB base64 数据，原始字节保守限制为 7 MB。
+const BAIDU_OFFICE_DOCUMENT_RAW_MAX_BYTES: usize = 7 * 1024 * 1024;
 const BAIDU_DOCUMENT_RAW_MAX_BYTES: usize = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
@@ -60,17 +67,29 @@ impl BaiduOcrMode {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct BaiduOcrConfig {
     pub api_key: String,
     pub secret_key: String,
     pub mode: BaiduOcrMode,
 }
 
+impl std::fmt::Debug for BaiduOcrConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BaiduOcrConfig")
+            .field("api_key", &"***")
+            .field("secret_key", &"***")
+            .field("mode", &self.mode)
+            .finish()
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct BaiduOcrOutput {
     pub pages: BTreeMap<u32, String>,
     pub backend: String,
+    pub page_backends: BTreeMap<u32, String>,
 }
 
 impl BaiduOcrOutput {
@@ -132,6 +151,7 @@ struct BaiduOcrRuntime {
 
 static BAIDU_OCR_RUNTIME: OnceLock<BaiduOcrRuntime> = OnceLock::new();
 static BAIDU_HTTP_CLIENT: OnceLock<Result<Client, String>> = OnceLock::new();
+static BAIDU_PAGE_MARKER_REGEX: OnceLock<Regex> = OnceLock::new();
 
 fn runtime() -> &'static BaiduOcrRuntime {
     BAIDU_OCR_RUNTIME.get_or_init(BaiduOcrRuntime::default)
@@ -430,37 +450,91 @@ fn summarize_body(body: &str) -> String {
 }
 
 fn normalize_text(text: &str) -> String {
+    let marker = BAIDU_PAGE_MARKER_REGEX.get_or_init(|| {
+        Regex::new(r"(?i)MAOTOUYING_PAGE_[A-Z0-9_-]+")
+            .expect("static Baidu OCR page marker regex")
+    });
     text.lines()
-        .filter(|line| !line.to_ascii_uppercase().contains("MAOTOUYING_PAGE_"))
+        .map(|line| marker.replace_all(line, "").trim().to_string())
+        .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join("\n")
         .trim()
         .to_string()
 }
 
-fn map_pages(pages: Vec<(u32, String)>, expected_pages: Option<&[u32]>) -> BTreeMap<u32, String> {
+fn map_pages(
+    pages: Vec<(u32, String)>,
+    expected_pages: Option<&[u32]>,
+) -> Result<BTreeMap<u32, String>, BaiduOcrError> {
     let mut normalized = pages
         .into_iter()
         .map(|(number, text)| (number, normalize_text(&text)))
         .collect::<Vec<_>>();
     normalized.sort_by_key(|(number, _)| *number);
     if let Some(expected) = expected_pages {
-        return expected
+        if expected.len() == 1 {
+            let text = normalized
+                .into_iter()
+                .map(|(_, text)| text)
+                .filter(|text| !text.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            return Ok(if text.is_empty() {
+                BTreeMap::new()
+            } else {
+                BTreeMap::from([(expected[0], text)])
+            });
+        }
+        if normalized.len() != expected.len() {
+            return Err(BaiduOcrError::page_mapping(format!(
+                "UPSTREAM_FAILURE: 百度文档解析返回 {} 个页面条目，预期 {} 个，已拒绝按位置错配页码",
+                normalized.len(),
+                expected.len()
+            )));
+        }
+        return Ok(expected
             .iter()
             .copied()
             .zip(normalized.into_iter().map(|(_, text)| text))
             .filter(|(_, text)| !text.is_empty())
-            .collect();
+            .collect());
     }
     let zero_based = normalized
         .first()
         .map(|(number, _)| *number == 0)
         .unwrap_or(false);
-    normalized
+    Ok(normalized
         .into_iter()
         .map(|(number, text)| (if zero_based { number + 1 } else { number }, text))
         .filter(|(_, text)| !text.is_empty())
-        .collect()
+        .collect())
+}
+
+fn document_poll_budget_seconds(expected_pages: Option<&[u32]>) -> u64 {
+    let extra_pages = expected_pages
+        .map(|pages| pages.len().saturating_sub(1) as u64)
+        .unwrap_or(0);
+    (BAIDU_DOCUMENT_POLL_BASE_BUDGET_SECONDS
+        + extra_pages * BAIDU_DOCUMENT_POLL_PER_EXTRA_PAGE_SECONDS)
+        .min(BAIDU_DOCUMENT_POLL_MAX_BUDGET_SECONDS)
+}
+
+fn sync_raw_max_bytes(mode: BaiduOcrMode) -> usize {
+    match mode {
+        BaiduOcrMode::AccurateBasic => BAIDU_ACCURATE_BASIC_RAW_MAX_BYTES,
+        BaiduOcrMode::OfficeDocument => BAIDU_OFFICE_DOCUMENT_RAW_MAX_BYTES,
+        BaiduOcrMode::DocumentParse => BAIDU_DOCUMENT_RAW_MAX_BYTES,
+    }
+}
+
+fn should_use_document_parse_compatibility_route(
+    mode: BaiduOcrMode,
+    mime_type: &str,
+    byte_len: usize,
+) -> bool {
+    mode != BaiduOcrMode::DocumentParse
+        && (sync_file_field(mime_type).is_none() || byte_len > sync_raw_max_bytes(mode))
 }
 
 fn document_markdown_pages(
@@ -710,6 +784,7 @@ async fn document_parse(
     file_name: &str,
     expected_pages: Option<&[u32]>,
     is_cancelled: &(dyn Fn() -> bool + Sync),
+    on_poll: &(dyn Fn(u32) + Sync),
 ) -> Result<BaiduOcrOutput, BaiduOcrError> {
     if bytes.len() > BAIDU_DOCUMENT_RAW_MAX_BYTES {
         return Err(BaiduOcrError::new(format!(
@@ -740,13 +815,15 @@ async fn document_parse(
         .ok_or_else(|| BaiduOcrError::new("UPSTREAM_FAILURE: 百度文档解析未返回 task_id"))?
         .to_string();
 
-    let deadline = Instant::now() + Duration::from_secs(BAIDU_REQUEST_TIMEOUT_SECONDS);
+    let poll_budget_seconds = document_poll_budget_seconds(expected_pages);
+    let deadline = Instant::now() + Duration::from_secs(poll_budget_seconds);
+    let mut poll_count = 0_u32;
     let (parse_result_url, markdown_url) = loop {
         ensure_not_cancelled(is_cancelled)?;
         if Instant::now() >= deadline {
             return Err(BaiduOcrError::new(format!(
                 "UPSTREAM_FAILURE: 百度文档解析等待超过 {} 秒",
-                BAIDU_REQUEST_TIMEOUT_SECONDS
+                poll_budget_seconds
             )));
         }
         sleep_with_cancel(
@@ -754,6 +831,8 @@ async fn document_parse(
             is_cancelled,
         )
         .await?;
+        poll_count += 1;
+        on_poll(poll_count);
         let query = post_baidu_form(
             "百度文档解析查询",
             BAIDU_DOCUMENT_PARSE_QUERY_URL,
@@ -846,11 +925,18 @@ async fn document_parse(
             downloaded_parse_json = true;
             let (raw_pages, current_diagnostics) = document_parse_text_pages(&parsed);
             diagnostics = current_diagnostics;
-            let pages = map_pages(raw_pages, expected_pages);
+            let pages = map_pages(raw_pages, expected_pages)?;
             if !pages.is_empty() {
+                let backend = BaiduOcrMode::DocumentParse.backend_id().to_string();
+                let page_backends = pages
+                    .keys()
+                    .copied()
+                    .map(|page_number| (page_number, backend.clone()))
+                    .collect();
                 return Ok(BaiduOcrOutput {
                     pages,
-                    backend: BaiduOcrMode::DocumentParse.backend_id().to_string(),
+                    backend,
+                    page_backends,
                 });
             }
         }
@@ -877,9 +963,16 @@ async fn document_parse(
                 Ok(markdown) => {
                     let pages = document_markdown_pages(&markdown, expected_pages)?;
                     if !pages.is_empty() {
+                        let backend = BaiduOcrMode::DocumentParse.backend_id().to_string();
+                        let page_backends = pages
+                            .keys()
+                            .copied()
+                            .map(|page_number| (page_number, backend.clone()))
+                            .collect();
                         return Ok(BaiduOcrOutput {
                             pages,
-                            backend: BaiduOcrMode::DocumentParse.backend_id().to_string(),
+                            backend,
+                            page_backends,
                         });
                     }
                 }
@@ -1157,11 +1250,12 @@ async fn sync_ocr(
     expected_page: u32,
     is_cancelled: &(dyn Fn() -> bool + Sync),
 ) -> Result<BaiduOcrOutput, BaiduOcrError> {
-    if bytes.len() > BAIDU_SYNC_RAW_MAX_BYTES {
+    let raw_max_bytes = sync_raw_max_bytes(mode);
+    if bytes.len() > raw_max_bytes {
         return Err(BaiduOcrError::new(format!(
             "INPUT_TOO_HEAVY: 百度同步 OCR 输入为 {:.1} MB，超过安全上限 {:.1} MB",
             bytes.len() as f64 / 1_048_576.0,
-            BAIDU_SYNC_RAW_MAX_BYTES as f64 / 1_048_576.0
+            raw_max_bytes as f64 / 1_048_576.0
         )));
     }
     let field = sync_file_field(mime_type).ok_or_else(|| {
@@ -1199,9 +1293,11 @@ async fn sync_ocr(
             service_name
         )));
     }
+    let backend = mode.backend_id().to_string();
     Ok(BaiduOcrOutput {
         pages: BTreeMap::from([(expected_page, text)]),
-        backend: mode.backend_id().to_string(),
+        backend: backend.clone(),
+        page_backends: BTreeMap::from([(expected_page, backend)]),
     })
 }
 
@@ -1212,6 +1308,7 @@ pub async fn recognize(
     mime_type: &str,
     expected_pages: Option<&[u32]>,
     is_cancelled: &(dyn Fn() -> bool + Sync),
+    on_poll: &(dyn Fn(u32) + Sync),
 ) -> Result<BaiduOcrOutput, BaiduOcrError> {
     let api_key = config.api_key.trim();
     let secret_key = config.secret_key.trim();
@@ -1225,9 +1322,11 @@ pub async fn recognize(
         secret_key: secret_key.to_string(),
         mode: config.mode,
     };
-    let sync_supported = sync_file_field(mime_type).is_some();
-    let compatibility_route = normalized.mode != BaiduOcrMode::DocumentParse
-        && (!sync_supported || bytes.len() > BAIDU_SYNC_RAW_MAX_BYTES);
+    let compatibility_route = should_use_document_parse_compatibility_route(
+        normalized.mode,
+        mime_type,
+        bytes.len(),
+    );
     let effective_mode = if compatibility_route {
         BaiduOcrMode::DocumentParse
     } else {
@@ -1235,14 +1334,25 @@ pub async fn recognize(
     };
     match effective_mode {
         BaiduOcrMode::DocumentParse => {
-            let mut output =
-                document_parse(&normalized, bytes, file_name, expected_pages, is_cancelled).await?;
+            let mut output = document_parse(
+                &normalized,
+                bytes,
+                file_name,
+                expected_pages,
+                is_cancelled,
+                on_poll,
+            )
+            .await?;
             if compatibility_route {
-                output.backend = normalized
+                let compatibility_backend = normalized
                     .mode
                     .compatibility_backend_id()
                     .unwrap_or(normalized.mode.backend_id())
                     .to_string();
+                output.backend = compatibility_backend.clone();
+                for backend in output.page_backends.values_mut() {
+                    *backend = compatibility_backend.clone();
+                }
             }
             Ok(output)
         }
@@ -1312,7 +1422,8 @@ mod tests {
         let pages = map_pages(
             vec![(0, "第一页".to_string()), (1, "第二页".to_string())],
             Some(&[8, 9]),
-        );
+        )
+        .expect("matching page counts should map by position");
         assert_eq!(pages.get(&8).map(String::as_str), Some("第一页"));
         assert_eq!(pages.get(&9).map(String::as_str), Some("第二页"));
     }
@@ -1322,9 +1433,66 @@ mod tests {
         let pages = map_pages(
             vec![(0, String::new()), (1, "第二页".to_string())],
             Some(&[8, 9]),
-        );
+        )
+        .expect("empty page entries still preserve positional alignment");
         assert!(!pages.contains_key(&8));
         assert_eq!(pages.get(&9).map(String::as_str), Some("第二页"));
+    }
+
+    #[test]
+    fn missing_document_page_entry_requests_page_by_page_retry() {
+        let error = map_pages(
+            vec![(0, "第一页".to_string()), (2, "第三页".to_string())],
+            Some(&[8, 9, 10]),
+        )
+        .expect_err("missing entries must never be silently shifted");
+
+        assert!(error.should_retry_page_by_page());
+        assert!(error.message.contains("返回 2 个页面条目，预期 3 个"));
+    }
+
+    #[test]
+    fn single_expected_page_joins_all_returned_page_text() {
+        let pages = map_pages(
+            vec![(1, "上半页".to_string()), (0, "下半页".to_string())],
+            Some(&[12]),
+        )
+        .expect("single-page requests can safely join split results");
+
+        assert_eq!(pages.get(&12).map(String::as_str), Some("下半页\n\n上半页"));
+    }
+
+    #[test]
+    fn normalize_text_removes_only_the_page_marker_token() {
+        assert_eq!(normalize_text("MAOTOUYING_PAGE_0008 借款合同"), "借款合同");
+        assert_eq!(normalize_text("MAOTOUYING_PAGE_0008\n借款合同"), "借款合同");
+    }
+
+    #[test]
+    fn accurate_basic_images_above_three_mb_use_document_parse_compatibility() {
+        assert!(!should_use_document_parse_compatibility_route(
+            BaiduOcrMode::AccurateBasic,
+            "image/jpeg",
+            BAIDU_ACCURATE_BASIC_RAW_MAX_BYTES,
+        ));
+        assert!(should_use_document_parse_compatibility_route(
+            BaiduOcrMode::AccurateBasic,
+            "image/jpeg",
+            BAIDU_ACCURATE_BASIC_RAW_MAX_BYTES + 1,
+        ));
+        assert!(!should_use_document_parse_compatibility_route(
+            BaiduOcrMode::OfficeDocument,
+            "image/jpeg",
+            BAIDU_ACCURATE_BASIC_RAW_MAX_BYTES + 1,
+        ));
+    }
+
+    #[test]
+    fn document_poll_budget_scales_with_page_count_and_is_capped() {
+        assert_eq!(document_poll_budget_seconds(Some(&[1])), 600);
+        assert_eq!(document_poll_budget_seconds(Some(&[1, 2, 3])), 640);
+        let many_pages = (1..=100).collect::<Vec<_>>();
+        assert_eq!(document_poll_budget_seconds(Some(&many_pages)), 1200);
     }
 
     #[test]

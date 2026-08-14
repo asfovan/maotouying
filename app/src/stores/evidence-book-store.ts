@@ -73,6 +73,16 @@ export type EvidenceBookPhase =
 export type OcrProcessingMode = "full" | "incremental"
 
 let evidenceBookLoadGeneration = 0
+let authenticationStopNotice: string | null = null
+// 认证停止 handler 会同步把 phase 置为 error，phase 守卫因此挡不住旧任务收尾前的重开；
+// 用运行标志阻止旧 catch 晚到时覆写新任务状态。
+let processingRunActive = false
+
+function consumeAuthenticationStopNotice(): string | null {
+  const message = authenticationStopNotice
+  authenticationStopNotice = null
+  return message
+}
 
 type ProcessingKind = "ocr" | "matching" | null
 type EvidenceBookTab = "book" | "table" | "catalog" | "pages"
@@ -663,12 +673,27 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   startOcr: async (casePath, options = {}) => {
+    if (
+      processingRunActive
+      || get().phase === "ocr_processing"
+      || get().phase === "matching"
+    ) {
+      return
+    }
+    authenticationStopNotice = null
     const controller = new AbortController()
     const ocrAvailability = getOcrAvailability()
     const mode = options.mode ?? "full"
     let succeededCount = 0
-    let batch = null
+    let batch: ReturnType<typeof beginSharedOcrBatch> | null = null
+    const releaseBatch = () => {
+      if (!batch) return
+      const currentBatch = batch
+      batch = null
+      finishSharedOcrBatch(currentBatch)
+    }
 
+    processingRunActive = true
     try {
       if (!ocrAvailability.config) {
         throw createAppError("MISSING_CONFIG", ocrAvailability.message ?? "请先在设置中启用 OCR。")
@@ -692,6 +717,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       if (files.length === 0) {
         const book = await readEvidenceBook(casePath)
         const ocrStatus = await get().refreshOcrStatus(casePath)
+        releaseBatch()
         set({
           casePath,
           book,
@@ -796,6 +822,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       }
 
       if (failures.length > 0) {
+        releaseBatch()
         set({
           casePath,
           book,
@@ -818,6 +845,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         return
       }
 
+      releaseBatch()
       set({
         casePath,
         book,
@@ -832,12 +860,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
         const book = await readEvidenceBook(casePath).catch(() => get().book)
         const ocrStatus = await get().refreshOcrStatus(casePath)
+        const stopNotice = consumeAuthenticationStopNotice()
+        releaseBatch()
         set({
           casePath,
           book,
           abortController: null,
-          phase: getRestingPhase(book, "setup"),
-          error: null,
+          phase: stopNotice ? "error" : getRestingPhase(book, "setup"),
+          error: stopNotice,
           ocrStatus,
         })
         return
@@ -847,6 +877,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         throw error
       }
 
+      releaseBatch()
       set({
         abortController: null,
         phase: "error",
@@ -856,11 +887,20 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         })(),
       })
     } finally {
-      finishSharedOcrBatch(batch)
+      releaseBatch()
+      processingRunActive = false
     }
   },
 
   startMatching: async (casePath, options = {}) => {
+    if (
+      processingRunActive
+      || get().phase === "ocr_processing"
+      || get().phase === "matching"
+    ) {
+      return
+    }
+    authenticationStopNotice = null
     const permit = beginWorkflowRun("evidence_book")
     let currentBook = get().book
     const llmConfig = useAppStore.getState().llmConfig
@@ -873,6 +913,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     const targetGroupId = options.groupId ?? null
     const force = Boolean(options.force)
 
+    processingRunActive = true
     try {
       currentBook ??= await readEvidenceBook(casePath)
       const matchingBook = currentBook
@@ -1139,13 +1180,14 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     } catch (error) {
       if (controller.signal.aborted || (error instanceof DOMException && error.name === "AbortError")) {
         const book = await readEvidenceBook(casePath).catch(() => currentBook)
+        const stopNotice = consumeAuthenticationStopNotice()
         set({
           casePath,
           book,
           abortController: null,
-          phase: getRestingPhase(book, "setup"),
+          phase: stopNotice ? "error" : getRestingPhase(book, "setup"),
           matchReport: buildMatchReportOrNull(book),
-          error: null,
+          error: stopNotice,
         })
         return
       }
@@ -1168,6 +1210,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
     } finally {
       releasePermitAbortBinding()
       finishWorkflowRun(permit)
+      processingRunActive = false
     }
   },
 
@@ -1190,11 +1233,6 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
   cancelProcessing: () => {
     get().abortController?.abort()
-    set({
-      abortController: null,
-      phase: getRestingPhase(get().book, "setup"),
-      error: null,
-    })
   },
 
   refreshOcrStatus: async (casePath) => {
@@ -1386,6 +1424,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
   },
 
   resetForNewCase: (casePath) => {
+    authenticationStopNotice = null
     get().abortController?.abort()
     set({
       ...DEFAULT_STATE,
@@ -1401,6 +1440,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 registerAuthenticationRuntimeStopHandler((message) => {
   const state = useEvidenceBookStore.getState()
   if (!state.abortController) return
+  authenticationStopNotice = message
   state.abortController.abort()
   useEvidenceBookStore.setState({
     abortController: null,

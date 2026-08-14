@@ -472,12 +472,16 @@ fn build_ocr_pdf_bytes(source_path: &Path, pages: &[u32]) -> Result<Vec<u8>, Str
     Ok(bytes)
 }
 
-fn build_bounded_ocr_batches(
-    source_path: &Path,
+fn build_bounded_ocr_batches_with<F>(
     pages: &[u32],
     output: &mut Vec<PdfOcrBatch>,
-) -> Result<(), String> {
-    let bytes = build_ocr_pdf_bytes(source_path, pages)?;
+    skipped_pages: &mut Vec<(u32, String)>,
+    build_bytes: &mut F,
+) -> Result<(), String>
+where
+    F: FnMut(&[u32]) -> Result<Vec<u8>, String>,
+{
+    let bytes = build_bytes(pages)?;
     if bytes.len() <= OCR_BATCH_HARD_MAX_BYTES {
         output.push(PdfOcrBatch {
             pages: pages.to_vec(),
@@ -486,16 +490,29 @@ fn build_bounded_ocr_batches(
         return Ok(());
     }
     if pages.len() == 1 {
-        return Err(format!(
-            "INPUT_TOO_HEAVY: PDF 第 {} 页生成的 OCR 输入为 {:.1} MB，超过 {:.1} MB 上限。",
+        skipped_pages.push((
             pages[0],
-            bytes.len() as f64 / 1_048_576.0,
-            OCR_BATCH_HARD_MAX_BYTES as f64 / 1_048_576.0,
+            format!(
+                "生成的 OCR 输入为 {:.1} MB，超过 {:.1} MB 上限，已跳过",
+                bytes.len() as f64 / 1_048_576.0,
+                OCR_BATCH_HARD_MAX_BYTES as f64 / 1_048_576.0,
+            ),
         ));
+        return Ok(());
     }
     let midpoint = pages.len() / 2;
-    build_bounded_ocr_batches(source_path, &pages[..midpoint], output)?;
-    build_bounded_ocr_batches(source_path, &pages[midpoint..], output)
+    build_bounded_ocr_batches_with(
+        &pages[..midpoint],
+        output,
+        skipped_pages,
+        build_bytes,
+    )?;
+    build_bounded_ocr_batches_with(
+        &pages[midpoint..],
+        output,
+        skipped_pages,
+        build_bytes,
+    )
 }
 
 pub fn build_pdf_ocr_batches(
@@ -503,12 +520,19 @@ pub fn build_pdf_ocr_batches(
     page_numbers: &[u32],
 ) -> Result<PdfOcrBatchBuildResult, String> {
     let mut batches = Vec::new();
+    let mut skipped_pages = Vec::new();
+    let mut build_bytes = |pages: &[u32]| build_ocr_pdf_bytes(source_path, pages);
     for pages in page_numbers.chunks(OCR_BATCH_MAX_PAGES) {
-        build_bounded_ocr_batches(source_path, pages, &mut batches)?;
+        build_bounded_ocr_batches_with(
+            pages,
+            &mut batches,
+            &mut skipped_pages,
+            &mut build_bytes,
+        )?;
     }
     Ok(PdfOcrBatchBuildResult {
         batches,
-        skipped_pages: Vec::new(),
+        skipped_pages,
     })
 }
 
@@ -738,5 +762,35 @@ mod tests {
         let mut expected_streams = vec![source_streams[0].clone(), source_streams[2].clone()];
         expected_streams.sort();
         assert_eq!(preserved_streams, expected_streams);
+    }
+
+    #[test]
+    fn oversized_single_page_is_skipped_while_other_pages_continue() {
+        let mut batches = Vec::new();
+        let mut skipped_pages = Vec::new();
+        let mut build_bytes = |pages: &[u32]| {
+            let oversized = pages.contains(&2);
+            Ok(vec![0_u8; if oversized {
+                OCR_BATCH_HARD_MAX_BYTES + 1
+            } else {
+                16
+            }])
+        };
+
+        build_bounded_ocr_batches_with(
+            &[1, 2, 3],
+            &mut batches,
+            &mut skipped_pages,
+            &mut build_bytes,
+        )
+        .expect("oversized single pages should be skipped rather than fail the document");
+
+        assert_eq!(
+            batches.iter().map(|batch| batch.pages.clone()).collect::<Vec<_>>(),
+            vec![vec![1], vec![3]]
+        );
+        assert_eq!(skipped_pages.len(), 1);
+        assert_eq!(skipped_pages[0].0, 2);
+        assert!(skipped_pages[0].1.contains("已跳过"));
     }
 }

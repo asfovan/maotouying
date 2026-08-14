@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   getOcrAvailability: vi.fn(),
   clearGlobalOcrCacheForDirectory: vi.fn(),
   clearInvalidGlobalOcrCacheForDirectory: vi.fn(),
+  countGlobalOcrCacheEntriesForDirectory: vi.fn(),
   finishSharedOcrBatch: vi.fn(),
   getOcrDirectoryStats: vi.fn(),
   isOcrConflictErrorMessage: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock("@/lib/ocr-cache", () => ({
   beginSharedOcrBatch: mocks.beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory: mocks.clearGlobalOcrCacheForDirectory,
   clearInvalidGlobalOcrCacheForDirectory: mocks.clearInvalidGlobalOcrCacheForDirectory,
+  countGlobalOcrCacheEntriesForDirectory: mocks.countGlobalOcrCacheEntriesForDirectory,
   finishSharedOcrBatch: mocks.finishSharedOcrBatch,
   getOcrDirectoryStats: mocks.getOcrDirectoryStats,
   isOcrConflictErrorMessage: mocks.isOcrConflictErrorMessage,
@@ -51,6 +53,7 @@ vi.mock("@/stores/background-task-store", () => ({
 }))
 
 import { useOcrCacheStore } from "@/stores/ocr-cache-store"
+import { stopAuthenticationRuntime } from "@/lib/auth-runtime"
 
 const OCR_CONFIG = {
   glm: { engine: "glm" as const, apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
@@ -86,6 +89,7 @@ function resetStore() {
     abortController: null,
     lastMode: "full",
     executionError: null,
+    cacheEntryCount: 0,
     statsStatus: "idle",
     statsSnapshot: null,
     statsSnapshots: {},
@@ -107,6 +111,7 @@ describe("ocr-cache-store", () => {
     mocks.isOcrConflictErrorMessage.mockReturnValue(false)
     mocks.clearGlobalOcrCacheForDirectory.mockResolvedValue({ deletedCount: 0 })
     mocks.clearInvalidGlobalOcrCacheForDirectory.mockResolvedValue({ deletedCount: 0 })
+    mocks.countGlobalOcrCacheEntriesForDirectory.mockResolvedValue(0)
     resetStore()
   })
 
@@ -277,6 +282,42 @@ describe("ocr-cache-store", () => {
     )
   })
 
+  it("preserves the authentication stop notice through abort cleanup", async () => {
+    mocks.runOcrCache.mockImplementation(async (_casePath, _targetDir, _config, options) => (
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")))
+      })
+    ))
+    useOcrCacheStore.setState({ casePath: "/cases/demo", targetDir: "/cases/demo/materials" })
+
+    const pending = useOcrCacheStore.getState().startOcr("/cases/demo", "full")
+    await vi.waitFor(() => expect(useOcrCacheStore.getState().phase).toBe("processing"))
+    stopAuthenticationRuntime("账号已切换，OCR 已停止")
+    await pending
+
+    expect(useOcrCacheStore.getState()).toMatchObject({
+      phase: "cancelled",
+      executionError: "账号已切换，OCR 已停止",
+      abortController: null,
+    })
+  })
+
+  it("consumes a stop notice that arrives while the task is completing successfully", async () => {
+    mocks.runOcrCache.mockImplementationOnce(async () => {
+      stopAuthenticationRuntime("账号已切换，OCR 已停止")
+      return { succeededCount: 1, failures: [] }
+    })
+    useOcrCacheStore.setState({ casePath: "/cases/demo", targetDir: "/cases/demo/materials" })
+
+    await useOcrCacheStore.getState().startOcr("/cases/demo", "full")
+    expect(useOcrCacheStore.getState().phase).toBe("done")
+
+    mocks.runOcrCache.mockResolvedValueOnce({ succeededCount: 0, failures: [] })
+    await useOcrCacheStore.getState().startOcr("/cases/demo", "full")
+
+    expect(mocks.runOcrCache).toHaveBeenCalledTimes(2)
+  })
+
   it("keeps execution errors separate from directory scan errors", async () => {
     mocks.runOcrCache.mockRejectedValue(new Error("OCR provider failed"))
     useOcrCacheStore.setState({
@@ -307,7 +348,7 @@ describe("ocr-cache-store", () => {
       targetDir: "/cases/old/materials",
       abortController: controller,
       taskId: "ocr-old",
-      statsSnapshots: { old: { ...stats(1, 1), key: "old", casePath: "/cases/old", targetDir: "/cases/old", dataVersion: 0, configSignature: "x", scannedAt: 1 } },
+      statsSnapshots: { old: { ...stats(1, 1), key: "old", casePath: "/cases/old", targetDir: "/cases/old", dataVersion: 0, configSignature: "x", scannedAt: 1, cacheEntryCount: 0 } },
     })
 
     useOcrCacheStore.getState().initializeForCase("/cases/new")

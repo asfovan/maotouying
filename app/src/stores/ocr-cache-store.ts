@@ -9,6 +9,7 @@ import {
   beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory,
   clearInvalidGlobalOcrCacheForDirectory,
+  countGlobalOcrCacheEntriesForDirectory,
   finishSharedOcrBatch,
   getOcrDirectoryStats,
   isOcrConflictErrorMessage,
@@ -31,6 +32,7 @@ export interface OcrDirectoryStatsSnapshot extends OcrDirectoryStats {
   dataVersion: number
   configSignature: string
   scannedAt: number
+  cacheEntryCount: number
 }
 
 interface OcrCacheState {
@@ -41,6 +43,7 @@ interface OcrCacheState {
   abortController: AbortController | null
   lastMode: OcrProcessingMode
   executionError: string | null
+  cacheEntryCount: number
   statsStatus: OcrStatsStatus
   statsSnapshot: OcrDirectoryStatsSnapshot | null
   statsSnapshots: Record<string, OcrDirectoryStatsSnapshot>
@@ -70,6 +73,7 @@ const DEFAULT_RUNTIME_STATE: Omit<OcrCacheState, "statsSnapshots"> = {
   abortController: null,
   lastMode: "full",
   executionError: null,
+  cacheEntryCount: 0,
   statsStatus: "idle",
   statsSnapshot: null,
   activeStatsKey: null,
@@ -80,6 +84,7 @@ const DEFAULT_RUNTIME_STATE: Omit<OcrCacheState, "statsSnapshots"> = {
 }
 
 let scanRequestToken = 0
+let authenticationStopNotice: string | null = null
 
 function normalizeSnapshotPath(path: string) {
   const normalized = resolvePath(normalizePath(path)).replace(/\/+$/, "")
@@ -174,6 +179,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       phase: state.phase === "processing" || state.phase === "cancelling" ? state.phase : "idle",
       progress: state.phase === "processing" || state.phase === "cancelling" ? state.progress : null,
       executionError: null,
+      cacheEntryCount: cached?.cacheEntryCount ?? 0,
       statsSnapshot: cached,
       statsStatus: cached ? "ready" : "idle",
       scanError: null,
@@ -199,6 +205,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         statsStatus: "ready",
         activeStatsKey: null,
         scanError: null,
+        cacheEntryCount: cached.cacheEntryCount,
       })
       return
     }
@@ -226,11 +233,14 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
     })
 
     try {
-      const stats = await getOcrDirectoryStats(
-        targetDir,
-        casePath,
-        getOcrAvailability().config,
-      )
+      const [stats, cacheEntryCount] = await Promise.all([
+        getOcrDirectoryStats(
+          targetDir,
+          casePath,
+          getOcrAvailability().config,
+        ),
+        countGlobalOcrCacheEntriesForDirectory(casePath, targetDir),
+      ])
 
       const latestState = get()
       if (
@@ -247,6 +257,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         casePath,
         targetDir,
         scannedAt: Date.now(),
+        cacheEntryCount,
       }
       set((state) => ({
         statsSnapshot: snapshot,
@@ -254,6 +265,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         statsStatus: "ready",
         activeStatsKey: null,
         scanError: null,
+        cacheEntryCount,
       }))
     } catch (error) {
       const latestState = get()
@@ -295,9 +307,15 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
 
   startOcr: async (casePath, mode) => {
     const currentState = get()
-    if (currentState.phase === "processing" || currentState.phase === "cancelling") {
+    if (
+      currentState.phase === "processing"
+      || currentState.phase === "cancelling"
+      || currentState.taskId !== null
+    ) {
       return
     }
+    // 若上一次任务成功收尾时恰好收到认证停止通知，abort 分支不会消费它；在此消费，避免闩死后续启动。
+    authenticationStopNotice = null
     const { targetDir } = currentState
     if (!targetDir) {
       set({ phase: "error", executionError: "请先选择要执行 OCR 预处理的目录。" })
@@ -319,8 +337,14 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
     const scopeLabel = relativePath(casePath, targetDir)
       ? `${relativePath(casePath, targetDir)}/`
       : "案件根目录"
-    let batch = null
+    let batch: ReturnType<typeof beginSharedOcrBatch> | null = null
     let taskRegistered = false
+    const releaseBatch = () => {
+      if (!batch) return
+      const currentBatch = batch
+      batch = null
+      finishSharedOcrBatch(currentBatch)
+    }
 
     try {
       batch = beginSharedOcrBatch(casePath, "ocr-cache", scopeLabel)
@@ -374,6 +398,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         useAppStore.getState().bumpDataVersion()
       }
 
+      releaseBatch()
       set({
         phase: "done",
         abortController: null,
@@ -395,16 +420,19 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       }
 
       if (isAbortError(error, controller)) {
+        const stopNotice = authenticationStopNotice
+        authenticationStopNotice = null
+        releaseBatch()
         set({
           phase: "cancelled",
           abortController: null,
           taskId: null,
-          executionError: null,
+          executionError: stopNotice,
         })
         if (taskRegistered) {
           useBackgroundTaskStore.getState().updateTask(taskId, {
             status: "done",
-            progress: "OCR 任务已取消",
+            progress: stopNotice ?? "OCR 任务已取消",
           })
           scheduleTaskRemoval(taskId, 1_000)
         }
@@ -418,6 +446,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       }
 
       const message = error instanceof Error ? error.message : String(error)
+      releaseBatch()
       set({
         phase: "error",
         abortController: null,
@@ -436,7 +465,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         throw error
       }
     } finally {
-      finishSharedOcrBatch(batch)
+      releaseBatch()
     }
   },
 
@@ -456,6 +485,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
   },
 
   reset: () => {
+    authenticationStopNotice = null
     const state = get()
     scanRequestToken += 1
     state.abortController?.abort()
@@ -482,6 +512,7 @@ useAppStore.subscribe((state, previousState) => {
 registerAuthenticationRuntimeStopHandler((message) => {
   const state = useOcrCacheStore.getState()
   if (!state.abortController) return
+  authenticationStopNotice = message
   state.abortController.abort()
   useOcrCacheStore.setState({
     abortController: null,

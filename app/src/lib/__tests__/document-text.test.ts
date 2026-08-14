@@ -217,7 +217,7 @@ describe("document-text", () => {
     )
   })
 
-  it("keeps the legacy helper name compatible while ignoring direct-OCR overrides", async () => {
+  it("keeps the legacy helper name compatible while forwarding direct-OCR overrides", async () => {
     await readCaseDocumentTextFromCacheOrSharedOcr({
       casePath: "/cases/demo",
       absoluteFilePath: "/cases/demo/materials/contract.pdf",
@@ -234,7 +234,7 @@ describe("document-text", () => {
     expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith(
       expect.objectContaining({
         absoluteFilePath: "/cases/demo/materials/contract.pdf",
-        preferOcr: false,
+        preferOcr: true,
       }),
     )
   })

@@ -363,6 +363,34 @@ function getProviderKeyRow(groupId: ProviderGroupId): ProviderKeyRowData {
   return API_KEY_ROWS.find((row) => row.id === groupId) ?? GLM_OCR_ROW
 }
 
+function getPersistedConfigSnapshot(config: LlmConfig): string {
+  return JSON.stringify({
+    ...config,
+    apiKeys: normalizeProviderApiKeys(config.apiKeys),
+    ocrApiUrl: OCR_API_URL,
+    ocrModel: OCR_MODEL,
+  })
+}
+
+export function getEditableLlmConfigSnapshot(
+  apiKeys: ProviderApiKeys,
+  baiduOcr: BaiduOcrSettings,
+  maxInputContextTokens: number,
+): string {
+  return JSON.stringify({
+    apiKeys: normalizeProviderApiKeys(apiKeys),
+    baiduOcr,
+    maxInputContextTokens,
+  })
+}
+
+export function shouldSyncIncomingLlmConfig(
+  currentDraftSnapshot: string,
+  lastSavedEditableSnapshot: string,
+): boolean {
+  return currentDraftSnapshot === lastSavedEditableSnapshot
+}
+
 export function SettingsView() {
   const llmConfig = useAppStore((state) => state.llmConfig)
   const setLlmConfig = useAppStore((state) => state.setLlmConfig)
@@ -382,12 +410,35 @@ export function SettingsView() {
   const [selectedModelPane, setSelectedModelPane] = useState<ModelPaneId>(() => (
     getProviderGroupId(llmConfig.selectedProvider)
   ))
-  const lastSavedSnapshot = useRef<string>("")
+  const lastSavedSnapshot = useRef<string>(getPersistedConfigSnapshot(llmConfig))
+  const lastSavedEditableSnapshot = useRef<string>(getEditableLlmConfigSnapshot(
+    normalizeProviderApiKeys(llmConfig.apiKeys),
+    llmConfig.baiduOcr,
+    llmConfig.maxInputContextTokens ?? 204800,
+  ))
+  const currentDraftEditableSnapshot = useRef(lastSavedEditableSnapshot.current)
+  currentDraftEditableSnapshot.current = getEditableLlmConfigSnapshot(
+    apiKeys,
+    baiduOcr,
+    maxInputContextTokens,
+  )
 
   useEffect(() => {
+    if (!shouldSyncIncomingLlmConfig(
+      currentDraftEditableSnapshot.current,
+      lastSavedEditableSnapshot.current,
+    )) {
+      return
+    }
     setApiKeys(normalizeProviderApiKeys(llmConfig.apiKeys))
     setBaiduOcr({ ...llmConfig.baiduOcr })
     setMaxInputContextTokens(llmConfig.maxInputContextTokens ?? 204800)
+    lastSavedEditableSnapshot.current = getEditableLlmConfigSnapshot(
+      normalizeProviderApiKeys(llmConfig.apiKeys),
+      llmConfig.baiduOcr,
+      llmConfig.maxInputContextTokens ?? 204800,
+    )
+    lastSavedSnapshot.current = getPersistedConfigSnapshot(llmConfig)
   }, [llmConfig])
 
   useEffect(() => {
@@ -417,9 +468,14 @@ export function SettingsView() {
         ocrModel: OCR_MODEL,
       }
 
-      const snapshot = JSON.stringify(normalizedConfig)
+      const snapshot = getPersistedConfigSnapshot(normalizedConfig)
       const changed = snapshot !== lastSavedSnapshot.current
       lastSavedSnapshot.current = snapshot
+      lastSavedEditableSnapshot.current = getEditableLlmConfigSnapshot(
+        normalizedConfig.apiKeys,
+        normalizedConfig.baiduOcr,
+        normalizedConfig.maxInputContextTokens ?? 204800,
+      )
 
       setLlmConfig(normalizedConfig)
       if (userId === null) return
@@ -434,16 +490,6 @@ export function SettingsView() {
     },
     [setLlmConfig, userId],
   )
-
-  // Initialize snapshot from incoming config so the first non-change blur doesn't toast.
-  useEffect(() => {
-    lastSavedSnapshot.current = JSON.stringify({
-      ...llmConfig,
-      apiKeys: normalizeProviderApiKeys(llmConfig.apiKeys),
-      ocrApiUrl: OCR_API_URL,
-      ocrModel: OCR_MODEL,
-    })
-  }, [llmConfig])
 
   function handleApiKeyChange(providerIds: readonly ProviderId[], value: string) {
     setApiKeys((current) => {

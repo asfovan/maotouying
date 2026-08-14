@@ -199,6 +199,7 @@ vi.mock("@/lib/workflow-authorization", () => ({
 }))
 
 import { useEvidenceBookStore } from "@/stores/evidence-book-store"
+import { stopAuthenticationRuntime } from "@/lib/auth-runtime"
 
 const emptyBook: EvidenceBook = {
   groups: [],
@@ -433,6 +434,82 @@ describe("evidence-book-store", () => {
 
     resolveOcr({ text: "OCR 文本", documentResult: null, fromCache: false })
     await pending
+  })
+
+  it("keeps the batch owned until cancellation cleanup and ignores an immediate restart", async () => {
+    const evidenceFile = {
+      absolutePath: "/cases/demo/evidence/判决书.pdf",
+      relativePath: "evidence/判决书.pdf",
+      name: "判决书.pdf",
+      sizeBytes: 1,
+    }
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([evidenceFile])
+    ocrCacheMocks.ensureSharedOcrText.mockImplementation(async (options) => (
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")))
+      })
+    ))
+
+    const pending = useEvidenceBookStore.getState().startOcr("/cases/demo")
+    await vi.waitFor(() => expect(useEvidenceBookStore.getState().phase).toBe("ocr_processing"))
+    useEvidenceBookStore.getState().cancelProcessing()
+    await expect(useEvidenceBookStore.getState().startOcr("/cases/demo")).resolves.toBeUndefined()
+    expect(ocrCacheMocks.beginSharedOcrBatch).toHaveBeenCalledTimes(1)
+
+    await pending
+    expect(ocrCacheMocks.finishSharedOcrBatch).toHaveBeenCalledTimes(1)
+    expect(useEvidenceBookStore.getState().phase).toBe("setup")
+  })
+
+  it("preserves the authentication stop notice through evidence OCR abort cleanup", async () => {
+    const evidenceFile = {
+      absolutePath: "/cases/demo/evidence/判决书.pdf",
+      relativePath: "evidence/判决书.pdf",
+      name: "判决书.pdf",
+      sizeBytes: 1,
+    }
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([evidenceFile])
+    ocrCacheMocks.ensureSharedOcrText.mockImplementation(async (options) => (
+      new Promise((_resolve, reject) => {
+        options.signal.addEventListener("abort", () => reject(new DOMException("cancelled", "AbortError")))
+      })
+    ))
+
+    const pending = useEvidenceBookStore.getState().startOcr("/cases/demo")
+    await vi.waitFor(() => expect(useEvidenceBookStore.getState().phase).toBe("ocr_processing"))
+    stopAuthenticationRuntime("账号已切换，证据册处理已停止")
+    await pending
+
+    expect(useEvidenceBookStore.getState()).toMatchObject({
+      phase: "error",
+      error: "账号已切换，证据册处理已停止",
+      abortController: null,
+    })
+  })
+
+  it("consumes a stop notice that arrives while OCR is completing successfully", async () => {
+    const evidenceFile = {
+      absolutePath: "/cases/demo/evidence/判决书.pdf",
+      relativePath: "evidence/判决书.pdf",
+      name: "判决书.pdf",
+      sizeBytes: 1,
+    }
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([evidenceFile])
+    ocrCacheMocks.ensureSharedOcrText.mockResolvedValue({
+      text: "正文",
+      documentResult: null,
+      fromCache: false,
+    })
+    bookStoreMocks.readEvidenceBook.mockImplementationOnce(async () => {
+      stopAuthenticationRuntime("账号已切换，证据册处理已停止")
+      return emptyBook
+    })
+
+    await useEvidenceBookStore.getState().startOcr("/cases/demo")
+    expect(useEvidenceBookStore.getState().phase).not.toBe("ocr_processing")
+
+    await useEvidenceBookStore.getState().startOcr("/cases/demo")
+    expect(ocrCacheMocks.beginSharedOcrBatch).toHaveBeenCalledTimes(2)
   })
 
   it("blocks matching while some evidence files still lack OCR cache", async () => {

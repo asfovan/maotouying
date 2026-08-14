@@ -607,6 +607,10 @@ function getExtractButtonLabel() {
 function getExtractionHint(filePath: string, availability: OcrAvailability) {
   const extension = getDocumentReadExtension(filePath)
 
+  if (availability.config && availability.message) {
+    return availability.message
+  }
+
   if (isImageOcrExtension(extension) && !availability.config) {
     return `${availability.message ?? "请先完成 OCR 设置。"} 图片文件无原生提取能力，若该文件尚无全局缓存，本次无法继续。`
   }
