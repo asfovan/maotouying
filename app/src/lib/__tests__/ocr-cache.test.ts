@@ -51,6 +51,7 @@ import {
   beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory,
   countGlobalOcrCacheEntriesForDirectory,
+  deleteGlobalOcrCache,
   ensureSharedOcrText,
   finishSharedOcrBatch,
   isOcrSupportedFile,
@@ -612,5 +613,20 @@ describe("ocr-cache shared coordination", () => {
 
     expect(mocks.deleteFile).toHaveBeenCalledTimes(7)
     expect(mocks.deleteFile).not.toHaveBeenCalledWith(expect.stringContaining("/outside/"))
+  })
+
+  it("matches canonical Windows cache paths without case sensitivity", async () => {
+    mocks.listOcrCacheEntries.mockResolvedValue([{
+      relativeSourcePath: "materials/contract.pdf",
+      absoluteSourcePath: "C:/Cases/Demo/Materials/Contract.pdf",
+      absoluteCachePath: "C:/Cases/Demo/.zhenguo/ocr/materials/contract.pdf.txt",
+      absoluteMetadataPath: null,
+    }])
+
+    await deleteGlobalOcrCache("C:/cases/demo", "c:\\cases\\demo\\materials\\contract.pdf")
+
+    expect(mocks.deleteFile).toHaveBeenCalledWith(
+      "C:/Cases/Demo/.zhenguo/ocr/materials/contract.pdf.txt",
+    )
   })
 })

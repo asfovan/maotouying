@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => {
     deleteFile: vi.fn(async (path: string) => {
       if (!files.delete(path)) throw new Error("FILE_NOT_FOUND: not found")
     }),
+    authorizeExternalPath: vi.fn(async () => {}),
   }
 })
 
@@ -20,6 +21,7 @@ vi.mock("@/commands/fs", () => ({
   readFile: mocks.readFile,
   writeFile: mocks.writeFile,
   deleteFile: mocks.deleteFile,
+  authorizeExternalPath: mocks.authorizeExternalPath,
 }))
 vi.mock("@tauri-apps/api/path", () => ({ appDataDir: vi.fn(async () => "/app-data") }))
 
@@ -77,5 +79,20 @@ describe("Markdown memory persistence", () => {
     await appendMemory(target, "第一段")
     await appendMemory(target, "第二段")
     expect((await readCaseMemory("/cases/demo")).content).toBe("第一段\n\n---\n\n第二段\n")
+  })
+})
+
+describe("global memory authorization", () => {
+  it("authorizes the app-data memory root once so reads are not rejected as out-of-case", async () => {
+    const store = await import("@/lib/memory-store")
+    store.resetGlobalMemoryAuthorizationForTests()
+    mocks.authorizeExternalPath.mockClear()
+
+    await store.getGlobalMemoryFilePath(7)
+    await store.getGlobalMemoryFilePath(7)
+    await store.getGlobalMemoryFilePath(9)
+
+    expect(mocks.authorizeExternalPath).toHaveBeenCalledTimes(1)
+    expect(mocks.authorizeExternalPath).toHaveBeenCalledWith("/app-data/memory", "readWrite")
   })
 })

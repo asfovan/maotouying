@@ -8,7 +8,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::commands::fs::{decode_text_file, preprocess_file};
+use crate::commands::fs::{decode_text_file, preprocess_file_unchecked};
 use crate::commands::ocr_cache::{read_cache_text, ValidationMode};
 use crate::commands::path_guard::{
     canonicalize_case_root, normalize_path_string, resolve_existing_case_path, ExpectedPathKind,
@@ -293,6 +293,12 @@ fn index_single_file(
     let ext = extension(absolute_path);
     let absolute_string = normalize_path_string(absolute_path);
 
+    if let Some(cached_text) = read_global_ocr_cache(case_root, relative_path) {
+        let normalized = sanitize_indexable_text(&cached_text);
+        replace_file_chunks(conn, relative_path, &normalized, last_modified, "indexed")?;
+        return Ok(FileIndexOutcome::Indexed);
+    }
+
     if OCR_IMAGE_EXTENSIONS.contains(&ext.as_str()) {
         return match index_from_sidecar_or_mark(conn, relative_path, last_modified, case_root) {
             Ok(outcome) => Ok(outcome),
@@ -304,7 +310,7 @@ fn index_single_file(
     }
 
     if ext == "pdf" {
-        let text = preprocess_file(absolute_string.clone());
+        let text = preprocess_file_unchecked(absolute_string.clone());
         match text {
             Ok(content) => {
                 let normalized = sanitize_indexable_text(&content);
@@ -349,7 +355,7 @@ fn index_single_file(
     }
 
     if PREPROCESS_EXTS.contains(&ext.as_str()) {
-        return match preprocess_file(absolute_string) {
+        return match preprocess_file_unchecked(absolute_string) {
             Ok(content) => {
                 let normalized = sanitize_indexable_text(&content);
                 replace_file_chunks(conn, relative_path, &normalized, last_modified, "indexed")?;
@@ -743,6 +749,8 @@ fn current_unix_timestamp() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::fs::compute_file_fingerprint;
+    use crate::commands::ocr_cache::write_cache_text_sync;
     use tempfile::tempdir;
 
     fn record(status: &str, last_modified: i64) -> FtsFileRecord {
@@ -800,5 +808,34 @@ mod tests {
         assert!(get_file_record(&conn, "materials/image.webp")
             .expect("record lookup")
             .is_none());
+    }
+
+    #[test]
+    fn native_cache_text_is_indexed_before_reparsing_the_source() {
+        let case = tempdir().expect("case");
+        let source = case.path().join("materials/contract.docx");
+        fs::create_dir_all(source.parent().expect("materials")).expect("materials");
+        fs::write(&source, b"not a valid docx; cache must be consumed").expect("source");
+        let fingerprint = compute_file_fingerprint(&source).expect("fingerprint");
+        write_cache_text_sync(
+            case.path(),
+            &source,
+            "独家原生缓存检索词 合同履行",
+            &fingerprint,
+            "native",
+            None,
+        )
+        .expect("native cache");
+        let conn = fts_open_or_create_db(case.path()).expect("case index");
+
+        let outcome =
+            index_single_file(&conn, &source, "materials/contract.docx", case.path(), true)
+                .expect("index native cache");
+        let result =
+            execute_search(&conn, "独家原生缓存检索词", "%", 10).expect("search native cache");
+
+        assert_eq!(outcome, FileIndexOutcome::Indexed);
+        assert_eq!(result.total, 1);
+        assert_eq!(result.matches[0].file_path, "materials/contract.docx");
     }
 }

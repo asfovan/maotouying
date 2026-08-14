@@ -301,7 +301,7 @@ fn build_extractor(kind: &str, backends: Option<Vec<String>>) -> Result<OcrCache
     })
 }
 
-fn write_cache_text_sync(
+pub(crate) fn write_cache_text_sync(
     case_path: &Path,
     source_path: &Path,
     text: &str,
@@ -382,43 +382,59 @@ pub async fn filter_uncached_ocr_files(
 ) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let accepted = accepted_backends(ocr_backends, ocr_model);
-        let mut uncached = Vec::new();
-        for file in files {
-            let resolved =
-                resolve_case_source(Path::new(&case_path), Path::new(&file.absolute_path));
-            let Ok((case_root, source, relative)) = resolved else {
-                uncached.push(file.absolute_path);
-                continue;
-            };
-            let Some(fast) = fast_file_fingerprint(&source).ok() else {
-                uncached.push(file.absolute_path);
-                continue;
-            };
-            if !cache_is_valid(
-                &case_root,
-                &relative,
-                &fast,
-                &accepted,
-                ValidationMode::Fast,
-            ) {
-                uncached.push(file.absolute_path);
-                continue;
-            }
-            let strict = compute_file_fingerprint(&source)?;
-            if !cache_is_valid(
-                &case_root,
-                &relative,
-                &strict,
-                &accepted,
-                ValidationMode::Strict,
-            ) {
-                uncached.push(file.absolute_path);
-            }
-        }
-        Ok(uncached)
+        Ok(filter_uncached_ocr_files_sync_with(
+            Path::new(&case_path),
+            files,
+            &accepted,
+            compute_file_fingerprint,
+        ))
     })
     .await
     .map_err(|error| format!("FILE_IO: OCR 缓存批量过滤线程失败：{}", error))?
+}
+
+fn filter_uncached_ocr_files_sync_with<F>(
+    case_path: &Path,
+    files: Vec<OcrCacheFilterFile>,
+    accepted: &[String],
+    mut strict_fingerprint: F,
+) -> Vec<String>
+where
+    F: FnMut(&Path) -> Result<FileFingerprint, String>,
+{
+    let mut uncached = Vec::new();
+    for file in files {
+        let absolute_path = file.absolute_path;
+        let resolved = resolve_case_source(case_path, Path::new(&absolute_path));
+        let Ok((case_root, source, relative)) = resolved else {
+            uncached.push(absolute_path);
+            continue;
+        };
+        let Some(fast) = fast_file_fingerprint(&source).ok() else {
+            uncached.push(absolute_path);
+            continue;
+        };
+        if !cache_is_valid(&case_root, &relative, &fast, accepted, ValidationMode::Fast) {
+            uncached.push(absolute_path);
+            continue;
+        }
+        let Ok(strict) = strict_fingerprint(&source) else {
+            // 文件可能在粗筛后被占用、删除或变化。把这一项降级为未缓存，
+            // 让调用方重试该文件，但不要让单文件读取失败中断整个批次。
+            uncached.push(absolute_path);
+            continue;
+        };
+        if !cache_is_valid(
+            &case_root,
+            &relative,
+            &strict,
+            accepted,
+            ValidationMode::Strict,
+        ) {
+            uncached.push(absolute_path);
+        }
+    }
+    uncached
 }
 
 #[tauri::command]
@@ -670,5 +686,56 @@ mod tests {
             &["baidu:document_parse".to_string()],
             ValidationMode::Strict,
         ));
+    }
+
+    #[test]
+    fn strict_fingerprint_failure_marks_only_that_file_uncached() {
+        let directory = tempdir().expect("temp dir");
+        let case_root = directory.path().join("case");
+        let locked_source = case_root.join("materials/locked.pdf");
+        let cached_source = case_root.join("materials/cached.pdf");
+        fs::create_dir_all(locked_source.parent().expect("materials")).expect("materials");
+
+        for source in [&locked_source, &cached_source] {
+            fs::write(source, b"source contents").expect("source");
+            let relative = source
+                .strip_prefix(&case_root)
+                .expect("relative")
+                .to_string_lossy()
+                .replace('\\', "/");
+            let fingerprint = compute_file_fingerprint(source).expect("fingerprint");
+            write_fixture(
+                &case_root,
+                &relative,
+                &fingerprint,
+                "native",
+                NATIVE_CACHE_EXTRACTOR_VERSION,
+                &[],
+            );
+        }
+
+        let locked_path = normalize_path_string(&locked_source);
+        let cached_path = normalize_path_string(&cached_source);
+        let uncached = filter_uncached_ocr_files_sync_with(
+            &case_root,
+            vec![
+                OcrCacheFilterFile {
+                    absolute_path: locked_path.clone(),
+                },
+                OcrCacheFilterFile {
+                    absolute_path: cached_path,
+                },
+            ],
+            &[],
+            |source| {
+                if source.ends_with("locked.pdf") {
+                    Err("FILE_IO: simulated sharing violation".to_string())
+                } else {
+                    compute_file_fingerprint(source)
+                }
+            },
+        );
+
+        assert_eq!(uncached, vec![locked_path]);
     }
 }

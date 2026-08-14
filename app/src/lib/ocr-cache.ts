@@ -27,7 +27,13 @@ import {
   isNativeParseExtension,
   normalizeExtractedDocumentText,
 } from "@/lib/document-read-strategy"
-import { getFileExtension, normalizePath, relativePath } from "@/lib/path-utils"
+import {
+  getFileExtension,
+  normalizePath,
+  normalizePathForComparison,
+  relativePath,
+  relativePathForComparison,
+} from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
@@ -552,9 +558,9 @@ export async function deleteGlobalOcrCache(
   casePath: string,
   absoluteFilePath: string,
 ): Promise<void> {
-  const target = normalizePath(absoluteFilePath)
+  const target = normalizePathForComparison(absoluteFilePath)
   const entry = (await listOcrCacheEntries(casePath)).find(
-    (candidate) => normalizePath(candidate.absoluteSourcePath) === target,
+    (candidate) => normalizePathForComparison(candidate.absoluteSourcePath) === target,
   )
   for (const artifactPath of [entry?.absoluteCachePath, entry?.absoluteMetadataPath]) {
     if (!artifactPath) continue
@@ -576,7 +582,7 @@ interface GlobalOcrCacheEntry {
 }
 
 function isPathWithinDirectory(directoryPath: string, targetPath: string): boolean {
-  return relativePath(directoryPath, targetPath) !== null
+  return relativePathForComparison(directoryPath, targetPath) !== null
 }
 
 async function listGlobalOcrCacheEntries(casePath: string): Promise<GlobalOcrCacheEntry[]> {

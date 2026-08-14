@@ -11,13 +11,13 @@ use sha2::{Digest, Sha256};
 use tauri::Manager;
 use tempfile::{Builder as TempFileBuilder, NamedTempFile};
 
-use crate::types::FileNode;
 use crate::commands::errors::{format_io_error, has_error_code, INPUT_TOO_HEAVY};
 use crate::commands::path_guard::{
     canonicalize_case_root, ensure_within_case as ensure_path_within, is_link_or_reparse,
     normalize_path_string, reject_link_components, resolve_existing_case_path, resolve_new_path,
     ExpectedPathKind,
 };
+use crate::types::FileNode;
 
 /// Known binary formats that need special extraction
 // .xls 由 calamine 的 open_workbook_auto 支持，归入 OFFICE_EXTS 走 extract_spreadsheet。
@@ -34,7 +34,13 @@ pub(crate) const LEGACY_DOC_EXTS: &[&str] = &[
     "doc", "dot", "ppt", "pps", "wps", "et", "dps", "pages", "numbers", "key", "epub", "rtf",
 ];
 pub(crate) const CASE_SYSTEM_DIRS: &[&str] = &[
-    "materials", "evidence", "timeline", "drafts", "notes", "exports", ".zhenguo",
+    "materials",
+    "evidence",
+    "timeline",
+    "drafts",
+    "notes",
+    "exports",
+    ".zhenguo",
 ];
 const DIRECTORY_ENTRIES_DEFAULT_MAX: usize = 100;
 const DIRECTORY_ENTRIES_HARD_MAX: usize = 5_000;
@@ -83,6 +89,28 @@ impl AuthorizedCaseRoots {
             .lock()
             .map_err(|_| "FILE_IO: 案件路径授权状态锁已损坏".to_string())?
             .contains(path))
+    }
+
+    /// Roots protected from deletion. Only directories qualify: authorizing a
+    /// destination *file* (evidence export, "save as") must not make that file
+    /// undeletable for the rest of the session.
+    fn is_authorized_root(&self, path: &Path) -> Result<bool, String> {
+        if self.is_case_root(path)? {
+            return Ok(true);
+        }
+        if !path.is_dir() {
+            return Ok(false);
+        }
+        for roots in [&self.external_read_roots, &self.external_write_roots] {
+            if roots
+                .lock()
+                .map_err(|_| "FILE_IO: 外部路径授权状态锁已损坏".to_string())?
+                .contains(path)
+            {
+                return Ok(true);
+            }
+        }
+        Ok(user_skills_root().as_deref() == Some(path))
     }
 
     fn allow_external(&self, path: PathBuf, write: bool) -> Result<(), String> {
@@ -445,8 +473,16 @@ fn ensure_extracted_text_budget(text: String, label: &str) -> Result<String, Str
 }
 
 #[tauri::command]
-pub async fn get_file_fingerprint(path: String) -> Result<FileFingerprint, String> {
-    tauri::async_runtime::spawn_blocking(move || compute_file_fingerprint(Path::new(&path)))
+pub async fn get_file_fingerprint(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<FileFingerprint, String> {
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?;
+    tauri::async_runtime::spawn_blocking(move || compute_file_fingerprint(&resolved))
         .await
         .map_err(|error| format!("FILE_IO: 文件指纹线程失败：{}", error))?
 }
@@ -481,7 +517,7 @@ pub fn authorize_case_assets(
 }
 
 #[derive(Clone, Copy)]
-enum AuthorizedPathAccess {
+pub(crate) enum AuthorizedPathAccess {
     Read,
     Write,
 }
@@ -507,12 +543,17 @@ fn path_is_authorized(
         return Ok(true);
     }
     match access {
-        AuthorizedPathAccess::Read => authorized_roots.contains_external(path, false),
+        // Write access implies read access: a caller allowed to overwrite a
+        // path must also be able to verify it afterwards (evidence export
+        // fingerprints its own output), and `createCase` already grants
+        // readWrite for exactly this reason.
+        AuthorizedPathAccess::Read => Ok(authorized_roots.contains_external(path, false)?
+            || authorized_roots.contains_external(path, true)?),
         AuthorizedPathAccess::Write => authorized_roots.contains_external(path, true),
     }
 }
 
-fn resolve_authorized_path(
+pub(crate) fn resolve_authorized_path(
     authorized_roots: &AuthorizedCaseRoots,
     requested: &Path,
     access: AuthorizedPathAccess,
@@ -576,16 +617,18 @@ pub fn authorize_external_path(
 fn resolve_authorization_target(path: &Path, allow_new: bool) -> Result<PathBuf, String> {
     if path.exists() {
         reject_link_components(path)?;
-        let metadata = fs::symlink_metadata(path)
-            .map_err(|error| format_io_error("Failed to inspect authorization target", path, &error))?;
+        let metadata = fs::symlink_metadata(path).map_err(|error| {
+            format_io_error("Failed to inspect authorization target", path, &error)
+        })?;
         if is_link_or_reparse(&metadata) {
             return Err(format!(
                 "PATH_OUT_OF_CASE: 不能授权符号链接或 junction：'{}'",
                 path.display()
             ));
         }
-        return fs::canonicalize(path)
-            .map_err(|error| format_io_error("Failed to canonicalize authorization target", path, &error));
+        return fs::canonicalize(path).map_err(|error| {
+            format_io_error("Failed to canonicalize authorization target", path, &error)
+        });
     }
     if allow_new {
         return resolve_new_path(path);
@@ -610,11 +653,7 @@ fn resolve_case_file_target(
                 target.display()
             ));
         }
-        return resolve_existing_case_path(
-            Path::new(case_path),
-            &target,
-            ExpectedPathKind::File,
-        );
+        return resolve_existing_case_path(Path::new(case_path), &target, ExpectedPathKind::File);
     }
 
     if overwrite {
@@ -819,8 +858,17 @@ pub fn write_case_file_bytes(
 }
 
 #[tauri::command]
-pub fn read_file(path: String) -> Result<String, String> {
-    let p = Path::new(&path);
+pub fn read_file(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<String, String> {
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?;
+    let path = normalize_path_string(&resolved);
+    let p = resolved.as_path();
     let metadata =
         fs::metadata(p).map_err(|error| format_io_error("Failed to inspect file", p, &error))?;
     if !metadata.is_file() {
@@ -884,10 +932,19 @@ pub fn read_file(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub fn read_docx_file_bytes(path: String) -> Result<String, String> {
+pub fn read_docx_file_bytes(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<String, String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
 
-    let p = Path::new(&path);
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?;
+    let path = normalize_path_string(&resolved);
+    let p = resolved.as_path();
     let metadata =
         fs::metadata(p).map_err(|error| format_io_error("Failed to inspect DOCX", p, &error))?;
     if !metadata.is_file() {
@@ -1063,7 +1120,21 @@ fn decode_utf16_with_bom(bytes: &[u8]) -> Option<String> {
 
 /// Pre-process a file and cache the extracted text.
 #[tauri::command]
-pub fn preprocess_file(path: String) -> Result<String, String> {
+pub fn preprocess_file(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<String, String> {
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?;
+    preprocess_file_unchecked(normalize_path_string(&resolved))
+}
+
+// Internal-only parser entry used after a trusted case-scoped walker or an
+// already-authorized document command has resolved the path. This is not IPC.
+pub(crate) fn preprocess_file_unchecked(path: String) -> Result<String, String> {
     let p = Path::new(&path);
     let ext = p
         .extension()
@@ -1112,6 +1183,9 @@ fn legacy_office_conversion_hint(ext: &str) -> String {
 }
 
 #[tauri::command]
+// Global-read exemption: case opening and AI path resolution call this before
+// a case root can be authorized (`ai-tools/shared/case-paths.ts`). It returns
+// only a canonical path; subsequent reads and writes enforce authorization.
 pub fn canonicalize_path(path: String) -> Result<String, String> {
     fs::canonicalize(&path)
         .map(|resolved| normalize_path_string(&resolved))
@@ -1381,9 +1455,11 @@ mod tests {
             AuthorizedPathAccess::Write,
         )
         .is_ok());
-        assert!(resolve_authorized_path(&roots, &outside_file, AuthorizedPathAccess::Read)
-            .expect_err("outside read")
-            .starts_with("PATH_OUT_OF_CASE:"));
+        assert!(
+            resolve_authorized_path(&roots, &outside_file, AuthorizedPathAccess::Read)
+                .expect_err("outside read")
+                .starts_with("PATH_OUT_OF_CASE:")
+        );
         assert!(resolve_authorized_path(
             &roots,
             &outside_directory.path().join("new.md"),
@@ -1392,7 +1468,8 @@ mod tests {
         .expect_err("outside write")
         .starts_with("PATH_OUT_OF_CASE:"));
 
-        let canonical_outside = fs::canonicalize(outside_directory.path()).expect("canonical outside");
+        let canonical_outside =
+            fs::canonicalize(outside_directory.path()).expect("canonical outside");
         roots
             .allow_external(canonical_outside.clone(), false)
             .expect("authorize external read");
@@ -1424,15 +1501,88 @@ mod tests {
             .allow(fs::canonicalize(case_directory.path()).expect("canonical case"))
             .expect("authorize case");
 
-        let traversal = case_directory.path().join("drafts").join("..").join("..").join("escape.md");
-        assert!(resolve_authorized_path(&roots, &traversal, AuthorizedPathAccess::Write)
-            .expect_err("parent traversal")
-            .starts_with("PATH_OUT_OF_CASE:"));
+        let traversal = case_directory
+            .path()
+            .join("drafts")
+            .join("..")
+            .join("..")
+            .join("escape.md");
+        assert!(
+            resolve_authorized_path(&roots, &traversal, AuthorizedPathAccess::Write)
+                .expect_err("parent traversal")
+                .starts_with("PATH_OUT_OF_CASE:")
+        );
 
-        assert!(delete_file_sync(&roots, case_directory.path().to_string_lossy().to_string())
-            .expect_err("case root deletion")
-            .starts_with("PATH_OUT_OF_CASE:"));
+        assert!(
+            delete_file_sync(&roots, case_directory.path().to_string_lossy().to_string())
+                .expect_err("case root deletion")
+                .starts_with("PATH_OUT_OF_CASE:")
+        );
         assert!(case_directory.path().exists());
+    }
+
+    #[test]
+    fn delete_rejects_external_authorization_root_but_allows_its_child() {
+        let external_directory = tempdir().expect("external dir");
+        let child = external_directory.path().join("child");
+        fs::create_dir(&child).expect("child directory");
+        let canonical_external =
+            fs::canonicalize(external_directory.path()).expect("canonical external root");
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow_external(canonical_external, true)
+            .expect("authorize external write root");
+
+        assert!(delete_file_sync(
+            &roots,
+            external_directory.path().to_string_lossy().to_string(),
+        )
+        .expect_err("external root deletion")
+        .starts_with("PATH_OUT_OF_CASE:"));
+        assert!(external_directory.path().exists());
+
+        delete_file_sync(&roots, child.to_string_lossy().to_string())
+            .expect("authorized child should remain deletable");
+        assert!(!child.exists());
+    }
+
+    #[test]
+    fn write_authorization_also_grants_read_so_exports_can_verify_themselves() {
+        let external_directory = tempdir().expect("external dir");
+        let destination = external_directory.path().join("evidence.pdf");
+        fs::write(&destination, b"%PDF-1.4").expect("destination file");
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow_external(
+                fs::canonicalize(external_directory.path()).expect("canonical external root"),
+                true,
+            )
+            .expect("authorize external write root");
+
+        // Evidence export copies the PDF (Write) and then fingerprints it (Read).
+        resolve_authorized_path(&roots, &destination, AuthorizedPathAccess::Write)
+            .expect("write access on a write root");
+        resolve_authorized_path(&roots, &destination, AuthorizedPathAccess::Read)
+            .expect("write authorization must imply read access");
+    }
+
+    #[test]
+    fn authorizing_a_destination_file_does_not_make_it_undeletable() {
+        let external_directory = tempdir().expect("external dir");
+        let destination = external_directory.path().join("exported.pdf");
+        fs::write(&destination, b"%PDF-1.4").expect("destination file");
+        let roots = AuthorizedCaseRoots::default();
+        // "Save as" authorizes the destination *file*, not its directory.
+        roots
+            .allow_external(
+                fs::canonicalize(&destination).expect("canonical destination"),
+                true,
+            )
+            .expect("authorize destination file");
+
+        delete_file_sync(&roots, destination.to_string_lossy().to_string())
+            .expect("an authorized destination file must stay deletable");
+        assert!(!destination.exists());
     }
 
     #[cfg(unix)]
@@ -1574,7 +1724,7 @@ mod tests {
         let mut offset = 0_u64;
         let mut combined = String::new();
         loop {
-            let range = read_text_file_range(
+            let range = read_text_file_range_unchecked(
                 target.to_string_lossy().to_string(),
                 Some(offset),
                 Some(8192),
@@ -1593,12 +1743,9 @@ mod tests {
 
         assert_eq!(combined, original);
 
-        let middle = read_text_file_range(
-            target.to_string_lossy().to_string(),
-            Some(1),
-            Some(8),
-        )
-        .expect("read from continuation byte");
+        let middle =
+            read_text_file_range_unchecked(target.to_string_lossy().to_string(), Some(1), Some(8))
+                .expect("read from continuation byte");
         assert!(!middle.text.contains('\u{fffd}'));
         assert_eq!(middle.text, "华人");
         assert_eq!(middle.next_offset, 9);
@@ -2201,7 +2348,11 @@ pub fn write_file(
     path: String,
     contents: String,
 ) -> Result<(), String> {
-    let target = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
+    let target = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Write,
+    )?;
     atomic_write_bytes(&target, contents.as_bytes(), false, true)
 }
 
@@ -2215,7 +2366,11 @@ pub fn write_file_bytes(
     let bytes = STANDARD
         .decode(&data)
         .map_err(|e| format!("FILE_IO: Base64 decode error: {}", e))?;
-    let target = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
+    let target = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Write,
+    )?;
     atomic_write_bytes(&target, &bytes, false, true)
 }
 
@@ -2224,7 +2379,11 @@ pub fn list_directory(
     authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
     path: String,
 ) -> Result<Vec<FileNode>, String> {
-    let resolved = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Read)?;
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?;
     let p = resolved.as_path();
     if !p.is_dir() {
         return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
@@ -2241,13 +2400,7 @@ pub fn list_directory_entries(
     max_entries: Option<usize>,
     max_depth: Option<usize>,
 ) -> Result<DirectoryEntriesResult, String> {
-    list_directory_entries_sync(
-        &authorized_roots,
-        path,
-        recursive,
-        max_entries,
-        max_depth,
-    )
+    list_directory_entries_sync(&authorized_roots, path, recursive, max_entries, max_depth)
 }
 
 fn list_directory_entries_sync(
@@ -2257,7 +2410,11 @@ fn list_directory_entries_sync(
     max_entries: Option<usize>,
     max_depth: Option<usize>,
 ) -> Result<DirectoryEntriesResult, String> {
-    let resolved = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Read)?;
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?;
     let p = resolved.as_path();
     if !p.is_dir() {
         return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
@@ -2415,6 +2572,20 @@ impl DirectoryEntryCollector {
 
 #[tauri::command]
 pub fn read_text_file_range(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+    offset: Option<u64>,
+    limit: Option<u64>,
+) -> Result<TextFileRangeResult, String> {
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?;
+    read_text_file_range_unchecked(normalize_path_string(&resolved), offset, limit)
+}
+
+fn read_text_file_range_unchecked(
     path: String,
     offset: Option<u64>,
     limit: Option<u64>,
@@ -2450,8 +2621,12 @@ pub fn read_text_file_range(
         file.seek(SeekFrom::Start(offset))
             .map_err(|e| format!("FILE_IO: Failed to seek file '{}': {}", path, e))?;
         let mut byte = [0_u8; 1];
-        file.read_exact(&mut byte)
-            .map_err(|e| format!("FILE_IO: Failed to inspect UTF-8 boundary '{}': {}", path, e))?;
+        file.read_exact(&mut byte).map_err(|e| {
+            format!(
+                "FILE_IO: Failed to inspect UTF-8 boundary '{}': {}",
+                path, e
+            )
+        })?;
         if byte[0] & 0xc0 != 0x80 {
             break;
         }
@@ -2587,11 +2762,19 @@ pub fn copy_file(
     source: String,
     destination: String,
 ) -> Result<(), String> {
-    let source_path = resolve_authorized_path(&authorized_roots, Path::new(&source), AuthorizedPathAccess::Read)?;
+    let source_path = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&source),
+        AuthorizedPathAccess::Read,
+    )?;
     if !source_path.is_file() {
         return Err(format!("FILE_IO: 复制源不是普通文件：'{}'", source));
     }
-    let destination_path = resolve_authorized_path(&authorized_roots, Path::new(&destination), AuthorizedPathAccess::Write)?;
+    let destination_path = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&destination),
+        AuthorizedPathAccess::Write,
+    )?;
     let dest = destination_path.as_path();
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
@@ -2614,8 +2797,16 @@ pub fn copy_directory(
     source: String,
     destination: String,
 ) -> Result<Vec<String>, String> {
-    let canonical_source = resolve_authorized_path(&authorized_roots, Path::new(&source), AuthorizedPathAccess::Read)?;
-    let resolved_destination = resolve_authorized_path(&authorized_roots, Path::new(&destination), AuthorizedPathAccess::Write)?;
+    let canonical_source = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&source),
+        AuthorizedPathAccess::Read,
+    )?;
+    let resolved_destination = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&destination),
+        AuthorizedPathAccess::Write,
+    )?;
     let src = canonical_source.as_path();
     let dest = resolved_destination.as_path();
 
@@ -2705,12 +2896,13 @@ pub fn delete_file(
     delete_file_sync(&authorized_roots, path)
 }
 
-fn delete_file_sync(
-    authorized_roots: &AuthorizedCaseRoots,
-    path: String,
-) -> Result<(), String> {
-    let resolved = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
-    if authorized_roots.is_case_root(&resolved)? || user_skills_root().as_deref() == Some(resolved.as_path()) {
+fn delete_file_sync(authorized_roots: &AuthorizedCaseRoots, path: String) -> Result<(), String> {
+    let resolved = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Write,
+    )?;
+    if authorized_roots.is_authorized_root(&resolved)? {
         return Err(format!("PATH_OUT_OF_CASE: 拒绝删除授权根目录：'{}'", path));
     }
     let p = resolved.as_path();
@@ -2734,7 +2926,11 @@ pub fn create_directory(
     authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
     path: String,
 ) -> Result<(), String> {
-    let target = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
+    let target = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Write,
+    )?;
     fs::create_dir_all(&target)
         .map_err(|e| format!("FILE_IO: Failed to create directory '{}': {}", path, e))
 }

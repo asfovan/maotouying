@@ -104,7 +104,7 @@ const markdownComponents: Components = {
   ),
   a: ({ children, href, node: _node, ...props }) => (
     <a
-      className="text-emphasis underline underline-offset-4"
+      className="break-all text-emphasis underline underline-offset-4"
       href={href}
       onClick={(event) => {
         event.preventDefault()
@@ -126,7 +126,7 @@ const markdownComponents: Components = {
     if (isInline) {
       return (
         <code
-          className="rounded px-1.5 py-0.5 font-mono text-[0.9em]"
+          className="break-all rounded px-1.5 py-0.5 font-mono text-[0.9em]"
           style={{ backgroundColor: "var(--markdown-inline-code-background, var(--muted))" }}
           {...props}
         >
@@ -146,14 +146,17 @@ const markdownComponents: Components = {
   // neighbouring cells but cannot merge across the wrapper.
   table: ({ children, node: _node, ...props }) => (
     <div
-      className="my-2 overflow-hidden rounded-lg border"
+      className="my-2 min-w-0 max-w-full overflow-hidden rounded-lg border"
       style={{
         backgroundColor: "var(--markdown-table-body-background, transparent)",
         borderColor: "var(--markdown-table-border, var(--border))",
       }}
     >
-      <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-xs" {...props}>{children}</table>
+      {/* 不加 table-fixed / w-full：那会让表格永远不超过容器宽度，
+          外层的 overflow-x-auto 便永远不会触发，宽表被压成极窄超高的列。
+          让表格按内容撑开、由包装器横向滚动。 */}
+      <div className="max-w-full overflow-x-auto">
+        <table className="border-collapse text-xs" {...props}>{children}</table>
       </div>
     </div>
   ),
@@ -169,7 +172,7 @@ const markdownComponents: Components = {
   ),
   th: ({ children, node: _node, ...props }) => (
     <th
-      className="border-b border-r px-3 py-2 text-left font-semibold last:border-r-0"
+      className="break-words border-b border-r px-3 py-2 text-left font-semibold [overflow-wrap:anywhere] last:border-r-0"
       style={{ borderColor: "var(--markdown-table-border, var(--border))" }}
       {...props}
     >
@@ -178,7 +181,7 @@ const markdownComponents: Components = {
   ),
   td: ({ children, node: _node, ...props }) => (
     <td
-      className="border-b border-r px-3 py-2 last:border-r-0"
+      className="break-words border-b border-r px-3 py-2 [overflow-wrap:anywhere] last:border-r-0"
       style={{ borderColor: "var(--markdown-table-border, var(--border))" }}
       {...props}
     >
@@ -199,8 +202,11 @@ export function MarkdownContentRenderer({
 }: MarkdownContentRendererProps) {
   const segments = splitPkulawVerificationMarkdown(content)
   return (
+    // GLM-OCR 会输出 <table border="1"> 这类 raw HTML，而本渲染器未启用
+    // rehype-raw，raw HTML 会退化成纯文本节点直接挂在根容器下；工程量清单
+    // 这类纯数字长行没有断行机会，会把整页撑出横向滚动。断词兜底放在根容器。
     <div className={cn(
-      "max-w-none",
+      "max-w-none [overflow-wrap:anywhere]",
       className ?? "space-y-4 text-sm leading-7 text-foreground",
     )}>
       {segments.map((segment, index) => segment.type === "verification" ? (

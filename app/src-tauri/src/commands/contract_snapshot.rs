@@ -10,8 +10,8 @@ use super::baidu_ocr::{
     BAIDU_OFFICE_DOCUMENT_RAW_MAX_BYTES,
 };
 use super::documents::{
-    DEFAULT_GLM_OCR_API_URL, DEFAULT_GLM_OCR_MODEL, OCR_REQUEST_TIMEOUT_SECONDS,
-    OCR_WINDOW_RETRY_BUDGET_SECONDS,
+    DEFAULT_GLM_OCR_API_URL, DEFAULT_GLM_OCR_MODEL, DOCUMENT_READ_PROGRESS_FIELD_NAMES,
+    OCR_REQUEST_TIMEOUT_SECONDS, OCR_WINDOW_RETRY_BUDGET_SECONDS,
 };
 use super::fs::{CASE_SYSTEM_DIRS, LEGACY_DOC_EXTS, MAX_PDF_BYTES, OFFICE_EXTS};
 use super::llm::ALLOWED_LLM_URL_PREFIXES;
@@ -28,6 +28,7 @@ struct ContractSnapshots {
     ocr_timeouts: OcrTimeoutSnapshot,
     file_size_limits: FileSizeLimitSnapshot,
     baidu_ocr_modes: Vec<BaiduOcrModeSnapshot>,
+    document_read_progress_field_names: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -175,6 +176,13 @@ fn rust_extensions_directories_and_endpoints_match_the_shared_snapshot() {
     assert_eq!(
         snapshot.file_size_limits.batch_file_size_limit,
         MAX_PDF_BYTES
+    );
+    assert_eq!(
+        strings(DOCUMENT_READ_PROGRESS_FIELD_NAMES),
+        snapshot
+            .document_read_progress_field_names
+            .into_iter()
+            .collect()
     );
 }
 

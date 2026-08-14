@@ -1,6 +1,7 @@
+import contractSnapshots from "../../contract-snapshots.json"
 import { getFileExtension, relativePath, resolvePath } from "@/lib/path-utils"
 
-const EXTRACTION_EXTENSIONS = new Set(["pdf", "docx", "jpg", "jpeg", "png"])
+const EXTRACTION_EXTENSIONS = new Set(contractSnapshots.extensions.ocrSource)
 
 export function supportsFilePreviewExtraction(filePath: string): boolean {
   const extension = getFileExtension(filePath)

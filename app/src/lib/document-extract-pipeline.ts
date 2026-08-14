@@ -13,6 +13,7 @@ import {
   toAppError,
   unsupportedFormatError,
 } from "@/lib/app-error"
+import type { DocumentReadProgress } from "@/commands/documents"
 import {
   buildDocumentOrganizationMessages,
   ensureOrganizableDocumentText,
@@ -77,7 +78,7 @@ export interface ExtractAndOrganizeOptions {
   signal: AbortSignal
   reuseExisting?: boolean
   organizationFailurePolicy?: "throw" | "save-source-fallback"
-  onProgress?: (message: string) => void
+  onProgress?: (message: string, documentProgress?: DocumentReadProgress) => void
 }
 
 export interface ExtractAndOrganizeResult {
@@ -666,7 +667,7 @@ export async function extractAndOrganizeDocument({
     bumpDataVersion: true,
     signal,
     onCacheMiss: () => onProgress?.("未命中正文缓存，正在提取正文..."),
-    onProgress: (progress) => onProgress?.(progress.message),
+    onProgress: (progress) => onProgress?.(progress.message, progress),
   })
   throwIfAborted(signal)
 

@@ -1222,3 +1222,31 @@ describe("run_batch_analysis", () => {
     expect(byteLength(checkpoint.finalResult)).toBeLessThanOrEqual(16 * 1024)
   })
 })
+
+describe("documentReadProgressRatio", () => {
+  it("keeps the overall ratio from collapsing while a long OCR wait heartbeats", async () => {
+    const { documentReadProgressRatio } = await import("@/lib/ai-tools/run-batch-analysis")
+    const paged = { requestId: "r", completedPages: 600, totalPages: 809 }
+
+    const working = documentReadProgressRatio({
+      ...paged,
+      stage: "pdf-ocr-progress",
+      message: "已完成 600/809 页",
+    })
+    // 等待与单页补救每 5 秒心跳一次，此前它们落到 default 0.15。
+    const waiting = documentReadProgressRatio({
+      ...paged,
+      stage: "ocr-wait",
+      message: "正在等待 GLM-OCR 返回（已等待 48 秒）",
+    })
+    const retrying = documentReadProgressRatio({
+      ...paged,
+      stage: "pdf-ocr-retry",
+      message: "第 601 页正在进行唯一一次单页补救",
+    })
+
+    expect(waiting).toBeGreaterThan(0.7)
+    expect(retrying).toBeGreaterThan(0.7)
+    expect(Math.min(waiting, retrying)).toBeGreaterThanOrEqual(working - 0.05)
+  })
+})

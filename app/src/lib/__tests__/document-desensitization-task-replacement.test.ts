@@ -165,4 +165,15 @@ describe("document desensitization history replacement", () => {
     expect(mocks.writeFile).not.toHaveBeenCalled()
     expect(mocks.replaceRecord).not.toHaveBeenCalled()
   })
+
+  it("uses the shared classifier for active OCR conflicts", async () => {
+    mocks.extract.mockRejectedValueOnce(new Error(
+      "INPUT_TOO_HEAVY: 当前正在执行证据册批量任务，不能重复发起 OCR。",
+    ))
+
+    const result = await runReplacement()
+
+    expect(result.status).toBe("failed")
+    expect(result.error?.code).toBe("OCR_CONFLICT")
+  })
 })

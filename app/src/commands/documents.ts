@@ -22,7 +22,19 @@ export interface DocumentReadProgress {
   requestId: string
   stage: string
   message: string
+  completedPages?: number
+  totalPages?: number
+  elapsedMs?: number
 }
+
+export const DOCUMENT_READ_PROGRESS_FIELD_NAMES = [
+  "requestId",
+  "stage",
+  "message",
+  "completedPages",
+  "totalPages",
+  "elapsedMs",
+] as const
 
 export interface BuildEvidencePrintPdfSkippedFile {
   path: string

@@ -104,5 +104,6 @@
       "maxBytes": 7340032
     }
   ],
-  "ocrConfigFieldNames": ["accepted_backends", "glm", "baidu", "api_url", "api_key", "model", "secret_key", "mode"]
+  "ocrConfigFieldNames": ["accepted_backends", "glm", "baidu", "api_url", "api_key", "model", "secret_key", "mode"],
+  "documentReadProgressFieldNames": ["requestId", "stage", "message", "completedPages", "totalPages", "elapsedMs"]
 }

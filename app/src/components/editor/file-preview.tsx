@@ -24,6 +24,7 @@ import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { deleteFile, listDirectory } from "@/commands/fs"
+import type { DocumentReadProgress } from "@/commands/documents"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getDocumentReadExtension, isImageOcrExtension } from "@/lib/document-read-strategy"
 import { shouldShowFilePreviewExtraction } from "@/lib/file-preview-actions"
@@ -49,7 +50,10 @@ interface FilePreviewProps {
   }
 }
 
-function getExtractionTaskProgress(message: string) {
+function getExtractionTaskProgress(
+  message: string,
+  documentProgress?: DocumentReadProgress,
+) {
   if (message.includes("命中整理后文档")) {
     return { progress: message, progressRatio: 0.8 }
   }
@@ -59,6 +63,14 @@ function getExtractionTaskProgress(message: string) {
     const total = Number.parseInt(organizingMatch[2], 10)
     const ratio = total > 0 ? done / total : 0
     return { progress: message, progressRatio: Math.min(0.88, 0.55 + ratio * 0.3) }
+  }
+  if (
+    documentProgress?.totalPages
+    && documentProgress.totalPages > 0
+    && documentProgress.completedPages !== undefined
+  ) {
+    const ratio = Math.min(1, documentProgress.completedPages / documentProgress.totalPages)
+    return { progress: message, progressRatio: Math.min(0.55, 0.15 + ratio * 0.4) }
   }
   if (message.includes("准备整理") || message.includes("整理 Markdown")) {
     return { progress: message, progressRatio: 0.65 }
@@ -189,7 +201,10 @@ export function FilePreview({
         signal: controller.signal,
         reuseExisting: true,
         organizationFailurePolicy: "save-source-fallback",
-        onProgress: (message) => updateTask(taskId, getExtractionTaskProgress(message)),
+        onProgress: (message, progress) => updateTask(
+          taskId,
+          getExtractionTaskProgress(message, progress),
+        ),
       })
       if (controller.signal.aborted) {
         removeTask(taskId)
@@ -407,7 +422,12 @@ export function FilePreview({
               {getExtractButtonLabel()}
             </Button>
             {activeTask?.status === "running" ? (
-              <span className="text-xs text-muted-foreground">{activeTask.progress ?? "正文提取中..."}</span>
+              <span
+                className="min-w-0 max-w-full truncate text-xs text-muted-foreground"
+                title={activeTask.progress ?? "正文提取中..."}
+              >
+                {activeTask.progress ?? "正文提取中..."}
+              </span>
             ) : extractionError ? (
               <span className="text-xs text-destructive">{extractionError}</span>
             ) : extractionNotice ? (

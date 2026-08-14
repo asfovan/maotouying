@@ -50,3 +50,7 @@ export function classifyTaskError(
   }
   return "LLM_FAILURE"
 }
+
+export function isRetryableTaskError(code: string): boolean {
+  return code === "LLM_FAILURE" || code === "ABORTED"
+}

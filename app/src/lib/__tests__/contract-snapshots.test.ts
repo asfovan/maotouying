@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest"
 import contractSnapshots from "../../../contract-snapshots.json"
 import { CASE_SYSTEM_DIRS } from "@/commands/fs"
-import { serializeOcrConfig } from "@/commands/documents"
+import {
+  DOCUMENT_READ_PROGRESS_FIELD_NAMES,
+  serializeOcrConfig,
+} from "@/commands/documents"
 import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
   LEGACY_OFFICE_EXTENSIONS,
@@ -65,6 +68,9 @@ describe("cross-language contract snapshots", () => {
       compatibilityBackendId: getBaiduOcrCompatibilityBackendId(mode.id),
       maxBytes: mode.maxBytes,
     }))).toEqual(contractSnapshots.baiduOcrModes)
+    for (const mode of BAIDU_OCR_MODES) {
+      expect(mode.description).toContain(`${mode.maxBytes / (1024 * 1024)} MB`)
+    }
   })
 
   it("keeps the OCR IPC snake_case serialization fields explicit", () => {
@@ -84,5 +90,8 @@ describe("cross-language contract snapshots", () => {
     } as OcrConfig)
 
     expect(sorted(collectKeys(serialized))).toEqual(sorted(contractSnapshots.ocrConfigFieldNames))
+    expect(sorted(DOCUMENT_READ_PROGRESS_FIELD_NAMES)).toEqual(
+      sorted(contractSnapshots.documentReadProgressFieldNames),
+    )
   })
 })

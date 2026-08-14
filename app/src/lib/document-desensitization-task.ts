@@ -44,6 +44,7 @@ import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { runLongDocumentTask } from "@/lib/long-document"
 import { getEffectiveInputTokenBudget } from "@/lib/llm-context-budget"
 import { validateChatLlmConfig } from "@/lib/llm-config"
+import { classifyTaskError } from "@/lib/task-error-classify"
 import { createUnifiedDiffPreview, sha256Text, type ReviewNote, type TextReplacement } from "@/lib/text-artifacts"
 import {
   getFileName,
@@ -986,6 +987,9 @@ export async function runDocumentDesensitizationTask(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const aborted = controller.signal.aborted
+    const code = aborted ? "ABORTED" : classifyTaskError(error, {
+      permissionDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
+    })
     backgroundStore.updateTask(taskId, aborted
       ? {
           status: "done",
@@ -1006,13 +1010,7 @@ export async function runDocumentDesensitizationTask(
       reviewNotes: [],
       durationMs: getDuration(startedAt),
       error: {
-        code: aborted || message === "aborted"
-          ? "ABORTED"
-          : message.includes("MEMBERSHIP_REQUIRED")
-            ? "MEMBERSHIP_REQUIRED"
-          : message.includes("PERMISSION_DENIED")
-            ? "WORKFLOW_NOT_AUTHORIZED"
-            : "DOCUMENT_DESENSITIZATION_FAILED",
+        code,
         message,
       },
     }

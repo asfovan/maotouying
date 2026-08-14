@@ -3,7 +3,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
-use lopdf::Document as LopdfDocument;
+use lopdf::content::{Content, Operation};
+use lopdf::{dictionary, Dictionary, Document as LopdfDocument, Object, ObjectId, Stream};
 use oxidize_pdf::parser::{PdfDocument, PdfReader};
 use oxidize_pdf::pipeline::{
     HybridChunkConfig, HybridChunker, MergePolicy, PartitionConfig, Partitioner,
@@ -17,11 +18,12 @@ use crate::commands::path_guard::{
     relative_case_path, resolve_existing_case_path, ExpectedPathKind,
 };
 use crate::commands::pdf_page_edit::{
-    add_pdf_page_labels, PdfPageLabelAlignment, PdfPageLabelPosition,
+    add_pdf_page_labels, get_page_media_box, PdfPageLabelAlignment, PdfPageLabelPosition,
 };
 
-pub const PDF_PROCESSOR_VERSION: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-3";
-const PREVIOUS_PDF_PROCESSOR_VERSION: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-2";
+pub const PDF_PROCESSOR_VERSION: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-4";
+const PDF_PROCESSOR_VERSION_V3: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-3";
+const PDF_PROCESSOR_VERSION_V2: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-2";
 pub const PDF_PAGE_BATCH_SIZE: usize = 32;
 const PDF_PAGE_TEXT_MAX_BYTES: usize = 1024 * 1024;
 pub const OCR_BATCH_HARD_MAX_BYTES: usize = 12 * 1024 * 1024;
@@ -33,6 +35,10 @@ const OCR_PAGE_HEADER_HEIGHT: f64 = 20.0;
 const OCR_PAGE_HEADER_FONT_SIZE: f64 = 9.0;
 const OCR_PAGE_HEADER_BASELINE_OFFSET: f64 = 6.0;
 const OCR_PAGE_HEADER_LEFT_MARGIN: f64 = 4.0;
+const SCAN_DOMINANT_MIN_COVERAGE_RATIO: f64 = 0.75;
+// Rebuild only image-only pages. Even a short vector text run is treated as
+// mixed content and kept on the conservative object-preserving path.
+const SCAN_DOMINANT_MAX_TEXT_BYTES: usize = 0;
 
 #[derive(Debug, Clone)]
 pub struct NativePdfPage {
@@ -59,6 +65,15 @@ pub struct PdfOcrBatchBuildResult {
 pub struct PreparedPdfOcrWindow {
     page_numbers: Vec<u32>,
     bytes: Vec<u8>,
+    #[cfg(test)]
+    rebuilt_pages: HashSet<u32>,
+}
+
+#[derive(Debug, Clone)]
+struct ScanDominantPageCandidate {
+    image_name: Vec<u8>,
+    image_id: ObjectId,
+    transform_operations: Vec<Operation>,
 }
 
 #[derive(Debug)]
@@ -245,9 +260,7 @@ fn collapse_consecutive_repeated_blocks(text: &str) -> String {
             output.extend_from_slice(&blocks[index..index + width]);
             let candidate = &blocks[index..index + width];
             index += width;
-            while index + width <= blocks.len()
-                && candidate == &blocks[index..index + width]
-            {
+            while index + width <= blocks.len() && candidate == &blocks[index..index + width] {
                 index += width;
             }
         } else {
@@ -373,11 +386,8 @@ fn is_cjk(character: char) -> bool {
 }
 
 fn checkpoint_path(case_path: &Path, source_path: &Path) -> Result<PathBuf, String> {
-    let (canonical_case, canonical_source) = resolve_existing_case_path(
-        case_path,
-        source_path,
-        ExpectedPathKind::File,
-    )?;
+    let (canonical_case, canonical_source) =
+        resolve_existing_case_path(case_path, source_path, ExpectedPathKind::File)?;
     let relative = relative_case_path(&canonical_case, &canonical_source)?;
     let mut target = canonical_case
         .join(".zhenguo")
@@ -389,6 +399,13 @@ fn checkpoint_path(case_path: &Path, source_path: &Path) -> Result<PathBuf, Stri
         .unwrap_or("document.pdf");
     target.set_file_name(format!("{}.json", file_name));
     Ok(target)
+}
+
+fn is_compatible_pdf_processor_version(version: &str) -> bool {
+    matches!(
+        version,
+        PDF_PROCESSOR_VERSION | PDF_PROCESSOR_VERSION_V3 | PDF_PROCESSOR_VERSION_V2
+    )
 }
 
 pub fn load_pdf_checkpoint(
@@ -409,10 +426,7 @@ pub fn load_pdf_checkpoint(
             matches!(
                 checkpoint.schema_version,
                 LEGACY_CHECKPOINT_SCHEMA_VERSION | CHECKPOINT_SCHEMA_VERSION
-            ) && matches!(
-                checkpoint.processor_version.as_str(),
-                PDF_PROCESSOR_VERSION | PREVIOUS_PDF_PROCESSOR_VERSION
-            )
+            ) && is_compatible_pdf_processor_version(&checkpoint.processor_version)
                 && checkpoint.source_size_bytes == source_size_bytes
                 && checkpoint.source_modified_ns == source_modified_ns
                 && checkpoint.page_count == page_count
@@ -442,12 +456,16 @@ pub fn load_pdf_checkpoint(
         checkpoint.schema_version = CHECKPOINT_SCHEMA_VERSION;
         checkpoint.ocr_model = None;
     }
-    if checkpoint.processor_version == PREVIOUS_PDF_PROCESSOR_VERSION {
+    if checkpoint.processor_version == PDF_PROCESSOR_VERSION_V2 {
         // Native page normalization changed in processor v3. Preserve paid OCR
         // pages from v2, but force native pages through the corrected parser.
         checkpoint
             .pages
             .retain(|_, page| page.source == PdfPageTextSource::Ocr);
+        checkpoint.processor_version = PDF_PROCESSOR_VERSION.to_string();
+    } else if checkpoint.processor_version == PDF_PROCESSOR_VERSION_V3 {
+        // Processor v4 only changes how OCR input PDFs are assembled. Existing
+        // native and already-paid OCR results remain semantically valid.
         checkpoint.processor_version = PDF_PROCESSOR_VERSION.to_string();
     }
     if !accepted_ocr_backends.is_empty() {
@@ -498,10 +516,7 @@ pub fn read_pdf_checkpoint_markdown(
     if !matches!(
         checkpoint.schema_version,
         LEGACY_CHECKPOINT_SCHEMA_VERSION | CHECKPOINT_SCHEMA_VERSION
-    ) || !matches!(
-        checkpoint.processor_version.as_str(),
-        PDF_PROCESSOR_VERSION | PREVIOUS_PDF_PROCESSOR_VERSION
-    )
+    ) || !is_compatible_pdf_processor_version(&checkpoint.processor_version)
         || checkpoint.source_size_bytes != source_size_bytes
         || checkpoint.source_modified_ns != source_modified_ns
         || checkpoint.page_count != page_count
@@ -513,7 +528,7 @@ pub fn read_pdf_checkpoint_markdown(
         .pages
         .iter()
         .filter(|(_, page)| {
-            checkpoint.processor_version == PDF_PROCESSOR_VERSION
+            checkpoint.processor_version != PDF_PROCESSOR_VERSION_V2
                 || page.source == PdfPageTextSource::Ocr
         })
         .map(|(page_number, page)| (*page_number, page.text.clone()))
@@ -532,6 +547,235 @@ fn validate_ocr_pages(pages: &[u32]) -> Result<(), String> {
     if pages.windows(2).any(|pair| pair[0] >= pair[1]) {
         return Err("FILE_IO: OCR PDF 页码必须严格递增且不能重复。".to_string());
     }
+    Ok(())
+}
+
+fn is_scan_dominant_page(
+    image_resource_count: usize,
+    image_draw_count: usize,
+    xobject_draw_count: usize,
+    text_bytes: usize,
+    coverage_ratio: f64,
+) -> bool {
+    image_resource_count == 1
+        && image_draw_count == 1
+        && xobject_draw_count == 1
+        && text_bytes <= SCAN_DOMINANT_MAX_TEXT_BYTES
+        && coverage_ratio.is_finite()
+        && coverage_ratio >= SCAN_DOMINANT_MIN_COVERAGE_RATIO
+}
+
+fn object_number(object: &Object) -> Option<f64> {
+    match object {
+        Object::Integer(value) => Some(*value as f64),
+        Object::Real(value) => Some(*value as f64),
+        _ => None,
+    }
+}
+
+fn matrix_area_scale(operands: &[Object]) -> Option<f64> {
+    if operands.len() != 6 {
+        return None;
+    }
+    let a = object_number(&operands[0])?;
+    let b = object_number(&operands[1])?;
+    let c = object_number(&operands[2])?;
+    let d = object_number(&operands[3])?;
+    let determinant = (a * d - b * c).abs();
+    determinant.is_finite().then_some(determinant)
+}
+
+fn text_operand_bytes(object: &Object) -> usize {
+    match object {
+        Object::String(bytes, _) => bytes.len(),
+        Object::Array(values) => values.iter().map(text_operand_bytes).sum(),
+        _ => 0,
+    }
+}
+
+fn inherited_page_object(
+    document: &LopdfDocument,
+    page_id: ObjectId,
+    key: &[u8],
+) -> Option<Object> {
+    let mut current = Some(page_id);
+    let mut visited = HashSet::new();
+    while let Some(object_id) = current {
+        if !visited.insert(object_id) {
+            return None;
+        }
+        let node = document.get_dictionary(object_id).ok()?;
+        if let Ok(value) = node.get(key) {
+            return Some(value.clone());
+        }
+        current = node.get(b"Parent").and_then(Object::as_reference).ok();
+    }
+    None
+}
+
+fn resolve_dictionary(document: &LopdfDocument, object: &Object) -> Option<Dictionary> {
+    match object {
+        Object::Dictionary(dictionary) => Some(dictionary.clone()),
+        Object::Reference(object_id) => document.get_dictionary(*object_id).ok().cloned(),
+        _ => None,
+    }
+}
+
+fn scan_dominant_page_candidate(
+    document: &LopdfDocument,
+    page_id: ObjectId,
+) -> Option<ScanDominantPageCandidate> {
+    let resources = inherited_page_object(document, page_id, b"Resources")?;
+    let resources = resolve_dictionary(document, &resources)?;
+    let xobjects = resources.get(b"XObject").ok()?;
+    let xobjects = resolve_dictionary(document, xobjects)?;
+    let image_resources = xobjects
+        .iter()
+        .filter_map(|(name, value)| {
+            let image_id = value.as_reference().ok()?;
+            let image = document.get_object(image_id).ok()?.as_stream().ok()?;
+            let is_image = image
+                .dict
+                .get(b"Subtype")
+                .and_then(Object::as_name)
+                .map(|subtype| subtype == b"Image")
+                .unwrap_or(false);
+            is_image.then(|| (name.clone(), image_id))
+        })
+        .collect::<BTreeMap<_, _>>();
+
+    let (left, bottom, right, top) = get_page_media_box(document, page_id).ok()?;
+    let page_area = ((right - left) * (top - bottom)).abs();
+    if page_area <= f64::EPSILON {
+        return None;
+    }
+
+    let content = document.get_page_content(page_id).ok()?;
+    let content = Content::decode(&content).ok()?;
+    let mut transform_operations = Vec::new();
+    let mut transform_stack = Vec::new();
+    let mut area_scale = 1.0_f64;
+    let mut image_draws = Vec::new();
+    let mut xobject_draw_count = 0_usize;
+    let mut text_bytes = 0_usize;
+
+    for operation in content.operations {
+        match operation.operator.as_str() {
+            "q" => transform_stack.push((transform_operations.len(), area_scale)),
+            "Q" => {
+                let (transform_len, restored_area_scale) = transform_stack.pop()?;
+                transform_operations.truncate(transform_len);
+                area_scale = restored_area_scale;
+            }
+            "cm" => {
+                let operation_area_scale = matrix_area_scale(&operation.operands)?;
+                area_scale *= operation_area_scale;
+                if !area_scale.is_finite() {
+                    return None;
+                }
+                transform_operations.push(operation.clone());
+            }
+            "Tj" | "TJ" | "'" | "\"" => {
+                text_bytes = text_bytes.saturating_add(
+                    operation
+                        .operands
+                        .iter()
+                        .map(text_operand_bytes)
+                        .sum::<usize>(),
+                );
+            }
+            "Do" => {
+                xobject_draw_count = xobject_draw_count.saturating_add(1);
+                let image_name = operation.operands.first()?.as_name().ok()?;
+                if let Some(image_id) = image_resources.get(image_name) {
+                    image_draws.push(ScanDominantPageCandidate {
+                        image_name: image_name.to_vec(),
+                        image_id: *image_id,
+                        transform_operations: transform_operations.clone(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let coverage_ratio = area_scale_for_candidate(&image_draws, page_area);
+    if !is_scan_dominant_page(
+        image_resources.len(),
+        image_draws.len(),
+        xobject_draw_count,
+        text_bytes,
+        coverage_ratio,
+    ) {
+        return None;
+    }
+    image_draws.into_iter().next()
+}
+
+fn area_scale_for_candidate(candidates: &[ScanDominantPageCandidate], page_area: f64) -> f64 {
+    candidates
+        .first()
+        .and_then(|candidate| {
+            candidate
+                .transform_operations
+                .iter()
+                .try_fold(1.0_f64, |scale, operation| {
+                    matrix_area_scale(&operation.operands).map(|value| scale * value)
+                })
+        })
+        .map(|image_area| image_area / page_area)
+        .unwrap_or(0.0)
+}
+
+fn rebuild_scan_dominant_page(
+    document: &mut LopdfDocument,
+    page_id: ObjectId,
+    candidate: &ScanDominantPageCandidate,
+) -> Result<(), String> {
+    let parent = document
+        .get_dictionary(page_id)
+        .and_then(|page| page.get(b"Parent"))
+        .and_then(Object::as_reference)
+        .map_err(|error| format!("FILE_IO: 读取扫描页父节点失败：{}", error))?;
+    let (left, bottom, right, top) = get_page_media_box(document, page_id)?;
+    let rotate = inherited_page_object(document, page_id, b"Rotate");
+    let user_unit = inherited_page_object(document, page_id, b"UserUnit");
+
+    let mut operations = Vec::with_capacity(candidate.transform_operations.len() + 3);
+    operations.push(Operation::new("q", vec![]));
+    operations.extend(candidate.transform_operations.clone());
+    operations.push(Operation::new(
+        "Do",
+        vec![Object::Name(candidate.image_name.clone())],
+    ));
+    operations.push(Operation::new("Q", vec![]));
+    let content = Content { operations }
+        .encode()
+        .map_err(|error| format!("FILE_IO: 生成扫描页内容失败：{}", error))?;
+    let content_id = document.add_object(Stream::new(Dictionary::new(), content));
+
+    let mut xobjects = Dictionary::new();
+    xobjects.set(
+        candidate.image_name.clone(),
+        Object::Reference(candidate.image_id),
+    );
+    let mut resources = Dictionary::new();
+    resources.set("XObject", Object::Dictionary(xobjects));
+    let mut page = dictionary! {
+        "Type" => "Page",
+        "Parent" => parent,
+        "Contents" => content_id,
+        "Resources" => resources,
+        "MediaBox" => vec![left.into(), bottom.into(), right.into(), top.into()],
+        "CropBox" => vec![left.into(), bottom.into(), right.into(), top.into()],
+    };
+    if let Some(rotate) = rotate {
+        page.set("Rotate", rotate);
+    }
+    if let Some(user_unit) = user_unit {
+        page.set("UserUnit", user_unit);
+    }
+    document.objects.insert(page_id, Object::Dictionary(page));
     Ok(())
 }
 
@@ -570,6 +814,22 @@ where
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
+
+    #[cfg(test)]
+    let mut rebuilt_pages = HashSet::new();
+    for (_page_number, (page_id, _)) in pages.iter().zip(labels.iter()) {
+        let Some(candidate) = scan_dominant_page_candidate(&document, *page_id) else {
+            continue;
+        };
+        // Inspection or rebuilding failures deliberately fall back to the
+        // original page object so mixed/vector pages can never lose content.
+        if rebuild_scan_dominant_page(&mut document, *page_id, &candidate).is_ok() {
+            #[cfg(test)]
+            {
+                rebuilt_pages.insert(*_page_number);
+            }
+        }
+    }
 
     add_pdf_page_labels(
         &mut document,
@@ -622,6 +882,8 @@ where
     Ok(PreparedPdfOcrWindow {
         page_numbers: pages.to_vec(),
         bytes,
+        #[cfg(test)]
+        rebuilt_pages,
     })
 }
 
@@ -870,51 +1132,84 @@ pub fn render_pdf_page_range_markdown(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use lopdf::{dictionary, Dictionary, Object, Stream};
     use std::cell::Cell;
     use tempfile::tempdir;
 
     fn write_ccitt_group4_fixture(path: &Path) -> Vec<Vec<u8>> {
+        write_scan_fixture(path, 3, 24, 0, &HashSet::new())
+    }
+
+    fn write_scan_fixture(
+        path: &Path,
+        page_count: u32,
+        image_bytes_per_page: usize,
+        extra_resource_bytes_per_page: usize,
+        mixed_pages: &HashSet<u32>,
+    ) -> Vec<Vec<u8>> {
         let mut document = LopdfDocument::with_version("1.4");
         let pages_id = document.new_object_id();
         let mut page_ids = Vec::new();
         let mut source_streams = Vec::new();
 
-        for page_number in 1..=3_u8 {
-            let ccitt_bytes = vec![0x20 + page_number; 24 + usize::from(page_number)];
+        for page_number in 1..=page_count {
+            let ccitt_bytes = vec![
+                0x20 + u8::try_from(page_number % 32).unwrap_or_default();
+                image_bytes_per_page + page_number as usize
+            ];
             source_streams.push(ccitt_bytes.clone());
             let image_id = document.add_object(Stream::new(
                 dictionary! {
                     "Type" => "XObject",
                     "Subtype" => "Image",
-                    "Width" => 16,
-                    "Height" => 16,
+                    "Width" => 595,
+                    "Height" => 842,
                     "ColorSpace" => "DeviceGray",
                     "BitsPerComponent" => 1,
                     "Filter" => "CCITTFaxDecode",
                     "DecodeParms" => Object::Dictionary(dictionary! {
                         "K" => -1,
-                        "Columns" => 16,
-                        "Rows" => 16,
+                        "Columns" => 595,
+                        "Rows" => 842,
                         "BlackIs1" => false,
                     }),
                 },
                 ccitt_bytes,
             ));
-            let content_id = document.add_object(Stream::new(
-                dictionary! {},
-                b"q 16 0 0 16 0 0 cm /Im0 Do Q".to_vec(),
-            ));
+            let mixed_text = "MIXED_VECTOR_TEXT_".repeat(4);
+            let content = if mixed_pages.contains(&page_number) {
+                format!(
+                    "BT /F1 10 Tf 20 800 Td ({mixed_text}) Tj ET q 595 0 0 842 0 0 cm /Im0 Do Q"
+                )
+                .into_bytes()
+            } else {
+                b"q 595 0 0 842 0 0 cm /Im0 Do Q".to_vec()
+            };
+            let content_id = document.add_object(Stream::new(dictionary! {}, content));
             let mut xobjects = Dictionary::new();
             xobjects.set("Im0", Object::Reference(image_id));
             let mut resources = Dictionary::new();
             resources.set("XObject", Object::Dictionary(xobjects));
+            if mixed_pages.contains(&page_number) {
+                let font_id = document.add_object(dictionary! {
+                    "Type" => "Font",
+                    "Subtype" => "Type1",
+                    "BaseFont" => "Helvetica",
+                });
+                resources.set("Font", Object::Dictionary(dictionary! { "F1" => font_id }));
+            }
+            if extra_resource_bytes_per_page > 0 {
+                let padding_id = document.add_object(Stream::new(
+                    dictionary! {},
+                    vec![0x5a; extra_resource_bytes_per_page],
+                ));
+                resources.set("MtyFixturePadding", Object::Reference(padding_id));
+            }
             let page_id = document.add_object(dictionary! {
                 "Type" => "Page",
                 "Parent" => pages_id,
                 "Contents" => content_id,
                 "Resources" => Object::Dictionary(resources),
-                "MediaBox" => vec![0.into(), 0.into(), 16.into(), 16.into()],
+                "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
             });
             page_ids.push(page_id);
         }
@@ -939,6 +1234,21 @@ mod tests {
     }
 
     #[test]
+    fn scan_dominant_decision_requires_one_full_page_image_without_significant_text() {
+        assert!(is_scan_dominant_page(1, 1, 1, 0, 1.0));
+        assert!(!is_scan_dominant_page(2, 1, 1, 0, 1.0));
+        assert!(!is_scan_dominant_page(1, 2, 2, 0, 1.0));
+        assert!(!is_scan_dominant_page(
+            1,
+            1,
+            1,
+            SCAN_DOMINANT_MAX_TEXT_BYTES + 1,
+            1.0,
+        ));
+        assert!(!is_scan_dominant_page(1, 1, 1, 0, 0.5));
+    }
+
+    #[test]
     fn repeated_watermark_is_not_usable_native_text() {
         let text = "成都市青羊区人民法院\n打印时间:2024-09-05\n成都市青羊区人民法院\n打印时间:2024-09-05\n成都市青羊区人民法院\n打印时间:2024-09-05";
         assert!(!is_usable_native_page_text(text));
@@ -958,7 +1268,10 @@ mod tests {
 
         let table = "| 金额 | 金额 |\n| --- | --- |\n| 10,000 | 10,000 |";
         let repeated_table = format!("{table}\n\n{table}");
-        assert_eq!(collapse_consecutive_repeated_blocks(&repeated_table), repeated_table);
+        assert_eq!(
+            collapse_consecutive_repeated_blocks(&repeated_table),
+            repeated_table
+        );
     }
 
     #[test]
@@ -1048,6 +1361,69 @@ mod tests {
     }
 
     #[test]
+    fn thirty_two_scan_pages_rebuild_below_nine_mib_without_splitting() {
+        let directory = tempdir().expect("temporary directory");
+        let source_path = directory.path().join("scan-32-pages.pdf");
+        let pages = (1..=32).collect::<Vec<_>>();
+        write_scan_fixture(&source_path, 32, 256 * 1024, 160 * 1024, &HashSet::new());
+        let source_bytes = fs::metadata(&source_path).expect("fixture metadata").len();
+        assert!(source_bytes > OCR_BATCH_HARD_MAX_BYTES as u64);
+
+        let window = prepare_pdf_ocr_window(&source_path, &pages)
+            .expect("scan-dominant window should prepare");
+        assert_eq!(window.rebuilt_pages.len(), 32);
+        let result = window.build_batches().expect("batch should build");
+        assert!(result.skipped_pages.is_empty());
+        assert_eq!(result.batches.len(), 1);
+        assert_eq!(result.batches[0].split_depth, 0);
+        assert!(
+            result.batches[0].bytes.len() <= 9 * 1024 * 1024,
+            "clean 32-page batch was {:.2} MiB",
+            result.batches[0].bytes.len() as f64 / 1_048_576.0,
+        );
+        eprintln!(
+            "PERF-1 fixture: source={:.2} MiB, clean_batch={:.2} MiB, batches={}",
+            source_bytes as f64 / 1_048_576.0,
+            result.batches[0].bytes.len() as f64 / 1_048_576.0,
+            result.batches.len(),
+        );
+
+        let batch = LopdfDocument::load_mem(&result.batches[0].bytes)
+            .expect("clean scan batch should remain valid");
+        for (local_page, page_id) in batch.get_pages() {
+            let content = batch
+                .get_page_content(page_id)
+                .expect("page content should be readable");
+            let marker = format!("MAOTOUYING_PAGE_{local_page:04}");
+            assert!(String::from_utf8_lossy(&content).matches(&marker).count() >= 2);
+        }
+    }
+
+    #[test]
+    fn mixed_window_rebuilds_only_scan_pages_and_preserves_page_order() {
+        let directory = tempdir().expect("temporary directory");
+        let source_path = directory.path().join("mixed-window.pdf");
+        write_scan_fixture(&source_path, 3, 64, 4096, &HashSet::from([2]));
+
+        let window =
+            prepare_pdf_ocr_window(&source_path, &[1, 2, 3]).expect("mixed window should prepare");
+        assert_eq!(window.rebuilt_pages, HashSet::from([1, 3]));
+        let batch =
+            LopdfDocument::load_mem(&window.bytes).expect("mixed OCR window should remain valid");
+        assert_eq!(batch.get_pages().len(), 3);
+
+        for (local_page, original_page) in [1_u32, 2, 3].into_iter().enumerate() {
+            let page_id = batch.get_pages()[&((local_page + 1) as u32)];
+            let content = batch
+                .get_page_content(page_id)
+                .expect("mixed page content should be readable");
+            let content = String::from_utf8_lossy(&content);
+            assert!(content.contains(&format!("MAOTOUYING_PAGE_{original_page:04}")));
+            assert_eq!(content.contains("MIXED_VECTOR_TEXT_"), original_page == 2);
+        }
+    }
+
+    #[test]
     fn prepared_window_opens_source_once_for_batches_and_single_page_retry() {
         let directory = tempdir().expect("temporary directory");
         let source_path = directory.path().join("ccitt-window.pdf");
@@ -1075,11 +1451,14 @@ mod tests {
         let mut skipped_pages = Vec::new();
         let mut build_bytes = |pages: &[u32]| {
             let oversized = pages.contains(&2);
-            Ok(vec![0_u8; if oversized {
-                OCR_BATCH_HARD_MAX_BYTES + 1
-            } else {
-                16
-            }])
+            Ok(vec![
+                0_u8;
+                if oversized {
+                    OCR_BATCH_HARD_MAX_BYTES + 1
+                } else {
+                    16
+                }
+            ])
         };
 
         build_bounded_ocr_batches_with(
@@ -1092,7 +1471,10 @@ mod tests {
         .expect("oversized single pages should be skipped rather than fail the document");
 
         assert_eq!(
-            batches.iter().map(|batch| batch.pages.clone()).collect::<Vec<_>>(),
+            batches
+                .iter()
+                .map(|batch| batch.pages.clone())
+                .collect::<Vec<_>>(),
             vec![vec![1], vec![3]]
         );
         assert_eq!(skipped_pages.len(), 1);
@@ -1105,14 +1487,10 @@ mod tests {
         let directory = tempdir().expect("temporary directory");
         let source_path = directory.path().join("source.pdf");
         fs::write(&source_path, b"checkpoint source").expect("source should be written");
-        let (checkpoint_path, mut checkpoint) = load_pdf_checkpoint(
-            Some(directory.path()),
-            &source_path,
-            2,
-            &[],
-        )
-        .expect("checkpoint should initialize");
-        checkpoint.processor_version = PREVIOUS_PDF_PROCESSOR_VERSION.to_string();
+        let (checkpoint_path, mut checkpoint) =
+            load_pdf_checkpoint(Some(directory.path()), &source_path, 2, &[])
+                .expect("checkpoint should initialize");
+        checkpoint.processor_version = PDF_PROCESSOR_VERSION_V2.to_string();
         checkpoint.pages.insert(
             1,
             PdfPageCheckpoint {
@@ -1142,5 +1520,44 @@ mod tests {
         assert_eq!(migrated.processor_version, PDF_PROCESSOR_VERSION);
         assert!(migrated.pages.contains_key(&1));
         assert!(!migrated.pages.contains_key(&2));
+    }
+
+    #[test]
+    fn v3_checkpoint_migration_preserves_native_and_paid_ocr_pages() {
+        let directory = tempdir().expect("temporary directory");
+        let source_path = directory.path().join("source.pdf");
+        fs::write(&source_path, b"checkpoint source").expect("source should be written");
+        let (checkpoint_path, mut checkpoint) =
+            load_pdf_checkpoint(Some(directory.path()), &source_path, 2, &[])
+                .expect("checkpoint should initialize");
+        checkpoint.processor_version = PDF_PROCESSOR_VERSION_V3.to_string();
+        checkpoint.pages.insert(
+            1,
+            PdfPageCheckpoint {
+                text: "付费 OCR 页".to_string(),
+                source: PdfPageTextSource::Ocr,
+                ocr_backend: Some("glm:glm-ocr".to_string()),
+            },
+        );
+        checkpoint.pages.insert(
+            2,
+            PdfPageCheckpoint {
+                text: "有效 native 页".to_string(),
+                source: PdfPageTextSource::Native,
+                ocr_backend: None,
+            },
+        );
+        save_pdf_checkpoint(checkpoint_path.as_deref(), &checkpoint)
+            .expect("v3 checkpoint should save");
+
+        let (_, migrated) = load_pdf_checkpoint(
+            Some(directory.path()),
+            &source_path,
+            2,
+            &["glm:glm-ocr".to_string()],
+        )
+        .expect("v3 checkpoint should migrate");
+        assert_eq!(migrated.processor_version, PDF_PROCESSOR_VERSION);
+        assert_eq!(migrated.pages.len(), 2);
     }
 }

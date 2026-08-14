@@ -10,6 +10,14 @@ export interface BaiduOcrSettings {
 
 export const DEFAULT_BAIDU_OCR_MODE: BaiduOcrMode = "document_parse"
 
+function formatMebibyteLimit(maxBytes: number): string {
+  return `${maxBytes / (1024 * 1024)} MB`
+}
+
+const documentParseMaxBytes = contractSnapshots.baiduOcrModes[0].maxBytes
+const accurateBasicMaxBytes = contractSnapshots.baiduOcrModes[1].maxBytes
+const officeDocumentMaxBytes = contractSnapshots.baiduOcrModes[2].maxBytes
+
 export const BAIDU_OCR_MODES: ReadonlyArray<{
   id: BaiduOcrMode
   label: string
@@ -19,20 +27,20 @@ export const BAIDU_OCR_MODES: ReadonlyArray<{
   {
     id: "document_parse",
     label: "文档解析",
-    description: "支持 PDF、DOCX 和图片，保留 Markdown、表格与版面结构；单文件最大 20 MB。",
-    maxBytes: contractSnapshots.baiduOcrModes[0].maxBytes,
+    description: `支持 PDF、DOCX 和图片，保留 Markdown、表格与版面结构；单文件最大 ${formatMebibyteLimit(documentParseMaxBytes)}。`,
+    maxBytes: documentParseMaxBytes,
   },
   {
     id: "accurate_basic",
     label: "通用文字识别（高精度版）",
-    description: "同步按页识别，成本较低，主要输出纯文本和段落；单张图片最大 3 MB。",
-    maxBytes: contractSnapshots.baiduOcrModes[1].maxBytes,
+    description: `同步按页识别，成本较低，主要输出纯文本和段落；单张图片最大 ${formatMebibyteLimit(accurateBasicMaxBytes)}。`,
+    maxBytes: accurateBasicMaxBytes,
   },
   {
     id: "office_document",
     label: "办公文档识别",
-    description: "同步按页识别标题、表格、印章等办公文档版面；单文件最大 7 MB。",
-    maxBytes: contractSnapshots.baiduOcrModes[2].maxBytes,
+    description: `同步按页识别标题、表格、印章等办公文档版面；单文件最大 ${formatMebibyteLimit(officeDocumentMaxBytes)}。`,
+    maxBytes: officeDocumentMaxBytes,
   },
 ]
 

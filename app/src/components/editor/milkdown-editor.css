@@ -49,8 +49,36 @@
 }
 
 .zhenguo-milkdown-editor .milkdown .ProseMirror {
+  min-width: 0;
   min-height: 100%;
   padding: 24px 28px 160px;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror .tableWrapper,
+.zhenguo-milkdown-editor .milkdown .milkdown-table-block,
+.zhenguo-milkdown-editor .milkdown .milkdown-table-block .table-wrapper {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* 不覆盖 prosemirror-tables 的 table-layout/width，也不把单元格 min-width
+   归零：那条 min-width 正是宽表撑开 wrapper、从而触发上面 overflow-x 的机制。
+   这里只让单元格内的长串可断行，避免单个单元格自身撑破布局。 */
+.zhenguo-milkdown-editor .milkdown .ProseMirror th,
+.zhenguo-milkdown-editor .milkdown .ProseMirror td {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.zhenguo-milkdown-editor .milkdown .ProseMirror a {
+  overflow-wrap: anywhere;
 }
 
 .zhenguo-milkdown-editor .milkdown .ProseMirror p,

@@ -169,8 +169,10 @@ pub async fn scan_ocr_directory_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::fs::compute_file_fingerprint;
     use crate::commands::ocr_cache::{
-        cache_body_path, cache_metadata_path, OCR_CACHE_EXTRACTOR_VERSION, OCR_CACHE_SCHEMA_VERSION,
+        cache_body_path, cache_metadata_path, write_cache_text_sync, OCR_CACHE_EXTRACTOR_VERSION,
+        OCR_CACHE_SCHEMA_VERSION,
     };
     use serde_json::json;
     use tempfile::tempdir;
@@ -279,6 +281,27 @@ mod tests {
         );
 
         let stats = scan(&case_root, &target, &["glm:glm-ocr"]);
+        assert_eq!(stats.cached_files, 1);
+        assert_eq!(stats.incremental_files, 0);
+    }
+
+    #[test]
+    fn counts_native_cache_as_cached_without_ocr_backend_matching() {
+        let (_directory, case_root, target) = seed_case();
+        let source = target.join("contract.docx");
+        fs::write(&source, b"native source contents").expect("source");
+        let fingerprint = compute_file_fingerprint(&source).expect("source fingerprint");
+        write_cache_text_sync(
+            &case_root,
+            &source,
+            "native extracted contract text",
+            &fingerprint,
+            "native",
+            None,
+        )
+        .expect("native cache");
+
+        let stats = scan(&case_root, &target, &["glm:different-model"]);
         assert_eq!(stats.cached_files, 1);
         assert_eq!(stats.incremental_files, 0);
     }

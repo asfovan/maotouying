@@ -210,21 +210,33 @@ function progressFractionFromMessage(message: string): number | null {
   return clampProgressRatio(current / total)
 }
 
-function documentReadProgressRatio(progress: DocumentReadProgress): number {
+/** 导出供测试：长等待心跳不得让整体进度倒退。 */
+export function documentReadProgressRatio(progress: DocumentReadProgress): number {
+  const pageFraction = progress.totalPages && progress.totalPages > 0
+    && progress.completedPages !== undefined
+    ? clampProgressRatio(progress.completedPages / progress.totalPages)
+    : null
   const fraction = progressFractionFromMessage(progress.message) ?? 0
   switch (progress.stage) {
     case "pdf-text-layer":
       return 0.05
     case "pdf-native-pages":
-      return 0.1 + fraction * 0.3
+      return 0.1 + (pageFraction ?? fraction) * 0.3
     case "pdf-ocr-prepare":
-      return 0.42 + fraction * 0.14
+      return 0.42 + (pageFraction ?? fraction) * 0.14
+    case "pdf-ocr-progress":
+      return 0.56 + (pageFraction ?? fraction) * 0.34
     case "ocr-start":
-      return 0.62
+      return Math.max(0.62, 0.56 + (pageFraction ?? 0) * 0.34)
     case "ocr-encode":
       return 0.68
     case "ocr-request":
       return 0.76
+    // 等待与单页补救会以 5 秒心跳反复触发；必须沿用页进度，否则进度条会在
+    // 长等待期间反复掉回 default 值。
+    case "ocr-wait":
+    case "pdf-ocr-retry":
+      return Math.max(0.76, 0.56 + (pageFraction ?? 0) * 0.34)
     case "ocr-fallback":
       return 0.8
     case "docx-structured":

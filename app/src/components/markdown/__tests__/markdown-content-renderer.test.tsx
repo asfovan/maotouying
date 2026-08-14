@@ -44,6 +44,32 @@ describe("MarkdownContentRenderer", () => {
     expect(html).not.toMatch(/<t[hd] class="border /)
   })
 
+  it("constrains wide tables and breaks oversized cell content inside the preview", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer
+        content={`| 编号 | 超长内容 |\n| --- | --- |\n| 1 | ${"LONG_UNBROKEN_VALUE".repeat(200)} |`}
+      />,
+    )
+
+    expect(html).toContain("min-w-0 max-w-full overflow-hidden")
+    expect(html).toContain("max-w-full overflow-x-auto")
+    expect(html).toContain("[overflow-wrap:anywhere]")
+    // table-fixed + w-full 会让表格永不超过容器，横向滚动便永远不触发。
+    expect(html).not.toContain("table-fixed")
+  })
+
+  it("keeps raw HTML tables from OCR inside the container instead of overflowing", () => {
+    // GLM-OCR 输出的是 <table border="1"> 这类 raw HTML；本渲染器未启用
+    // rehype-raw，它会退化成一整行纯文本（工程量清单是纯数字，无断行机会）。
+    const row = Array.from({ length: 40 }, (_, index) => `<td>011702${index}001</td>`).join("")
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer content={`<table border="1"><tr>${row}</tr></table>`} />,
+    )
+
+    expect(html).toContain("[overflow-wrap:anywhere]")
+    expect(html).not.toContain("<table")
+  })
+
   it("preserves existing GFM rendering", () => {
     const html = renderToStaticMarkup(
       <MarkdownContentRenderer content={"| 字段 | 内容 |\n| --- | --- |\n| 法院 | 成都 |"} />,

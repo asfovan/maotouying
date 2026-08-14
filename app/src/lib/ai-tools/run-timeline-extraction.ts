@@ -12,7 +12,7 @@ import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
 import type { TimelineEvent } from "@/types/timeline"
-import { classifyTaskError } from "@/lib/task-error-classify"
+import { classifyTaskError, isRetryableTaskError } from "@/lib/task-error-classify"
 
 const TIMELINE_SCOPES = new Set<TimelineExtractionScope>(["file", "case"])
 
@@ -67,7 +67,7 @@ function compactEvent(event: TimelineEvent) {
 }
 
 function getRetryable(code: string) {
-  return code === "LLM_FAILURE" || code === "OCR_CONFLICT" || code === "ABORTED"
+  return isRetryableTaskError(code)
 }
 
 function getHint(code: string) {

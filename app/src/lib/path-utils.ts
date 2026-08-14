@@ -160,3 +160,20 @@ export function relativePath(rootPath: string, targetPath: string): string | nul
 
   return null
 }
+
+/**
+ * Match Rust's normalize_path_for_comparison for paths exchanged over IPC:
+ * Windows drive and UNC paths are case-insensitive, while POSIX paths retain case.
+ */
+export function normalizePathForComparison(p: string): string {
+  const normalized = resolvePath(p).replace(/\/+$/, "")
+  const isWindowsPath = /^[A-Za-z]:(?:\/|$)/.test(normalized) || normalized.startsWith("//")
+  return isWindowsPath ? normalized.toLowerCase() : normalized
+}
+
+export function relativePathForComparison(rootPath: string, targetPath: string): string | null {
+  return relativePath(
+    normalizePathForComparison(rootPath),
+    normalizePathForComparison(targetPath),
+  )
+}

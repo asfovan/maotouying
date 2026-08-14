@@ -21,6 +21,7 @@ vi.mock("@/commands/fs", () => ({
   writeFile: mocks.writeFile,
   deleteFile: mocks.deleteFile,
   listDirectory: vi.fn(async () => []),
+  authorizeExternalPath: vi.fn(async () => {}),
 }))
 vi.mock("@tauri-apps/api/path", () => ({ appDataDir: vi.fn(async () => "/app-data") }))
 

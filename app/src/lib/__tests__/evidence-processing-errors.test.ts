@@ -24,6 +24,8 @@ describe("evidence-processing-errors", () => {
     expect(isLikelySettingsErrorMessage("请先在设置中填写 GLM-OCR API Key。")).toBe(true)
     expect(isLikelySettingsErrorMessage("GLM-OCR 请求失败（HTTP 401）：unauthorized")).toBe(true)
     expect(isLikelySettingsErrorMessage("请先在 LLM 设置中填写自定义接口地址。")).toBe(true)
+    expect(isLikelySettingsErrorMessage("MISSING_CONFIG: provider unavailable")).toBe(true)
+    expect(isLikelySettingsErrorMessage("MISSING_API_KEY: temporary upstream wording")).toBe(true)
   })
 
   it("does not treat transient OCR request failures as settings problems", () => {

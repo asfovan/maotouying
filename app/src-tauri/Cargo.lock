@@ -9451,6 +9451,7 @@ dependencies = [
  "dirs 5.0.1",
  "docx-rs",
  "encoding_rs",
+ "futures",
  "grep-matcher",
  "grep-regex",
  "grep-searcher",
@@ -9480,6 +9481,7 @@ dependencies = [
  "typst",
  "typst-kit",
  "typst-pdf",
+ "uuid",
  "zip 2.4.2",
 ]
 

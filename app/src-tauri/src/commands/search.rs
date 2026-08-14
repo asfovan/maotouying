@@ -8,8 +8,10 @@ use regex::RegexBuilder;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::commands::fs::preprocess_file;
 use crate::commands::cancel_state::CancelState;
+use crate::commands::fs::{
+    preprocess_file_unchecked, resolve_authorized_path, AuthorizedCaseRoots, AuthorizedPathAccess,
+};
 use crate::commands::ocr_cache::{read_cache_text, ValidationMode};
 use crate::commands::scan_policy::{case_walk_builder, should_include_entry};
 
@@ -98,6 +100,14 @@ pub async fn search_in_directory(
     case_path: Option<String>,
     request_id: Option<String>,
 ) -> Result<SearchResult, String> {
+    let authorized_roots = app.state::<AuthorizedCaseRoots>();
+    let path = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&path),
+        AuthorizedPathAccess::Read,
+    )?
+    .to_string_lossy()
+    .into_owned();
     let app_for_worker = app.clone();
     let request_id_for_worker = request_id.clone();
     let input = SearchDirectoryInput {
@@ -422,7 +432,7 @@ fn search_preprocessed_file(
                         }
                         checkpoint.markdown
                     }
-                    None => match preprocess_file(path.to_string()) {
+                    None => match preprocess_file_unchecked(path.to_string()) {
                         Ok(text) => text,
                         Err(error) => {
                             result.skipped_files.push(SkippedFile {
@@ -436,7 +446,7 @@ fn search_preprocessed_file(
             }
         }
     } else {
-        match preprocess_file(path.to_string()) {
+        match preprocess_file_unchecked(path.to_string()) {
             Ok(text) => text,
             Err(error) => {
                 result.skipped_files.push(SkippedFile {
@@ -509,6 +519,56 @@ fn is_probably_text_file(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::fs::compute_file_fingerprint;
+    use crate::commands::ocr_cache::write_cache_text_sync;
+    use lopdf::content::{Content, Operation};
+    use lopdf::{dictionary, Document, Object, Stream};
+    use tempfile::tempdir;
+
+    fn write_text_pdf(path: &Path, text: &str) {
+        let mut document = Document::with_version("1.5");
+        let pages_id = document.new_object_id();
+        let font_id = document.add_object(dictionary! {
+            "Type" => "Font",
+            "Subtype" => "Type1",
+            "BaseFont" => "Helvetica",
+        });
+        let content = Content {
+            operations: vec![
+                Operation::new("BT", vec![]),
+                Operation::new("Tf", vec!["F1".into(), 12.into()]),
+                Operation::new("Td", vec![50.into(), 750.into()]),
+                Operation::new("Tj", vec![Object::string_literal(text)]),
+                Operation::new("ET", vec![]),
+            ],
+        }
+        .encode()
+        .expect("PDF content");
+        let content_id = document.add_object(Stream::new(dictionary! {}, content));
+        let page_id = document.add_object(dictionary! {
+            "Type" => "Page",
+            "Parent" => pages_id,
+            "Contents" => content_id,
+            "Resources" => dictionary! {
+                "Font" => dictionary! { "F1" => font_id },
+            },
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+        });
+        document.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages",
+                "Kids" => vec![page_id.into()],
+                "Count" => 1,
+            }),
+        );
+        let catalog_id = document.add_object(dictionary! {
+            "Type" => "Catalog",
+            "Pages" => pages_id,
+        });
+        document.trailer.set("Root", catalog_id);
+        document.save(path).expect("text PDF");
+    }
 
     #[test]
     fn search_patterns_keep_valid_regex_queries() {
@@ -533,5 +593,48 @@ mod tests {
     fn parses_page_numbers_from_pdf_markdown_headings() {
         assert_eq!(parse_pdf_page_heading("## 第 809 页"), Some(809));
         assert_eq!(parse_pdf_page_heading("正文第 809 页"), None);
+    }
+
+    #[test]
+    fn stale_native_cache_fingerprint_falls_back_to_current_source_text() {
+        let case = tempdir().expect("case");
+        let source = case.path().join("materials/contract.pdf");
+        fs::create_dir_all(source.parent().expect("materials")).expect("materials");
+        write_text_pdf(&source, "OLD SOURCE");
+        let fingerprint = compute_file_fingerprint(&source).expect("fingerprint");
+        write_cache_text_sync(
+            case.path(),
+            &source,
+            "STALE_CACHE_ONLY_TERM",
+            &fingerprint,
+            "native",
+            None,
+        )
+        .expect("native cache");
+        write_text_pdf(
+            &source,
+            "FALLBACK_SEARCH_TERM CURRENT SOURCE WITH A DIFFERENT SIZE",
+        );
+
+        let patterns = build_search_patterns("FALLBACK_SEARCH_TERM", false).expect("patterns");
+        let mut result = SearchResult {
+            matches: Vec::new(),
+            truncated: false,
+            total: 0,
+            scanned_files: 0,
+            skipped_files: Vec::new(),
+        };
+        search_preprocessed_file(
+            &source.to_string_lossy(),
+            Some(case.path()),
+            &patterns.regex,
+            10,
+            &mut result,
+        )
+        .expect("search fallback");
+
+        assert_eq!(result.total, 1);
+        assert!(result.skipped_files.is_empty());
+        assert!(result.matches[0].text.contains("FALLBACK_SEARCH_TERM"));
     }
 }

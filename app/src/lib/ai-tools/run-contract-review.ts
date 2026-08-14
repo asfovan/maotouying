@@ -10,7 +10,7 @@ import {
 } from "@/lib/contract-review-task"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
-import { classifyTaskError } from "@/lib/task-error-classify"
+import { classifyTaskError, isRetryableTaskError } from "@/lib/task-error-classify"
 
 type ReviewProfile = NonNullable<ContractReviewTaskInput["reviewProfile"]>
 
@@ -77,7 +77,7 @@ function getTopRisks(risks: ContractRisk[]) {
 }
 
 function getRetryable(code: string) {
-  return code === "LLM_FAILURE" || code === "ABORTED"
+  return isRetryableTaskError(code)
 }
 
 function getHint(code: string) {

@@ -1,5 +1,5 @@
 import { appDataDir } from "@tauri-apps/api/path"
-import { deleteFile, readFile, writeFile } from "@/commands/fs"
+import { authorizeExternalPath, deleteFile, readFile, writeFile } from "@/commands/fs"
 import { isFileNotFoundError } from "@/lib/app-error"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 import type {
@@ -52,8 +52,28 @@ export function getCaseMemoryFilePath(casePath: string): string {
   return joinPath(normalizePath(casePath), CASE_MEMORY_FILE)
 }
 
+// 全局记忆存放在应用数据目录，不属于任何案件根，因此必须显式授权一次，
+// 否则收紧后的 read_file/write_file 会以 PATH_OUT_OF_CASE 拒绝访问。
+let globalMemoryRootAuthorization: Promise<void> | null = null
+
+async function authorizeGlobalMemoryRoot(): Promise<void> {
+  globalMemoryRootAuthorization ??= authorizeExternalPath(
+    joinPath(await appDataDir(), "memory"),
+    "readWrite",
+  ).catch((error) => {
+    globalMemoryRootAuthorization = null
+    throw error
+  })
+  return globalMemoryRootAuthorization
+}
+
+export function resetGlobalMemoryAuthorizationForTests(): void {
+  globalMemoryRootAuthorization = null
+}
+
 export async function getGlobalMemoryFilePath(userId: number): Promise<string> {
   if (!Number.isInteger(userId) || userId <= 0) throw new Error("全局记忆需要登录账号。")
+  await authorizeGlobalMemoryRoot()
   return joinPath(await appDataDir(), "memory", "users", String(userId), "memory.md")
 }
 
