@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useMemo, useRef } from "react"
 import { Loader2 } from "lucide-react"
 import { CrepeBuilder } from "@milkdown/crepe/builder"
 import { blockEdit } from "@milkdown/crepe/feature/block-edit"
@@ -13,6 +13,7 @@ import "@milkdown/crepe/theme/frame.css"
 import { Milkdown, MilkdownProvider, useEditor } from "@milkdown/react"
 import { editorViewCtx } from "@milkdown/kit/core"
 import { getMarkdown } from "@milkdown/kit/utils"
+import { convertHtmlTablesToMarkdown } from "@/lib/html-table-to-markdown"
 import { cn } from "@/lib/utils"
 import "./milkdown-editor.css"
 
@@ -61,6 +62,14 @@ function MilkdownEditorInner({
   const onReadyRef = useRef(onReady)
   const reportedErrorRef = useRef(false)
   const crepeRef = useRef<CrepeBuilder | null>(null)
+  const mountedMarkdownRef = useRef<string | null>(null)
+  const hasForwardedMarkdownChangeRef = useRef(false)
+  // 只规范化 Milkdown 的显示初值；原始文件内容仍由父组件持有，打开编辑器
+  // 不会触发任何文件写入。用户实际编辑并保存后，保存规范化 Markdown 可接受。
+  const displayInitialValue = useMemo(
+    () => convertHtmlTablesToMarkdown(initialValue),
+    [initialValue],
+  )
 
   useEffect(() => {
     onChangeRef.current = onChange
@@ -82,7 +91,7 @@ function MilkdownEditorInner({
     (root) => {
       const crepe = new CrepeBuilder({
         root,
-        defaultValue: initialValue,
+        defaultValue: displayInitialValue,
       })
         .addFeature(cursor)
         .addFeature(listItem)
@@ -160,7 +169,17 @@ function MilkdownEditorInner({
       crepeRef.current = crepe
 
       crepe.on((listener) => {
+        listener.mounted(() => {
+          mountedMarkdownRef.current = crepe.getMarkdown()
+        })
         listener.markdownUpdated((_, markdown) => {
+          if (
+            !hasForwardedMarkdownChangeRef.current
+            && markdown === mountedMarkdownRef.current
+          ) {
+            return
+          }
+          hasForwardedMarkdownChangeRef.current = true
           onChangeRef.current(markdown)
         })
       })
@@ -172,7 +191,12 @@ function MilkdownEditorInner({
 
   useEffect(() => {
     const handle: MilkdownEditorHandle = {
-      getMarkdown: () => crepeRef.current?.getMarkdown() ?? initialValue,
+      // 在用户真正编辑前返回父层传入的原文，避免仅打开存量 HTML 整理稿、
+      // 切换预览或读取工具状态时被误判为脏文档。首次真实编辑后再返回
+      // Milkdown 里的规范化 Markdown，供用户显式保存。
+      getMarkdown: () => hasForwardedMarkdownChangeRef.current
+        ? (crepeRef.current?.getMarkdown() ?? displayInitialValue)
+        : initialValue,
       getSelectionMarkdown: () => {
         const editor = crepeRef.current?.editor
         if (!editor) return null
@@ -189,7 +213,11 @@ function MilkdownEditorInner({
     return () => {
       onReadyRef.current?.(null)
       crepeRef.current = null
+      mountedMarkdownRef.current = null
+      hasForwardedMarkdownChangeRef.current = false
     }
+  // editorKey 变化时父层会切换文档/重建编辑器；不要把 initialValue 加入依赖，
+  // 否则每次输入引发父层 content 更新时都会清空当前 Crepe handle。
   }, [editorKey])
 
   useEffect(() => {

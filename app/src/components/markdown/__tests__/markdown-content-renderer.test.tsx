@@ -58,16 +58,27 @@ describe("MarkdownContentRenderer", () => {
     expect(html).not.toContain("table-fixed")
   })
 
-  it("keeps raw HTML tables from OCR inside the container instead of overflowing", () => {
-    // GLM-OCR 输出的是 <table border="1"> 这类 raw HTML；本渲染器未启用
-    // rehype-raw，它会退化成一整行纯文本（工程量清单是纯数字，无断行机会）。
+  it("converts persisted raw HTML tables before rendering without enabling raw HTML", () => {
+    // 存量 OCR 缓存和整理稿仍可能是 raw HTML；显示层转换后应走受控的 GFM 表格。
     const row = Array.from({ length: 40 }, (_, index) => `<td>011702${index}001</td>`).join("")
     const html = renderToStaticMarkup(
       <MarkdownContentRenderer content={`<table border="1"><tr>${row}</tr></table>`} />,
     )
 
+    expect(html).toContain("<table")
+    expect(html).toContain("<th")
     expect(html).toContain("[overflow-wrap:anywhere]")
-    expect(html).not.toContain("<table")
+    expect(html).not.toContain("&lt;table")
+  })
+
+  it("leaves malformed persisted tables visible instead of dropping their source", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer content={"前文<table><tbody></tbody></table>后文"} />,
+    )
+
+    expect(html).toContain("前文")
+    expect(html).toContain("&lt;table&gt;")
+    expect(html).toContain("后文")
   })
 
   it("preserves existing GFM rendering", () => {

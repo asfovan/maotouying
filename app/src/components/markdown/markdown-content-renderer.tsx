@@ -1,9 +1,11 @@
+import { useMemo } from "react"
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly"
 import remarkGfm from "remark-gfm"
 import { PkulawVerificationCard } from "@/components/markdown/pkulaw-verification-card"
 import { openExternalUrl } from "@/lib/open-external-url"
 import { splitPkulawVerificationMarkdown } from "@/lib/pkulaw-verification"
+import { convertHtmlTablesToMarkdown } from "@/lib/html-table-to-markdown"
 import { cn } from "@/lib/utils"
 
 interface MarkdownContentRendererProps {
@@ -200,11 +202,16 @@ export function MarkdownContentRenderer({
   preserveSoftBreaks = false,
   className,
 }: MarkdownContentRendererProps) {
-  const segments = splitPkulawVerificationMarkdown(content)
+  // 存量 OCR 缓存和整理稿可能仍含 raw HTML 表格。只转换传给渲染器的值，
+  // 不触碰调用方状态，也不会因为打开文档而回写用户磁盘。
+  const displayContent = useMemo(() => convertHtmlTablesToMarkdown(content), [content])
+  const segments = useMemo(
+    () => splitPkulawVerificationMarkdown(displayContent),
+    [displayContent],
+  )
   return (
-    // GLM-OCR 会输出 <table border="1"> 这类 raw HTML，而本渲染器未启用
-    // rehype-raw，raw HTML 会退化成纯文本节点直接挂在根容器下；工程量清单
-    // 这类纯数字长行没有断行机会，会把整页撑出横向滚动。断词兜底放在根容器。
+    // 转换失败时必须保留原始 HTML；普通超长数字串和长 URL 也可能出现，
+    // 所以根容器仍保留断词兜底。
     <div className={cn(
       "max-w-none [overflow-wrap:anywhere]",
       className ?? "space-y-4 text-sm leading-7 text-foreground",

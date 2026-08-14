@@ -489,7 +489,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   }
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-[#FAF9F5]">
+    <div className="flex h-full min-h-0 min-w-0 flex-col bg-[#FAF9F5]">
       <MarkdownEditorToolbar
         fileName={getFileName(activeFilePath)}
         statusText={statusText}
@@ -530,8 +530,8 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
         }
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div ref={documentContentRef} className="relative flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div ref={documentContentRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F5]">
           <PkulawSelectionActions
             containerRef={documentContentRef}
             enabled={!isEditing && isMarkdownFile && !isLoadingContent}

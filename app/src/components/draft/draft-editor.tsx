@@ -463,7 +463,7 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
   }
 
   return (
-    <div className="flex h-full flex-col bg-[#FAF9F5]">
+    <div className="flex h-full min-w-0 flex-col bg-[#FAF9F5]">
       <MarkdownEditorToolbar
         fileName={getFileName(activeFilePath)}
         statusText={statusText}
@@ -504,8 +504,8 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
         }
       />
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div ref={documentContentRef} className="relative flex min-h-0 flex-1 flex-col bg-[#FAF9F5]">
+      <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
+        <div ref={documentContentRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F5]">
           <PkulawSelectionActions
             containerRef={documentContentRef}
             enabled={!isEditing && isMarkdownFile && !loading}
@@ -521,7 +521,7 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
           ) : isEditing ? (
             isMarkdownFile && markdownEditMode === "rich" && !hasMilkdownError ? (
               MilkdownEditorComponent ? (
-                <div className="draft-print-target min-h-0 flex-1 overflow-auto bg-[#FAF9F5]">
+                <div className="draft-print-target min-h-0 min-w-0 flex-1 overflow-auto bg-[#FAF9F5]">
                   <MilkdownEditorComponent
                     key={`${editorInstanceId}:${activeFilePath}`}
                     editorKey={`${editorInstanceId}:${activeFilePath}`}

@@ -3,8 +3,8 @@
  *
  * GLM-OCR 对票据、送达回证、工程量清单这类版面会输出 `<table border="1">`，
  * 而应用的两个 Markdown 渲染器都未启用 raw HTML，这些表格既渲染不出来、
- * 又会以超长单行撑破布局。转换在正文落盘前做一次，全链路（预览、编辑、
- * 全文检索、LLM 整理、导出）都读到干净的 Markdown。
+ * 又会以超长单行撑破布局。新提取正文在落盘前转换；渲染入口还会复用本函数
+ * 处理存量缓存和整理稿，但不会因为打开文档而回写用户磁盘。
  *
  * 关键取舍：Markdown 表格语法**没有**合并单元格。`colspan`/`rowspan` 只能
  * 展开成多个格子（内容放第一格、其余留空）——内容一个字不丢，但视觉上的
@@ -24,6 +24,12 @@ interface ParsedCell {
   text: string
   colspan: number
   rowspan: number
+}
+
+interface ParsedRow {
+  cells: ParsedCell[]
+  hasHeaderCell: boolean
+  inThead: boolean
 }
 
 function decodeEntities(value: string): string {
@@ -76,6 +82,23 @@ function parseRow(rowHtml: string): ParsedCell[] {
   return cells
 }
 
+function parseRows(tableHtml: string): ParsedRow[] {
+  const theadRanges = [...tableHtml.matchAll(/<thead[\s>][\s\S]*?<\/thead>/gi)].map((match) => ({
+    start: match.index ?? 0,
+    end: (match.index ?? 0) + match[0].length,
+  }))
+
+  return [...tableHtml.matchAll(ROW_PATTERN)].map((match) => {
+    const rowHtml = match[0]
+    const rowIndex = match.index ?? 0
+    return {
+      cells: parseRow(rowHtml),
+      hasHeaderCell: /<th[\s>]/i.test(rowHtml),
+      inThead: theadRanges.some((range) => rowIndex >= range.start && rowIndex < range.end),
+    }
+  })
+}
+
 /**
  * 按 HTML 表格布局规则把带 span 的单元格铺到二维网格上。
  * rowspan 会在后续行的对应列留下占位，保证列对齐不错位。
@@ -117,20 +140,44 @@ function buildGrid(rows: ParsedCell[][]): string[][] {
   })
 }
 
-function renderMarkdownTable(grid: string[][]): string | null {
+function selectHeaderRowIndex(rows: ParsedRow[]): number {
+  const hasContent = (row: ParsedRow) => row.cells.some((cell) => cell.text.length > 0)
+  const findIndex = (predicate: (row: ParsedRow) => boolean) => rows.findIndex(
+    (row) => hasContent(row) && predicate(row),
+  )
+
+  const theadIndex = findIndex((row) => row.inThead)
+  if (theadIndex >= 0) return theadIndex
+
+  const headerCellIndex = findIndex((row) => row.hasHeaderCell)
+  if (headerCellIndex >= 0) return headerCellIndex
+
+  const firstContentIndex = rows.findIndex(hasContent)
+  return firstContentIndex >= 0 ? firstContentIndex : 0
+}
+
+function renderMarkdownTable(grid: string[][], headerRowIndex = 0): string | null {
   if (grid.length === 0 || grid[0]!.length === 0) return null
   const toLine = (cells: string[]) => `| ${cells.join(" | ")} |`
   const separator = `| ${grid[0]!.map(() => "---").join(" | ")} |`
-  const [header, ...body] = grid
-  return [toLine(header!), separator, ...body.map(toLine)].join("\n")
+  const header = grid[headerRowIndex]
+  if (!header) return null
+  const body = grid.filter((_, index) => index !== headerRowIndex)
+  return [toLine(header), separator, ...body.map(toLine)].join("\n")
 }
 
 /** 导出供测试：单个 `<table>` 片段 → Markdown；无法转换时返回 null。 */
 export function convertHtmlTableToMarkdown(tableHtml: string): string | null {
-  const rows = [...tableHtml.matchAll(ROW_PATTERN)].map((match) => parseRow(match[0]))
-  const nonEmpty = rows.filter((cells) => cells.length > 0)
-  if (nonEmpty.length === 0) return null
-  return renderMarkdownTable(buildGrid(nonEmpty))
+  // 非贪婪 TABLE_PATTERN 遇到嵌套表格会停在内层 </table>。显式拒绝转换，
+  // 让调用方原样保留整个输入，避免把外层表格拆成残缺 Markdown。
+  if ((tableHtml.match(/<table[\s>]/gi)?.length ?? 0) > 1) return null
+
+  const rows = parseRows(tableHtml).filter((row) => row.cells.length > 0)
+  if (rows.length === 0) return null
+  return renderMarkdownTable(
+    buildGrid(rows.map((row) => row.cells)),
+    selectHeaderRowIndex(rows),
+  )
 }
 
 /**

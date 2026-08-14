@@ -80,6 +80,51 @@ describe("html-table-to-markdown", () => {
     expect(convertHtmlTablesToMarkdown(source)).toBe(source)
   })
 
+  it("uses the first meaningful thead row instead of an empty placeholder row", () => {
+    const markdown = convertHtmlTableToMarkdown(
+      "<table>"
+      + '<thead><tr><td colspan="3"></td></tr><tr><th>项目</th><th>数量</th><th>金额</th></tr></thead>'
+      + "<tbody><tr><td>工程款</td><td>1</td><td>5,000.00</td></tr></tbody>"
+      + "</table>",
+    )
+
+    expect(markdown?.split("\n")).toEqual([
+      "| 项目 | 数量 | 金额 |",
+      "| --- | --- | --- |",
+      "|  |  |  |",
+      "| 工程款 | 1 | 5,000.00 |",
+    ])
+  })
+
+  it("promotes the first meaningful row when an empty td row precedes the header", () => {
+    const markdown = convertHtmlTableToMarkdown(
+      '<table><tr><td colspan="2"></td></tr><tr><td>名称</td><td>金额</td></tr>'
+      + "<tr><td>货款</td><td>100</td></tr></table>",
+    )
+
+    expect(markdown?.split("\n")).toEqual([
+      "| 名称 | 金额 |",
+      "| --- | --- |",
+      "|  |  |",
+      "| 货款 | 100 |",
+    ])
+  })
+
+  it("keeps nested tables byte-for-byte instead of partially converting the outer table", () => {
+    const table = "<table><tr><td>外层<table><tr><td>内层</td></tr></table>结尾</td></tr></table>"
+    const source = `正文${table}尾注`
+
+    expect(convertHtmlTableToMarkdown(table)).toBeNull()
+    expect(convertHtmlTablesToMarkdown(source)).toBe(source)
+  })
+
+  it("quickly returns a large table-free document unchanged", () => {
+    const source = "普通正文".repeat(315_000)
+
+    expect(source.length).toBe(1_260_000)
+    expect(convertHtmlTablesToMarkdown(source)).toBe(source)
+  })
+
   it("keeps the original html when a table cannot be converted", () => {
     // 宁可显示原始 HTML，也不能丢内容。
     const broken = "<table><tbody></tbody></table>"
