@@ -1,4 +1,5 @@
 import contractSnapshots from "../../contract-snapshots.json"
+import { convertHtmlTablesToMarkdown } from "@/lib/html-table-to-markdown"
 import { getFileExtension } from "@/lib/path-utils"
 
 const IMAGE_OCR_EXTENSION_VALUES = contractSnapshots.extensions.ocrImages
@@ -53,5 +54,8 @@ export function normalizeExtractedDocumentText(
     return emptyTextFallback?.trim() ?? ""
   }
 
-  return trimmed
+  // OCR 对票据、送达回证这类版面会输出 HTML 表格，而两个 Markdown 渲染器
+  // 都未启用 raw HTML——不转换的话表格既渲染不出来，又会以超长单行撑破布局。
+  // 放在这个统一入口，native 解析与 OCR 两条提取路径都能落到干净的 Markdown。
+  return convertHtmlTablesToMarkdown(trimmed)
 }
