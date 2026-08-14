@@ -2,13 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   createDirectory: vi.fn(),
-  pathExists: vi.fn(),
+  listDirectory: vi.fn(),
   writeFile: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
   createDirectory: mocks.createDirectory,
-  pathExists: mocks.pathExists,
+  listDirectory: mocks.listDirectory,
   writeFile: mocks.writeFile,
 }))
 
@@ -49,11 +49,11 @@ describe("starter-user-skills", () => {
   })
 
   it("installs starter skills only when the user skill root is missing", async () => {
-    mocks.pathExists.mockResolvedValue(false)
+    mocks.listDirectory.mockRejectedValue(new Error("FILE_NOT_FOUND: 目录不存在"))
 
     await ensureStarterUserSkillsInitialized("/home/demo")
 
-    expect(mocks.pathExists).toHaveBeenCalledWith("/home/demo/.zhenguo/skills")
+    expect(mocks.listDirectory).toHaveBeenCalledWith("/home/demo/.zhenguo/skills")
     expect(mocks.createDirectory).toHaveBeenCalledWith(
       "/home/demo/.zhenguo/skills/starter_document_desensitization/scripts",
     )
@@ -64,7 +64,7 @@ describe("starter-user-skills", () => {
   })
 
   it("does not reinstall starter skills once the user skill root exists", async () => {
-    mocks.pathExists.mockResolvedValue(true)
+    mocks.listDirectory.mockResolvedValue([])
 
     await ensureStarterUserSkillsInitialized("/home/demo")
 

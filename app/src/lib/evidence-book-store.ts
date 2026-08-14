@@ -6,7 +6,7 @@ import {
   resolveManualPageNumbersInput,
 } from "@/lib/evidence-page-numbers"
 import { nextId, readJsonFile, writeJsonFile } from "@/lib/json-file-store"
-import { joinPath, normalizePath, relativePath } from "@/lib/path-utils"
+import { getFileExtension, joinPath, normalizePath, relativePath } from "@/lib/path-utils"
 import {
   assertWorkflowAction,
   assertWorkflowRunPermit,
@@ -812,11 +812,6 @@ export async function applyPageMap(
 
 const SYNC_CHECK_EXTENSIONS = new Set(["pdf", "jpg", "jpeg", "png", "docx"])
 
-function getSyncExtension(name: string) {
-  const dot = name.lastIndexOf(".")
-  return dot >= 0 ? name.slice(dot + 1).toLowerCase() : ""
-}
-
 export interface EvidenceFileSyncStatus {
   stalePaths: string[]
   untrackedFiles: string[]
@@ -854,7 +849,7 @@ export async function getEvidenceFileSyncStatus(
     if (node.is_dir) {
       continue
     }
-    if (!SYNC_CHECK_EXTENSIONS.has(getSyncExtension(node.name))) {
+    if (!SYNC_CHECK_EXTENSIONS.has(getFileExtension(node.name))) {
       continue
     }
     const relPath = relativePath(casePath, node.path)

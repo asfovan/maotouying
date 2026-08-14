@@ -1,7 +1,7 @@
-use std::fs;
 use std::path::Path;
 use std::sync::OnceLock;
 
+use crate::commands::fs::atomic_write_bytes;
 use serde::{Deserialize, Serialize};
 use typst::diag::{FileError, FileResult, SourceDiagnostic};
 use typst::foundations::Bytes;
@@ -24,7 +24,7 @@ pub struct EvidenceCatalogBook {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidenceCatalogGroup {
-    pub group_number: usize,
+    pub group_number: i64,
     pub proves: String,
     #[serde(default)]
     pub proof_items: Vec<EvidenceCatalogProofItem>,
@@ -35,7 +35,7 @@ pub struct EvidenceCatalogGroup {
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvidenceCatalogProofItem {
-    pub sequence: usize,
+    pub sequence: i64,
     pub content: String,
 }
 
@@ -49,6 +49,8 @@ pub struct EvidenceCatalogEntry {
     pub content: String,
     pub page_numbers: Option<String>,
     pub manual_page_numbers: Option<String>,
+    #[serde(default)]
+    pub is_placeholder: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,6 +89,7 @@ fn build_evidence_catalog_pdf_sync(
     book: EvidenceCatalogBook,
     output_path: String,
 ) -> Result<BuildEvidenceCatalogPdfResult, String> {
+    validate_catalog_book(&book)?;
     let source = build_catalog_typst_source(&book);
     let world = EvidenceCatalogWorld {
         library: typst_library(),
@@ -103,18 +106,36 @@ fn build_evidence_catalog_pdf_sync(
     let pdf_bytes = typst_pdf::pdf(&document, &typst_pdf::PdfOptions::default())
         .map_err(|errors| format_typst_diagnostics(&errors))?;
 
-    if let Some(parent) = Path::new(&output_path).parent() {
-        fs::create_dir_all(parent)
-            .map_err(|error| format!("FILE_IO: 创建目录 PDF 目录失败：{}", error))?;
-    }
-
-    fs::write(&output_path, pdf_bytes)
+    atomic_write_bytes(Path::new(&output_path), &pdf_bytes, false, false)
         .map_err(|error| format!("FILE_IO: 保存目录 PDF 失败：{}", error))?;
 
     Ok(BuildEvidenceCatalogPdfResult {
         output_path,
         total_pages,
     })
+}
+
+fn validate_catalog_book(book: &EvidenceCatalogBook) -> Result<(), String> {
+    for (group_index, group) in book.groups.iter().enumerate() {
+        if group.group_number < 0 {
+            return Err(format!(
+                "INVALID_ARGUMENT: 第 {} 个证据分组的 groupNumber 不能为负数。",
+                group_index + 1
+            ));
+        }
+
+        for (item_index, item) in group.proof_items.iter().enumerate() {
+            if item.sequence < 0 {
+                return Err(format!(
+                    "INVALID_ARGUMENT: 第 {} 个证据分组的第 {} 个证明项 sequence 不能为负数。",
+                    group_index + 1,
+                    item_index + 1
+                ));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn typst_library() -> &'static LazyHash<Library> {
@@ -197,12 +218,16 @@ fn build_catalog_typst_source(book: &EvidenceCatalogBook) -> String {
                 .collect::<Vec<_>>()
                 .join("\n");
 
-            let entries_block = if group.table_entries.is_empty() {
+            let visible_entries = group
+                .table_entries
+                .iter()
+                .filter(|entry| !entry.is_placeholder)
+                .collect::<Vec<_>>();
+            let entries_block = if visible_entries.is_empty() {
                 "  table.cell(colspan: 4)[暂无目录条目],".to_string()
             } else {
-                group
-                    .table_entries
-                    .iter()
+                visible_entries
+                    .into_iter()
                     .map(|entry| {
                         let number = typst_string(
                             &normalize_text(Some(entry.number.as_str())).unwrap_or_default(),
@@ -368,6 +393,7 @@ fn format_typst_diagnostics(errors: &[SourceDiagnostic]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
@@ -415,6 +441,7 @@ mod tests {
                         content: "合同封面载明合同编号及二维码信息。".to_string(),
                         page_numbers: Some("1-16".to_string()),
                         manual_page_numbers: None,
+                        is_placeholder: false,
                     },
                     EvidenceCatalogEntry {
                         number: "1.2".to_string(),
@@ -423,9 +450,36 @@ mod tests {
                         content: "住建局确认系统内无相关网签信息。".to_string(),
                         page_numbers: Some("17".to_string()),
                         manual_page_numbers: None,
+                        is_placeholder: false,
                     },
                 ],
             }],
         }
+    }
+
+    #[test]
+    fn placeholder_entries_are_not_rendered() {
+        let mut book = sample_book();
+        book.groups[0].table_entries[0].is_placeholder = true;
+
+        let source = build_catalog_typst_source(&book);
+
+        assert!(!source.contains("合同封面载明合同编号及二维码信息"));
+        assert!(source.contains("住建局确认系统内无相关网签信息"));
+    }
+
+    #[test]
+    fn rejects_negative_group_and_sequence_numbers_with_error_code() {
+        let mut book = sample_book();
+        book.groups[0].group_number = -1;
+        assert!(validate_catalog_book(&book)
+            .expect_err("negative group number should fail")
+            .starts_with("INVALID_ARGUMENT:"));
+
+        let mut book = sample_book();
+        book.groups[0].proof_items[0].sequence = -1;
+        assert!(validate_catalog_book(&book)
+            .expect_err("negative proof sequence should fail")
+            .starts_with("INVALID_ARGUMENT:"));
     }
 }

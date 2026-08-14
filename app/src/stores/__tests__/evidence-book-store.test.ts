@@ -17,6 +17,7 @@ const documentMocks = vi.hoisted(() => ({
 }))
 
 const ocrCacheMocks = vi.hoisted(() => ({
+  assertCompleteSharedOcrText: vi.fn(),
   beginSharedOcrBatch: vi.fn(),
   ensureSharedOcrText: vi.fn(),
   finishSharedOcrBatch: vi.fn(),
@@ -116,6 +117,7 @@ vi.mock("@/commands/documents", () => ({
 }))
 
 vi.mock("@/lib/ocr-cache", () => ({
+  assertCompleteSharedOcrText: ocrCacheMocks.assertCompleteSharedOcrText,
   beginSharedOcrBatch: ocrCacheMocks.beginSharedOcrBatch,
   ensureSharedOcrText: ocrCacheMocks.ensureSharedOcrText,
   finishSharedOcrBatch: ocrCacheMocks.finishSharedOcrBatch,
@@ -269,6 +271,11 @@ describe("evidence-book-store", () => {
       documentResult: null,
       fromCache: false,
     })
+    ocrCacheMocks.assertCompleteSharedOcrText.mockImplementation((result) => {
+      if (result?.documentResult?.complete === false) {
+        throw createAppError("FILE_IO", "正文未完整提取")
+      }
+    })
     ocrCacheMocks.isOcrConflictErrorMessage.mockReturnValue(false)
     ocrCacheMocks.listOcrCandidates.mockResolvedValue([])
     ocrCacheMocks.readGlobalOcrCache.mockResolvedValue(null)
@@ -393,6 +400,37 @@ describe("evidence-book-store", () => {
         uncachedFiles: 0,
       },
     })
+  })
+
+  it("does not mark evidence OCR complete when the shared document result is partial", async () => {
+    const evidenceFile = {
+      absolutePath: "/cases/demo/evidence/partial.pdf",
+      relativePath: "evidence/partial.pdf",
+      name: "partial.pdf",
+      sizeBytes: 1,
+    }
+    ocrCacheMocks.listOcrCandidates.mockResolvedValue([evidenceFile])
+    ocrCacheMocks.filterUncachedFiles.mockResolvedValue([evidenceFile])
+    ocrCacheMocks.ensureSharedOcrText.mockResolvedValue({
+      text: "第一页正文",
+      documentResult: {
+        markdown: "第一页正文",
+        usedOcr: true,
+        complete: false,
+        warnings: ["第 2 页页边界缺失"],
+        missingPages: [2],
+      },
+      fromCache: false,
+    })
+
+    await useEvidenceBookStore.getState().startOcr("/cases/demo", { mode: "full" })
+
+    expect(ocrCacheMocks.assertCompleteSharedOcrText).toHaveBeenCalledTimes(1)
+    expect(useEvidenceBookStore.getState().phase).toBe("setup")
+    expect(toastMocks.showToast).toHaveBeenCalledWith(
+      expect.stringContaining("partial.pdf 处理失败"),
+      "error",
+    )
   })
 
   it("keeps the current OCR page stage in evidence progress", async () => {

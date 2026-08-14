@@ -1,14 +1,18 @@
 import { readDocumentAsMarkdown, type DocumentReadProgress, type DocumentReadResult } from "@/commands/documents"
 import { ftsIndexFile } from "@/commands/fts"
-import { scanOcrDirectoryStats } from "@/commands/ocr"
+import {
+  filterUncachedOcrFiles,
+  listOcrCacheEntries,
+  readOcrCacheText,
+  scanOcrDirectoryStats,
+  writeOcrCacheText,
+} from "@/commands/ocr"
 import {
   deleteFile,
   fileExists,
   getFileFingerprint,
   listDirectory,
   preprocessFile,
-  readFile,
-  writeFile,
   type FileFingerprint,
 } from "@/commands/fs"
 import {
@@ -16,23 +20,19 @@ import {
   getOcrCacheExpectation,
   type OcrConfig as OcrAvailabilityConfig,
 } from "@/hooks/use-llm-config-for-ocr"
-import { createAppError, formatAppErrorDetail, toAppError } from "@/lib/app-error"
-import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
+import { createAppError, formatAppErrorDetail, isAbortError, toAppError } from "@/lib/app-error"
 import {
   BATCH_OCR_CANDIDATE_EXTENSIONS,
   getDocumentReadExtension,
   isNativeParseExtension,
   normalizeExtractedDocumentText,
 } from "@/lib/document-read-strategy"
-import { getFileName, joinPath, normalizePath, relativePath } from "@/lib/path-utils"
+import { getFileExtension, normalizePath, relativePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import type { FileNode } from "@/types/case"
 
 export const OCR_SUPPORTED_EXTENSIONS = new Set(BATCH_OCR_CANDIDATE_EXTENSIONS)
 const EMPTY_OCR_TEXT_PLACEHOLDER = "（OCR 未提取到可读文本）"
-export const OCR_CACHE_SCHEMA_VERSION = 3
-const LEGACY_OCR_CACHE_SCHEMA_VERSION = 2
-export const OCR_CACHE_EXTRACTOR_VERSION = "oxidize-pdf-4.1.0-maotouying-1"
 
 export interface OcrFileEntry {
   absolutePath: string
@@ -68,21 +68,28 @@ export interface SharedOcrTextResult {
   fromCache: boolean
 }
 
-type OcrCacheExtractorKind = "native" | "ocr"
-
-interface OcrCacheExtractor {
-  kind: OcrCacheExtractorKind
-  version: string
-  model?: string
-  backends?: string[]
+export function assertCompleteSharedOcrText(
+  result: SharedOcrTextResult | undefined,
+  fileLabel = "文档",
+): void {
+  const documentResult = result?.documentResult
+  if (!documentResult || documentResult.complete) return
+  const missingPages = documentResult.missingPages ?? []
+  const missingLabel = missingPages.length > 0
+    ? `第 ${missingPages.join("、")} 页`
+    : "部分页面"
+  throw createAppError(
+    "FILE_IO",
+    `${fileLabel}正文未完整提取：${missingLabel}仍缺失。`,
+    {
+      hint: documentResult.warnings.join("；") || "已保留完成页面，请继续执行正文提取补齐。",
+    },
+  )
 }
 
-interface OcrCacheMetadata {
-  schemaVersion: number
-  sourceRelativePath: string
-  sourceFingerprint: FileFingerprint
-  extractor: OcrCacheExtractor
-  createdAt: string
+interface OcrCacheExtractor {
+  kind: "native" | "ocr"
+  backends?: string[]
 }
 
 interface OcrCacheReadExpectation {
@@ -162,12 +169,6 @@ function buildSharedOcrConflictMessage(activeBatch: SharedOcrBatchHandle, reques
   return `当前正在执行${activeBatch.ownerLabel}（${activeBatch.scopeLabel}）。请等待完成或先取消，再从${SHARED_OCR_OWNER_LABELS[requester]}发起 OCR。`
 }
 
-function getFileExtension(filePath: string) {
-  const fileName = getFileName(filePath)
-  const lastDot = fileName.lastIndexOf(".")
-  return lastDot >= 0 ? fileName.slice(lastDot + 1).toLowerCase() : ""
-}
-
 function assertCaseRelativePath(casePath: string, absolutePath: string) {
   const nextRelativePath = relativePath(casePath, absolutePath)
   if (nextRelativePath === null) {
@@ -223,16 +224,6 @@ async function awaitWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Pro
       (error) => finish(() => reject(error)),
     )
   })
-}
-
-function isAbortError(error: unknown): boolean {
-  return (
-    (error instanceof DOMException && error.name === "AbortError") ||
-    (error instanceof Error &&
-      (error.message === "aborted"
-        || error.message.includes("ABORTED")
-        || (error as { code?: string }).code === "ABORTED"))
-  )
 }
 
 export function isOcrSupportedFile(filePath: string): boolean {
@@ -293,37 +284,6 @@ export function resetSharedOcrRuntimeForTests() {
   pendingSharedOcrReads.clear()
 }
 
-export function buildGlobalOcrCachePath(casePath: string, absoluteFilePath: string): string {
-  const nextRelativePath = assertCaseRelativePath(casePath, absoluteFilePath)
-  if (!nextRelativePath) {
-    throw createAppError("FILE_IO", "无法为案件根目录创建 OCR 缓存文件。")
-  }
-
-  // Canonical shared cache key used by evidence book, OCR preprocessing, and timeline workflows.
-  return joinPath(casePath, ".zhenguo/ocr", `${nextRelativePath}.txt`)
-}
-
-function buildGlobalOcrCacheMetadataPath(casePath: string, absoluteFilePath: string): string {
-  return `${buildGlobalOcrCachePath(casePath, absoluteFilePath)}.meta.json`
-}
-
-function fingerprintsEqual(
-  left: FileFingerprint | null | undefined,
-  right: FileFingerprint | null | undefined,
-): boolean {
-  if (!left || !right) {
-    return false
-  }
-  return (
-    typeof left.sizeBytes === "number"
-    && typeof left.modifiedNs === "string"
-    && typeof left.sha256 === "string"
-    && left.sizeBytes === right.sizeBytes
-    && left.modifiedNs === right.modifiedNs
-    && left.sha256 === right.sha256
-  )
-}
-
 function isCacheMissError(error: unknown): boolean {
   const appError = toAppError(error)
   return (
@@ -332,69 +292,17 @@ function isCacheMissError(error: unknown): boolean {
   )
 }
 
-function normalizeOcrModel(model: string | undefined): string | undefined {
-  const normalized = model?.trim()
-  return normalized || undefined
-}
-
 function nativeCacheExtractor(): OcrCacheExtractor {
   return {
     kind: "native",
-    version: OCR_CACHE_EXTRACTOR_VERSION,
   }
-}
-
-function normalizeOcrBackends(backends: string[] | undefined): string[] | undefined {
-  const normalized = [...new Set((backends ?? []).map((value) => value.trim()).filter(Boolean))].sort()
-  return normalized.length > 0 ? normalized : undefined
 }
 
 function ocrCacheExtractor(backends: string[] | undefined): OcrCacheExtractor {
   return {
     kind: "ocr",
-    version: OCR_CACHE_EXTRACTOR_VERSION,
-    backends: normalizeOcrBackends(backends),
+    backends,
   }
-}
-
-function getStoredOcrBackends(extractor: OcrCacheExtractor): string[] {
-  const explicit = normalizeOcrBackends(extractor.backends)
-  if (explicit) {
-    return explicit
-  }
-  const legacyModel = normalizeOcrModel(extractor.model)
-  return legacyModel ? [`glm:${legacyModel}`] : []
-}
-
-function isValidCacheMetadata(
-  metadata: OcrCacheMetadata | null,
-  relativeSourcePath: string,
-  sourceFingerprint: FileFingerprint,
-  expectation: OcrCacheReadExpectation,
-): metadata is OcrCacheMetadata {
-  if (
-    !metadata
-    || ![LEGACY_OCR_CACHE_SCHEMA_VERSION, OCR_CACHE_SCHEMA_VERSION].includes(metadata.schemaVersion)
-    || metadata.sourceRelativePath !== relativeSourcePath
-    || metadata.extractor?.version !== OCR_CACHE_EXTRACTOR_VERSION
-    || !fingerprintsEqual(metadata.sourceFingerprint, sourceFingerprint)
-  ) {
-    return false
-  }
-
-  if (metadata.extractor.kind !== "ocr") {
-    return true
-  }
-  const acceptedBackends = normalizeOcrBackends(expectation.ocrBackends)
-    ?? (normalizeOcrModel(expectation.ocrModel)
-      ? [`glm:${normalizeOcrModel(expectation.ocrModel)}`]
-      : undefined)
-  if (!acceptedBackends) {
-    return true
-  }
-  const storedBackends = getStoredOcrBackends(metadata.extractor)
-  return storedBackends.length > 0
-    && storedBackends.every((backend) => acceptedBackends.includes(backend))
 }
 
 export async function hasGlobalOcrCache(
@@ -414,41 +322,15 @@ export async function readGlobalOcrCache(
   signal?: AbortSignal,
 ): Promise<string | null> {
   throwIfAborted(signal)
-  const relativeSourcePath = assertCaseRelativePath(casePath, absoluteFilePath)
-  const metadata = await awaitWithAbort(
-    readJsonFile<OcrCacheMetadata | null>(
-      buildGlobalOcrCacheMetadataPath(casePath, absoluteFilePath),
-      null,
-    ).catch((error) => {
-      if (toAppError(error).code === "JSON_PARSE" || isCacheMissError(error)) {
-        return null
-      }
+  assertCaseRelativePath(casePath, absoluteFilePath)
+  const cached = await awaitWithAbort(
+    readOcrCacheText(casePath, absoluteFilePath, expectation).catch((error) => {
+      if (isCacheMissError(error)) return null
       throw error
     }),
     signal,
   )
-  if (!metadata) {
-    return null
-  }
-
-  const sourceFingerprint = await awaitWithAbort(getFileFingerprint(absoluteFilePath), signal)
-  if (!isValidCacheMetadata(metadata, relativeSourcePath, sourceFingerprint, expectation)) {
-    return null
-  }
-
-  try {
-    const contents = await awaitWithAbort(
-      readFile(buildGlobalOcrCachePath(casePath, absoluteFilePath)),
-      signal,
-    )
-    const trimmed = contents.trim()
-    return trimmed ? trimmed : null
-  } catch (error) {
-    if (isCacheMissError(error)) {
-      return null
-    }
-    throw error
-  }
+  return cached?.trim() || null
 }
 
 export async function writeGlobalOcrCache(
@@ -458,17 +340,15 @@ export async function writeGlobalOcrCache(
   sourceFingerprint: FileFingerprint,
   extractor: OcrCacheExtractor,
 ): Promise<void> {
-  await writeFile(buildGlobalOcrCachePath(casePath, absoluteFilePath), text)
-  await writeJsonFile(
-    buildGlobalOcrCacheMetadataPath(casePath, absoluteFilePath),
-    {
-      schemaVersion: OCR_CACHE_SCHEMA_VERSION,
-      sourceRelativePath: assertCaseRelativePath(casePath, absoluteFilePath),
-      sourceFingerprint,
-      extractor,
-      createdAt: new Date().toISOString(),
-    } satisfies OcrCacheMetadata,
-  )
+  assertCaseRelativePath(casePath, absoluteFilePath)
+  await writeOcrCacheText({
+    casePath,
+    absoluteFilePath,
+    text,
+    expectedFingerprint: sourceFingerprint,
+    extractorKind: extractor.kind,
+    ocrBackends: extractor.backends,
+  })
 }
 
 export async function persistGlobalOcrCacheArtifact(
@@ -491,22 +371,11 @@ export async function persistGlobalOcrCacheArtifact(
   throwIfAborted(options.signal)
   const sourceFingerprint = options.sourceFingerprint
     ?? await awaitWithAbort(getFileFingerprint(absoluteFilePath), options.signal)
-  const currentFingerprint = await awaitWithAbort(
-    getFileFingerprint(absoluteFilePath),
-    options.signal,
-  )
-  if (!fingerprintsEqual(sourceFingerprint, currentFingerprint)) {
-    throw createAppError(
-      "FILE_IO",
-      "源文件在正文提取期间发生变化，已拒绝写入缓存。",
-      { hint: "请等待文件同步或外部编辑完成后重试。" },
-    )
-  }
   await writeGlobalOcrCache(
     casePath,
     absoluteFilePath,
     normalized,
-    currentFingerprint,
+    sourceFingerprint,
     options.extractor ?? nativeCacheExtractor(),
   )
   throwIfAborted(options.signal)
@@ -683,9 +552,12 @@ export async function deleteGlobalOcrCache(
   casePath: string,
   absoluteFilePath: string,
 ): Promise<void> {
-  const cachePath = buildGlobalOcrCachePath(casePath, absoluteFilePath)
-  const metadataPath = buildGlobalOcrCacheMetadataPath(casePath, absoluteFilePath)
-  for (const artifactPath of [cachePath, metadataPath]) {
+  const target = normalizePath(absoluteFilePath)
+  const entry = (await listOcrCacheEntries(casePath)).find(
+    (candidate) => normalizePath(candidate.absoluteSourcePath) === target,
+  )
+  for (const artifactPath of [entry?.absoluteCachePath, entry?.absoluteMetadataPath]) {
+    if (!artifactPath) continue
     try {
       await deleteFile(artifactPath)
     } catch (error) {
@@ -708,35 +580,7 @@ function isPathWithinDirectory(directoryPath: string, targetPath: string): boole
 }
 
 async function listGlobalOcrCacheEntries(casePath: string): Promise<GlobalOcrCacheEntry[]> {
-  const cacheRoot = joinPath(casePath, ".zhenguo/ocr")
-  const entries = flattenFileTree(await listDirectory(cacheRoot).catch(() => [] as FileNode[]))
-  const grouped = new Map<string, GlobalOcrCacheEntry>()
-
-  for (const entry of entries) {
-    if (entry.is_dir) continue
-    const relativeCachePath = relativePath(cacheRoot, entry.path)
-    if (relativeCachePath === null) continue
-    const normalizedCachePath = normalizePath(relativeCachePath)
-    const isMetadata = normalizedCachePath.toLowerCase().endsWith(".txt.meta.json")
-    const isBody = normalizedCachePath.toLowerCase().endsWith(".txt")
-    if (!isMetadata && !isBody) continue
-
-    const relativeSourcePath = normalizedCachePath.replace(
-      isMetadata ? /\.txt\.meta\.json$/i : /\.txt$/i,
-      "",
-    )
-    const current = grouped.get(relativeSourcePath) ?? {
-      absoluteCachePath: null,
-      absoluteMetadataPath: null,
-      relativeSourcePath,
-      absoluteSourcePath: joinPath(casePath, relativeSourcePath),
-    }
-    if (isMetadata) current.absoluteMetadataPath = entry.path
-    else current.absoluteCachePath = entry.path
-    grouped.set(relativeSourcePath, current)
-  }
-
-  return [...grouped.values()]
+  return listOcrCacheEntries(casePath)
 }
 
 async function listGlobalOcrCacheEntriesForDirectory(
@@ -844,21 +688,16 @@ export async function filterUncachedFiles(
   signal?: AbortSignal,
 ): Promise<OcrFileEntry[]> {
   throwIfAborted(signal)
-  const uncached = await Promise.all(
-    files.map(async (file) =>
-      (await hasGlobalOcrCache(
-        casePath,
-        file.absolutePath,
-        getOcrCacheExpectation(ocrConfig),
-        signal,
-      ))
-        ? null
-        : file,
+  const uncachedPaths = new Set(await awaitWithAbort(
+    filterUncachedOcrFiles(
+      casePath,
+      files,
+      getOcrCacheExpectation(ocrConfig),
     ),
-  )
+    signal,
+  ))
   throwIfAborted(signal)
-
-  return uncached.filter((file): file is OcrFileEntry => file !== null)
+  return files.filter((file) => uncachedPaths.has(file.absolutePath))
 }
 
 export async function getOcrDirectoryStats(
@@ -913,7 +752,7 @@ export async function runOcrCache(
     })
 
     try {
-      await ensureSharedOcrText({
+      const result = await ensureSharedOcrText({
         casePath,
         absoluteFilePath: file.absolutePath,
         ocrConfig,
@@ -930,6 +769,7 @@ export async function runOcrCache(
           failures: [...failures],
         }),
       })
+      assertCompleteSharedOcrText(result, file.name)
       succeededCount += 1
     } catch (error) {
       if (isAbortError(error)) {

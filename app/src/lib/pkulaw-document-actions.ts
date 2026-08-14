@@ -17,6 +17,7 @@ import {
 import { getEditorDocumentSnapshot } from "@/stores/editor-session-store"
 import type { LlmConfig } from "@/stores/app-store"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
+import { CANCELLED_MESSAGE, createAppError } from "@/lib/app-error"
 import {
   buildLongDocumentChunks,
   runLongDocumentItemTask,
@@ -78,7 +79,7 @@ export interface PkulawCitationVerification {
 }
 
 function throwIfAborted(signal: AbortSignal) {
-  if (signal.aborted) throw new Error("操作已取消")
+  if (signal.aborted) throw createAppError("ABORTED", CANCELLED_MESSAGE)
 }
 
 function splitPreservingText(text: string, maxChars = VERIFICATION_CHUNK_CHARS) {

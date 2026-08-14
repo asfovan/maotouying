@@ -20,6 +20,7 @@ const ERROR_ICONS: Record<AppErrorCode, LucideIcon> = {
   FILE_EXISTS: AlertTriangle,
   FILE_CONFLICT: AlertTriangle,
   JSON_PARSE: AlertTriangle,
+  INVALID_ARGUMENT: AlertTriangle,
   INVALID_CASE_NAME: AlertTriangle,
   PATH_OUT_OF_CASE: AlertTriangle,
   FILE_IO: FileQuestion,

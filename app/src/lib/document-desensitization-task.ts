@@ -1,6 +1,6 @@
 import { deleteFile, fileExists, listDirectory, readFile, writeFile } from "@/commands/fs"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
-import { createAppError } from "@/lib/app-error"
+import { CANCELLED_MESSAGE, createAppError } from "@/lib/app-error"
 import {
   appendDocumentDesensitizationRecord,
   readDocumentDesensitizationHistory,
@@ -223,7 +223,7 @@ async function collectModelResponse(
   )
 
   if (signal.aborted) {
-    throw createAppError("ABORTED", "操作已取消。")
+    throw createAppError("ABORTED", CANCELLED_MESSAGE)
   }
 
   if (streamError) {

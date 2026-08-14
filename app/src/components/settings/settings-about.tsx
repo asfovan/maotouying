@@ -11,6 +11,8 @@ import { currentAppVersion, downloadAndInstall, checkForUpdate } from "@/lib/upd
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useUpdateStore, type UpdateState } from "@/stores/update-store"
 import appLogo from "../../../src-tauri/icons/icon.png"
+import { formatDateTime } from "@/components/account/format"
+import { formatDownloadSize } from "@/lib/ai-tools/shared/common"
 
 export function SettingsAboutView() {
   const state = useUpdateStore((s) => s.state)
@@ -357,16 +359,6 @@ function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-function formatDateTime(value: number): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(value))
-}
-
 function formatReleaseDate(value?: string): string {
   if (!value) {
     return "未提供"
@@ -378,16 +370,4 @@ function formatReleaseDate(value?: string): string {
   }
 
   return formatDateTime(date.getTime())
-}
-
-function formatDownloadSize(downloaded: number, total: number): string {
-  if (total > 0) {
-    return `${formatMB(downloaded)} MB / ${formatMB(total)} MB`
-  }
-
-  return `${formatMB(downloaded)} MB / 未知大小`
-}
-
-function formatMB(bytes: number): string {
-  return (bytes / 1024 / 1024).toFixed(1)
 }

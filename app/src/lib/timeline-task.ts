@@ -12,8 +12,8 @@ import {
   type TimelineGenerationProgress,
 } from "@/lib/timeline-generator"
 import { readTimelineEvents } from "@/lib/timeline-events-persistence"
-import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import { getFileName, normalizePath } from "@/lib/path-utils"
+import { classifyTaskError } from "@/lib/task-error-classify"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
@@ -89,31 +89,6 @@ function getCasePathForTask(casePath?: string) {
   }
 
   return currentCase.path
-}
-
-function classifyTaskError(message: string): string {
-  if (message === "aborted" || message.includes("cancelled") || message.includes("canceled")) {
-    return "ABORTED"
-  }
-  if (message.includes("PERMISSION_DENIED")) {
-    return "TIMELINE_WRITE_DISABLED"
-  }
-  if (message.includes("MEMBERSHIP_REQUIRED")) {
-    return "MEMBERSHIP_REQUIRED"
-  }
-  if (message.includes("路径越权")) {
-    return "PATH_OUT_OF_CASE"
-  }
-  if (message.includes("路径不存在") || message.includes("FILE_NOT_FOUND")) {
-    return "PATH_NOT_FOUND"
-  }
-  if (message.includes("UNSUPPORTED_SCOPE_PATH_COMBINATION")) {
-    return "UNSUPPORTED_SCOPE_PATH_COMBINATION"
-  }
-  if (isOcrConflictErrorMessage(message)) {
-    return "OCR_CONFLICT"
-  }
-  return "LLM_FAILURE"
 }
 
 function progressRatio(progress: TimelineGenerationProgress) {
@@ -305,7 +280,11 @@ export async function runTimelineExtractionTask(
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    const code = controller.signal.aborted ? "ABORTED" : classifyTaskError(message)
+    const code = controller.signal.aborted ? "ABORTED" : classifyTaskError(error, {
+      permissionDeniedCode: "TIMELINE_WRITE_DISABLED",
+      fileNotFoundCode: "PATH_NOT_FOUND",
+      unsupportedScopeCode: "UNSUPPORTED_SCOPE_PATH_COMBINATION",
+    })
 
     backgroundStore.updateTask(taskId, code === "ABORTED"
       ? {

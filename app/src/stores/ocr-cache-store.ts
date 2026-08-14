@@ -1,4 +1,5 @@
 import { create } from "zustand"
+import { isAbortError } from "@/lib/app-error"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import {
   getOcrAvailability,
@@ -21,6 +22,12 @@ import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import type { OcrProcessingMode } from "@/stores/evidence-book-store"
+import {
+  createProcessingRunLifecycle,
+  createReleaseHandle,
+  scheduleTaskRemoval,
+} from "@/lib/batch-lifecycle"
+import { createRequestId } from "@/lib/request-id"
 
 export type OcrCachePhase = "idle" | "processing" | "cancelling" | "done" | "cancelled" | "error"
 export type OcrStatsStatus = "idle" | "loading" | "refreshing" | "ready" | "error"
@@ -84,7 +91,7 @@ const DEFAULT_RUNTIME_STATE: Omit<OcrCacheState, "statsSnapshots"> = {
 }
 
 let scanRequestToken = 0
-let authenticationStopNotice: string | null = null
+const processingLifecycle = createProcessingRunLifecycle()
 
 function normalizeSnapshotPath(path: string) {
   const normalized = resolvePath(normalizePath(path)).replace(/\/+$/, "")
@@ -126,16 +133,8 @@ function currentStatsIdentity(casePath: string, targetDir: string) {
   }
 }
 
-function isAbortError(error: unknown, controller: AbortController) {
-  return controller.signal.aborted
-    || (error instanceof DOMException && error.name === "AbortError")
-    || (error instanceof Error && error.message.includes("ABORTED"))
-}
-
-function scheduleTaskRemoval(taskId: string, delayMs: number) {
-  globalThis.setTimeout(() => {
-    useBackgroundTaskStore.getState().removeTask(taskId)
-  }, delayMs)
+function scheduleBackgroundTaskRemoval(taskId: string, delayMs: number) {
+  scheduleTaskRemoval(() => useBackgroundTaskStore.getState().removeTask(taskId), delayMs)
 }
 
 export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, get) => ({
@@ -311,11 +310,12 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       currentState.phase === "processing"
       || currentState.phase === "cancelling"
       || currentState.taskId !== null
+      || processingLifecycle.isActive()
     ) {
       return
     }
     // 若上一次任务成功收尾时恰好收到认证停止通知，abort 分支不会消费它；在此消费，避免闩死后续启动。
-    authenticationStopNotice = null
+    processingLifecycle.clearStopNotice()
     const { targetDir } = currentState
     if (!targetDir) {
       set({ phase: "error", executionError: "请先选择要执行 OCR 预处理的目录。" })
@@ -333,21 +333,16 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
 
     const controller = new AbortController()
     const startedAt = Date.now()
-    const taskId = `ocr-cache-${startedAt}-${Math.random().toString(36).slice(2, 8)}`
+    const taskId = createRequestId("ocr-cache")
     const scopeLabel = relativePath(casePath, targetDir)
       ? `${relativePath(casePath, targetDir)}/`
       : "案件根目录"
-    let batch: ReturnType<typeof beginSharedOcrBatch> | null = null
+    const batchHandle = createReleaseHandle(finishSharedOcrBatch)
     let taskRegistered = false
-    const releaseBatch = () => {
-      if (!batch) return
-      const currentBatch = batch
-      batch = null
-      finishSharedOcrBatch(currentBatch)
-    }
 
+    processingLifecycle.start()
     try {
-      batch = beginSharedOcrBatch(casePath, "ocr-cache", scopeLabel)
+      const batch = batchHandle.set(beginSharedOcrBatch(casePath, "ocr-cache", scopeLabel))
 
       set({
         casePath,
@@ -398,7 +393,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         useAppStore.getState().bumpDataVersion()
       }
 
-      releaseBatch()
+      batchHandle.release()
       set({
         phase: "done",
         abortController: null,
@@ -412,17 +407,16 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
           : "OCR 已全部完成",
         progressRatio: 1,
       })
-      scheduleTaskRemoval(taskId, 5_000)
+      scheduleBackgroundTaskRemoval(taskId, 5_000)
       await get().scanDir(casePath, targetDir, { force: true })
     } catch (error) {
       if (get().taskId !== taskId && taskRegistered) {
         return
       }
 
-      if (isAbortError(error, controller)) {
-        const stopNotice = authenticationStopNotice
-        authenticationStopNotice = null
-        releaseBatch()
+      if (isAbortError(error, controller.signal)) {
+        const stopNotice = processingLifecycle.consumeStopNotice()
+        batchHandle.release()
         set({
           phase: "cancelled",
           abortController: null,
@@ -434,7 +428,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
             status: "done",
             progress: stopNotice ?? "OCR 任务已取消",
           })
-          scheduleTaskRemoval(taskId, 1_000)
+          scheduleBackgroundTaskRemoval(taskId, 1_000)
         }
         globalThis.setTimeout(() => {
           const state = get()
@@ -446,7 +440,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       }
 
       const message = error instanceof Error ? error.message : String(error)
-      releaseBatch()
+      batchHandle.release()
       set({
         phase: "error",
         abortController: null,
@@ -459,13 +453,14 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
           error: message,
           progress: `OCR 处理失败：${message}`,
         })
-        scheduleTaskRemoval(taskId, 5_000)
+        scheduleBackgroundTaskRemoval(taskId, 5_000)
       }
       if (isOcrConflictErrorMessage(message)) {
         throw error
       }
     } finally {
-      releaseBatch()
+      batchHandle.release()
+      processingLifecycle.finish()
     }
   },
 
@@ -485,7 +480,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
   },
 
   reset: () => {
-    authenticationStopNotice = null
+    processingLifecycle.clearStopNotice()
     const state = get()
     scanRequestToken += 1
     state.abortController?.abort()
@@ -512,7 +507,7 @@ useAppStore.subscribe((state, previousState) => {
 registerAuthenticationRuntimeStopHandler((message) => {
   const state = useOcrCacheStore.getState()
   if (!state.abortController) return
-  authenticationStopNotice = message
+  processingLifecycle.setStopNotice(message)
   state.abortController.abort()
   useOcrCacheStore.setState({
     abortController: null,

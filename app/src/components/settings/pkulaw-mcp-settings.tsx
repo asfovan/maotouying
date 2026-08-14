@@ -30,6 +30,7 @@ import {
   savePkulawAccessToken,
 } from "@/lib/pkulaw-mcp-credential"
 import { openExternalUrl } from "@/lib/open-external-url"
+import { createRequestId as createUniqueRequestId } from "@/lib/request-id"
 import { useAuthStore } from "@/stores/auth-store"
 
 const PKULAW_CONSOLE_URL = "https://mcp.pkulaw.com/console"
@@ -40,10 +41,7 @@ type SaveState =
   | { kind: "error"; message: string }
 
 function createRequestId(): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID()
-  }
-  return `pkulaw-${Date.now()}-${Math.random().toString(36).slice(2)}`
+  return createUniqueRequestId("pkulaw")
 }
 
 function formatError(error: unknown): string {

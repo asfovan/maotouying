@@ -1,10 +1,12 @@
 import type { AccountBalanceState } from "@/lib/account-balance"
 
+import contractSnapshots from "../../contract-snapshots.json"
+
 export const UNIFIED_ENDPOINT = "https://api.zhenguo.ai"
 export const API_BASE_URL = `${UNIFIED_ENDPOINT}/api/v1`
 
-export const OCR_API_URL = "https://open.bigmodel.cn/api/paas/v4/layout_parsing"
-export const OCR_MODEL = "glm-ocr"
+export const OCR_API_URL = contractSnapshots.glmOcr.apiUrl
+export const OCR_MODEL = contractSnapshots.glmOcr.model
 
 export type ProviderId = "openai" | "anthropic" | "glm" | "kimi" | "minimax" | "deepseek"
 export type TransportKind = "openai-responses" | "anthropic-messages" | "openai-chat"

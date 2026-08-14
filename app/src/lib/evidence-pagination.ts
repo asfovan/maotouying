@@ -1,4 +1,4 @@
-import { getFileName, normalizePath } from "@/lib/path-utils"
+import { getFileExtension, getFileName, normalizePath } from "@/lib/path-utils"
 import type { EvidenceBook } from "@/types/evidence"
 
 const EVIDENCE_SOURCE_EXTENSIONS = new Set(["pdf", "jpg", "jpeg", "png", "docx"])
@@ -32,11 +32,7 @@ export interface EvidenceSourceIssue {
   reason: string
 }
 
-export function getEvidenceSourceExtension(filePath: string) {
-  const fileName = getFileName(filePath)
-  const lastDot = fileName.lastIndexOf(".")
-  return lastDot >= 0 ? fileName.slice(lastDot + 1).toLowerCase() : ""
-}
+export const getEvidenceSourceExtension = getFileExtension
 
 export function isEvidenceSourcePath(filePath: string) {
   return EVIDENCE_SOURCE_EXTENSIONS.has(getEvidenceSourceExtension(filePath))

@@ -13,6 +13,7 @@ import { loadLlmConfig, saveLlmConfig } from "@/lib/project-store"
 import { showToast } from "@/stores/toast-store"
 import {
   normalizeProviderApiKeys,
+  getConfiguredProviders,
   getProvider,
   OCR_API_URL,
   OCR_MODEL,
@@ -501,11 +502,15 @@ export function SettingsView() {
     })
   }
 
+  const configuredProviderIds = useMemo(
+    () => new Set(getConfiguredProviders(apiKeys).map((provider) => provider.id)),
+    [apiKeys],
+  )
   const configuredProviderCount = useMemo(
     () => PROVIDER_GROUPS.filter((group) => (
-      group.providerIds.some((providerId) => (apiKeys[providerId] ?? "").trim().length > 0)
+      group.providerIds.some((providerId) => configuredProviderIds.has(providerId))
     )).length,
-    [apiKeys],
+    [configuredProviderIds],
   )
   function commitDraft() {
     persistLlmConfig(draftLlmConfig)
@@ -606,7 +611,7 @@ export function SettingsView() {
                 {PROVIDER_GROUPS.map((group) => {
                   const active = group.id === selectedModelPane
                   const configured = group.providerIds.some(
-                    (providerId) => Boolean((apiKeys[providerId] ?? "").trim()),
+                    (providerId) => configuredProviderIds.has(providerId),
                   )
 
                   return (

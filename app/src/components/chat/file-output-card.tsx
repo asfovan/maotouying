@@ -8,6 +8,7 @@ import type { ToolCallRecord } from "@/stores/chat-store"
 import { useAppStore } from "@/stores/app-store"
 import type { MessagePart } from "@/lib/message-parts"
 import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
+import { formatBytes } from "@/lib/ai-tools/shared/common"
 
 interface FileOutputResult {
   outputPath?: string
@@ -30,15 +31,6 @@ function parseResult(result?: string): FileOutputResult | null {
   } catch {
     return null
   }
-}
-
-function formatBytes(bytes?: number): string {
-  if (typeof bytes !== "number" || !Number.isFinite(bytes)) {
-    return "大小未知"
-  }
-  if (bytes < 1024) return `${bytes} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
 }
 
 interface FileOutputCardProps {

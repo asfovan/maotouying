@@ -1,40 +1,28 @@
 use std::collections::HashSet;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 
-use ignore::WalkBuilder;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use sha2::{Digest, Sha256};
 
-use crate::commands::fs::{
-    compute_file_fingerprint, decode_text_file, preprocess_file, FileFingerprint,
+use crate::commands::fs::{decode_text_file, preprocess_file};
+use crate::commands::ocr_cache::{read_cache_text, ValidationMode};
+use crate::commands::path_guard::{
+    canonicalize_case_root, normalize_path_string, resolve_existing_case_path, ExpectedPathKind,
 };
+use crate::commands::scan_policy::{case_walk_builder, should_include_entry, OCR_IMAGE_EXTENSIONS};
 
 const CHUNK_SIZE: usize = 1200;
 const CHUNK_OVERLAP: usize = 150;
 const MAX_RESULTS: usize = 50;
 const SCANNED_PDF_TEXT_THRESHOLD: usize = 100;
 const DOCUMENT_SIDECAR_PREFIX: &str = "整理 - ";
-const DOCUMENT_SIDECAR_HEADER_PREFIX: &str = "> 提取原文";
 const FTS_PARSER_SCHEMA_VERSION: u64 = 3;
-const OCR_CACHE_SCHEMA_VERSION: u32 = 3;
-const LEGACY_OCR_CACHE_SCHEMA_VERSION: u32 = 2;
-const OCR_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-1";
-const SKIP_DIRS: &[&str] = &[
-    ".zhenguo",
-    ".git",
-    "node_modules",
-    "target",
-    "dist",
-    ".cache",
-    ".versions",
-];
-const IMAGE_EXTS: &[&str] = &[
-    "png", "jpg", "jpeg", "tif", "tiff", "bmp", "webp", "heic", "heif",
-];
+// 只有这三种图片目前能从产品入口进入 OCR；其余图片不能标记为 needs_ocr，
+// 否则案件“待 OCR”计数会永久无法归零。
 const PREPROCESS_EXTS: &[&str] = &["docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
 const TEXT_EXTS: &[&str] = &[
     "txt", "md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv", "log", "html", "htm",
@@ -109,12 +97,7 @@ fn fts_index_case_sync(case_path: String) -> Result<FtsIndexStats, String> {
         duration_ms: 0,
     };
 
-    let walker = WalkBuilder::new(&case_root)
-        .hidden(false)
-        .git_ignore(false)
-        .git_exclude(false)
-        .git_global(false)
-        .follow_links(false)
+    let walker = case_walk_builder(&case_root)
         .filter_entry(|entry| should_include_entry(entry.path()))
         .build();
 
@@ -133,7 +116,7 @@ fn fts_index_case_sync(case_path: String) -> Result<FtsIndexStats, String> {
             continue;
         }
 
-        if is_document_sidecar_path(entry_path) {
+        if is_legacy_document_sidecar_path(entry_path) {
             continue;
         }
 
@@ -165,7 +148,7 @@ pub async fn fts_index_file(case_path: String, file_path: String) -> Result<(), 
 fn fts_index_file_sync(case_path: String, file_path: String) -> Result<(), String> {
     let case_root = ensure_case_root(&case_path)?;
     let conn = fts_open_or_create_db(&case_root)?;
-    let original_file = resolve_original_case_file(&case_root, &file_path)?;
+    let original_file = resolve_case_file(&case_root, &file_path)?;
     let relative_path = relative_path(&case_root, &original_file)?;
 
     match index_single_file(&conn, &original_file, &relative_path, &case_root, true)? {
@@ -237,14 +220,7 @@ pub fn fts_get_index_status(case_path: String) -> Result<FtsIndexStatus, String>
 }
 
 fn ensure_case_root(case_path: &str) -> Result<PathBuf, String> {
-    let case_root = PathBuf::from(case_path);
-    if !case_root.exists() {
-        return Err(format!("FILE_IO: 案件路径不存在：{}", case_path));
-    }
-    if !case_root.is_dir() {
-        return Err(format!("FILE_IO: 案件路径不是目录：{}", case_path));
-    }
-    fs::canonicalize(&case_root).map_err(|error| format!("FILE_IO: 案件路径无法访问：{}", error))
+    canonicalize_case_root(Path::new(case_path))
 }
 
 fn fts_open_or_create_db(case_root: &Path) -> Result<Connection, String> {
@@ -282,104 +258,20 @@ fn fts_open_or_create_db(case_root: &Path) -> Result<Connection, String> {
     Ok(conn)
 }
 
-fn should_include_entry(path: &Path) -> bool {
-    if let Some(name) = path.file_name().and_then(|value| value.to_str()) {
-        return !SKIP_DIRS.contains(&name);
-    }
-
-    true
-}
-
-fn resolve_original_case_file(case_root: &Path, file_path: &str) -> Result<PathBuf, String> {
-    let input_path = PathBuf::from(file_path);
-    let absolute_input = if input_path.is_absolute() {
-        input_path
-    } else {
-        case_root.join(input_path)
-    };
-
-    let absolute_input = fs::canonicalize(&absolute_input)
-        .map_err(|error| format!("FILE_IO: 文件不存在或无法访问：{} ({})", file_path, error))?;
-    let canonical_case_root = fs::canonicalize(case_root)
-        .map_err(|error| format!("FILE_IO: 案件路径无法访问：{}", error))?;
-
-    if !absolute_input.starts_with(&canonical_case_root) {
-        return Err("FILE_IO: 文件不在当前案件目录内".to_string());
-    }
-
-    let original_file = if is_document_sidecar_path(&absolute_input) {
-        derive_original_path_from_sidecar(&absolute_input)
-    } else {
-        absolute_input
-    };
-
-    if !original_file.starts_with(&canonical_case_root) {
-        return Err("FILE_IO: 文件不在当前案件目录内".to_string());
-    }
-
-    if !original_file.exists() || !original_file.is_file() {
-        return Err(format!(
-            "FILE_IO: 原始文件不存在：{}",
-            normalize_path_string(&original_file)
-        ));
-    }
-
-    Ok(original_file)
-}
-
-fn derive_original_path_from_sidecar(sidecar_path: &Path) -> PathBuf {
-    let file_name = sidecar_path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-    let original_file_name = file_name
-        .strip_prefix(DOCUMENT_SIDECAR_PREFIX)
-        .and_then(|value| value.strip_suffix(".md"))
-        .unwrap_or(file_name);
-
-    sidecar_path.with_file_name(original_file_name)
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OcrCacheExtractorMetadata {
-    version: String,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OcrCacheMetadata {
-    schema_version: u32,
-    source_relative_path: String,
-    source_fingerprint: FileFingerprint,
-    extractor: OcrCacheExtractorMetadata,
+fn resolve_case_file(case_root: &Path, file_path: &str) -> Result<PathBuf, String> {
+    resolve_existing_case_path(case_root, Path::new(file_path), ExpectedPathKind::File)
+        .map(|(_, target)| target)
 }
 
 fn read_global_ocr_cache(case_root: &Path, relative_path: &str) -> Option<String> {
-    let cache_path = case_root
-        .join(".zhenguo")
-        .join("ocr")
-        .join(format!("{}.txt", relative_path));
-    let metadata_path = cache_path.with_file_name(format!(
-        "{}.meta.json",
-        cache_path.file_name()?.to_string_lossy()
-    ));
-    let metadata: OcrCacheMetadata =
-        serde_json::from_str(&fs::read_to_string(metadata_path).ok()?).ok()?;
     let source_path = case_root.join(relative_path);
-    if !matches!(
-        metadata.schema_version,
-        LEGACY_OCR_CACHE_SCHEMA_VERSION | OCR_CACHE_SCHEMA_VERSION
-    ) || metadata.source_relative_path.replace('\\', "/") != relative_path.replace('\\', "/")
-        || metadata.extractor.version != OCR_CACHE_EXTRACTOR_VERSION
-        || metadata.source_fingerprint != compute_file_fingerprint(&source_path).ok()?
-    {
-        return None;
-    }
-    match fs::read_to_string(&cache_path) {
-        Ok(text) if !text.trim().is_empty() => Some(text),
-        _ => None,
-    }
+    read_cache_text(
+        case_root,
+        &source_path,
+        relative_path,
+        &[],
+        ValidationMode::Strict,
+    )
 }
 
 fn index_single_file(
@@ -401,14 +293,8 @@ fn index_single_file(
     let ext = extension(absolute_path);
     let absolute_string = normalize_path_string(absolute_path);
 
-    if IMAGE_EXTS.contains(&ext.as_str()) {
-        return match index_from_sidecar_or_mark(
-            conn,
-            absolute_path,
-            relative_path,
-            last_modified,
-            case_root,
-        ) {
+    if OCR_IMAGE_EXTENSIONS.contains(&ext.as_str()) {
+        return match index_from_sidecar_or_mark(conn, relative_path, last_modified, case_root) {
             Ok(outcome) => Ok(outcome),
             Err(_) => {
                 mark_file_status(conn, relative_path, last_modified, "failed", 0)?;
@@ -434,7 +320,6 @@ fn index_single_file(
                 }
                 return match index_from_sidecar_or_mark(
                     conn,
-                    absolute_path,
                     relative_path,
                     last_modified,
                     case_root,
@@ -449,7 +334,6 @@ fn index_single_file(
             Err(_) => {
                 return match index_from_sidecar_or_mark(
                     conn,
-                    absolute_path,
                     relative_path,
                     last_modified,
                     case_root,
@@ -503,7 +387,6 @@ fn should_skip_existing_record(existing: &FtsFileRecord, last_modified: i64) -> 
 
 fn index_from_sidecar_or_mark(
     conn: &Connection,
-    absolute_path: &Path,
     relative_path: &str,
     last_modified: i64,
     case_root: &Path,
@@ -514,54 +397,9 @@ fn index_from_sidecar_or_mark(
         return Ok(FileIndexOutcome::Indexed);
     }
 
-    match read_ocr_sidecar(absolute_path)? {
-        Some(content) => {
-            replace_file_chunks(conn, relative_path, &content, last_modified, "indexed")?;
-            Ok(FileIndexOutcome::Indexed)
-        }
-        None => {
-            remove_file_index(conn, relative_path)?;
-            mark_file_status(conn, relative_path, last_modified, "needs_ocr", 0)?;
-            Ok(FileIndexOutcome::NeedsOcr)
-        }
-    }
-}
-
-fn read_ocr_sidecar(original_path: &Path) -> Result<Option<String>, String> {
-    let sidecar_path = build_sidecar_path(original_path);
-    if !sidecar_path.exists() || !sidecar_path.is_file() {
-        return Ok(None);
-    }
-
-    let content = decode_text_file(&normalize_path_string(&sidecar_path))?;
-    let normalized = strip_document_sidecar_header(&content);
-    if normalized.is_empty() {
-        return Ok(None);
-    }
-
-    Ok(Some(normalized))
-}
-
-fn build_sidecar_path(original_path: &Path) -> PathBuf {
-    let file_name = original_path
-        .file_name()
-        .and_then(|value| value.to_str())
-        .unwrap_or_default();
-    original_path.with_file_name(format!("{}{}.md", DOCUMENT_SIDECAR_PREFIX, file_name))
-}
-
-fn strip_document_sidecar_header(content: &str) -> String {
-    let normalized = sanitize_indexable_text(content);
-    if !normalized.starts_with(DOCUMENT_SIDECAR_HEADER_PREFIX) {
-        return normalized;
-    }
-
-    let without_header = normalized
-        .split_once("\n\n")
-        .map(|(_, remaining)| remaining.trim().to_string())
-        .unwrap_or_default();
-
-    sanitize_indexable_text(&without_header)
+    remove_file_index(conn, relative_path)?;
+    mark_file_status(conn, relative_path, last_modified, "needs_ocr", 0)?;
+    Ok(FileIndexOutcome::NeedsOcr)
 }
 
 fn replace_file_chunks(
@@ -840,11 +678,21 @@ fn is_probably_text_file(path: &Path) -> bool {
     !bytes[..read].contains(&0)
 }
 
-fn is_document_sidecar_path(path: &Path) -> bool {
-    path.file_name()
+fn is_legacy_document_sidecar_path(path: &Path) -> bool {
+    let looks_like_sidecar = path
+        .file_name()
         .and_then(|value| value.to_str())
         .map(|value| value.starts_with(DOCUMENT_SIDECAR_PREFIX) && value.ends_with(".md"))
-        .unwrap_or(false)
+        .unwrap_or(false);
+    if !looks_like_sidecar {
+        return false;
+    }
+
+    // 新契约：drafts/整理稿/ 下的“整理 - X.ext.md”是用户独立产出，必须入索引。
+    path.parent()
+        .and_then(Path::file_name)
+        .and_then(|value| value.to_str())
+        != Some("整理稿")
 }
 
 fn relative_path(case_root: &Path, file_path: &Path) -> Result<String, String> {
@@ -852,10 +700,6 @@ fn relative_path(case_root: &Path, file_path: &Path) -> Result<String, String> {
         .strip_prefix(case_root)
         .map(normalize_path_string)
         .map_err(|error| format!("FILE_IO: 计算相对路径失败：{}", error))
-}
-
-fn normalize_path_string(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
 }
 
 fn extension(path: &Path) -> String {
@@ -883,11 +727,10 @@ fn file_modified_unix(path: &Path) -> Result<i64, String> {
 }
 
 fn file_version_key(modified_ns: u128, size_bytes: u64, parser_schema: u64) -> i64 {
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    modified_ns.hash(&mut hasher);
-    size_bytes.hash(&mut hasher);
-    parser_schema.hash(&mut hasher);
-    (hasher.finish() & i64::MAX as u64) as i64
+    let digest = Sha256::digest(format!("{modified_ns}:{size_bytes}:{parser_schema}").as_bytes());
+    let mut prefix = [0_u8; 8];
+    prefix.copy_from_slice(&digest[..8]);
+    (u64::from_be_bytes(prefix) & i64::MAX as u64) as i64
 }
 
 fn current_unix_timestamp() -> i64 {
@@ -900,6 +743,7 @@ fn current_unix_timestamp() -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tempfile::tempdir;
 
     fn record(status: &str, last_modified: i64) -> FtsFileRecord {
         FtsFileRecord {
@@ -929,5 +773,32 @@ mod tests {
         assert_ne!(baseline, file_version_key(1_000_000_002, 10, 2));
         assert_ne!(baseline, file_version_key(1_000_000_001, 11, 2));
         assert_ne!(baseline, file_version_key(1_000_000_001, 10, 3));
+    }
+
+    #[test]
+    fn generated_drafts_are_indexable_but_legacy_same_directory_sidecars_are_skipped() {
+        assert!(!is_legacy_document_sidecar_path(Path::new(
+            "drafts/整理稿/整理 - 合同.pdf.md"
+        )));
+        assert!(is_legacy_document_sidecar_path(Path::new(
+            "materials/整理 - 合同.pdf.md"
+        )));
+    }
+
+    #[test]
+    fn unsupported_images_are_ignored_instead_of_marked_as_needing_ocr() {
+        let case = tempdir().expect("case");
+        let image = case.path().join("materials/image.webp");
+        fs::create_dir_all(image.parent().expect("materials")).expect("materials");
+        fs::write(&image, b"RIFF\x10\x00\x00\x00WEBP\0binary").expect("image");
+        let conn = fts_open_or_create_db(case.path()).expect("case index");
+
+        let outcome = index_single_file(&conn, &image, "materials/image.webp", case.path(), true)
+            .expect("index unsupported image");
+
+        assert_eq!(outcome, FileIndexOutcome::Ignored);
+        assert!(get_file_record(&conn, "materials/image.webp")
+            .expect("record lookup")
+            .is_none());
     }
 }

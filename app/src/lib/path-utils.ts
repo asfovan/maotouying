@@ -132,6 +132,13 @@ export function getFileStem(p: string): string {
   return lastDot > 0 ? name.slice(0, lastDot) : name
 }
 
+/** Get a lowercase extension without the leading dot. Dotfiles have no extension. */
+export function getFileExtension(p: string): string {
+  const name = getFileName(normalizePath(p))
+  const lastDot = name.lastIndexOf(".")
+  return lastDot > 0 ? name.slice(lastDot + 1).toLowerCase() : ""
+}
+
 /**
  * Get relative path from base.
  */

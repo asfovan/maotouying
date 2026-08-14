@@ -9,23 +9,17 @@ import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore, type BackgroundTask } from "@/stores/background-task-store"
 import { useEditorSessionStore } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
+import {
+  createPendingTaskRegistry,
+  getPkulawTaskProgressRatio,
+  schedulePkulawTaskRemoval,
+} from "@/lib/pkulaw-task-runtime"
+import { createRequestId } from "@/lib/request-id"
 
-interface PendingPkulawDocumentTask {
-  promise: Promise<PkulawDocumentActionResult | null>
-}
-
-const pendingTasks = new Map<string, PendingPkulawDocumentTask>()
+const pendingTasks = createPendingTaskRegistry<PkulawDocumentActionResult | null>()
 
 function taskKey(casePath: string, filePath: string) {
   return `${casePath}\u0000${filePath}`
-}
-
-function taskProgressRatio(status: string) {
-  if (status.includes("保存")) return 0.9
-  if (status.includes("对比") || status.includes("校验")) return 0.7
-  if (status.includes("北大法宝") || status.includes("权威")) return 0.5
-  if (status.includes("提取") || status.includes("识别")) return 0.25
-  return 0.1
 }
 
 function actionLabel(action: PkulawDocumentAction) {
@@ -36,8 +30,8 @@ export function getPkulawDocumentTaskAction(
   task: Pick<BackgroundTask, "id" | "taskType"> | null | undefined,
 ): PkulawDocumentAction | null {
   if (!task || task.taskType !== "pkulaw-document") return null
-  if (task.id.startsWith("pkulaw-document:verify_provisions:")) return "verify_provisions"
-  if (task.id.startsWith("pkulaw-document:get_linked_content:")) return "get_linked_content"
+  if (task.id.startsWith("pkulaw-document:verify_provisions-")) return "verify_provisions"
+  if (task.id.startsWith("pkulaw-document:get_linked_content-")) return "get_linked_content"
   return null
 }
 
@@ -51,10 +45,10 @@ export function startPkulawDocumentTask(options: {
 }) {
   const key = taskKey(options.casePath, options.filePath)
   const existing = pendingTasks.get(key)
-  if (existing) return existing.promise
+  if (existing) return existing
 
   const startedAt = Date.now()
-  const taskId = `pkulaw-document:${options.action}:${startedAt}`
+  const taskId = createRequestId(`pkulaw-document:${options.action}`)
   const controller = new AbortController()
   const backgroundStore = useBackgroundTaskStore.getState()
   const label = actionLabel(options.action)
@@ -85,7 +79,7 @@ export function startPkulawDocumentTask(options: {
     onStatus: (status) => {
       backgroundStore.updateTask(taskId, {
         progress: status,
-        progressRatio: taskProgressRatio(status),
+        progressRatio: getPkulawTaskProgressRatio(status),
       })
     },
   }).then(async (result) => {
@@ -161,9 +155,9 @@ export function startPkulawDocumentTask(options: {
     return null
   }).finally(() => {
     pendingTasks.delete(key)
-    globalThis.setTimeout(() => backgroundStore.removeTask(taskId), 5000)
+    schedulePkulawTaskRemoval(taskId)
   })
 
-  pendingTasks.set(key, { promise })
+  pendingTasks.set(key, promise)
   return promise
 }

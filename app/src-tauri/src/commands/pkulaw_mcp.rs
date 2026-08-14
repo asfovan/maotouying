@@ -263,7 +263,7 @@ impl PkulawMcpProbeState {
         let mut active = self
             .active
             .lock()
-            .map_err(|_| "PKULAW_PROBE_STATE_POISONED".to_string())?;
+            .map_err(|_| "PKULAW_PROBE_STATE_POISONED: 北大法宝探测状态锁已损坏".to_string())?;
         if let Some(existing) = active.insert(
             request_id.to_string(),
             ActiveProbe {
@@ -291,7 +291,7 @@ impl PkulawMcpProbeState {
         let active = self
             .active
             .lock()
-            .map_err(|_| "PKULAW_PROBE_STATE_POISONED".to_string())?;
+            .map_err(|_| "PKULAW_PROBE_STATE_POISONED: 北大法宝探测状态锁已损坏".to_string())?;
         if let Some(probe) = active.get(request_id) {
             probe.cancellation.cancel();
         }
@@ -327,7 +327,7 @@ impl PkulawMcpCallState {
         let mut active = self
             .active
             .lock()
-            .map_err(|_| "PKULAW_CALL_STATE_POISONED".to_string())?;
+            .map_err(|_| "PKULAW_CALL_STATE_POISONED: 北大法宝调用状态锁已损坏".to_string())?;
         if let Some(existing) = active.insert(
             request_id.to_string(),
             ActiveCall {
@@ -355,7 +355,7 @@ impl PkulawMcpCallState {
         let active = self
             .active
             .lock()
-            .map_err(|_| "PKULAW_CALL_STATE_POISONED".to_string())?;
+            .map_err(|_| "PKULAW_CALL_STATE_POISONED: 北大法宝调用状态锁已损坏".to_string())?;
         if let Some(call) = active.get(request_id) {
             call.cancellation.cancel();
         }

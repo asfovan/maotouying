@@ -22,10 +22,7 @@ import {
   useDocumentDesensitizationStore,
 } from "@/stores/document-desensitization-store"
 import { showToast } from "@/stores/toast-store"
-
-function formatDesensitizationDate(date: Date) {
-  return date.toLocaleString("zh-CN")
-}
+import { formatHistoryDate } from "@/lib/history-date"
 
 type DocumentDesensitizationHomeTab = DocumentDesensitizationConfigScope | "history"
 
@@ -314,7 +311,7 @@ export function DocumentDesensitizationPanel() {
         }
         config={resultConfigSnapshot ?? globalConfig}
         result={result}
-        desensitizedAtLabel={formatDesensitizationDate(desensitizedAt)}
+        desensitizedAtLabel={formatHistoryDate(desensitizedAt)}
         durationMs={durationMs ?? result.durationMs ?? null}
         onBackToHome={handleBackToConfig}
         onOpenSource={handleOpenSource}

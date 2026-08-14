@@ -53,8 +53,8 @@ vi.mock("@/lib/draft-markdown-bridge", () => ({
   markdownToHtml: mocks.markdownToHtml,
 }))
 
-vi.mock("@/lib/document-text", () => ({
-  UNIFIED_DOCUMENT_READ_EXTENSIONS: new Set(["pdf", "docx", "doc", "xls", "xlsx", "jpg", "jpeg", "png"]),
+vi.mock("@/lib/document-text", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/document-text")>(),
   readCaseDocumentText: mocks.readCaseDocumentText,
 }))
 
@@ -121,6 +121,8 @@ describe("ai-tools", () => {
     mocks.readCaseDocumentText.mockResolvedValue({
       text: "markdown result",
       source: "ocr",
+      complete: true,
+      warnings: [],
     })
     mocks.markdownToHtml.mockResolvedValue("<p>正文</p>")
     mocks.htmlToDocxBytes.mockResolvedValue(Uint8Array.from([1, 2, 3]))
@@ -159,12 +161,42 @@ describe("ai-tools", () => {
           apiKey: "test-key",
           model: "glm-ocr",
         },
+        allowPartial: true,
         owner: "assistant",
         onCacheMiss: expect.any(Function),
         onProgress: expect.any(Function),
       }),
     )
     expect(mocks.readFile).not.toHaveBeenCalled()
+  })
+
+  it("labels partial unified document reads as incomplete chat context", async () => {
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "## 第 1 页\n\n已提取正文",
+      source: "ocr",
+      complete: false,
+      warnings: ["第 2 页 OCR 页边界缺失"],
+      missingPages: [2],
+    })
+
+    const result = await executeToolCall(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({ path: "/cases/demo/materials/contract.pdf" }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(result).toContain("正文提取状态：partial")
+    expect(result).toContain("缺失页：2")
+    expect(result).toContain("第 2 页 OCR 页边界缺失")
+    expect(result).toContain("不得视为全文")
+    expect(result).toContain("已提取正文")
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith(
+      expect.objectContaining({ allowPartial: true }),
+    )
   })
 
   it("tells the model to read a referenced PDF so cache lookup or paged OCR can run", async () => {
@@ -511,7 +543,7 @@ describe("ai-tools", () => {
     )
 
     await vi.advanceTimersByTimeAsync(CHAT_PDF_OCR_TIMEOUT_MS)
-    await expect(pending).resolves.toContain("OCR 等待超过 60 秒")
+    await expect(pending).resolves.toContain("OCR 等待超过 330 秒")
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(2)
     expect(mocks.readPdfPagesAsMarkdown.mock.calls[1]?.[1]).toBeUndefined()
     expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({
@@ -783,8 +815,8 @@ describe("ai-tools", () => {
 
     expect(JSON.parse(result)).toEqual({
       entries: [
-        { name: "a.md", path: "a.md", type: "file", size: 10, ext: ".md" },
-        { name: "b.md", path: "b.md", type: "file", size: 11, ext: ".md" },
+        { name: "a.md", path: "a.md", type: "file", size: 10, ext: "md" },
+        { name: "b.md", path: "b.md", type: "file", size: 11, ext: "md" },
       ],
       truncated: true,
       total: 3,

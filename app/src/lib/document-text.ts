@@ -4,7 +4,7 @@ import {
   getOcrCacheExpectation,
   type OcrConfig as OcrAvailabilityConfig,
 } from "@/hooks/use-llm-config-for-ocr"
-import { createAppError, unsupportedFormatError } from "@/lib/app-error"
+import { CANCELLED_MESSAGE, createAppError, unsupportedFormatError } from "@/lib/app-error"
 import {
   getDocumentReadExtension,
   isImageOcrExtension,
@@ -28,6 +28,9 @@ export {
 export interface CaseDocumentTextReadResult {
   text: string
   source: "cache" | "native" | "ocr"
+  complete: boolean
+  warnings: string[]
+  missingPages: number[]
 }
 
 export interface ReadCaseDocumentTextOptions {
@@ -38,6 +41,7 @@ export interface ReadCaseDocumentTextOptions {
   emptyTextFallback?: string
   bumpDataVersion?: boolean
   preferOcr?: boolean
+  allowPartial?: boolean
   signal?: AbortSignal
   onCacheMiss?: () => void
   onProgress?: (progress: DocumentReadProgress) => void
@@ -45,7 +49,7 @@ export interface ReadCaseDocumentTextOptions {
 
 function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
-    throw createAppError("ABORTED", "操作已取消。")
+    throw createAppError("ABORTED", CANCELLED_MESSAGE)
   }
 }
 
@@ -60,6 +64,7 @@ export async function readCaseDocumentText(
     emptyTextFallback,
     bumpDataVersion = false,
     preferOcr,
+    allowPartial = false,
     signal,
     onCacheMiss,
     onProgress,
@@ -77,6 +82,9 @@ export async function readCaseDocumentText(
     return {
       text: cached,
       source: "cache",
+      complete: true,
+      warnings: [],
+      missingPages: [],
     }
   }
 
@@ -117,6 +125,9 @@ export async function readCaseDocumentText(
     return {
       text: parsed,
       source: "native",
+      complete: true,
+      warnings: [],
+      missingPages: [],
     }
   }
 
@@ -137,10 +148,26 @@ export async function readCaseDocumentText(
   })
   throwIfAborted(signal)
 
-  return {
+  const readResult: CaseDocumentTextReadResult = {
     text: result.text,
     source: result.fromCache ? "cache" : result.documentResult?.usedOcr ? "ocr" : "native",
+    complete: result.documentResult?.complete ?? true,
+    warnings: result.documentResult?.warnings ?? [],
+    missingPages: result.documentResult?.missingPages ?? [],
   }
+  if (!readResult.complete && !allowPartial) {
+    const missingLabel = readResult.missingPages.length > 0
+      ? `第 ${readResult.missingPages.join("、")} 页`
+      : "部分页面"
+    throw createAppError(
+      "FILE_IO",
+      `文档正文未完整提取：${missingLabel}仍缺失。`,
+      {
+        hint: readResult.warnings.join("；") || "已保留完成页面，可从原文件继续执行“提取正文”补齐。",
+      },
+    )
+  }
+  return readResult
 }
 
 export async function readCaseDocumentTextFromCacheOrSharedOcr(

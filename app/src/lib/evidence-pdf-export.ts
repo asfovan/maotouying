@@ -1,5 +1,5 @@
 import { getPdfPageCount } from "@/commands/documents"
-import { copyFile, fileExists, getFileFingerprint } from "@/commands/fs"
+import { authorizeExternalPath, copyFile, fileExists, getFileFingerprint } from "@/commands/fs"
 import { createAppError } from "@/lib/app-error"
 import { joinPath } from "@/lib/path-utils"
 
@@ -52,6 +52,7 @@ export async function copyEvidencePdfVerified(options: {
   expectedPages: number
   documentLabel: string
 }) {
+  await authorizeExternalPath(options.destinationPath, "write")
   await copyFile(options.sourcePath, options.destinationPath)
 
   const [sourceFingerprint, destinationFingerprint, destinationPages] = await Promise.all([

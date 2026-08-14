@@ -7,6 +7,7 @@ import {
   type ToolCallRequest,
 } from "@/lib/llm-client"
 import { LlmContextBudgetExceededError } from "@/lib/llm-context-budget"
+import { isAbortError } from "@/lib/app-error"
 import type { LlmConfig } from "@/stores/app-store"
 
 const MAX_ATTEMPTS = 3
@@ -18,7 +19,7 @@ function errorMessage(error: unknown): string {
 
 export function isRetryableLlmError(error: unknown): boolean {
   if (error instanceof LlmContextBudgetExceededError) return false
-  if (error instanceof DOMException && error.name === "AbortError") return false
+  if (isAbortError(error)) return false
 
   const message = errorMessage(error)
   if (/MEMBERSHIP_REQUIRED|INSUFFICIENT_BALANCE/i.test(message)) return false

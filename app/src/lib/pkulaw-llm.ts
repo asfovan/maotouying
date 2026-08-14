@@ -1,6 +1,7 @@
 import type { ChatMessage } from "@/lib/llm-client"
 import { streamChat } from "@/lib/llm-client"
 import type { LlmConfig } from "@/stores/app-store"
+import { CANCELLED_MESSAGE, createAppError } from "@/lib/app-error"
 
 export function stripPkulawCodeFence(content: string) {
   const trimmed = content.trim()
@@ -27,7 +28,7 @@ export async function collectPkulawTextResponse(
     },
     { signal, timeoutMs: 120_000 },
   )
-  if (signal.aborted) throw new Error("操作已取消")
+  if (signal.aborted) throw createAppError("ABORTED", CANCELLED_MESSAGE)
   if (streamError) throw streamError
   if (finishReason === "length") {
     throw new Error("模型输出不完整，请缩小处理范围后重试")

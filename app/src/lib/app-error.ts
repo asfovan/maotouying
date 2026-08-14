@@ -23,6 +23,7 @@ export type AppErrorCode =
   | "FILE_EXISTS"
   | "FILE_CONFLICT"
   | "JSON_PARSE"
+  | "INVALID_ARGUMENT"
   | "INVALID_CASE_NAME"
   | "PATH_OUT_OF_CASE"
   | "FILE_IO"
@@ -44,6 +45,8 @@ export interface AppError {
   silent?: boolean
 }
 
+export const CANCELLED_MESSAGE = "操作已取消。"
+
 const DEFAULT_TITLES: Record<AppErrorCode, string> = {
   UNSUPPORTED_FORMAT: "不支持的文件格式",
   MISSING_CONFIG: "需要先完成设置",
@@ -55,6 +58,7 @@ const DEFAULT_TITLES: Record<AppErrorCode, string> = {
   FILE_EXISTS: "目标已存在",
   FILE_CONFLICT: "文件已在外部修改",
   JSON_PARSE: "案件数据已损坏",
+  INVALID_ARGUMENT: "参数无效",
   INVALID_CASE_NAME: "案件名称无效",
   PATH_OUT_OF_CASE: "路径超出案件范围",
   FILE_IO: "文件读取失败",
@@ -74,12 +78,132 @@ const KNOWN_CODES: Set<AppErrorCode> = new Set([
   "FILE_EXISTS",
   "FILE_CONFLICT",
   "JSON_PARSE",
+  "INVALID_ARGUMENT",
   "INVALID_CASE_NAME",
   "PATH_OUT_OF_CASE",
   "FILE_IO",
   "ABORTED",
   "UNKNOWN",
 ])
+
+/** Rust IPC 当前可能返回的稳定错误码；新增 Rust 码时契约测试必须同步变红。 */
+export const RUST_ERROR_CODES = [
+  "ABORTED",
+  "FILE_CONFLICT",
+  "FILE_EXISTS",
+  "FILE_IO",
+  "FILE_NOT_FOUND",
+  "INPUT_TOO_HEAVY",
+  "INVALID_ARGUMENT",
+  "INVALID_CASE_NAME",
+  "INVALID_PAGE_RANGE",
+  "INVALID_PAYMENT_SESSION",
+  "INVALID_PKULAW_ACCESS_TOKEN",
+  "INVALID_PKULAW_PROBE_REQUEST",
+  "INVALID_PKULAW_TOOL_ARGUMENTS",
+  "MISSING_API_KEY",
+  "MISSING_CONFIG",
+  "MISSING_PKULAW_ACCESS_TOKEN",
+  "PATH_OUT_OF_CASE",
+  "PERMISSION_DENIED",
+  "PAYMENT_WINDOW_ACCESS_DENIED",
+  "PAYMENT_WINDOW_CLOSE_FAILED",
+  "PAYMENT_WINDOW_OPEN_FAILED",
+  "PAYMENT_WINDOW_SESSION_MISMATCH",
+  "PAYMENT_WINDOW_STATE_POISONED",
+  "PKULAW_CANCELLED",
+  "PKULAW_CALL_STATE_POISONED",
+  "PKULAW_FORBIDDEN",
+  "PKULAW_NETWORK_ERROR",
+  "PKULAW_NOT_FOUND",
+  "PKULAW_PROTOCOL_ERROR",
+  "PKULAW_PROBE_STATE_POISONED",
+  "PKULAW_RATE_LIMITED",
+  "PKULAW_RESPONSE_TOO_LARGE",
+  "PKULAW_SERVER_ERROR",
+  "PKULAW_TIMEOUT",
+  "PKULAW_TOOL_ARGUMENTS_TOO_LARGE",
+  "PKULAW_UNAUTHORIZED",
+  "PKULAW_UNAVAILABLE",
+  "UNKNOWN_PKULAW_SERVICE",
+  "UNKNOWN_PKULAW_TOOL",
+  "UNSUPPORTED_FORMAT",
+  "UNSUPPORTED_PLATFORM",
+  "UPSTREAM_FAILURE",
+  "WORKFLOW_ENTITLEMENT_ALGORITHM",
+  "WORKFLOW_ENTITLEMENT_AUDIENCE",
+  "WORKFLOW_ENTITLEMENT_CLOCK",
+  "WORKFLOW_ENTITLEMENT_DURATION",
+  "WORKFLOW_ENTITLEMENT_EXPIRED",
+  "WORKFLOW_ENTITLEMENT_INVALID",
+  "WORKFLOW_ENTITLEMENT_ISSUER",
+  "WORKFLOW_ENTITLEMENT_KEYS",
+  "WORKFLOW_ENTITLEMENT_NOT_YET_VALID",
+  "WORKFLOW_ENTITLEMENT_PRODUCT",
+  "WORKFLOW_ENTITLEMENT_SIGNATURE",
+  "WORKFLOW_ENTITLEMENT_UNKNOWN_KID",
+  "WORKFLOW_ENTITLEMENT_USER_MISMATCH",
+] as const
+
+export type RustErrorCode = typeof RUST_ERROR_CODES[number]
+
+const RUST_ERROR_CODE_MAP: Record<RustErrorCode, AppErrorCode> = {
+  ABORTED: "ABORTED",
+  FILE_CONFLICT: "FILE_CONFLICT",
+  FILE_EXISTS: "FILE_EXISTS",
+  FILE_IO: "FILE_IO",
+  FILE_NOT_FOUND: "FILE_NOT_FOUND",
+  INPUT_TOO_HEAVY: "INPUT_TOO_HEAVY",
+  INVALID_ARGUMENT: "INVALID_ARGUMENT",
+  INVALID_CASE_NAME: "INVALID_CASE_NAME",
+  INVALID_PAGE_RANGE: "MISSING_CONFIG",
+  INVALID_PAYMENT_SESSION: "PERMISSION_DENIED",
+  INVALID_PKULAW_ACCESS_TOKEN: "MISSING_CONFIG",
+  INVALID_PKULAW_PROBE_REQUEST: "MISSING_CONFIG",
+  INVALID_PKULAW_TOOL_ARGUMENTS: "MISSING_CONFIG",
+  MISSING_API_KEY: "MISSING_CONFIG",
+  MISSING_CONFIG: "MISSING_CONFIG",
+  MISSING_PKULAW_ACCESS_TOKEN: "MISSING_CONFIG",
+  PATH_OUT_OF_CASE: "PATH_OUT_OF_CASE",
+  PERMISSION_DENIED: "PERMISSION_DENIED",
+  PAYMENT_WINDOW_ACCESS_DENIED: "PERMISSION_DENIED",
+  PAYMENT_WINDOW_CLOSE_FAILED: "UPSTREAM_FAILURE",
+  PAYMENT_WINDOW_OPEN_FAILED: "UPSTREAM_FAILURE",
+  PAYMENT_WINDOW_SESSION_MISMATCH: "PERMISSION_DENIED",
+  PAYMENT_WINDOW_STATE_POISONED: "UPSTREAM_FAILURE",
+  PKULAW_CANCELLED: "ABORTED",
+  PKULAW_CALL_STATE_POISONED: "UPSTREAM_FAILURE",
+  PKULAW_FORBIDDEN: "PERMISSION_DENIED",
+  PKULAW_NETWORK_ERROR: "UPSTREAM_FAILURE",
+  PKULAW_NOT_FOUND: "UPSTREAM_FAILURE",
+  PKULAW_PROTOCOL_ERROR: "UPSTREAM_FAILURE",
+  PKULAW_PROBE_STATE_POISONED: "UPSTREAM_FAILURE",
+  PKULAW_RATE_LIMITED: "UPSTREAM_FAILURE",
+  PKULAW_RESPONSE_TOO_LARGE: "INPUT_TOO_HEAVY",
+  PKULAW_SERVER_ERROR: "UPSTREAM_FAILURE",
+  PKULAW_TIMEOUT: "UPSTREAM_FAILURE",
+  PKULAW_TOOL_ARGUMENTS_TOO_LARGE: "INPUT_TOO_HEAVY",
+  PKULAW_UNAUTHORIZED: "MISSING_CONFIG",
+  PKULAW_UNAVAILABLE: "UPSTREAM_FAILURE",
+  UNKNOWN_PKULAW_SERVICE: "UPSTREAM_FAILURE",
+  UNKNOWN_PKULAW_TOOL: "MISSING_CONFIG",
+  UNSUPPORTED_FORMAT: "UNSUPPORTED_FORMAT",
+  UNSUPPORTED_PLATFORM: "UNSUPPORTED_FORMAT",
+  UPSTREAM_FAILURE: "UPSTREAM_FAILURE",
+  WORKFLOW_ENTITLEMENT_ALGORITHM: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_AUDIENCE: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_CLOCK: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_DURATION: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_EXPIRED: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_INVALID: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_ISSUER: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_KEYS: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_NOT_YET_VALID: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_PRODUCT: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_SIGNATURE: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_UNKNOWN_KID: "MEMBERSHIP_REQUIRED",
+  WORKFLOW_ENTITLEMENT_USER_MISMATCH: "PERMISSION_DENIED",
+}
 
 const ABORT_SIGNATURES = ["aborted", "aborterror", "user aborted", "操作已取消", "操作已取消。"]
 
@@ -137,15 +261,18 @@ export function toAppError(error: unknown): AppError {
     return {
       code: "ABORTED",
       title: DEFAULT_TITLES.ABORTED,
-      detail: "操作已取消。",
+      detail: CANCELLED_MESSAGE,
       cause: error,
     }
   }
 
   const prefixMatch = ERROR_CODE_PREFIX_PATTERN.exec(rawMessage)
   if (prefixMatch) {
-    const code = prefixMatch[1] as AppErrorCode
-    if (KNOWN_CODES.has(code)) {
+    const runtimeCode = prefixMatch[1]
+    const code = KNOWN_CODES.has(runtimeCode as AppErrorCode)
+      ? runtimeCode as AppErrorCode
+      : RUST_ERROR_CODE_MAP[runtimeCode as RustErrorCode]
+    if (code) {
       const { detail, hint } = splitDetailHint(prefixMatch[2].trim())
       const result: AppError = {
         code,
@@ -158,15 +285,19 @@ export function toAppError(error: unknown): AppError {
     }
   }
 
-  const fuzzy = matchFuzzy(rawMessage)
+  const unknownPrefixed = prefixMatch
+    ? splitDetailHint(prefixMatch[2].trim())
+    : { detail: rawMessage }
+  const fuzzy = matchFuzzy(unknownPrefixed.detail)
   if (fuzzy) {
-    return { ...fuzzy, cause: error }
+    return { ...fuzzy, hint: unknownPrefixed.hint ?? fuzzy.hint, cause: error }
   }
 
   return {
     code: "UNKNOWN",
     title: DEFAULT_TITLES.UNKNOWN,
-    detail: rawMessage || "未知错误",
+    detail: unknownPrefixed.detail || "未知错误",
+    ...(unknownPrefixed.hint ? { hint: unknownPrefixed.hint } : {}),
     cause: error,
   }
 }
@@ -180,6 +311,7 @@ export function isFileNotFoundError(error: unknown): boolean {
   return (
     appError.code === "FILE_NOT_FOUND"
     || /\b(?:not found|does not exist|no such file|missing metadata)\b/i.test(appError.detail)
+    || /(?:文件不存在|路径不存在|找不到(?:指定的)?文件)/.test(appError.detail)
   )
 }
 
@@ -291,7 +423,8 @@ function extractMessage(error: unknown): string {
   }
 }
 
-function matchesAbort(message: string, error: unknown): boolean {
+function matchesAbort(message: string, error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true
   if (
     error &&
     typeof error === "object" &&
@@ -300,8 +433,19 @@ function matchesAbort(message: string, error: unknown): boolean {
   ) {
     return true
   }
-  if (/^ABORTED\s*[:：]/.test(message)) return true
+  if (/^(?:ABORTED|PKULAW_CANCELLED)\s*[:：]/.test(message)) return true
   return ABORT_SIGNATURES.includes(message.trim().toLowerCase())
+}
+
+/**
+ * 统一判断浏览器、Rust IPC 与应用错误层产生的取消错误。
+ *
+ * 仅接受完整取消签名或锚定的 `ABORTED:` 前缀，避免把正文中偶然出现
+ * “ABORTED” 的真实错误误吞为用户取消。
+ */
+export function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  const message = sanitizeWindowsVerbatimPaths(extractMessage(error))
+  return matchesAbort(message, error, signal)
 }
 
 /**
@@ -400,6 +544,8 @@ const LEGACY_OFFICE_HINTS: Record<string, string> = {
   epub: "暂不支持 EPUB。可考虑导出为 PDF 后再试。",
   rtf: "暂不支持 RTF。请用 Word/WPS 另存为 .docx 后再试。",
 }
+
+export const LEGACY_OFFICE_EXTENSIONS = Object.freeze(Object.keys(LEGACY_OFFICE_HINTS))
 
 export function getLegacyOfficeHint(extension: string): string | undefined {
   return LEGACY_OFFICE_HINTS[extension.toLowerCase()]

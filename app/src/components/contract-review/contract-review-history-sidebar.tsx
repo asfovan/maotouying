@@ -26,6 +26,7 @@ import {
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import { useContractReviewStore } from "@/stores/contract-review-store"
+import { formatHistoryDate } from "@/lib/history-date"
 
 const RISK_META: Record<ContractReviewHistoryRecord["overallAssessment"], {
   label: string
@@ -34,21 +35,6 @@ const RISK_META: Record<ContractReviewHistoryRecord["overallAssessment"], {
   high_risk: { label: "高风险", variant: "destructive" },
   medium_risk: { label: "中风险", variant: "warning" },
   low_risk: { label: "低风险", variant: "success" },
-}
-
-function formatReviewedAt(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return value.replace("T", " ").slice(0, 16)
-  }
-
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })
 }
 
 export function ContractReviewHistorySidebar({
@@ -212,7 +198,7 @@ export function ContractReviewHistorySidebar({
                       <span className="shrink-0">{CONTRACT_PERSPECTIVE_LABELS[record.perspective]}</span>
                     </div>
                     <div className="mt-1 text-[10px] tabular-nums text-[var(--skill-muted-foreground)]">
-                      {formatReviewedAt(record.reviewedAt)}
+                      {formatHistoryDate(record.reviewedAt, { compact: true })}
                     </div>
                   </Button>
 

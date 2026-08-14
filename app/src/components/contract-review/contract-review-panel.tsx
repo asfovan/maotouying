@@ -25,10 +25,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { ContractReviewConfig as ContractReviewConfigView } from "./contract-review-config"
 import { ContractReviewProgress } from "./contract-review-progress"
 import { ContractReviewResults } from "./contract-review-results"
-
-function formatReviewDate(date: Date) {
-  return date.toLocaleString("zh-CN")
-}
+import { formatHistoryDate } from "@/lib/history-date"
 
 function buildReviewBaseName(filePath: string, reviewedAt: Date) {
   const fileStem = sanitizeFilename(getFileStem(filePath)) || "contract"
@@ -124,7 +121,7 @@ export function ContractReviewPanel() {
           ? config.focusAreas.map((item) => CONTRACT_FOCUS_LABELS[item]).join("、")
           : "未额外指定"
       }`,
-      `- 审查时间：${formatReviewDate(reviewedAtValue)}`,
+      `- 审查时间：${formatHistoryDate(reviewedAtValue)}`,
       "",
       "## 合同要素",
       "",
@@ -365,7 +362,7 @@ export function ContractReviewPanel() {
         fileLabel={relativePath(currentCase?.path ?? "", contractReviewFile) ?? getFileName(contractReviewFile)}
         config={config}
         result={result}
-        reviewedAtLabel={formatReviewDate(reviewedAt)}
+        reviewedAtLabel={formatHistoryDate(reviewedAt)}
         onBack={() => setContractReviewFile(null)}
         onSaveNote={() => void handleSaveNote()}
         onSaveDraft={() => void handleSaveDraft()}

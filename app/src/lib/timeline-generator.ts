@@ -3,7 +3,7 @@ import {
   readFile,
 } from "@/commands/fs"
 import PQueue from "p-queue"
-import { createAppError, toAppError } from "@/lib/app-error"
+import { createAppError, isAbortError } from "@/lib/app-error"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { readCaseDocumentText } from "@/lib/document-text"
 import {
@@ -118,14 +118,6 @@ function throwIfAborted(signal?: AbortSignal, permit?: WorkflowRunPermit) {
   if (permit) {
     assertWorkflowRunPermit(permit, "timeline")
   }
-}
-
-function isTimelineAbortError(error: unknown, signal?: AbortSignal): boolean {
-  return Boolean(
-    signal?.aborted
-    || (error instanceof DOMException && error.name === "AbortError")
-    || toAppError(error).code === "ABORTED",
-  )
 }
 
 function asString(value: unknown) {
@@ -626,7 +618,7 @@ export async function generateTimeline(params: {
           processedSources.push(file.relativePath)
           countAsProcessed = true
         } catch (error) {
-          if (isTimelineAbortError(error, signal)) {
+          if (isAbortError(error, signal)) {
             throw error
           }
 
@@ -703,7 +695,7 @@ export async function generateTimeline(params: {
       failedFiles,
     }
   } catch (error) {
-    if (isTimelineAbortError(error, signal)) {
+    if (isAbortError(error, signal)) {
       throw error
     }
 

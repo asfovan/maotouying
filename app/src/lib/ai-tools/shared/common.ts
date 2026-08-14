@@ -1,4 +1,4 @@
-import { getFileName } from "@/lib/path-utils"
+import { CANCELLED_MESSAGE, createAppError } from "@/lib/app-error"
 
 const textEncoder = new TextEncoder()
 const textDecoder = new TextDecoder()
@@ -33,12 +33,6 @@ export function clampInteger(value: unknown, fallback: number, min: number, max:
   return Math.min(Math.max(Math.trunc(value), min), max)
 }
 
-export function getExtension(path: string): string {
-  const name = getFileName(path)
-  const dotIndex = name.lastIndexOf(".")
-  return dotIndex >= 0 ? name.slice(dotIndex).toLowerCase() : ""
-}
-
 export function sliceTextByBytes(content: string, offset: number, limit: number): {
   text: string
   totalBytes: number
@@ -64,6 +58,17 @@ export function formatBytes(size?: number): string {
   return `${(size / 1024 / 1024).toFixed(1)} MB`
 }
 
+export function formatMegabytes(bytes: number): string {
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+}
+
+export function formatDownloadSize(downloaded: number, total: number): string {
+  const downloadedLabel = formatMegabytes(downloaded)
+  return total > 0
+    ? `${downloadedLabel} / ${formatMegabytes(total)}`
+    : `${downloadedLabel} / 未知大小`
+}
+
 export function parseToolArguments(argumentsText: string): Record<string, unknown> {
   if (!argumentsText.trim()) {
     return {}
@@ -86,7 +91,7 @@ export function safeParseToolArguments(argumentsText: string): Record<string, un
 
 export function throwIfAborted(signal?: AbortSignal): void {
   if (signal?.aborted) {
-    throw new Error("aborted")
+    throw createAppError("ABORTED", CANCELLED_MESSAGE)
   }
 }
 

@@ -58,6 +58,9 @@ describe("document-text", () => {
     ).resolves.toEqual({
       text: "cached text",
       source: "cache",
+      complete: true,
+      warnings: [],
+      missingPages: [],
     })
 
     expect(onCacheMiss).not.toHaveBeenCalled()
@@ -93,6 +96,9 @@ describe("document-text", () => {
     ).resolves.toEqual({
       text: "pdf text",
       source: "native",
+      complete: true,
+      warnings: [],
+      missingPages: [],
     })
 
     expect(mocks.ensureSharedOcrText).toHaveBeenCalledWith({
@@ -124,6 +130,9 @@ describe("document-text", () => {
     ).resolves.toEqual({
       text: "native text",
       source: "native",
+      complete: true,
+      warnings: [],
+      missingPages: [],
     })
 
     expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/contract.docx")
@@ -237,5 +246,52 @@ describe("document-text", () => {
         preferOcr: true,
       }),
     )
+  })
+
+  it("rejects partial document reads by default while preserving checkpoint text", async () => {
+    mocks.ensureSharedOcrText.mockResolvedValue({
+      text: "第一页正文",
+      documentResult: {
+        markdown: "第一页正文",
+        usedOcr: true,
+        complete: false,
+        warnings: ["第 2 页页边界缺失"],
+        missingPages: [2],
+      },
+      fromCache: false,
+    })
+
+    await expect(readCaseDocumentText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/partial.pdf",
+      owner: "timeline",
+    })).rejects.toThrow("第 2 页")
+  })
+
+  it("allows explicitly partial reads for ordinary chat windows", async () => {
+    mocks.ensureSharedOcrText.mockResolvedValue({
+      text: "第一页正文",
+      documentResult: {
+        markdown: "第一页正文",
+        usedOcr: true,
+        complete: false,
+        warnings: ["第 2 页页边界缺失"],
+        missingPages: [2],
+      },
+      fromCache: false,
+    })
+
+    await expect(readCaseDocumentText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/partial.pdf",
+      owner: "assistant",
+      allowPartial: true,
+    })).resolves.toEqual({
+      text: "第一页正文",
+      source: "ocr",
+      complete: false,
+      warnings: ["第 2 页页边界缺失"],
+      missingPages: [2],
+    })
   })
 })

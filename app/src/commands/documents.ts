@@ -1,9 +1,10 @@
 import { invoke } from "@tauri-apps/api/core"
 import { listen, type UnlistenFn } from "@tauri-apps/api/event"
-import { createAppError } from "@/lib/app-error"
+import { CANCELLED_MESSAGE, createAppError } from "@/lib/app-error"
 import type { EvidenceBook } from "@/types/evidence"
 
 import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
+import { createRequestId as createUniqueRequestId } from "@/lib/request-id"
 
 export type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 
@@ -13,6 +14,8 @@ export interface DocumentReadResult {
   complete: boolean
   warnings: string[]
   ocrBackends?: string[]
+  missingPages?: number[]
+  checkpointHitPages?: number[]
 }
 
 export interface DocumentReadProgress {
@@ -51,14 +54,10 @@ export interface ReadPdfPagesOptions extends ReadDocumentOptions {
 }
 
 function createRequestId() {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return crypto.randomUUID()
-  }
-
-  return `document-read-${Date.now()}`
+  return createUniqueRequestId("document-read")
 }
 
-function serializeOcrConfig(ocrConfig: OcrConfig | undefined) {
+export function serializeOcrConfig(ocrConfig: OcrConfig | undefined) {
   if (!ocrConfig) {
     return null
   }
@@ -105,7 +104,7 @@ export async function readDocumentAsMarkdown(
   let unlisten: UnlistenFn | null = null
 
   if (options.signal?.aborted) {
-    throw createAppError("ABORTED", "操作已取消。")
+    throw createAppError("ABORTED", CANCELLED_MESSAGE)
   }
 
   unlisten = await listen<DocumentReadProgress>("document-read-progress", (event) => {
@@ -130,7 +129,7 @@ export async function readDocumentAsMarkdown(
   try {
     if (options.signal?.aborted) {
       abortHandler()
-      throw createAppError("ABORTED", "操作已取消。")
+      throw createAppError("ABORTED", CANCELLED_MESSAGE)
     }
 
     return await invoke<DocumentReadResult>("read_document_as_markdown", {
@@ -156,7 +155,7 @@ export async function readPdfPagesAsMarkdown(
   let unlisten: UnlistenFn | null = null
 
   if (options.signal?.aborted) {
-    throw createAppError("ABORTED", "操作已取消。")
+    throw createAppError("ABORTED", CANCELLED_MESSAGE)
   }
 
   unlisten = await listen<DocumentReadProgress>("document-read-progress", (event) => {
@@ -178,7 +177,7 @@ export async function readPdfPagesAsMarkdown(
   try {
     if (options.signal?.aborted) {
       abortHandler()
-      throw createAppError("ABORTED", "操作已取消。")
+      throw createAppError("ABORTED", CANCELLED_MESSAGE)
     }
     return await invoke<DocumentReadResult>("read_pdf_pages_as_markdown", {
       path,

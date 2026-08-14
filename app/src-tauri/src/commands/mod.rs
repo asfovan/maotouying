@@ -1,15 +1,22 @@
 pub mod account_api;
 pub mod baidu_ocr;
+pub mod cancel_state;
+#[cfg(test)]
+mod contract_snapshot;
 pub mod documents;
 pub mod evidence_catalog;
+pub mod errors;
 pub mod fs;
 pub mod fts;
 pub mod llm;
 pub mod ocr_stats;
+pub mod ocr_cache;
+pub mod path_guard;
 pub mod pdf_page_edit;
 pub mod pdf_processing;
 pub mod pkulaw_mcp;
 pub mod search;
+pub mod scan_policy;
 pub mod stripe_payment;
 pub mod system;
 pub mod web_search;

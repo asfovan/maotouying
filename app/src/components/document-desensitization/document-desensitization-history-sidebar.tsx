@@ -24,21 +24,7 @@ import {
   useDocumentDesensitizationStore,
 } from "@/stores/document-desensitization-store"
 import { showToast } from "@/stores/toast-store"
-
-function formatDesensitizedAt(value: string) {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return value.replace("T", " ").slice(0, 16)
-  }
-
-  return date.toLocaleString("zh-CN", {
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  })
-}
+import { formatHistoryDate } from "@/lib/history-date"
 
 export function DocumentDesensitizationHistorySidebar() {
   const currentCase = useAppStore((state) => state.currentCase)
@@ -170,7 +156,7 @@ export function DocumentDesensitizationHistorySidebar() {
                     </div>
                     <div className="mt-auto flex items-center justify-between gap-2 text-[10px] text-[var(--skill-muted-foreground)]">
                       <span>{record.customFieldCount > 0 ? `自定义 ${record.customFieldCount}` : "常用字段"}</span>
-                      <span className="shrink-0 tabular-nums">{formatDesensitizedAt(record.desensitizedAt)}</span>
+                      <span className="shrink-0 tabular-nums">{formatHistoryDate(record.desensitizedAt, { compact: true })}</span>
                     </div>
                   </Button>
 

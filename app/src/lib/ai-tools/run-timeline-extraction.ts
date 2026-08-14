@@ -12,6 +12,7 @@ import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
 import type { TimelineEvent } from "@/types/timeline"
+import { classifyTaskError } from "@/lib/task-error-classify"
 
 const TIMELINE_SCOPES = new Set<TimelineExtractionScope>(["file", "case"])
 
@@ -102,28 +103,6 @@ function buildErrorResult(code: string, message: string) {
     null,
     2,
   )
-}
-
-function classifyThrownError(message: string) {
-  if (message.includes("MEMBERSHIP_REQUIRED")) {
-    return "MEMBERSHIP_REQUIRED"
-  }
-  if (message === "aborted") {
-    return "ABORTED"
-  }
-  if (message.includes("路径越权")) {
-    return "PATH_OUT_OF_CASE"
-  }
-  if (message.includes("路径不存在")) {
-    return "PATH_NOT_FOUND"
-  }
-  if (message.includes("UNSUPPORTED_SCOPE_PATH_COMBINATION")) {
-    return "UNSUPPORTED_SCOPE_PATH_COMBINATION"
-  }
-  if (message.includes("scope")) {
-    return "UNSUPPORTED_SCOPE_PATH_COMBINATION"
-  }
-  return "LLM_FAILURE"
 }
 
 function buildSuccessToolResult(result: TimelineExtractionTaskResult, resultId: string) {
@@ -251,7 +230,11 @@ async function executeRunTimelineExtraction(
       throw accessError
     }
     const message = error instanceof Error ? error.message : String(error)
-    return buildErrorResult(classifyThrownError(message), message)
+    return buildErrorResult(classifyTaskError(error, {
+      permissionDeniedCode: "TIMELINE_WRITE_DISABLED",
+      fileNotFoundCode: "PATH_NOT_FOUND",
+      unsupportedScopeCode: "UNSUPPORTED_SCOPE_PATH_COMBINATION",
+    }), message)
   }
 }
 

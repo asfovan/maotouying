@@ -3,11 +3,10 @@ import type { FileNode } from "@/types/case"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import type { ToolExecutionOptions } from "@/lib/ai-tools/context"
 import { getToolSpec } from "@/lib/ai-tools/definitions"
-import { getFileName, normalizePath, relativePath } from "@/lib/path-utils"
+import { getFileExtension, getFileName, normalizePath, relativePath } from "@/lib/path-utils"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import {
   clampInteger,
-  getExtension,
   getOptionalNumber,
   getRequiredString,
   throwIfAborted,
@@ -50,7 +49,7 @@ function flattenDirectoryTree(
       path: relativePath(casePath, node.path) ?? normalizePath(node.path),
       type: node.is_dir ? "dir" : "file",
       size: node.size,
-      ext: node.is_dir ? undefined : getExtension(node.path),
+      ext: node.is_dir ? undefined : getFileExtension(node.path),
     })
 
     if (recursive && node.children?.length) {

@@ -1,9 +1,9 @@
-import { relativePath, resolvePath } from "@/lib/path-utils"
+import { getFileExtension, relativePath, resolvePath } from "@/lib/path-utils"
 
 const EXTRACTION_EXTENSIONS = new Set(["pdf", "docx", "jpg", "jpeg", "png"])
 
 export function supportsFilePreviewExtraction(filePath: string): boolean {
-  const extension = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const extension = getFileExtension(filePath)
   return EXTRACTION_EXTENSIONS.has(extension)
 }
 

@@ -1,4 +1,5 @@
-import { createDirectory, pathExists, writeFile } from "@/commands/fs"
+import { createDirectory, listDirectory, writeFile } from "@/commands/fs"
+import { isFileNotFoundError } from "@/lib/app-error"
 import { joinPath, normalizePath } from "@/lib/path-utils"
 import { STARTER_USER_SKILLS } from "@/skills/starter-user"
 
@@ -13,8 +14,11 @@ function getUserSkillDir(userHome: string, id: string): string {
 }
 
 export async function ensureStarterUserSkillsInitialized(userHome: string): Promise<void> {
-  if (await pathExists(getUserSkillsRoot(userHome))) {
+  try {
+    await listDirectory(getUserSkillsRoot(userHome))
     return
+  } catch (error) {
+    if (!isFileNotFoundError(error)) throw error
   }
 
   for (const definition of STARTER_USER_SKILLS) {

@@ -33,7 +33,9 @@ import {
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { throwIfAborted } from "@/lib/ai-tools/shared/common"
-import { getFileName, relativePath } from "@/lib/path-utils"
+import { getFileExtension, getFileName, relativePath } from "@/lib/path-utils"
+import { classifyTaskError } from "@/lib/task-error-classify"
+import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import {
@@ -211,16 +213,6 @@ function getProgressRatio(phase: TaskProgress["phase"]) {
     case "analyzing_summary":
       return 0.9
   }
-}
-
-function getExtension(filePath: string) {
-  const name = getFileName(filePath)
-  const dotIndex = name.lastIndexOf(".")
-  return dotIndex >= 0 ? name.slice(dotIndex + 1).toLowerCase() : ""
-}
-
-function isOcrConflictErrorMessage(message: string) {
-  return message.startsWith("当前正在执行") && message.includes("发起 OCR")
 }
 
 function buildConfig(input: ContractReviewTaskInput): ContractReviewConfig {
@@ -408,11 +400,11 @@ async function readContractContent({
   signal: AbortSignal
   onProgress: (message: string) => void
 }) {
-  const extension = getExtension(filePath)
+  const extension = getFileExtension(filePath)
   if (!SUPPORTED_CONTRACT_EXTENSIONS.has(extension)) {
     throw createAppError(
       "UNSUPPORTED_FORMAT",
-      "UNSUPPORTED_FORMAT：合同审查仅支持 .pdf、.docx、.md、.txt 文件。",
+      "合同审查仅支持 .pdf、.docx、.md、.txt 文件。",
       { hint: ".doc 等旧版格式请先在 Word/WPS 中另存为 .docx。" },
     )
   }
@@ -530,28 +522,6 @@ function buildRiskList(risks: PromptContractRisk[]): ContractRisk[] {
     suggestion: risk.suggestion || undefined,
     category: risk.category || undefined,
   }))
-}
-
-function classifyTaskError(message: string): string {
-  if (message.includes("MEMBERSHIP_REQUIRED")) {
-    return "MEMBERSHIP_REQUIRED"
-  }
-  if (message.includes("PERMISSION_DENIED")) {
-    return "WORKFLOW_NOT_AUTHORIZED"
-  }
-  if (message === "aborted") {
-    return "ABORTED"
-  }
-  if (message.includes("路径越权")) {
-    return "PATH_OUT_OF_CASE"
-  }
-  if (message.includes("路径不存在")) {
-    return "FILE_NOT_FOUND"
-  }
-  if (message.includes("UNSUPPORTED_FORMAT")) {
-    return "UNSUPPORTED_FORMAT"
-  }
-  return "LLM_FAILURE"
 }
 
 export async function runContractReviewTask(
@@ -798,7 +768,9 @@ export async function runContractReviewTask(
       sourceFilePath: filePath,
       fileLabel,
       error: {
-        code: aborted ? "ABORTED" : classifyTaskError(message),
+        code: aborted ? "ABORTED" : classifyTaskError(error, {
+          permissionDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
+        }),
         message,
       },
     }

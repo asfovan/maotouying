@@ -1,6 +1,6 @@
 import { fileExists, readFile, writeCaseFile } from "@/commands/fs"
 import { saveVersion } from "@/lib/draft-versions"
-import { dirname, getFileName, joinPath, relativePath } from "@/lib/path-utils"
+import { dirname, getFileExtension, getFileName, getFileStem, joinPath, relativePath } from "@/lib/path-utils"
 import {
   getUtf8ByteLength,
   normalizeTextLineEndings,
@@ -55,17 +55,14 @@ function appendRandomHexSuffix(path: string): string {
   crypto.getRandomValues(random)
   const suffix = [...random].map((byte) => byte.toString(16).padStart(2, "0")).join("")
   const fileName = getFileName(path)
-  const extIndex = fileName.lastIndexOf(".")
+  const extension = getFileExtension(fileName)
   const directory = dirname(path)
 
-  if (extIndex <= 0) {
+  if (!extension) {
     return joinPath(directory, `${fileName}-${suffix}`)
   }
 
-  return joinPath(
-    directory,
-    `${fileName.slice(0, extIndex)}-${suffix}${fileName.slice(extIndex)}`,
-  )
+  return joinPath(directory, `${getFileStem(fileName)}-${suffix}.${extension}`)
 }
 
 async function resolveCreateDraftOutputPath(

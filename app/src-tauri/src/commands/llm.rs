@@ -230,16 +230,16 @@ fn cancel_active_stream(request_id: &str) {
     }
 }
 
-fn ensure_allowed_url(url: &str) -> Result<(), String> {
-    const ALLOWED_PREFIXES: &[&str] = &[
-        "https://api.zhenguo.ai/",
-        "https://api.deepseek.com/",
-        "https://api.moonshot.cn/",
-        "https://api.minimax.chat/",
-        "https://open.bigmodel.cn/",
-    ];
+pub(crate) const ALLOWED_LLM_URL_PREFIXES: &[&str] = &[
+    "https://api.zhenguo.ai/",
+    "https://api.deepseek.com/",
+    "https://api.moonshot.cn/",
+    "https://api.minimax.chat/",
+    "https://open.bigmodel.cn/",
+];
 
-    if ALLOWED_PREFIXES
+fn ensure_allowed_url(url: &str) -> Result<(), String> {
+    if ALLOWED_LLM_URL_PREFIXES
         .iter()
         .any(|prefix| url.starts_with(prefix))
     {

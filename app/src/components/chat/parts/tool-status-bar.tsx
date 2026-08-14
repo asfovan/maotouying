@@ -1,6 +1,8 @@
 import { Wrench } from "lucide-react"
 import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import type { MessagePart } from "@/lib/message-parts"
+import { formatBytes as formatByteSize } from "@/lib/ai-tools/shared/common"
+import { formatDuration } from "@/lib/format-duration"
 
 interface ToolStatusBarProps {
   part: Extract<MessagePart, { type: "tool" }>
@@ -78,20 +80,14 @@ function getCompletedToolName(part: ToolPart): string {
   }
 }
 
-function formatBytes(bytes?: number): string | null {
+function formatToolBytes(bytes?: number): string | null {
   if (typeof bytes !== "number" || !Number.isFinite(bytes) || bytes < 0) return null
-  if (bytes < 1024) return `${Math.floor(bytes)} B`
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
-  return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return formatByteSize(bytes)
 }
 
 export function formatToolDuration(durationMs?: number): string | null {
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) return null
-  if (durationMs < 1000) return `${Math.round(durationMs)} 毫秒`
-  const seconds = durationMs / 1000
-  if (seconds < 60) return `${seconds.toFixed(seconds < 10 ? 1 : 0)} 秒`
-  const minutes = Math.floor(seconds / 60)
-  return `${minutes} 分 ${Math.round(seconds % 60)} 秒`
+  return formatDuration(durationMs, { showMilliseconds: true })
 }
 
 export function ToolStatusBar({ part }: ToolStatusBarProps) {
@@ -101,7 +97,7 @@ export function ToolStatusBar({ part }: ToolStatusBarProps) {
       <ChatProcessLine
         status="completed"
         title={`${getCompletedToolName(part)}已完成`}
-        meta={[summary, formatBytes(part.resultBytes), formatToolDuration(part.durationMs)]}
+        meta={[summary, formatToolBytes(part.resultBytes), formatToolDuration(part.durationMs)]}
       >
         {/* Only worth expanding when the header had to truncate the arguments. */}
         {summary && summary.length > 32 ? (

@@ -385,7 +385,13 @@ describe("document-extract-pipeline", () => {
       organizationFailurePolicy: "save-source-fallback",
     })
 
-    expect(mocks.streamChat.mock.calls.map(([config]) => config.selectedProvider)).toEqual(["deepseek"])
+    expect(mocks.streamChat.mock.calls.map(([config]) => config.selectedProvider)).toEqual([
+      "deepseek",
+      "deepseek",
+    ])
+    expect(String(mocks.streamChat.mock.calls[1]?.[1]?.at(-1)?.content)).toContain(
+      "上次输出仅覆盖 0.4%",
+    )
     expect(result).toEqual(expect.objectContaining({
       completionState: "source-fallback",
       fallbackReason: expect.stringContaining(
@@ -393,6 +399,7 @@ describe("document-extract-pipeline", () => {
       ),
     }))
     expect(result.fallbackReason).toContain("表格感知覆盖率 0.4%")
+    expect(result.fallbackReason).toContain("已重试 1 次")
     expect(result.fallbackReason).toContain("整理结果 2 字 / 原文基准 480 字")
     expect(result.organizedMarkdown).toContain(sourceText)
   })
@@ -673,6 +680,58 @@ describe("document-extract-pipeline", () => {
 
     expect(result.organizedMarkdown).toBe(visibleText)
     expect(mocks.writeCaseFile).toHaveBeenCalledTimes(1)
+  })
+
+  it("retries one coverage failure with a strengthened completeness instruction", async () => {
+    const sourceText = "完整问答正文".repeat(80)
+    mocks.readCaseDocumentText.mockResolvedValue({ text: sourceText, source: "native" })
+    let callCount = 0
+    mocks.streamChat.mockImplementation(async (_config, messages, callbacks) => {
+      callCount += 1
+      if (callCount === 1) {
+        callbacks.onToken("过短")
+      } else {
+        expect(String(messages.at(-1)?.content)).toContain("禁止概括、合并、省略")
+        callbacks.onToken(sourceText)
+      }
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+    })
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/retry-coverage.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+    })
+
+    expect(callCount).toBe(2)
+    expect(result.completionState).toBe("organized")
+    expect(result.organizedMarkdown).toBe(sourceText)
+  })
+
+  it("deduplicates repeated HTML table cells before coverage comparison", async () => {
+    const values = Array.from({ length: 24 }, (_, index) => `第${index + 1}项庭审记录内容`)
+    const sourceText = `<table>${values.map((value) => (
+      `<tr>${Array.from({ length: 5 }, () => `<td>${value}</td>`).join("")}</tr>`
+    )).join("")}</table>`
+    const organizedMarkdown = values.join("\n")
+    mocks.readCaseDocumentText.mockResolvedValue({ text: sourceText, source: "ocr" })
+    mocks.streamChat.mockImplementation(async (_config, _messages, callbacks) => {
+      callbacks.onToken(organizedMarkdown)
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+    })
+
+    const result = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/html-table.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+    })
+
+    expect(result.organizedMarkdown).toBe(organizedMarkdown)
+    expect(mocks.streamChat).toHaveBeenCalledTimes(1)
   })
 
   it.each([5, 15])(

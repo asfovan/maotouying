@@ -10,6 +10,7 @@ import {
 } from "@/lib/contract-review-task"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
+import { classifyTaskError } from "@/lib/task-error-classify"
 
 type ReviewProfile = NonNullable<ContractReviewTaskInput["reviewProfile"]>
 
@@ -96,25 +97,6 @@ function getHint(code: string) {
   }
 }
 
-function classifyThrownError(message: string) {
-  if (message.includes("MEMBERSHIP_REQUIRED")) {
-    return "MEMBERSHIP_REQUIRED"
-  }
-  if (message === "aborted") {
-    return "ABORTED"
-  }
-  if (message.includes("路径越权")) {
-    return "PATH_OUT_OF_CASE"
-  }
-  if (message.includes("路径不存在")) {
-    return "FILE_NOT_FOUND"
-  }
-  if (message.includes("UNSUPPORTED_FORMAT")) {
-    return "UNSUPPORTED_FORMAT"
-  }
-  return "LLM_FAILURE"
-}
-
 function buildErrorResult(code: string, message: string) {
   return JSON.stringify(
     {
@@ -198,7 +180,9 @@ async function executeRunContractReview(
       throw accessError
     }
     const message = error instanceof Error ? error.message : String(error)
-    return buildErrorResult(classifyThrownError(message), message)
+    return buildErrorResult(classifyTaskError(error, {
+      permissionDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
+    }), message)
   }
 }
 

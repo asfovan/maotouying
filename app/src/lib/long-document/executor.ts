@@ -1,4 +1,5 @@
 import PQueue from "p-queue"
+import { isAbortError } from "@/lib/app-error"
 import {
   buildLongDocumentChunks,
   DEFAULT_LONG_DOCUMENT_OVERLAP_CHARS,
@@ -61,7 +62,7 @@ function throwIfAborted(signal: AbortSignal): void {
   }
 }
 
-function defaultShouldRetry(error: unknown): boolean {
+export function isRetryableLongDocumentError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error)
   return /(?:timeout|timed out|network|fetch|connection|temporar|rate.?limit|too many requests|stream(?:ing)? response|response body|error decoding|body decode|HTTP\s+(?:408|409|425|429|5\d\d)|网络|连接|超时|限流|稍后重试|流式响应|响应传输中断)/i.test(message)
 }
@@ -78,17 +79,6 @@ function defaultGetRetryDelayMs(error: unknown): number {
     }
   }
   return 2_000
-}
-
-function isAbortError(error: unknown): boolean {
-  if (error instanceof DOMException && error.name === "AbortError") return true
-  if (!error || typeof error !== "object") return false
-  const candidate = error as { name?: unknown; code?: unknown; message?: unknown }
-  return (
-    candidate.name === "AbortError"
-    || candidate.code === "ABORTED"
-    || (typeof candidate.message === "string" && /^ABORTED\s*[:：]/.test(candidate.message))
-  )
 }
 
 async function sleepWithAbort(delayMs: number, signal: AbortSignal): Promise<void> {
@@ -171,7 +161,7 @@ export async function runLongDocumentItemTask<TItem, TBatchResult, TResult>({
   signal,
   processBatch,
   merge,
-  shouldRetry = defaultShouldRetry,
+  shouldRetry = isRetryableLongDocumentError,
   getRetryDelayMs = defaultGetRetryDelayMs,
 }: RunLongDocumentItemTaskOptions<TItem, TBatchResult, TResult>): Promise<TResult> {
   const controller = new AbortController()
@@ -233,7 +223,7 @@ export async function runLongDocumentTask<TChunkResult, TResult>({
   onChunkStarted,
   onChunkSettled,
   assertSourceCurrent,
-  shouldRetry = defaultShouldRetry,
+  shouldRetry = isRetryableLongDocumentError,
   getRetryDelayMs = defaultGetRetryDelayMs,
 }: RunLongDocumentTaskOptions<TChunkResult, TResult>): Promise<TResult> {
   const controller = new AbortController()

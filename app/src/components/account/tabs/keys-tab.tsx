@@ -4,6 +4,7 @@ import { RegenerateKeyDialog } from "@/components/account/dialogs/regenerate-key
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { LoadingState } from "@/components/ui/loading-state"
+import { formatDateTime } from "@/components/account/format"
 import * as keysApi from "@/lib/api/keys"
 import { getErrorMessage } from "@/lib/api-client"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -214,20 +215,6 @@ function formatStatus(status: string): string {
   return status
 }
 
-function formatDateTime(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return "-"
-  }
-  return new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(date)
-}
 
 function formatRelativeTime(value?: string | null): string {
   if (!value) {

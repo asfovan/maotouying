@@ -1,3 +1,5 @@
+import { getFileExtension } from "@/lib/path-utils"
+
 export type FileCategory =
   | "markdown"
   | "text"
@@ -122,7 +124,7 @@ const EXT_MAP: Record<string, FileCategory> = {
 }
 
 export function getFileCategory(filePath: string): FileCategory {
-  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const ext = getFileExtension(filePath)
   return EXT_MAP[ext] ?? "unknown"
 }
 
@@ -135,7 +137,7 @@ export function isBinary(category: FileCategory): boolean {
 }
 
 export function getCodeLanguage(filePath: string): string {
-  const ext = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const ext = getFileExtension(filePath)
   const langMap: Record<string, string> = {
     js: "javascript",
     jsx: "javascript",

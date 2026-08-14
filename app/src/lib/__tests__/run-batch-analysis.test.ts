@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   updateTask: vi.fn(),
   getPdfPageCount: vi.fn(),
   readPdfPagesAsMarkdown: vi.fn(),
+  getOcrAvailabilityFromConfig: vi.fn(),
 }))
 
 vi.mock("@/commands/documents", () => ({
@@ -33,7 +34,7 @@ vi.mock("@/commands/fs", () => ({
 }))
 
 vi.mock("@/hooks/use-llm-config-for-ocr", () => ({
-  getOcrAvailabilityFromConfig: () => ({ config: undefined }),
+  getOcrAvailabilityFromConfig: mocks.getOcrAvailabilityFromConfig,
 }))
 
 vi.mock("@/lib/ai-tools/shared/case-paths", () => ({
@@ -219,6 +220,7 @@ describe("run_batch_analysis", () => {
     })
     mocks.getFileFingerprint.mockImplementation(async (path: string) => fingerprint(path))
     mocks.getPdfPageCount.mockResolvedValue(25)
+    mocks.getOcrAvailabilityFromConfig.mockReturnValue({ config: undefined })
     mocks.readPdfPagesAsMarkdown.mockImplementation(async (
       _path: string,
       _ocrConfig: unknown,
@@ -720,6 +722,59 @@ describe("run_batch_analysis", () => {
     )).toBe(true)
   })
 
+  it("persists missing-page OCR diagnostics before failing a PDF window", async () => {
+    const pdfPath = `${CASE_PATH}/materials/partial-25-pages.pdf`
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 2 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "f".repeat(64),
+    })
+    mocks.getPdfPageCount.mockResolvedValue(25)
+    mocks.getOcrAvailabilityFromConfig.mockReturnValue({
+      config: {
+        engine: "glm",
+        apiUrl: "https://example.com/ocr",
+        apiKey: "key",
+        model: "glm-ocr",
+      },
+    })
+    mocks.readPdfPagesAsMarkdown.mockResolvedValue({
+      markdown: "## 第 1 页\n\n正文",
+      usedOcr: true,
+      complete: false,
+      warnings: ["OCR 批次未返回第 5 页的稳定页边界"],
+      missingPages: [5],
+      checkpointHitPages: [1, 2, 3, 4],
+      ocrBackends: ["glm:glm-ocr"],
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "file", path: pdfPath, instruction: "梳理完整时间线" },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result).toMatchObject({ status: "partial", failedFiles: 1, completedFiles: 0 })
+    expect(mocks.streamChat).not.toHaveBeenCalled()
+    const checkpoint = [...checkpoints.values()].find((value) => (
+      (value as { taskId?: string }).taskId === result.taskId
+    )) as {
+      files: Array<{
+        pdfPageAnalysis?: {
+          lastReadFailure?: Record<string, unknown>
+        }
+      }>
+    }
+    expect(checkpoint.files[0]?.pdfPageAnalysis?.lastReadFailure).toMatchObject({
+      startPage: 1,
+      endPage: 12,
+      missingPages: [5],
+      warnings: ["OCR 批次未返回第 5 页的稳定页边界"],
+      checkpointHitPages: [1, 2, 3, 4],
+      ocrBackends: ["glm:glm-ocr"],
+      hint: expect.stringContaining("提取正文"),
+    })
+  })
+
   it("caps all long-document model calls at three concurrent requests", async () => {
     setFiles([
       "materials/concurrent-a.txt",
@@ -801,6 +856,36 @@ describe("run_batch_analysis", () => {
     )
   })
 
+  it("keeps a 48 MiB PDF in the supported 32-64 MiB range", async () => {
+    const pdfPath = `${CASE_PATH}/materials/48-mib.pdf`
+    mocks.getPdfPageCount.mockResolvedValue(10)
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 48 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "f".repeat(64),
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "file",
+        path: pdfPath,
+        instruction: "完整总结文件",
+      },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result).toMatchObject({
+      status: "completed",
+      totalFiles: 1,
+      completedFiles: 1,
+      skippedFiles: 0,
+    })
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledWith(expect.objectContaining({
+      absoluteFilePath: pdfPath,
+    }))
+    expect(mocks.readPdfPagesAsMarkdown).not.toHaveBeenCalled()
+  })
+
   it("analyzes an oversized plain-text file through resumable byte windows", async () => {
     const largeTextPath = `${CASE_PATH}/materials/large.txt`
     mocks.listDirectoryEntries.mockResolvedValue({
@@ -808,14 +893,14 @@ describe("run_batch_analysis", () => {
         name: "large.txt",
         path: largeTextPath,
         is_dir: false,
-        size: 34 * 1024 * 1024,
+        size: 66 * 1024 * 1024,
         modified_ns: "1000",
       }],
       truncated: false,
       total: 1,
     })
     mocks.getFileFingerprint.mockResolvedValue({
-      sizeBytes: 34 * 1024 * 1024,
+      sizeBytes: 66 * 1024 * 1024,
       modifiedNs: "1000",
       sha256: "d".repeat(64),
     })

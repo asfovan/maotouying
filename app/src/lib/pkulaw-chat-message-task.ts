@@ -10,18 +10,16 @@ import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import { useChatStore } from "@/stores/chat-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
+import {
+  createPendingTaskRegistry,
+  getPkulawTaskProgressRatio,
+  schedulePkulawTaskRemoval,
+} from "@/lib/pkulaw-task-runtime"
 
-const pendingTasks = new Map<string, Promise<boolean | null>>()
+const pendingTasks = createPendingTaskRegistry<boolean | null>()
 
 export function getPkulawChatMessageTaskId(conversationId: string, messageId: string) {
   return `pkulaw-chat-message:${conversationId}:${messageId}`
-}
-
-function taskProgressRatio(status: string) {
-  if (status.includes("对比") || status.includes("判定")) return 0.75
-  if (status.includes("北大法宝") || status.includes("权威")) return 0.5
-  if (status.includes("提取") || status.includes("识别")) return 0.25
-  return 0.1
 }
 
 export function startPkulawChatMessageVerification(options: {
@@ -81,7 +79,7 @@ export function startPkulawChatMessageVerification(options: {
     controller.signal,
     (status) => backgroundStore.updateTask(taskId, {
       progress: status,
-      progressRatio: taskProgressRatio(status),
+      progressRatio: getPkulawTaskProgressRatio(status),
     }),
   ).then((transformed) => {
     if (controller.signal.aborted) return null
@@ -150,12 +148,7 @@ export function startPkulawChatMessageVerification(options: {
     return null
   }).finally(() => {
     pendingTasks.delete(taskId)
-    globalThis.setTimeout(() => {
-      const task = useBackgroundTaskStore.getState().tasks.find((item) => item.id === taskId)
-      if (task?.abort === abort) {
-        useBackgroundTaskStore.getState().removeTask(taskId)
-      }
-    }, 5_000)
+    schedulePkulawTaskRemoval(taskId, { expectedAbort: abort })
   })
 
   pendingTasks.set(taskId, promise)

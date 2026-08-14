@@ -1,4 +1,9 @@
 import type { ToolDefinition } from "@/lib/llm-client"
+import { UNIFIED_DOCUMENT_READ_EXTENSIONS } from "@/lib/document-read-strategy"
+
+const UNIFIED_DOCUMENT_FORMAT_LABEL = [...UNIFIED_DOCUMENT_READ_EXTENSIONS]
+  .map((extension) => extension.toUpperCase())
+  .join(" / ")
 
 export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
   {
@@ -19,7 +24,7 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     type: "function",
     function: {
       name: "read_file",
-      description: "读取案件目录内某个文件的文本内容。PDF / DOCX / DOC / XLS / XLSX / JPG / PNG 会按能力自动提取正文。超过 50 页的 PDF 默认按 20 页窗口读取，可用 start_page + end_page 精确续读；普通大文本可用 offset + limit 分段读取。",
+      description: `读取案件目录内某个文件的文本内容。${UNIFIED_DOCUMENT_FORMAT_LABEL} 会按能力自动提取正文。超过 50 页的 PDF 默认按 20 页窗口读取，可用 start_page + end_page 精确续读；普通大文本可用 offset + limit 分段读取。`,
       parameters: {
         type: "object",
         properties: {

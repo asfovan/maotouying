@@ -18,8 +18,8 @@ export function formatPercent(value: number): string {
   return `${(normalized * 100).toFixed(2).replace(/\.?0+$/, "")}%`
 }
 
-export function formatDateTime(value?: string | null): string {
-  if (!value) {
+export function formatDateTime(value?: string | number | null): string {
+  if (value === undefined || value === null || value === "") {
     return "-"
   }
   const date = new Date(value)

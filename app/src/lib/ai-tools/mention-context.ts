@@ -1,7 +1,8 @@
 import { listDirectoryEntries } from "@/commands/fs"
 import type { MessageReference } from "@/stores/chat-store"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
-import { formatBytes, getExtension } from "@/lib/ai-tools/shared/common"
+import { formatBytes } from "@/lib/ai-tools/shared/common"
+import { getFileExtension } from "@/lib/path-utils"
 
 const DIRECTORY_PREVIEW_LIMIT = 20
 
@@ -52,7 +53,7 @@ export async function buildMentionContext(
     }
 
     onProgress?.(`正在整理引用文件：${mention.title}`)
-    lines.push(`- \`${label}\`（文件，${path}，扩展名 ${getExtension(path) || "无"}）`)
+    lines.push(`- \`${label}\`（文件，${path}，扩展名 ${getFileExtension(path) || "无"}）`)
   }
 
   return lines.join("\n")

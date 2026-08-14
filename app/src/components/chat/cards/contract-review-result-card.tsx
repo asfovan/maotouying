@@ -16,10 +16,12 @@ import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { sanitizeFilename } from "@/lib/file-name"
 import { getFileName, getFileStem, joinPath } from "@/lib/path-utils"
+import { formatDuration } from "@/lib/format-duration"
 import { useChatSend } from "@/lib/use-chat-send"
 import type { ContractReviewAnalysisData } from "@/stores/analysis-result-store"
 import { useAppStore } from "@/stores/app-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
+import { formatDateTime } from "@/components/account/format"
 
 interface ContractReviewResultCardProps {
   data: ContractReviewAnalysisData
@@ -51,18 +53,6 @@ function severityClassName(severity: Severity) {
   }
 }
 
-function formatDuration(ms: number) {
-  const totalSeconds = Math.max(0, Math.round(ms / 1000))
-  if (totalSeconds < 60) {
-    return `${totalSeconds} 秒`
-  }
-  return `${Math.floor(totalSeconds / 60)} 分 ${totalSeconds % 60} 秒`
-}
-
-function formatReviewedAt(value: number) {
-  return new Date(value).toLocaleString("zh-CN")
-}
-
 function countRisks(data: ContractReviewAnalysisData) {
   return data.result.riskList.reduce(
     (counts, risk) => ({
@@ -79,7 +69,7 @@ function buildContractReviewMarkdown(data: ContractReviewAnalysisData) {
     "# 合同审查结果",
     "",
     `- 文件：${result.fileLabel || getFileName(data.sourceFilePath)}`,
-    `- 审查时间：${formatReviewedAt(result.reviewedAt)}`,
+    `- 审查时间：${formatDateTime(result.reviewedAt)}`,
     `- 审查耗时：${formatDuration(result.durationMs)}`,
     "",
     "## 摘要",
@@ -196,7 +186,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
       subtitle={
         <div className="flex flex-wrap items-center gap-2">
           <ChatFileRef path={data.sourceFilePath} onOpen={openSourceFile} />
-          <span>{formatReviewedAt(data.result.reviewedAt)} · {formatDuration(data.result.durationMs)}</span>
+          <span>{formatDateTime(data.result.reviewedAt)} · {formatDuration(data.result.durationMs)}</span>
         </div>
       }
       actions={

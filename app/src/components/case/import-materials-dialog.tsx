@@ -6,6 +6,7 @@ import {
   importMaterial,
   importMaterialDirectory,
   listDirectory,
+  authorizeExternalPath,
   pathExists,
 } from "@/commands/fs"
 import { Button } from "@/components/ui/button"
@@ -96,6 +97,7 @@ export function ImportMaterialsDialog({
       return
     }
 
+    await authorizeExternalPath(selected, "read")
     const nodes = await listDirectory(selected)
     setSelection({
       kind: "directory",

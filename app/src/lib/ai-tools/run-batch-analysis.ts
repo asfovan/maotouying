@@ -20,7 +20,6 @@ import { getToolSpec } from "@/lib/ai-tools/definitions"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import {
   clampInteger,
-  getExtension,
   throwIfAborted,
 } from "@/lib/ai-tools/shared/common"
 import {
@@ -35,7 +34,7 @@ import {
 } from "@/lib/long-document"
 import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { validateChatLlmConfig } from "@/lib/llm-config"
-import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
+import { getFileExtension, normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
 import {
@@ -60,7 +59,8 @@ const BATCH_RESULT_STRING_LIMIT = 1_200
 const BATCH_RESULT_ARRAY_LIMIT = 80
 const BATCH_RESULT_MAX_BYTES = 16 * 1024
 const BATCH_INSTRUCTION_LIMIT = 2_000
-const BATCH_FILE_SIZE_LIMIT = 32 * 1024 * 1024
+// 对齐 Rust fs.rs 的 MAX_PDF_BYTES；32-64 MiB PDF 继续走分页分析而非被前端拒绝。
+export const BATCH_FILE_SIZE_LIMIT = 64 * 1024 * 1024
 const BATCH_PDF_PAGE_WINDOW = 12
 const BATCH_TEXT_BYTE_WINDOW = 1024 * 1024
 const BATCH_LLM_CONCURRENCY = 3
@@ -109,6 +109,18 @@ interface PdfPageAnalysisProgress {
   pageCount: number
   nextPage: number
   windows: PdfPageAnalysisWindow[]
+  lastReadFailure?: PdfPageReadFailure
+}
+
+interface PdfPageReadFailure {
+  startPage: number
+  endPage: number
+  missingPages: number[]
+  warnings: string[]
+  checkpointHitPages: number[]
+  ocrBackends: string[]
+  hint: string
+  failedAt: string
 }
 
 interface TextRangeAnalysisWindow {
@@ -569,7 +581,7 @@ async function readBatchFile(
   onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<string> {
-  const extension = getExtension(file.absolutePath).replace(/^\./, "").toLowerCase()
+  const extension = getFileExtension(file.absolutePath)
   onProgress?.({
     message: `正在读取 ${file.relativePath}...`,
     progressRatio: 0.05,
@@ -734,12 +746,39 @@ async function analyzeLargePdf(
     })
     throwIfAborted(signal)
     if (!document.complete) {
+      const missingPages = document.missingPages ?? []
+      const checkpointHitPages = document.checkpointHitPages ?? []
+      const missingLabel = missingPages.length > 0
+        ? `第 ${missingPages.join("、")} 页`
+        : `第 ${startPage}-${endPage} 页中的部分页面`
+      const boundaryMissing = document.warnings.some((warning) => (
+        /稳定页边界|页边界|未返回第/.test(warning)
+      ))
+      const hint = !ocrConfig
+        ? "当前未配置 OCR，请完成 OCR 设置后重试该页段。"
+        : boundaryMissing
+          ? `${missingLabel}的 OCR 页边界缺失；请从原文件点击“提取正文”触发受控单页补齐后，再恢复本任务。`
+          : `${missingLabel}尚未完成；请先从原文件继续“提取正文”，完成后再恢复本任务。`
+      progress.lastReadFailure = {
+        startPage,
+        endPage,
+        missingPages,
+        warnings: [...document.warnings],
+        checkpointHitPages,
+        ocrBackends: [...(document.ocrBackends ?? [])],
+        hint,
+        failedAt: new Date().toISOString(),
+      }
+      await persistProgress()
       throw createAppError(
         "FILE_IO",
-        `PDF 第 ${startPage}-${endPage} 页未完整提取。`,
-        { hint: document.warnings.join("；") || "请配置 OCR 后重试该页段。" },
+        `PDF 第 ${startPage}-${endPage} 页未完整提取（${missingLabel}缺失）。`,
+        {
+          hint: [hint, ...document.warnings].filter(Boolean).join("；"),
+        },
       )
     }
+    delete progress.lastReadFailure
     const result = await analyzeText(
       document.markdown,
       checkpoint.instruction,
@@ -897,7 +936,7 @@ async function analyzeFile(
     message: `正在校验 ${file.relativePath}...`,
     progressRatio: 0.01,
   })
-  const extension = getExtension(file.absolutePath).replace(/^\./, "").toLowerCase()
+  const extension = getFileExtension(file.absolutePath)
   const currentFingerprint = await getFileFingerprint(file.absolutePath)
   const pdfPageCount = extension === "pdf"
     ? await getPdfPageCount(file.absolutePath)
@@ -1257,7 +1296,7 @@ async function createCheckpoint(
     })
     .filter((file) =>
       !hasExplicitExtensionFilter
-      || requestedExtensions.has(getExtension(file.absolutePath).replace(/^\./, "").toLowerCase())
+      || requestedExtensions.has(getFileExtension(file.absolutePath))
     )
     .sort((left, right) => left.relativePath.localeCompare(right.relativePath, "zh-CN"))
 
@@ -1265,7 +1304,7 @@ async function createCheckpoint(
   const files = await Promise.all(
     rawFiles.map((file) => fingerprintQueue.add(async (): Promise<BatchManifestFile> => {
       throwIfAborted(signal)
-      const extension = getExtension(file.absolutePath).replace(/^\./, "").toLowerCase()
+      const extension = getFileExtension(file.absolutePath)
       if (!BATCH_SUPPORTED_EXTENSIONS.has(extension)) {
         return { ...file, status: "skipped", error: "不支持的文件格式" }
       }

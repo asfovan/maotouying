@@ -1,18 +1,13 @@
-const IMAGE_OCR_EXTENSION_VALUES = ["jpg", "jpeg", "png"]
+import contractSnapshots from "../../contract-snapshots.json"
+import { getFileExtension } from "@/lib/path-utils"
+
+const IMAGE_OCR_EXTENSION_VALUES = contractSnapshots.extensions.ocrImages
 const OCR_PATH_EXTENSION_VALUES = ["pdf", ...IMAGE_OCR_EXTENSION_VALUES]
 // 真正能被 Rust preprocess_file → extract_office_text 解析的扩展名。
 // 注意：.doc / .ppt / .wps 等旧版/私有格式后端没有解析器，由 isLegacyOfficeExtension
 // 在入口处直接拦截并提示用户转换。
-const NATIVE_PARSE_EXTENSION_VALUES = [
-  "docx",
-  "pptx",
-  "xlsx",
-  "xls",
-  "odt",
-  "ods",
-  "odp",
-]
-const BATCH_OCR_CANDIDATE_EXTENSION_VALUES = ["pdf", "docx", ...IMAGE_OCR_EXTENSION_VALUES]
+const NATIVE_PARSE_EXTENSION_VALUES = contractSnapshots.extensions.nativeParse
+const BATCH_OCR_CANDIDATE_EXTENSION_VALUES = contractSnapshots.extensions.ocrSource
 
 const EXTRACTION_PLACEHOLDERS = new Set([
   "[Could not extract structured text from DOCX]",
@@ -31,11 +26,7 @@ export const UNIFIED_DOCUMENT_READ_EXTENSIONS = new Set([
   ...NATIVE_PARSE_EXTENSION_VALUES,
 ])
 
-export function getDocumentReadExtension(filePath: string): string {
-  const fileName = filePath.split(/[\\/]/).pop() ?? filePath
-  const lastDot = fileName.lastIndexOf(".")
-  return lastDot >= 0 ? fileName.slice(lastDot + 1).toLowerCase() : ""
-}
+export const getDocumentReadExtension = getFileExtension
 
 export function isImageOcrExtension(extension: string): boolean {
   return IMAGE_OCR_EXTENSIONS.has(extension.toLowerCase())

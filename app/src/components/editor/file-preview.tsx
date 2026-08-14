@@ -18,7 +18,7 @@ import { createAppError, getLegacyOfficeHint, isLegacyOfficeExtension } from "@/
 import { DocxPreview } from "@/components/editor/docx-preview"
 import { SafePdfPreview } from "@/components/editor/safe-pdf-preview"
 import { WorkspaceFilePreviewHeader } from "@/components/editor/workspace-file-preview-header"
-import { getFileName } from "@/lib/path-utils"
+import { getFileExtension, getFileName } from "@/lib/path-utils"
 import { cn } from "@/lib/utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
@@ -576,7 +576,7 @@ function BinaryPlaceholder({
     video: Film,
   }
   const Icon = iconMap[category] ?? FileQuestion
-  const extension = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const extension = getFileExtension(filePath)
   const legacyHint = isLegacyOfficeExtension(extension)
     ? getLegacyOfficeHint(extension)
     : undefined

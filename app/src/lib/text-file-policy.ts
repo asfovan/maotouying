@@ -1,42 +1,14 @@
-import { getExtension } from "@/lib/ai-tools/shared/common"
+import { getFileExtension } from "@/lib/path-utils"
 
 const PATCHABLE_TEXT_EXTENSIONS = new Set([
-  ".txt",
-  ".md",
-  ".markdown",
-  ".json",
-  ".yaml",
-  ".yml",
-  ".toml",
-  ".csv",
-  ".tsv",
-  ".html",
-  ".htm",
-  ".xml",
-  ".css",
-  ".scss",
-  ".less",
-  ".js",
-  ".jsx",
-  ".ts",
-  ".tsx",
-  ".mjs",
-  ".cjs",
-  ".rs",
-  ".py",
-  ".java",
-  ".go",
-  ".rb",
-  ".php",
-  ".sh",
-  ".bash",
-  ".zsh",
-  ".ps1",
-  ".sql",
+  "txt", "md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv",
+  "html", "htm", "xml", "css", "scss", "less", "js", "jsx", "ts", "tsx",
+  "mjs", "cjs", "rs", "py", "java", "go", "rb", "php", "sh", "bash", "zsh",
+  "ps1", "sql",
 ])
 
 export function isPatchableTextPath(path: string): boolean {
-  return PATCHABLE_TEXT_EXTENSIONS.has(getExtension(path).toLowerCase())
+  return PATCHABLE_TEXT_EXTENSIONS.has(getFileExtension(path))
 }
 
 export function assertPatchableTextPath(path: string): void {

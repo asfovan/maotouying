@@ -7,21 +7,33 @@ import {
 import { getPkulawAccessToken } from "@/lib/pkulaw-mcp-credential"
 import type { PkulawToolArguments } from "@/lib/pkulaw-mcp-types"
 import { useAuthStore } from "@/stores/auth-store"
+import { createRequestId } from "@/lib/request-id"
+import { CANCELLED_MESSAGE } from "@/lib/app-error"
 
 export type PkulawMcpErrorCode =
   | "MISSING_PKULAW_ACCESS_TOKEN"
+  | "INVALID_PKULAW_ACCESS_TOKEN"
+  | "INVALID_PKULAW_PROBE_REQUEST"
+  | "INVALID_PKULAW_TOOL_ARGUMENTS"
+  | "PKULAW_TOOL_ARGUMENTS_TOO_LARGE"
+  | "UNKNOWN_PKULAW_SERVICE"
+  | "UNKNOWN_PKULAW_TOOL"
   | "PKULAW_UNAUTHORIZED"
   | "PKULAW_FORBIDDEN"
   | "PKULAW_NOT_FOUND"
   | "PKULAW_RATE_LIMITED"
   | "PKULAW_TIMEOUT"
   | "PKULAW_CANCELLED"
+  | "PKULAW_CALL_STATE_POISONED"
   | "PKULAW_NETWORK_ERROR"
   | "PKULAW_PROTOCOL_ERROR"
+  | "PKULAW_PROBE_STATE_POISONED"
   | "PKULAW_SERVER_ERROR"
   | "PKULAW_RESPONSE_TOO_LARGE"
   | "PKULAW_UNAVAILABLE"
+  // MCP 协议返回 isError=true 时由前端包装，Rust 不会把它作为命令错误码发出。
   | "PKULAW_TOOL_ERROR"
+  // 前端登录代际保护产生的本地码，Rust 不会发出。
   | "PKULAW_ACCOUNT_CHANGED"
 
 export class PkulawMcpError extends Error {
@@ -32,9 +44,6 @@ export class PkulawMcpError extends Error {
     super(message)
     this.name = "PkulawMcpError"
   }
-}
-function createRequestId() {
-  return `pkulaw-call-${Date.now()}-${Math.random().toString(36).slice(2)}`
 }
 
 function parseCommandError(error: unknown): PkulawMcpError {
@@ -88,9 +97,9 @@ export async function invokePkulawTool<T extends PkulawMcpToolName>(
     throw new PkulawMcpError("PKULAW_ACCOUNT_CHANGED", "登录状态已变化，请重试")
   }
 
-  const requestId = options.requestId ?? createRequestId()
+  const requestId = options.requestId ?? createRequestId("pkulaw-call")
   if (options.signal?.aborted) {
-    throw new PkulawMcpError("PKULAW_CANCELLED", "操作已取消")
+    throw new PkulawMcpError("PKULAW_CANCELLED", CANCELLED_MESSAGE)
   }
   const abortHandler = () => {
     void cancelPkulawMcpCall(requestId).catch(() => undefined)

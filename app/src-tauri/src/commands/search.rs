@@ -1,20 +1,19 @@
-use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
 
 use grep_regex::{RegexMatcher, RegexMatcherBuilder};
 use grep_searcher::{sinks::UTF8, SearcherBuilder};
-use ignore::WalkBuilder;
 use regex::RegexBuilder;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::fs::preprocess_file;
+use crate::commands::cancel_state::CancelState;
+use crate::commands::ocr_cache::{read_cache_text, ValidationMode};
+use crate::commands::scan_policy::{case_walk_builder, should_include_entry};
 
 const MAX_SCANNED_FILES: usize = 200;
-const SKIP_DIRS: &[&str] = &[".git", "node_modules", "target", "dist", ".cache"];
 const PREPROCESS_EXTS: &[&str] = &["pdf", "docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
 const TEXT_EXTS: &[&str] = &[
     "txt", "md", "markdown", "json", "yaml", "yml", "toml", "csv", "tsv", "log", "html", "htm",
@@ -52,28 +51,13 @@ pub struct SearchResult {
 }
 
 #[derive(Default)]
-pub struct SearchCancelState {
-    cancelled: Mutex<HashSet<String>>,
-}
+pub struct SearchCancelState(CancelState);
 
-impl SearchCancelState {
-    fn cancel(&self, request_id: &str) {
-        if let Ok(mut cancelled) = self.cancelled.lock() {
-            cancelled.insert(request_id.to_string());
-        }
-    }
+impl std::ops::Deref for SearchCancelState {
+    type Target = CancelState;
 
-    fn clear(&self, request_id: &str) {
-        if let Ok(mut cancelled) = self.cancelled.lock() {
-            cancelled.remove(request_id);
-        }
-    }
-
-    fn is_cancelled(&self, request_id: &str) -> bool {
-        self.cancelled
-            .lock()
-            .map(|cancelled| cancelled.contains(request_id))
-            .unwrap_or(false)
+    fn deref(&self) -> &Self::Target {
+        &self.0
     }
 }
 
@@ -153,7 +137,7 @@ fn search_in_directory_impl(
     } = input;
     let root = Path::new(&path);
     if !root.exists() {
-        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
+        return Err(format!("FILE_NOT_FOUND: Path does not exist: '{}'", path));
     }
     if !root.is_dir() {
         return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
@@ -183,29 +167,8 @@ fn search_in_directory_impl(
         None,
     );
 
-    let walker = WalkBuilder::new(root)
-        .hidden(true)
-        .follow_links(false)
-        .git_ignore(true)
-        .git_exclude(true)
-        .git_global(true)
-        .filter_entry(|entry| {
-            if !entry
-                .file_type()
-                .map(|file_type| file_type.is_dir())
-                .unwrap_or(false)
-            {
-                return true;
-            }
-
-            let file_name = entry
-                .path()
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("");
-
-            !SKIP_DIRS.contains(&file_name)
-        })
+    let walker = case_walk_builder(root)
+        .filter_entry(|entry| should_include_entry(entry.path()))
         .build();
     let case_root = case_path.as_ref().map(PathBuf::from);
 
@@ -377,14 +340,13 @@ fn relative_to_case(case_root: &Path, file_path: &Path) -> Option<String> {
 }
 
 fn read_global_ocr_cache(case_root: &Path, relative_path: &str) -> Option<String> {
-    let cache_path = case_root
-        .join(".zhenguo")
-        .join("ocr")
-        .join(format!("{}.txt", relative_path));
-    match std::fs::read_to_string(&cache_path) {
-        Ok(text) if !text.trim().is_empty() => Some(text),
-        _ => None,
-    }
+    read_cache_text(
+        case_root,
+        &case_root.join(relative_path),
+        relative_path,
+        &[],
+        ValidationMode::Fast,
+    )
 }
 
 fn search_text_file(

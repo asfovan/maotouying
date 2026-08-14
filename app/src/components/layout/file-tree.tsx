@@ -32,7 +32,7 @@ import {
   Timer,
   Trash2,
 } from "lucide-react"
-import { copyFile, deleteFile, readFile } from "@/commands/fs"
+import { authorizeExternalPath, copyFile, deleteFile, readFile } from "@/commands/fs"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
@@ -48,6 +48,7 @@ import { TIMELINE_SUPPORTED_EXTENSIONS } from "@/lib/timeline-generator"
 import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import {
   formatPathForClipboard,
+  getFileExtension,
   getFileName,
   relativePath,
   resolvePath,
@@ -230,12 +231,12 @@ function escapeHtml(input: string) {
 }
 
 function isContractFile(path: string): boolean {
-  const ext = path.split(".").pop()?.toLowerCase()
+  const ext = getFileExtension(path)
   return ext === "pdf" || ext === "docx" || ext === "doc"
 }
 
 function isDocumentDesensitizationFile(path: string): boolean {
-  const ext = path.split(".").pop()?.toLowerCase() ?? ""
+  const ext = getFileExtension(path)
   return UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext) || ext === "md" || ext === "markdown" || ext === "txt"
 }
 
@@ -280,7 +281,7 @@ async function printFile(
   }
 
   let content = ""
-  const extension = node.path.split(".").pop()?.toLowerCase() ?? ""
+  const extension = getFileExtension(node.path)
 
   if (UNIFIED_DOCUMENT_READ_EXTENSIONS.has(extension)) {
     if (!casePath) {
@@ -730,7 +731,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     </>
                   ) : null}
                   {TIMELINE_SUPPORTED_EXTENSIONS.has(
-                    (menu.node.path.split(".").pop() ?? "").toLowerCase(),
+                    getFileExtension(menu.node.path),
                   ) && (
                     <Button unstyled
                       variant="ghost"
@@ -871,6 +872,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                         if (!destination) {
                           return
                         }
+                        await authorizeExternalPath(destination, "write")
                         await copyFile(menu.node.path, destination)
                         showToast(`已另存为 ${destination}`, "success")
                       } catch (error) {

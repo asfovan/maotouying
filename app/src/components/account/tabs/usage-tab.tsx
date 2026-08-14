@@ -40,6 +40,7 @@ import { formatCurrency, formatDateTime, formatPercent } from "@/components/acco
 import * as usageApi from "@/lib/api/usage"
 import { USER_TIMEZONE } from "@/lib/api/usage"
 import { getErrorMessage } from "@/lib/api-client"
+import { formatDuration } from "@/lib/format-duration"
 import { showErrorToast } from "@/stores/toast-store"
 import type {
   DashboardModelsResponse,
@@ -582,7 +583,7 @@ function StatsCards({ stats }: { stats: UserDashboardStats | null }) {
     {
       title: "累计费用",
       value: formatCurrency(safeNumber(stats?.total_actual_cost)),
-      subtitle: `平均耗时:${formatDuration(stats?.average_duration_ms)}`,
+      subtitle: `平均耗时:${formatDuration(safeNumber(stats?.average_duration_ms), { style: "compact", emptyValue: "-" })}`,
       icon: Timer,
     },
   ]
@@ -670,7 +671,7 @@ function UsageTable({ logs }: { logs: UsageLog[] }) {
               {formatCurrency(safeNumber(log.actual_cost))}
             </TableCell>
             <TableCell className="px-4 py-5 text-xs text-muted-foreground tabular-nums">
-              {formatDuration(log.duration_ms)}
+              {formatDuration(safeNumber(log.duration_ms), { style: "compact", emptyValue: "-" })}
             </TableCell>
           </TableRow>
         ))}
@@ -772,17 +773,6 @@ function formatCompactNumber(value: unknown): string {
     notation: "compact",
     maximumFractionDigits: 1,
   }).format(safeNumber(value))
-}
-
-function formatDuration(value: unknown): string {
-  const ms = safeNumber(value)
-  if (ms <= 0) {
-    return "-"
-  }
-  if (ms < 1000) {
-    return `${Math.round(ms)}ms`
-  }
-  return `${(ms / 1000).toFixed(1)}s`
 }
 
 export default UsageTab

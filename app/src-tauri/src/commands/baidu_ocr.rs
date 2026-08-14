@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::commands::errors::summarize_http_body;
 use crate::commands::pdf_processing::parse_ocr_batch_markdown;
 
 const BAIDU_TOKEN_URL: &str = "https://aip.baidubce.com/oauth/2.0/token";
@@ -28,10 +29,10 @@ const BAIDU_DOCUMENT_POLL_INTERVAL_SECONDS: u64 = 5;
 const BAIDU_DOCUMENT_RESULT_RETRY_DELAYS_SECONDS: [u64; 2] = [1, 2];
 const BAIDU_SYNC_MIN_INTERVAL_MS: u64 = 500;
 // 百度 accurate_basic 的图片参数经 base64 后上限约 4 MB，原始字节保守限制为 3 MB。
-const BAIDU_ACCURATE_BASIC_RAW_MAX_BYTES: usize = 3 * 1024 * 1024;
+pub(crate) const BAIDU_ACCURATE_BASIC_RAW_MAX_BYTES: usize = 3 * 1024 * 1024;
 // 百度 office_document 的文件参数允许约 10 MB base64 数据，原始字节保守限制为 7 MB。
-const BAIDU_OFFICE_DOCUMENT_RAW_MAX_BYTES: usize = 7 * 1024 * 1024;
-const BAIDU_DOCUMENT_RAW_MAX_BYTES: usize = 20 * 1024 * 1024;
+pub(crate) const BAIDU_OFFICE_DOCUMENT_RAW_MAX_BYTES: usize = 7 * 1024 * 1024;
+pub(crate) const BAIDU_DOCUMENT_RAW_MAX_BYTES: usize = 20 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -432,26 +433,14 @@ fn http_status_error(service_name: &str, status: StatusCode, body: &str) -> Baid
         "UPSTREAM_FAILURE: {}请求失败（HTTP {}）：{}",
         service_name,
         status.as_u16(),
-        summarize_body(body)
+        summarize_http_body(body)
     ))
 }
 
-fn summarize_body(body: &str) -> String {
-    let trimmed = body.trim();
-    if trimmed.is_empty() {
-        return "上游服务未返回错误详情".to_string();
-    }
-    let shortened = trimmed.chars().take(240).collect::<String>();
-    if trimmed.chars().count() > 240 {
-        format!("{}...", shortened)
-    } else {
-        shortened
-    }
-}
 
 fn normalize_text(text: &str) -> String {
     let marker = BAIDU_PAGE_MARKER_REGEX.get_or_init(|| {
-        Regex::new(r"(?i)MAOTOUYING_PAGE_[A-Z0-9_-]+")
+        Regex::new(r"(?i)MAOTOUYING[\s_-]*PAGE[\s_-]*[A-Z0-9_-]+")
             .expect("static Baidu OCR page marker regex")
     });
     text.lines()
@@ -1465,6 +1454,7 @@ mod tests {
     #[test]
     fn normalize_text_removes_only_the_page_marker_token() {
         assert_eq!(normalize_text("MAOTOUYING_PAGE_0008 借款合同"), "借款合同");
+        assert_eq!(normalize_text("MAOTOUYING-PAGE-0008 借款合同"), "借款合同");
         assert_eq!(normalize_text("MAOTOUYING_PAGE_0008\n借款合同"), "借款合同");
     }
 

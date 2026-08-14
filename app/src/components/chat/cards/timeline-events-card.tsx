@@ -14,6 +14,7 @@ import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { readTimelineEvents } from "@/lib/timeline-events-persistence"
 import { joinPath } from "@/lib/path-utils"
+import { formatDuration } from "@/lib/format-duration"
 import { useAppStore } from "@/stores/app-store"
 import type { TimelineExtractionAnalysisData } from "@/stores/analysis-result-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
@@ -44,14 +45,6 @@ function confidenceClassName(confidence: DateConfidence) {
     case "unknown":
       return "bg-muted text-muted-foreground"
   }
-}
-
-function formatDuration(ms: number) {
-  const totalSeconds = Math.max(0, Math.round(ms / 1000))
-  if (totalSeconds < 60) {
-    return `${totalSeconds} 秒`
-  }
-  return `${Math.floor(totalSeconds / 60)} 分 ${totalSeconds % 60} 秒`
 }
 
 function formatTimeRange(data: TimelineExtractionAnalysisData) {

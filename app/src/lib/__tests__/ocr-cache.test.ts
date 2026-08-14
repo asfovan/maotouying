@@ -8,8 +8,10 @@ const mocks = vi.hoisted(() => ({
   ftsIndexFile: vi.fn(),
   getFileFingerprint: vi.fn(),
   listDirectory: vi.fn(),
-  readFile: vi.fn(),
-  writeFile: vi.fn(),
+  readOcrCacheText: vi.fn(),
+  writeOcrCacheText: vi.fn(),
+  filterUncachedOcrFiles: vi.fn(),
+  listOcrCacheEntries: vi.fn(),
   bumpDataVersion: vi.fn(),
 }))
 
@@ -21,14 +23,20 @@ vi.mock("@/commands/fts", () => ({
   ftsIndexFile: mocks.ftsIndexFile,
 }))
 
+vi.mock("@/commands/ocr", () => ({
+  readOcrCacheText: mocks.readOcrCacheText,
+  writeOcrCacheText: mocks.writeOcrCacheText,
+  filterUncachedOcrFiles: mocks.filterUncachedOcrFiles,
+  listOcrCacheEntries: mocks.listOcrCacheEntries,
+  scanOcrDirectoryStats: vi.fn(),
+}))
+
 vi.mock("@/commands/fs", () => ({
   deleteFile: mocks.deleteFile,
   fileExists: mocks.fileExists,
   getFileFingerprint: mocks.getFileFingerprint,
   listDirectory: mocks.listDirectory,
   preprocessFile: mocks.preprocessFile,
-  readFile: mocks.readFile,
-  writeFile: mocks.writeFile,
 }))
 
 vi.mock("@/stores/app-store", () => ({
@@ -40,7 +48,6 @@ vi.mock("@/stores/app-store", () => ({
 }))
 
 import {
-  OCR_CACHE_EXTRACTOR_VERSION,
   beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory,
   countGlobalOcrCacheEntriesForDirectory,
@@ -66,10 +73,14 @@ describe("ocr-cache shared coordination", () => {
   beforeEach(() => {
     vi.clearAllMocks()
     resetSharedOcrRuntimeForTests()
-    mocks.readFile.mockRejectedValue(new Error("cache miss"))
+    mocks.readOcrCacheText.mockResolvedValue(null)
     mocks.deleteFile.mockResolvedValue(undefined)
     mocks.fileExists.mockResolvedValue(true)
-    mocks.writeFile.mockResolvedValue(undefined)
+    mocks.writeOcrCacheText.mockResolvedValue(undefined)
+    mocks.filterUncachedOcrFiles.mockImplementation(async (_casePath, files: Array<{ absolutePath: string }>) => (
+      files.map((file) => file.absolutePath)
+    ))
+    mocks.listOcrCacheEntries.mockResolvedValue([])
     mocks.ftsIndexFile.mockResolvedValue(undefined)
     mocks.preprocessFile.mockResolvedValue("native text")
     mocks.getFileFingerprint.mockResolvedValue({
@@ -117,7 +128,7 @@ describe("ocr-cache shared coordination", () => {
       expect.objectContaining({ text: "OCR text", fromCache: false }),
     ])
     expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(1)
-    expect(mocks.writeFile).toHaveBeenCalledTimes(2)
+    expect(mocks.writeOcrCacheText).toHaveBeenCalledTimes(1)
     expect(mocks.ftsIndexFile).toHaveBeenCalledTimes(1)
     expect(mocks.bumpDataVersion).toHaveBeenCalledTimes(1)
   })
@@ -316,6 +327,35 @@ describe("ocr-cache shared coordination", () => {
     }))
   })
 
+  it("records partial full-document OCR as a batch failure instead of success", async () => {
+    mocks.listDirectory.mockResolvedValue([{
+      path: "/cases/demo/materials/partial.pdf",
+      name: "partial.pdf",
+      is_dir: false,
+      size: 10,
+    }])
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "## 第 1 页\n\n正文",
+      usedOcr: true,
+      complete: false,
+      warnings: ["第 2 页页边界缺失"],
+      missingPages: [2],
+    })
+
+    await expect(runOcrCache(
+      "/cases/demo",
+      "/cases/demo/materials",
+      { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      { mode: "full", onProgress: vi.fn() },
+    )).resolves.toEqual({
+      succeededCount: 0,
+      failures: [expect.objectContaining({
+        fileName: "partial.pdf",
+        message: expect.stringContaining("第 2 页"),
+      })],
+    })
+  })
+
   it("stops waiting for a slow fingerprint as soon as OCR is cancelled", async () => {
     const controller = new AbortController()
     let resolveFingerprint!: (value: {
@@ -382,17 +422,10 @@ describe("ocr-cache shared coordination", () => {
       owner: "assistant",
     })
 
-    const metadataCall = mocks.writeFile.mock.calls.find(([path]) =>
-      String(path).endsWith(".meta.json"),
-    )
-    expect(metadataCall).toBeDefined()
-    expect(JSON.parse(String(metadataCall?.[1]))).toMatchObject({
-      schemaVersion: 3,
-      extractor: {
-        kind: "ocr",
-        backends: ["baidu:document_parse"],
-      },
-    })
+    expect(mocks.writeOcrCacheText).toHaveBeenCalledWith(expect.objectContaining({
+      extractorKind: "ocr",
+      ocrBackends: ["baidu:document_parse"],
+    }))
   })
 
   it("does not persist OCR results after abort", async () => {
@@ -422,7 +455,7 @@ describe("ocr-cache shared coordination", () => {
       }),
     ).rejects.toThrow("OCR cancelled")
 
-    expect(mocks.writeFile).not.toHaveBeenCalled()
+    expect(mocks.writeOcrCacheText).not.toHaveBeenCalled()
     expect(mocks.ftsIndexFile).not.toHaveBeenCalled()
   })
 
@@ -452,7 +485,7 @@ describe("ocr-cache shared coordination", () => {
       documentResult: expect.objectContaining({ complete: false }),
     }))
 
-    expect(mocks.writeFile).not.toHaveBeenCalled()
+    expect(mocks.writeOcrCacheText).not.toHaveBeenCalled()
     expect(mocks.ftsIndexFile).not.toHaveBeenCalled()
     expect(mocks.bumpDataVersion).not.toHaveBeenCalled()
   })
@@ -474,7 +507,7 @@ describe("ocr-cache shared coordination", () => {
 
     expect(mocks.preprocessFile).toHaveBeenCalledWith("/cases/demo/materials/contract.docx")
     expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
-    expect(mocks.writeFile).toHaveBeenCalledTimes(2)
+    expect(mocks.writeOcrCacheText).toHaveBeenCalledTimes(1)
   })
 
   it("no longer treats XLSX as an OCR batch candidate", () => {
@@ -496,143 +529,18 @@ describe("ocr-cache shared coordination", () => {
     expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
   })
 
-  it("reuses cache only when metadata and the full source fingerprint match", async () => {
-    mocks.readFile.mockImplementation(async (path: string) => {
-      if (path.endsWith(".meta.json")) {
-        return JSON.stringify({
-          schemaVersion: 2,
-          sourceRelativePath: "materials/contract.pdf",
-          sourceFingerprint: {
-            sizeBytes: 8,
-            modifiedNs: "1234567890",
-            sha256: "b".repeat(64),
-          },
-          extractor: {
-            kind: "ocr",
-            version: OCR_CACHE_EXTRACTOR_VERSION,
-            model: "glm-ocr",
-          },
-          createdAt: "2026-07-13T00:00:00.000Z",
-        })
-      }
-      if (path.endsWith("contract.pdf.txt")) {
-        return "verified cache"
-      }
-      throw new Error(`Unexpected path: ${path}`)
-    })
-
-    await expect(readGlobalOcrCache(
-      "/cases/demo",
-      "/cases/demo/materials/contract.pdf",
-      { ocrModel: "glm-ocr" },
-    )).resolves.toBe("verified cache")
-  })
-
-  it("invalidates same-size same-mtime cache when SHA-256 changes", async () => {
-    mocks.readFile.mockImplementation(async (path: string) => {
-      if (!path.endsWith(".meta.json")) {
-        throw new Error("stale cache body must not be read")
-      }
-      return JSON.stringify({
-        schemaVersion: 2,
-        sourceRelativePath: "materials/contract.pdf",
-        sourceFingerprint: {
-          sizeBytes: 8,
-          modifiedNs: "1234567890",
-          sha256: "stale".padEnd(64, "0"),
-        },
-        extractor: {
-          kind: "native",
-          version: OCR_CACHE_EXTRACTOR_VERSION,
-        },
-        createdAt: "2026-07-13T00:00:00.000Z",
-      })
-    })
-
-    await expect(readGlobalOcrCache(
-      "/cases/demo",
-      "/cases/demo/materials/contract.pdf",
-    )).resolves.toBeNull()
-    expect(mocks.readFile).toHaveBeenCalledTimes(1)
-  })
-
-  it("invalidates OCR cache generated by another model", async () => {
-    mocks.readFile.mockResolvedValue(JSON.stringify({
-      schemaVersion: 2,
-      sourceRelativePath: "materials/contract.pdf",
-      sourceFingerprint: {
-        sizeBytes: 8,
-        modifiedNs: "1234567890",
-        sha256: "b".repeat(64),
-      },
-      extractor: {
-        kind: "ocr",
-        version: OCR_CACHE_EXTRACTOR_VERSION,
-        model: "old-model",
-      },
-      createdAt: "2026-07-13T00:00:00.000Z",
-    }))
-
-    await expect(readGlobalOcrCache(
-      "/cases/demo",
-      "/cases/demo/materials/contract.pdf",
-      { ocrModel: "new-model" },
-    )).resolves.toBeNull()
-    expect(mocks.readFile).toHaveBeenCalledTimes(1)
-  })
-
-  it("reuses cache generated by the currently selected Baidu backend", async () => {
-    mocks.readFile.mockImplementation(async (path: string) => {
-      if (path.endsWith(".meta.json")) {
-        return JSON.stringify({
-          schemaVersion: 3,
-          sourceRelativePath: "materials/contract.pdf",
-          sourceFingerprint: {
-            sizeBytes: 8,
-            modifiedNs: "1234567890",
-            sha256: "b".repeat(64),
-          },
-          extractor: {
-            kind: "ocr",
-            version: OCR_CACHE_EXTRACTOR_VERSION,
-            backends: ["baidu:document_parse"],
-          },
-          createdAt: "2026-07-17T00:00:00.000Z",
-        })
-      }
-      return "baidu cache"
-    })
-
+  it("delegates strict cache validation and backend expectations to the Rust IPC", async () => {
+    mocks.readOcrCacheText.mockResolvedValue("baidu cache")
     await expect(readGlobalOcrCache(
       "/cases/demo",
       "/cases/demo/materials/contract.pdf",
       { ocrBackends: ["glm:glm-ocr", "baidu:document_parse"] },
     )).resolves.toBe("baidu cache")
-  })
-
-  it("invalidates cache generated by another Baidu mode", async () => {
-    mocks.readFile.mockResolvedValue(JSON.stringify({
-      schemaVersion: 3,
-      sourceRelativePath: "materials/contract.pdf",
-      sourceFingerprint: {
-        sizeBytes: 8,
-        modifiedNs: "1234567890",
-        sha256: "b".repeat(64),
-      },
-      extractor: {
-        kind: "ocr",
-        version: OCR_CACHE_EXTRACTOR_VERSION,
-        backends: ["baidu:document_parse"],
-      },
-      createdAt: "2026-07-17T00:00:00.000Z",
-    }))
-
-    await expect(readGlobalOcrCache(
+    expect(mocks.readOcrCacheText).toHaveBeenCalledWith(
       "/cases/demo",
       "/cases/demo/materials/contract.pdf",
-      { ocrBackends: ["glm:glm-ocr", "baidu:accurate_basic"] },
-    )).resolves.toBeNull()
-    expect(mocks.readFile).toHaveBeenCalledTimes(1)
+      { ocrBackends: ["glm:glm-ocr", "baidu:document_parse"] },
+    )
   })
 
   it("blocks a second batch OCR run in the same case", () => {
@@ -678,11 +586,19 @@ describe("ocr-cache shared coordination", () => {
       "/cases/demo/.zhenguo/ocr/outside/keep.pdf.txt",
       "/cases/demo/.zhenguo/ocr/outside/keep.pdf.txt.meta.json",
     ]
-    mocks.listDirectory.mockResolvedValue(cacheFiles.map((path) => ({
-      path,
-      name: path.split("/").at(-1) ?? path,
-      is_dir: false,
-      size: 1,
+    mocks.listOcrCacheEntries.mockResolvedValue([
+      ["normal.pdf", cacheFiles[0], cacheFiles[1]],
+      ["old-backend.jpg", cacheFiles[2], cacheFiles[3]],
+      ["table.xlsx", cacheFiles[4], cacheFiles[5]],
+      ["orphan.png", null, cacheFiles[6]],
+      ["../outside/keep.pdf", cacheFiles[7], cacheFiles[8]],
+    ].map(([relative, body, metadata]) => ({
+      relativeSourcePath: `materials/${relative}`.replace("materials/../", ""),
+      absoluteSourcePath: relative === "../outside/keep.pdf"
+        ? "/cases/demo/outside/keep.pdf"
+        : `/cases/demo/materials/${relative}`,
+      absoluteCachePath: body,
+      absoluteMetadataPath: metadata,
     })))
 
     await expect(countGlobalOcrCacheEntriesForDirectory(

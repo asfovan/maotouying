@@ -1,12 +1,11 @@
 import PQueue from "p-queue"
 import { listDirectoryEntries } from "@/commands/fs"
 import { getPdfPageCount } from "@/commands/documents"
-import { createAppError } from "@/lib/app-error"
+import { CANCELLED_MESSAGE, createAppError } from "@/lib/app-error"
 import { isLlmAccessError } from "@/lib/llm-access"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
-import { getExtension } from "@/lib/ai-tools/shared/common"
-import { normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
+import { getFileExtension, normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
 import type { Skill } from "@/lib/skill-types"
 import {
@@ -290,13 +289,13 @@ export async function scanFolderSkillWorkload(params: {
   const queue = new PQueue({ concurrency: 4 })
   const files = await Promise.all(rawFiles.map((entry) => queue.add(async (): Promise<FolderSkillFileSnapshot> => {
     if (params.signal?.aborted) {
-      throw createAppError("ABORTED", "操作已取消。")
+      throw createAppError("ABORTED", CANCELLED_MESSAGE)
     }
     const relative = relativePath(casePath, entry.path)
     if (!relative) {
       throw createAppError("PATH_OUT_OF_CASE", `目录清单包含无效文件：${entry.path}`)
     }
-    const extension = getExtension(entry.path).replace(/^\./, "").toLowerCase()
+    const extension = getFileExtension(entry.path)
     const supported = SUPPORTED_EXTENSIONS.has(extension)
     let pdfPages: number | null = extension === "pdf" && supported ? null : 0
     let statisticsError: string | undefined

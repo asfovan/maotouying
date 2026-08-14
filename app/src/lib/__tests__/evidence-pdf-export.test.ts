@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
+  authorizeExternalPath: vi.fn(),
   copyFile: vi.fn(),
   fileExists: vi.fn(),
   getFileFingerprint: vi.fn(),
@@ -8,6 +9,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock("@/commands/fs", () => ({
+  authorizeExternalPath: mocks.authorizeExternalPath,
   copyFile: mocks.copyFile,
   fileExists: mocks.fileExists,
   getFileFingerprint: mocks.getFileFingerprint,
@@ -27,6 +29,7 @@ import {
 describe("evidence PDF export", () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.authorizeExternalPath.mockResolvedValue(undefined)
   })
 
   it("uses a second-level timestamp so the newest export is identifiable", () => {

@@ -39,6 +39,7 @@ import {
   getActiveCustomDesensitizationFields,
   getConfiguredFieldTitles,
 } from "@/lib/document-desensitization-prompts"
+import { formatDuration } from "@/lib/format-duration"
 import { cn } from "@/lib/utils"
 
 const MARKDOWN_PREVIEW_CHAR_LIMIT = 30000
@@ -73,14 +74,6 @@ function buildDisplayFields(
     count: 0,
     notes: "未返回该字段的命中统计。",
   }))
-}
-
-function formatDuration(ms: number) {
-  const totalSeconds = Math.max(0, Math.round(ms / 1000))
-  const minutes = Math.floor(totalSeconds / 60)
-  const seconds = totalSeconds % 60
-  if (minutes === 0) return `${seconds} 秒`
-  return `${minutes} 分 ${seconds} 秒`
 }
 
 export function DocumentDesensitizationResults({

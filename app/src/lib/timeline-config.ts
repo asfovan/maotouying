@@ -1,3 +1,5 @@
+import { getFileExtension } from "@/lib/path-utils"
+
 export const TIMELINE_DIRECTORY = "timeline"
 export const TIMELINE_EVENTS_RELATIVE_PATH = ".zhenguo/timeline-events.json"
 export const TIMELINE_INDEX_RELATIVE_PATH = ".zhenguo/timeline-index.json"
@@ -15,11 +17,7 @@ export const TIMELINE_SUPPORTED_EXTENSIONS = new Set([
   "png",
 ])
 
-export function getTimelineFileExtension(filePath: string): string {
-  const fileName = filePath.replace(/\\/g, "/").split("/").pop() ?? filePath
-  const lastDot = fileName.lastIndexOf(".")
-  return lastDot >= 0 ? fileName.slice(lastDot + 1).toLowerCase() : ""
-}
+export const getTimelineFileExtension = getFileExtension
 
 export function isTimelineSupportedFile(filePath: string): boolean {
   return TIMELINE_SUPPORTED_EXTENSIONS.has(getTimelineFileExtension(filePath))

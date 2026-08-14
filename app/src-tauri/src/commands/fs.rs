@@ -1,6 +1,5 @@
-use std::collections::{hash_map::DefaultHasher, HashSet};
+use std::collections::HashSet;
 use std::fs;
-use std::hash::{Hash, Hasher};
 use std::io::{Read as IoRead, Seek, SeekFrom, Write as IoWrite};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -13,10 +12,16 @@ use tauri::Manager;
 use tempfile::{Builder as TempFileBuilder, NamedTempFile};
 
 use crate::types::FileNode;
+use crate::commands::errors::{format_io_error, has_error_code, INPUT_TOO_HEAVY};
+use crate::commands::path_guard::{
+    canonicalize_case_root, ensure_within_case as ensure_path_within, is_link_or_reparse,
+    normalize_path_string, reject_link_components, resolve_existing_case_path, resolve_new_path,
+    ExpectedPathKind,
+};
 
 /// Known binary formats that need special extraction
 // .xls 由 calamine 的 open_workbook_auto 支持，归入 OFFICE_EXTS 走 extract_spreadsheet。
-const OFFICE_EXTS: &[&str] = &["docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
+pub(crate) const OFFICE_EXTS: &[&str] = &["docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
 const IMAGE_EXTS: &[&str] = &[
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tiff", "tif", "avif", "heic", "heif", "svg",
 ];
@@ -25,15 +30,18 @@ const MEDIA_EXTS: &[&str] = &[
     "m4a", "wma",
 ];
 // 真正缺少解析器的旧版 / 私有格式。提示用户转换为现代格式后再试。
-const LEGACY_DOC_EXTS: &[&str] = &[
-    "doc", "ppt", "wps", "et", "dps", "pages", "numbers", "key", "epub", "rtf",
+pub(crate) const LEGACY_DOC_EXTS: &[&str] = &[
+    "doc", "dot", "ppt", "pps", "wps", "et", "dps", "pages", "numbers", "key", "epub", "rtf",
+];
+pub(crate) const CASE_SYSTEM_DIRS: &[&str] = &[
+    "materials", "evidence", "timeline", "drafts", "notes", "exports", ".zhenguo",
 ];
 const DIRECTORY_ENTRIES_DEFAULT_MAX: usize = 100;
 const DIRECTORY_ENTRIES_HARD_MAX: usize = 5_000;
 const TEXT_RANGE_DEFAULT_LIMIT: u64 = 32768;
 const TEXT_RANGE_HARD_LIMIT: u64 = 1024 * 1024;
 const MAX_DIRECT_TEXT_BYTES: u64 = 32 * 1024 * 1024;
-const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+pub(crate) const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
 const PDF_RANGE_HARD_LIMIT: u64 = 4 * 1024 * 1024;
 const MAX_OFFICE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_ARCHIVE_ENTRIES: usize = 10_000;
@@ -47,6 +55,8 @@ const MAX_EXTRACTED_TEXT_BYTES: usize = 64 * 1024 * 1024;
 #[derive(Default)]
 pub struct AuthorizedCaseRoots {
     roots: Mutex<HashSet<PathBuf>>,
+    external_read_roots: Mutex<HashSet<PathBuf>>,
+    external_write_roots: Mutex<HashSet<PathBuf>>,
 }
 
 impl AuthorizedCaseRoots {
@@ -65,6 +75,40 @@ impl AuthorizedCaseRoots {
             .map_err(|_| "FILE_IO: 案件路径授权状态锁已损坏".to_string())?
             .iter()
             .any(|root| path.starts_with(root)))
+    }
+
+    fn is_case_root(&self, path: &Path) -> Result<bool, String> {
+        Ok(self
+            .roots
+            .lock()
+            .map_err(|_| "FILE_IO: 案件路径授权状态锁已损坏".to_string())?
+            .contains(path))
+    }
+
+    fn allow_external(&self, path: PathBuf, write: bool) -> Result<(), String> {
+        let roots = if write {
+            &self.external_write_roots
+        } else {
+            &self.external_read_roots
+        };
+        roots
+            .lock()
+            .map_err(|_| "FILE_IO: 外部路径授权状态锁已损坏".to_string())?
+            .insert(path);
+        Ok(())
+    }
+
+    fn contains_external(&self, path: &Path, write: bool) -> Result<bool, String> {
+        let roots = if write {
+            &self.external_write_roots
+        } else {
+            &self.external_read_roots
+        };
+        Ok(roots
+            .lock()
+            .map_err(|_| "FILE_IO: 外部路径授权状态锁已损坏".to_string())?
+            .iter()
+            .any(|root| path == root || path.starts_with(root)))
     }
 }
 
@@ -164,41 +208,6 @@ fn validate_case_name(name: &str) -> Result<&str, String> {
     }
 
     Ok(trimmed)
-}
-
-fn is_link_or_reparse(metadata: &fs::Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
-        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    false
-}
-
-fn io_error_code(error: &std::io::Error) -> &'static str {
-    match error.kind() {
-        std::io::ErrorKind::NotFound => "FILE_NOT_FOUND",
-        std::io::ErrorKind::PermissionDenied => "PERMISSION_DENIED",
-        std::io::ErrorKind::AlreadyExists => "FILE_EXISTS",
-        _ => "FILE_IO",
-    }
-}
-
-fn format_io_error(action: &str, path: &Path, error: &std::io::Error) -> String {
-    format!(
-        "{}: {} '{}': {}",
-        io_error_code(error),
-        action,
-        path.display(),
-        error
-    )
 }
 
 fn is_json_path(path: &Path) -> bool {
@@ -448,19 +457,7 @@ pub fn authorize_case_assets(
     authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
     case_path: String,
 ) -> Result<(), String> {
-    let case_root = fs::canonicalize(&case_path).map_err(|error| {
-        format_io_error(
-            "Failed to canonicalize case directory",
-            Path::new(&case_path),
-            &error,
-        )
-    })?;
-    if !case_root.is_dir() {
-        return Err(format!(
-            "FILE_IO: 案件资源授权目标不是目录：'{}'",
-            case_root.display()
-        ));
-    }
+    let case_root = canonicalize_case_root(Path::new(&case_path))?;
     let has_metadata = case_root.join(".zhenguo").join("case.json").is_file();
     let has_legacy_markers =
         case_root.join("drafts").is_dir() && case_root.join("evidence").is_dir();
@@ -483,62 +480,120 @@ pub fn authorize_case_assets(
     authorized_roots.allow(case_root)
 }
 
-fn ensure_path_within(root: &Path, target: &Path) -> Result<(), String> {
-    if target == root || target.starts_with(root) {
-        return Ok(());
-    }
-    Err(format!(
-        "PATH_OUT_OF_CASE: '{}' 不在案件目录 '{}' 内",
-        target.display(),
-        root.display()
-    ))
+#[derive(Clone, Copy)]
+enum AuthorizedPathAccess {
+    Read,
+    Write,
 }
 
-fn closest_existing_parent(path: &Path) -> Result<&Path, String> {
-    let mut current = path.parent();
-    while let Some(parent) = current {
-        if parent.exists() {
-            return Ok(parent);
+fn user_skills_root() -> Option<PathBuf> {
+    let root = dirs::home_dir()?.join(".zhenguo").join("skills");
+    if root.exists() {
+        fs::canonicalize(root).ok()
+    } else {
+        resolve_new_path(&root).ok()
+    }
+}
+
+fn path_is_authorized(
+    authorized_roots: &AuthorizedCaseRoots,
+    path: &Path,
+    access: AuthorizedPathAccess,
+) -> Result<bool, String> {
+    if authorized_roots.contains(path)? {
+        return Ok(true);
+    }
+    if user_skills_root().is_some_and(|root| path == root || path.starts_with(root)) {
+        return Ok(true);
+    }
+    match access {
+        AuthorizedPathAccess::Read => authorized_roots.contains_external(path, false),
+        AuthorizedPathAccess::Write => authorized_roots.contains_external(path, true),
+    }
+}
+
+fn resolve_authorized_path(
+    authorized_roots: &AuthorizedCaseRoots,
+    requested: &Path,
+    access: AuthorizedPathAccess,
+) -> Result<PathBuf, String> {
+    let resolved = if requested.exists() {
+        reject_link_components(requested)?;
+        let metadata = fs::symlink_metadata(requested)
+            .map_err(|error| format_io_error("Failed to inspect path", requested, &error))?;
+        if is_link_or_reparse(&metadata) {
+            return Err(format!(
+                "PATH_OUT_OF_CASE: 拒绝访问符号链接或 junction：'{}'",
+                requested.display()
+            ));
         }
-        current = parent.parent();
+        fs::canonicalize(requested)
+            .map_err(|error| format_io_error("Failed to canonicalize path", requested, &error))?
+    } else if matches!(access, AuthorizedPathAccess::Write) {
+        resolve_new_path(requested)?
+    } else {
+        return Err(format!(
+            "FILE_NOT_FOUND: Path does not exist: '{}'",
+            requested.display()
+        ));
+    };
+
+    if path_is_authorized(authorized_roots, &resolved, access)? {
+        Ok(resolved)
+    } else {
+        Err(format!(
+            "PATH_OUT_OF_CASE: 路径未获得案件或用户选择授权：'{}'",
+            requested.display()
+        ))
+    }
+}
+
+#[tauri::command]
+pub fn authorize_external_path(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+    access: String,
+) -> Result<(), String> {
+    let requested = Path::new(&path);
+    match access.as_str() {
+        "read" => {
+            let resolved = resolve_authorization_target(requested, false)?;
+            authorized_roots.allow_external(resolved, false)
+        }
+        "write" => {
+            let resolved = resolve_authorization_target(requested, true)?;
+            authorized_roots.allow_external(resolved, true)
+        }
+        "readWrite" => {
+            let resolved = resolve_authorization_target(requested, true)?;
+            authorized_roots.allow_external(resolved.clone(), false)?;
+            authorized_roots.allow_external(resolved, true)
+        }
+        _ => Err("MISSING_CONFIG: 外部路径授权 access 必须是 read、write 或 readWrite".to_string()),
+    }
+}
+
+fn resolve_authorization_target(path: &Path, allow_new: bool) -> Result<PathBuf, String> {
+    if path.exists() {
+        reject_link_components(path)?;
+        let metadata = fs::symlink_metadata(path)
+            .map_err(|error| format_io_error("Failed to inspect authorization target", path, &error))?;
+        if is_link_or_reparse(&metadata) {
+            return Err(format!(
+                "PATH_OUT_OF_CASE: 不能授权符号链接或 junction：'{}'",
+                path.display()
+            ));
+        }
+        return fs::canonicalize(path)
+            .map_err(|error| format_io_error("Failed to canonicalize authorization target", path, &error));
+    }
+    if allow_new {
+        return resolve_new_path(path);
     }
     Err(format!(
-        "FILE_IO: 找不到目标路径 '{}' 的已存在父目录",
+        "FILE_NOT_FOUND: 待授权路径不存在：'{}'",
         path.display()
     ))
-}
-
-fn resolve_new_path(path: &Path) -> Result<PathBuf, String> {
-    let existing_parent = closest_existing_parent(path)?;
-    let canonical_parent = fs::canonicalize(existing_parent).map_err(|error| {
-        format!(
-            "FILE_IO: Failed to canonicalize parent '{}': {}",
-            existing_parent.display(),
-            error
-        )
-    })?;
-    let suffix = path.strip_prefix(existing_parent).map_err(|_| {
-        format!(
-            "FILE_IO: Failed to resolve new target path '{}'",
-            path.display()
-        )
-    })?;
-
-    if suffix.components().any(|component| {
-        matches!(
-            component,
-            std::path::Component::ParentDir
-                | std::path::Component::RootDir
-                | std::path::Component::Prefix(_)
-        )
-    }) {
-        return Err(format!(
-            "FILE_IO: 新目标路径包含非法路径片段：'{}'",
-            path.display()
-        ));
-    }
-
-    Ok(canonical_parent.join(suffix))
 }
 
 fn resolve_case_file_target(
@@ -546,55 +601,30 @@ fn resolve_case_file_target(
     path: &str,
     overwrite: bool,
 ) -> Result<(PathBuf, PathBuf), String> {
-    let case_root = fs::canonicalize(case_path).map_err(|error| {
-        format!(
-            "FILE_IO: Failed to canonicalize case root '{}': {}",
-            case_path, error
-        )
-    })?;
     let target = PathBuf::from(path);
 
     if target.exists() {
-        let metadata = fs::symlink_metadata(&target).map_err(|error| {
-            format!(
-                "FILE_IO: Failed to inspect '{}': {}",
-                target.display(),
-                error
-            )
-        })?;
-        if is_link_or_reparse(&metadata) {
-            return Err(format!(
-                "PATH_OUT_OF_CASE: 拒绝写入符号链接或 junction：'{}'",
-                target.display()
-            ));
-        }
         if !overwrite {
             return Err(format!(
                 "FILE_EXISTS: 目标文件已存在：'{}'",
                 target.display()
             ));
         }
-        let canonical_target = fs::canonicalize(&target).map_err(|error| {
-            format!(
-                "FILE_IO: Failed to canonicalize target '{}': {}",
-                target.display(),
-                error
-            )
-        })?;
-        ensure_path_within(&case_root, &canonical_target)?;
-        if !canonical_target.is_file() {
-            return Err(format!("FILE_IO: 目标不是普通文件：'{}'", target.display()));
-        }
-        return Ok((case_root, canonical_target));
+        return resolve_existing_case_path(
+            Path::new(case_path),
+            &target,
+            ExpectedPathKind::File,
+        );
     }
 
     if overwrite {
         return Err(format!(
-            "FILE_IO: 要覆盖的目标文件不存在：'{}'",
+            "FILE_NOT_FOUND: 要覆盖的目标文件不存在：'{}'",
             target.display()
         ));
     }
 
+    let case_root = canonicalize_case_root(Path::new(case_path))?;
     let resolved_target = resolve_new_path(&target)?;
     ensure_path_within(&case_root, &resolved_target)?;
     Ok((case_root, resolved_target))
@@ -629,8 +659,7 @@ fn write_case_bytes(
     atomic_write_bytes(&target, bytes, !overwrite, true)
 }
 
-#[tauri::command]
-pub fn create_case(
+fn create_case_sync(
     parent_dir: String,
     name: String,
     case_number: Option<String>,
@@ -664,15 +693,7 @@ pub fn create_case(
     })?;
 
     let result = (|| -> Result<CreatedCase, String> {
-        for directory in [
-            "materials",
-            "evidence",
-            "timeline",
-            "drafts",
-            "notes",
-            "exports",
-            ".zhenguo",
-        ] {
+        for directory in CASE_SYSTEM_DIRS {
             fs::create_dir(case_path.join(directory)).map_err(|error| {
                 format!(
                     "FILE_IO: Failed to create case directory '{}': {}",
@@ -713,6 +734,27 @@ pub fn create_case(
         let _ = fs::remove_dir_all(&case_path);
     }
     result
+}
+
+#[tauri::command]
+pub fn create_case(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    parent_dir: String,
+    name: String,
+    case_number: Option<String>,
+    case_type: Option<String>,
+) -> Result<CreatedCase, String> {
+    let parent = resolve_authorized_path(
+        &authorized_roots,
+        Path::new(&parent_dir),
+        AuthorizedPathAccess::Write,
+    )?;
+    create_case_sync(
+        parent.to_string_lossy().to_string(),
+        name,
+        case_number,
+        case_type,
+    )
 }
 
 #[tauri::command]
@@ -830,7 +872,7 @@ pub fn read_file(path: String) -> Result<String, String> {
         _ => {
             match decode_text_file(&path) {
                 Ok(content) => Ok(content),
-                Err(error) if error.starts_with("INPUT_TOO_HEAVY:") => Err(error),
+                Err(error) if has_error_code(&error, INPUT_TOO_HEAVY) => Err(error),
                 Err(_) => {
                     let size = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
                     Ok(format!("[Binary file: {} ({:.1} KB)]",
@@ -1049,7 +1091,9 @@ pub fn preprocess_file(path: String) -> Result<String, String> {
 fn legacy_office_conversion_hint(ext: &str) -> String {
     let suggestion = match ext {
         "doc" => "请用 Word 或 WPS 将文件「另存为 .docx」后再试。",
+        "dot" => "请用 Word 或 WPS 将模板文件「另存为 .docx」后再试。",
         "ppt" => "请用 PowerPoint 或 WPS 将文件「另存为 .pptx」后再试。",
+        "pps" => "请用 PowerPoint 或 WPS 将放映文件「另存为 .pptx」后再试。",
         "wps" => "请用 WPS 将文件「另存为 .docx」后再试。",
         "et" => "请用 WPS 将文件「另存为 .xlsx」后再试。",
         "dps" => "请用 WPS 将文件「另存为 .pptx」后再试。",
@@ -1070,32 +1114,8 @@ fn legacy_office_conversion_hint(ext: &str) -> String {
 #[tauri::command]
 pub fn canonicalize_path(path: String) -> Result<String, String> {
     fs::canonicalize(&path)
-        .map(|resolved| normalize_canonical_path(&resolved))
+        .map(|resolved| normalize_path_string(&resolved))
         .map_err(|e| format!("FILE_IO: Failed to canonicalize '{}': {}", path, e))
-}
-
-fn normalize_canonical_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-
-    #[cfg(windows)]
-    {
-        let normalized = raw.replace('\\', "/");
-
-        if let Some(stripped) = normalized.strip_prefix("//?/UNC/") {
-            return format!("//{}", stripped);
-        }
-
-        if let Some(stripped) = normalized.strip_prefix("//?/") {
-            return stripped.to_string();
-        }
-
-        normalized
-    }
-
-    #[cfg(not(windows))]
-    {
-        raw.replace('\\', "/")
-    }
 }
 
 fn cache_root_dir() -> PathBuf {
@@ -1107,10 +1127,12 @@ fn cache_root_dir() -> PathBuf {
 
 fn cache_key_for(original: &Path) -> String {
     let resolved = fs::canonicalize(original).unwrap_or_else(|_| original.to_path_buf());
-    let normalized = normalize_canonical_path(&resolved);
-    let mut hasher = DefaultHasher::new();
-    normalized.hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    let normalized = normalize_path_string(&resolved);
+    Sha256::digest(normalized.as_bytes())
+        .iter()
+        .take(8)
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 fn cache_path_for(original: &Path) -> PathBuf {
@@ -1146,29 +1168,6 @@ fn cache_metadata_path(cache_path: &Path) -> Result<PathBuf, String> {
     Ok(cache_path.with_file_name(metadata_name))
 }
 
-fn is_global_ocr_supported_path(path: &Path) -> bool {
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .map(|ext| ext.to_ascii_lowercase())
-        .map(|ext| {
-            matches!(
-                ext.as_str(),
-                "pdf"
-                    | "docx"
-                    | "pptx"
-                    | "xlsx"
-                    | "xls"
-                    | "odt"
-                    | "ods"
-                    | "odp"
-                    | "jpg"
-                    | "jpeg"
-                    | "png"
-            )
-        })
-        .unwrap_or(false)
-}
-
 fn find_case_root(path: &Path) -> Option<PathBuf> {
     let start = if path.is_dir() { path } else { path.parent()? };
 
@@ -1178,54 +1177,16 @@ fn find_case_root(path: &Path) -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
-fn case_relative_path(case_root: &Path, target_path: &Path) -> Option<String> {
-    let relative = target_path.strip_prefix(case_root).ok()?;
-    if relative.as_os_str().is_empty() {
-        return None;
-    }
-
-    let first_component = relative.components().next()?.as_os_str().to_string_lossy();
-    if first_component == ".zhenguo" {
-        return None;
-    }
-
-    Some(relative.to_string_lossy().replace('\\', "/"))
-}
-
-fn build_global_ocr_cache_path_for_target(case_root: &Path, target_path: &Path) -> Option<PathBuf> {
-    let relative = case_relative_path(case_root, target_path)?;
-    Some(
-        case_root
-            .join(".zhenguo")
-            .join("ocr")
-            .join(format!("{relative}.txt")),
-    )
-}
-
-fn build_global_ocr_cache_dir_for_target(case_root: &Path, target_path: &Path) -> Option<PathBuf> {
-    let relative = case_relative_path(case_root, target_path)?;
-    Some(case_root.join(".zhenguo").join("ocr").join(relative))
-}
-
 fn cleanup_global_ocr_cache_for_deleted_path(target_path: &Path, deleted_dir: bool) {
     let Some(case_root) = find_case_root(target_path) else {
         return;
     };
 
     if deleted_dir {
-        if let Some(cache_dir) = build_global_ocr_cache_dir_for_target(&case_root, target_path) {
-            let _ = fs::remove_dir_all(cache_dir);
-        }
+        crate::commands::ocr_cache::remove_cache_for_directory(&case_root, target_path);
         return;
     }
-
-    if !is_global_ocr_supported_path(target_path) {
-        return;
-    }
-
-    if let Some(cache_path) = build_global_ocr_cache_path_for_target(&case_root, target_path) {
-        let _ = fs::remove_file(cache_path);
-    }
+    crate::commands::ocr_cache::remove_cache_for_source(&case_root, target_path);
 }
 
 fn read_cache(original: &Path) -> Option<String> {
@@ -1268,7 +1229,7 @@ mod tests {
     #[test]
     fn create_case_includes_timeline_workspace_directory() {
         let parent = tempdir().expect("case parent");
-        let created = create_case(
+        let created = create_case_sync(
             parent.path().to_string_lossy().to_string(),
             "timeline-case".to_string(),
             None,
@@ -1318,9 +1279,16 @@ mod tests {
         }
         let deepest_file = nested.join("deep.txt");
         fs::write(&deepest_file, b"deep content").expect("seed deepest file");
-        let deepest_path = deepest_file.to_string_lossy().to_string();
+        let deepest_path = normalize_path_string(
+            &fs::canonicalize(&deepest_file).expect("canonical deepest file"),
+        );
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow(fs::canonicalize(directory.path()).expect("canonical directory"))
+            .expect("authorize directory");
 
-        let result = list_directory_entries(
+        let result = list_directory_entries_sync(
+            &roots,
             directory.path().to_string_lossy().to_string(),
             Some(true),
             Some(5_000),
@@ -1390,6 +1358,106 @@ mod tests {
         assert!(!roots
             .contains(&fs::canonicalize(&outside_path).expect("canonical outside"))
             .expect("check outside"));
+    }
+
+    #[test]
+    fn guarded_file_commands_share_case_and_external_authorization_boundaries() {
+        let case_directory = tempdir().expect("case dir");
+        let outside_directory = tempdir().expect("outside dir");
+        let inside_file = case_directory.path().join("inside.txt");
+        let outside_file = outside_directory.path().join("outside.txt");
+        fs::write(&inside_file, b"inside").expect("inside file");
+        fs::write(&outside_file, b"outside").expect("outside file");
+
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow(fs::canonicalize(case_directory.path()).expect("canonical case"))
+            .expect("authorize case");
+
+        assert!(resolve_authorized_path(&roots, &inside_file, AuthorizedPathAccess::Read).is_ok());
+        assert!(resolve_authorized_path(
+            &roots,
+            &case_directory.path().join("new").join("draft.md"),
+            AuthorizedPathAccess::Write,
+        )
+        .is_ok());
+        assert!(resolve_authorized_path(&roots, &outside_file, AuthorizedPathAccess::Read)
+            .expect_err("outside read")
+            .starts_with("PATH_OUT_OF_CASE:"));
+        assert!(resolve_authorized_path(
+            &roots,
+            &outside_directory.path().join("new.md"),
+            AuthorizedPathAccess::Write,
+        )
+        .expect_err("outside write")
+        .starts_with("PATH_OUT_OF_CASE:"));
+
+        let canonical_outside = fs::canonicalize(outside_directory.path()).expect("canonical outside");
+        roots
+            .allow_external(canonical_outside.clone(), false)
+            .expect("authorize external read");
+        assert!(resolve_authorized_path(&roots, &outside_file, AuthorizedPathAccess::Read).is_ok());
+        assert!(resolve_authorized_path(
+            &roots,
+            &outside_directory.path().join("still-read-only.md"),
+            AuthorizedPathAccess::Write,
+        )
+        .expect_err("read-only authorization")
+        .starts_with("PATH_OUT_OF_CASE:"));
+
+        roots
+            .allow_external(canonical_outside, true)
+            .expect("authorize external write");
+        assert!(resolve_authorized_path(
+            &roots,
+            &outside_directory.path().join("export.pdf"),
+            AuthorizedPathAccess::Write,
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn guarded_new_paths_reject_parent_traversal_and_case_root_deletion() {
+        let case_directory = tempdir().expect("case dir");
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow(fs::canonicalize(case_directory.path()).expect("canonical case"))
+            .expect("authorize case");
+
+        let traversal = case_directory.path().join("drafts").join("..").join("..").join("escape.md");
+        assert!(resolve_authorized_path(&roots, &traversal, AuthorizedPathAccess::Write)
+            .expect_err("parent traversal")
+            .starts_with("PATH_OUT_OF_CASE:"));
+
+        assert!(delete_file_sync(&roots, case_directory.path().to_string_lossy().to_string())
+            .expect_err("case root deletion")
+            .starts_with("PATH_OUT_OF_CASE:"));
+        assert!(case_directory.path().exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn guarded_commands_reject_symlink_components_even_when_the_target_is_inside() {
+        use std::os::unix::fs::symlink;
+
+        let case_directory = tempdir().expect("case dir");
+        let inside_directory = case_directory.path().join("inside");
+        fs::create_dir(&inside_directory).expect("inside directory");
+        fs::write(inside_directory.join("file.txt"), b"inside").expect("inside file");
+        let link = case_directory.path().join("linked");
+        symlink(&inside_directory, &link).expect("symlink");
+
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow(fs::canonicalize(case_directory.path()).expect("canonical case"))
+            .expect("authorize case");
+        assert!(resolve_authorized_path(
+            &roots,
+            &link.join("file.txt"),
+            AuthorizedPathAccess::Read,
+        )
+        .expect_err("symlink component")
+        .starts_with("PATH_OUT_OF_CASE:"));
     }
 
     #[cfg(unix)]
@@ -1472,9 +1540,13 @@ mod tests {
     fn delete_missing_path_has_a_structured_not_found_error() {
         let directory = tempdir().expect("temp dir");
         let missing = directory.path().join("missing.json");
+        let roots = AuthorizedCaseRoots::default();
+        roots
+            .allow(fs::canonicalize(directory.path()).expect("canonical directory"))
+            .expect("authorize directory");
 
-        let error =
-            delete_file(missing.to_string_lossy().to_string()).expect_err("missing path must fail");
+        let error = delete_file_sync(&roots, missing.to_string_lossy().to_string())
+            .expect_err("missing path must fail");
 
         assert!(error.starts_with("FILE_NOT_FOUND:"));
     }
@@ -2124,25 +2196,36 @@ fn extract_odf_text(archive: &mut zip::ZipArchive<fs::File>) -> Result<String, S
 }
 
 #[tauri::command]
-pub fn write_file(path: String, contents: String) -> Result<(), String> {
-    atomic_write_bytes(Path::new(&path), contents.as_bytes(), false, true)
+pub fn write_file(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+    contents: String,
+) -> Result<(), String> {
+    let target = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
+    atomic_write_bytes(&target, contents.as_bytes(), false, true)
 }
 
 #[tauri::command]
-pub fn write_file_bytes(path: String, data: String) -> Result<(), String> {
+pub fn write_file_bytes(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+    data: String,
+) -> Result<(), String> {
     use base64::{engine::general_purpose::STANDARD, Engine as _};
     let bytes = STANDARD
         .decode(&data)
         .map_err(|e| format!("FILE_IO: Base64 decode error: {}", e))?;
-    atomic_write_bytes(Path::new(&path), &bytes, false, true)
+    let target = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
+    atomic_write_bytes(&target, &bytes, false, true)
 }
 
 #[tauri::command]
-pub fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
-    let p = Path::new(&path);
-    if !p.exists() {
-        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
-    }
+pub fn list_directory(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<Vec<FileNode>, String> {
+    let resolved = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Read)?;
+    let p = resolved.as_path();
     if !p.is_dir() {
         return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
     }
@@ -2152,15 +2235,30 @@ pub fn list_directory(path: String) -> Result<Vec<FileNode>, String> {
 
 #[tauri::command]
 pub fn list_directory_entries(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
     path: String,
     recursive: Option<bool>,
     max_entries: Option<usize>,
     max_depth: Option<usize>,
 ) -> Result<DirectoryEntriesResult, String> {
-    let p = Path::new(&path);
-    if !p.exists() {
-        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
-    }
+    list_directory_entries_sync(
+        &authorized_roots,
+        path,
+        recursive,
+        max_entries,
+        max_depth,
+    )
+}
+
+fn list_directory_entries_sync(
+    authorized_roots: &AuthorizedCaseRoots,
+    path: String,
+    recursive: Option<bool>,
+    max_entries: Option<usize>,
+    max_depth: Option<usize>,
+) -> Result<DirectoryEntriesResult, String> {
+    let resolved = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Read)?;
+    let p = resolved.as_path();
     if !p.is_dir() {
         return Err(format!("FILE_IO: Path is not a directory: '{}'", path));
     }
@@ -2221,7 +2319,7 @@ impl DirectoryEntryCollector {
             }
             Err(error) => {
                 self.issues.push(DirectoryEntryIssue {
-                    path: dir.to_string_lossy().to_string(),
+                    path: normalize_path_string(dir),
                     message: format!("无法读取目录：{}", error),
                 });
                 return Ok(());
@@ -2232,7 +2330,7 @@ impl DirectoryEntryCollector {
                 Ok(value) => Some(value),
                 Err(error) => {
                     self.issues.push(DirectoryEntryIssue {
-                        path: dir.to_string_lossy().to_string(),
+                        path: normalize_path_string(dir),
                         message: format!("无法读取目录项：{}", error),
                     });
                     None
@@ -2263,7 +2361,7 @@ impl DirectoryEntryCollector {
                 Ok(value) => value,
                 Err(error) => {
                     self.issues.push(DirectoryEntryIssue {
-                        path: entry_path.to_string_lossy().to_string(),
+                        path: normalize_path_string(&entry_path),
                         message: format!("无法读取文件类型：{}", error),
                     });
                     continue;
@@ -2273,7 +2371,7 @@ impl DirectoryEntryCollector {
                 Ok(value) => value,
                 Err(error) => {
                     self.issues.push(DirectoryEntryIssue {
-                        path: entry_path.to_string_lossy().to_string(),
+                        path: normalize_path_string(&entry_path),
                         message: format!("无法读取文件元数据：{}", error),
                     });
                     continue;
@@ -2291,7 +2389,7 @@ impl DirectoryEntryCollector {
             if self.nodes.len() < self.max_entries {
                 self.nodes.push(FileNode {
                     name,
-                    path: entry_path.to_string_lossy().to_string(),
+                    path: normalize_path_string(&entry_path),
                     is_dir,
                     size,
                     modified_ns,
@@ -2323,7 +2421,7 @@ pub fn read_text_file_range(
 ) -> Result<TextFileRangeResult, String> {
     let p = Path::new(&path);
     if !p.exists() {
-        return Err(format!("FILE_IO: Path does not exist: '{}'", path));
+        return Err(format!("FILE_NOT_FOUND: Path does not exist: '{}'", path));
     }
     if !p.is_file() {
         return Err(format!("FILE_IO: Path is not a file: '{}'", path));
@@ -2447,7 +2545,7 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
             continue;
         }
         let name = entry.file_name().to_str().unwrap_or("").to_string();
-        let path_str = entry_path.to_string_lossy().to_string();
+        let path_str = normalize_path_string(&entry_path);
         let is_dir = file_type.is_dir();
         let size = if is_dir {
             None
@@ -2484,13 +2582,22 @@ fn build_tree(dir: &Path, depth: usize, max_depth: usize) -> Result<Vec<FileNode
 }
 
 #[tauri::command]
-pub fn copy_file(source: String, destination: String) -> Result<(), String> {
-    let dest = Path::new(&destination);
+pub fn copy_file(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    source: String,
+    destination: String,
+) -> Result<(), String> {
+    let source_path = resolve_authorized_path(&authorized_roots, Path::new(&source), AuthorizedPathAccess::Read)?;
+    if !source_path.is_file() {
+        return Err(format!("FILE_IO: 复制源不是普通文件：'{}'", source));
+    }
+    let destination_path = resolve_authorized_path(&authorized_roots, Path::new(&destination), AuthorizedPathAccess::Write)?;
+    let dest = destination_path.as_path();
     if let Some(parent) = dest.parent() {
         fs::create_dir_all(parent)
             .map_err(|e| format!("FILE_IO: Failed to create parent dirs: {}", e))?;
     }
-    fs::copy(&source, &destination).map_err(|e| {
+    fs::copy(&source_path, &destination_path).map_err(|e| {
         format!(
             "FILE_IO: Failed to copy '{}' to '{}': {}",
             source, destination, e
@@ -2502,9 +2609,15 @@ pub fn copy_file(source: String, destination: String) -> Result<(), String> {
 /// Recursively copy a directory, preserving structure.
 /// Returns list of copied file paths (destination paths).
 #[tauri::command]
-pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>, String> {
-    let src = Path::new(&source);
-    let dest = Path::new(&destination);
+pub fn copy_directory(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    source: String,
+    destination: String,
+) -> Result<Vec<String>, String> {
+    let canonical_source = resolve_authorized_path(&authorized_roots, Path::new(&source), AuthorizedPathAccess::Read)?;
+    let resolved_destination = resolve_authorized_path(&authorized_roots, Path::new(&destination), AuthorizedPathAccess::Write)?;
+    let src = canonical_source.as_path();
+    let dest = resolved_destination.as_path();
 
     let source_metadata = fs::symlink_metadata(src)
         .map_err(|error| format!("FILE_IO: Failed to inspect '{}': {}", source, error))?;
@@ -2521,9 +2634,6 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
         return Err(format!("FILE_EXISTS: 目标目录已存在：'{}'", destination));
     }
 
-    let canonical_source = fs::canonicalize(src)
-        .map_err(|error| format!("FILE_IO: Failed to canonicalize '{}': {}", source, error))?;
-    let resolved_destination = resolve_new_path(dest)?;
     if resolved_destination == canonical_source
         || resolved_destination.starts_with(&canonical_source)
         || canonical_source.starts_with(&resolved_destination)
@@ -2572,7 +2682,7 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
             } else if file_type.is_file() {
                 fs::copy(&path, &dest_path)
                     .map_err(|e| format!("FILE_IO: Failed to copy '{}': {}", path.display(), e))?;
-                files.push(dest_path.to_string_lossy().to_string());
+                files.push(normalize_path_string(&dest_path));
             }
         }
         Ok(())
@@ -2588,8 +2698,22 @@ pub fn copy_directory(source: String, destination: String) -> Result<Vec<String>
 }
 
 #[tauri::command]
-pub fn delete_file(path: String) -> Result<(), String> {
-    let p = Path::new(&path);
+pub fn delete_file(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<(), String> {
+    delete_file_sync(&authorized_roots, path)
+}
+
+fn delete_file_sync(
+    authorized_roots: &AuthorizedCaseRoots,
+    path: String,
+) -> Result<(), String> {
+    let resolved = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
+    if authorized_roots.is_case_root(&resolved)? || user_skills_root().as_deref() == Some(resolved.as_path()) {
+        return Err(format!("PATH_OUT_OF_CASE: 拒绝删除授权根目录：'{}'", path));
+    }
+    let p = resolved.as_path();
     let metadata = fs::symlink_metadata(p)
         .map_err(|error| format_io_error("Failed to inspect before deleting", p, &error))?;
 
@@ -2606,7 +2730,11 @@ pub fn delete_file(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn create_directory(path: String) -> Result<(), String> {
-    fs::create_dir_all(&path)
+pub fn create_directory(
+    authorized_roots: tauri::State<'_, AuthorizedCaseRoots>,
+    path: String,
+) -> Result<(), String> {
+    let target = resolve_authorized_path(&authorized_roots, Path::new(&path), AuthorizedPathAccess::Write)?;
+    fs::create_dir_all(&target)
         .map_err(|e| format!("FILE_IO: Failed to create directory '{}': {}", path, e))
 }

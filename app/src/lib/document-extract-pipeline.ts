@@ -7,6 +7,7 @@ import {
 } from "@/commands/fs"
 import type { OcrConfig } from "@/hooks/use-llm-config-for-ocr"
 import {
+  CANCELLED_MESSAGE,
   createAppError,
   isLegacyOfficeExtension,
   toAppError,
@@ -31,7 +32,11 @@ import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { getFileName, relativePath } from "@/lib/path-utils"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { getModelOutputTokenLimit } from "@/lib/llm-context-budget"
-import { buildLongDocumentChunks, runLongDocumentTask } from "@/lib/long-document"
+import {
+  buildLongDocumentChunks,
+  isRetryableLongDocumentError,
+  runLongDocumentTask,
+} from "@/lib/long-document"
 import {
   isMarkdownTableDivider,
   parseMarkdownTableRow,
@@ -90,14 +95,29 @@ interface OrganizedDocumentTextResult {
 }
 
 interface OrganizedMarkdownCoverageFailure {
+  rawSourceLength: number
   sourceLength: number
   organizedLength: number
   ratio: number
+  sourceType: "html-table" | "markdown-table" | "text"
+}
+
+class DocumentCoverageRetryError extends Error {
+  constructor(
+    readonly failure: OrganizedMarkdownCoverageFailure,
+    readonly chunkIndex: number,
+    readonly totalChunks: number,
+  ) {
+    super(
+      `第 ${chunkIndex + 1}/${totalChunks} 段模型整理结果未通过完整性检查：${formatCoverageFailure(failure)}。`,
+    )
+    this.name = "DocumentCoverageRetryError"
+  }
 }
 
 function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) {
-    throw createAppError("ABORTED", "操作已取消。")
+    throw createAppError("ABORTED", CANCELLED_MESSAGE)
   }
 }
 
@@ -150,6 +170,36 @@ function normalizeCoverageFragment(text: string): string {
     .replace(/\s+/g, "")
 }
 
+function getHtmlTableCoverage(text: string): {
+  remainingText: string
+  length: number
+  found: boolean
+} {
+  let length = 0
+  let found = false
+  const remainingText = text.replace(/<table\b[^>]*>[\s\S]*?<\/table>/gi, (table) => {
+    found = true
+    const rows = [...table.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
+    if (rows.length === 0) {
+      length += normalizeCoverageFragment(stripCoverageMarkup(table)).length
+      return ""
+    }
+    for (const row of rows) {
+      const rowHtml = row[1] ?? ""
+      const cells = [...rowHtml.matchAll(/<t[dh]\b[^>]*>([\s\S]*?)<\/t[dh]>/gi)]
+        .map((cell) => normalizeCoverageFragment(stripCoverageMarkup(cell[1] ?? "")))
+        .filter(Boolean)
+      if (cells.length === 0) {
+        length += normalizeCoverageFragment(stripCoverageMarkup(rowHtml)).length
+        continue
+      }
+      length += [...new Set(cells)].join("").length
+    }
+    return ""
+  })
+  return { remainingText, length, found }
+}
+
 function getCoverageTextLength(text: string): number {
   // GLM OCR commonly returns HTML tables, while Baidu document parsing may
   // return Markdown tables whose merged-cell text is repeated in every
@@ -157,7 +207,8 @@ function getCoverageTextLength(text: string): number {
   // count identical non-empty cells once per row so valid table cleanup does
   // not look like content loss. This normalization is for validation only;
   // the OCR source itself remains untouched.
-  return stripCoverageMarkup(text)
+  const htmlCoverage = getHtmlTableCoverage(text)
+  return htmlCoverage.length + stripCoverageMarkup(htmlCoverage.remainingText)
     .split(/\r?\n/)
     .reduce((total, line) => {
       if (isMarkdownTableDivider(line)) {
@@ -182,6 +233,7 @@ function getOrganizedMarkdownCoverageFailure(
   sourceText: string,
   organizedMarkdown: string,
 ): OrganizedMarkdownCoverageFailure | null {
+  const rawSourceLength = normalizeCoverageFragment(stripCoverageMarkup(sourceText)).length
   const sourceLength = getCoverageTextLength(sourceText)
   if (sourceLength < ORGANIZED_MARKDOWN_MIN_CHECK_CHARS) {
     return null
@@ -194,15 +246,44 @@ function getOrganizedMarkdownCoverageFailure(
   }
 
   return {
+    rawSourceLength,
     sourceLength,
     organizedLength,
     ratio,
+    sourceType: /<table\b/i.test(sourceText)
+      ? "html-table"
+      : sourceText.split(/\r?\n/).some((line) => parseMarkdownTableRow(line) !== null)
+        ? "markdown-table"
+        : "text",
   }
 }
 
 function formatCoverageFailure(failure: OrganizedMarkdownCoverageFailure): string {
   const percentage = (failure.ratio * 100).toFixed(1).replace(/\.0$/, "")
-  return `表格感知覆盖率 ${percentage}%（整理结果 ${failure.organizedLength} 字 / 原文基准 ${failure.sourceLength} 字）`
+  const sourceType = failure.sourceType === "html-table"
+    ? "HTML 表格"
+    : failure.sourceType === "markdown-table"
+      ? "Markdown 表格"
+      : "普通文本"
+  return `表格感知覆盖率 ${percentage}%（整理结果 ${failure.organizedLength} 字 / 原文基准 ${failure.sourceLength} 字；原始可见文本 ${failure.rawSourceLength} 字；来源：${sourceType}）`
+}
+
+function appendCoverageRetryInstruction(
+  messages: ChatMessage[],
+  failure: OrganizedMarkdownCoverageFailure,
+): ChatMessage[] {
+  const percentage = (failure.ratio * 100).toFixed(1).replace(/\.0$/, "")
+  return [
+    ...messages,
+    {
+      role: "user",
+      content: [
+        "上一次整理未通过完整性检查，请重新整理同一段原文。",
+        `上次输出仅覆盖 ${percentage}%（${failure.organizedLength} 字 / 基准 ${failure.sourceLength} 字）。`,
+        "本次必须逐字完整保留全部问答、日期、金额、主体、表格和段落，禁止概括、合并、省略或用省略号代替原文。",
+      ].join("\n"),
+    },
+  ]
 }
 
 function getOrganizerLabel(config: LlmConfig): string {
@@ -375,19 +456,24 @@ async function organizeDocumentChunk(
   totalChunks: number,
   config: LlmConfig,
   signal: AbortSignal,
+  attempt: number,
+  previousCoverageFailure?: OrganizedMarkdownCoverageFailure,
   onProgress?: (message: string) => void,
 ): Promise<string> {
   const organizerLabel = getOrganizerLabel(config)
   onProgress?.(
     `正在整理当前第 ${chunkIndex + 1}/${totalChunks} 段 · 模型：${organizerLabel}...`,
   )
+  const baseMessages = buildDocumentOrganizationMessages(fileLabel, sourceText, {
+    index: chunkIndex + 1,
+    total: totalChunks,
+  })
   const organized = normalizeOrganizedDocumentMarkdown(
     await collectModelResponse(
       config,
-      buildDocumentOrganizationMessages(fileLabel, sourceText, {
-        index: chunkIndex + 1,
-        total: totalChunks,
-      }),
+      previousCoverageFailure
+        ? appendCoverageRetryInstruction(baseMessages, previousCoverageFailure)
+        : baseMessages,
       signal,
     ),
   )
@@ -401,9 +487,15 @@ async function organizeDocumentChunk(
 
   const coverageFailure = getOrganizedMarkdownCoverageFailure(sourceText, organized)
   if (coverageFailure) {
+    if (attempt < 2) {
+      onProgress?.(
+        `第 ${chunkIndex + 1}/${totalChunks} 段覆盖率不足，正在强化完整保留要求后重试 1 次...`,
+      )
+      throw new DocumentCoverageRetryError(coverageFailure, chunkIndex, totalChunks)
+    }
     throw createAppError(
       "UPSTREAM_FAILURE",
-      `第 ${chunkIndex + 1}/${totalChunks} 段模型整理结果未通过完整性检查：${formatCoverageFailure(coverageFailure)}。`,
+      `第 ${chunkIndex + 1}/${totalChunks} 段模型整理结果未通过完整性检查（已重试 1 次）：${formatCoverageFailure(coverageFailure)}。`,
       { hint: "请重试一次；若结果仍明显偏短，请核对完整 OCR 原文。" },
     )
   }
@@ -421,6 +513,7 @@ async function organizeDocumentText(
   let completedChunks = 0
   const organizerLabel = getOrganizerLabel(config)
   const chunkOptions = getOrganizationChunkOptions(config)
+  const coverageFailures = new Map<number, OrganizedMarkdownCoverageFailure>()
   try {
     const markdown = await runLongDocumentTask({
       text: sourceText,
@@ -437,20 +530,36 @@ async function organizeDocumentText(
       ),
       processChunk: async (chunk, context) => {
         throwIfAborted(context.signal)
-        const organized = await organizeDocumentChunk(
-          chunk.text,
-          fileLabel,
-          chunk.index,
-          context.totalChunks,
-          config,
-          context.signal,
-          onProgress,
-        )
+        let organized: string
+        try {
+          organized = await organizeDocumentChunk(
+            chunk.text,
+            fileLabel,
+            chunk.index,
+            context.totalChunks,
+            config,
+            context.signal,
+            context.attempt,
+            coverageFailures.get(chunk.index),
+            onProgress,
+          )
+        } catch (error) {
+          if (error instanceof DocumentCoverageRetryError) {
+            coverageFailures.set(chunk.index, error.failure)
+          }
+          throw error
+        }
+        coverageFailures.delete(chunk.index)
         completedChunks += 1
         onProgress?.(`正在整理 ${completedChunks}/${context.totalChunks} 段...`)
         return organized
       },
       merge: (results) => normalizeOrganizedDocumentMarkdown(results.join("\n\n")),
+      shouldRetry: (error) => (
+        error instanceof DocumentCoverageRetryError
+        || isRetryableLongDocumentError(error)
+      ),
+      getRetryDelayMs: (error) => error instanceof DocumentCoverageRetryError ? 0 : 2_000,
     })
 
     return {

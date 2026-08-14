@@ -2,8 +2,10 @@ import { invoke } from "@tauri-apps/api/core"
 import { listen, type UnlistenFn } from "@tauri-apps/api/event"
 import type { Case, CaseMetadata, FileNode } from "@/types/case"
 import type { CaseImportTarget } from "@/lib/material-import"
-import { createAppError, isFileNotFoundError } from "@/lib/app-error"
+import { CANCELLED_MESSAGE, createAppError, isFileNotFoundError } from "@/lib/app-error"
 import { basename, dirname, joinPath, normalizePath } from "@/lib/path-utils"
+import { createRequestId } from "@/lib/request-id"
+import contractSnapshots from "../../contract-snapshots.json"
 
 export async function readFile(path: string): Promise<string> {
   return invoke<string>("read_file", { path })
@@ -156,8 +158,8 @@ export async function listDirectoryEntries(
   return invoke<DirectoryEntriesResult>("list_directory_entries", {
     path,
     recursive: options.recursive,
-    max_entries: options.maxEntries,
-    max_depth: options.maxDepth,
+    maxEntries: options.maxEntries,
+    maxDepth: options.maxDepth,
   })
 }
 
@@ -167,6 +169,13 @@ export async function canonicalizePath(path: string): Promise<string> {
 
 export async function authorizeCaseAssets(casePath: string): Promise<void> {
   return invoke<void>("authorize_case_assets", { casePath })
+}
+
+export async function authorizeExternalPath(
+  path: string,
+  access: "read" | "write" | "readWrite",
+): Promise<void> {
+  return invoke<void>("authorize_external_path", { path, access })
 }
 
 export interface TextFileRangeResult {
@@ -225,10 +234,6 @@ export interface SearchInDirectoryOptions {
   onProgress?: (message: string) => void
 }
 
-function createSearchRequestId(): string {
-  return `search_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
-}
-
 export async function cancelSearchRequest(requestId: string): Promise<void> {
   await invoke<void>("cancel_search_request", { requestId })
 }
@@ -241,7 +246,7 @@ export async function searchInDirectory(
   casePath?: string,
   options: SearchInDirectoryOptions = {},
 ): Promise<SearchDirectoryResult> {
-  const requestId = options.signal || options.onProgress ? createSearchRequestId() : undefined
+  const requestId = options.signal || options.onProgress ? createRequestId("search") : undefined
   let unlisten: UnlistenFn | null = null
 
   if (requestId && options.onProgress) {
@@ -258,7 +263,7 @@ export async function searchInDirectory(
 
   if (options.signal?.aborted) {
     unlisten?.()
-    throw createAppError("ABORTED", "操作已取消。")
+    throw createAppError("ABORTED", CANCELLED_MESSAGE)
   }
 
   let settled = false
@@ -330,7 +335,8 @@ export async function createDirectory(path: string): Promise<void> {
   return invoke<void>("create_directory", { path })
 }
 
-const CASE_SYSTEM_DIRS = ["materials", "evidence", "timeline", "drafts", "notes", "exports"] as const
+export const CASE_SYSTEM_DIRS = contractSnapshots.caseSystemDirectories
+  .filter((directory) => directory !== ".zhenguo")
 const CASE_WORKSPACE_MARKER_DIRS = ["drafts", "evidence"] as const
 
 function normalizeCasePath(path: string): string {
@@ -412,6 +418,7 @@ export async function createCase(
   caseNumber?: string,
   caseType?: string,
 ): Promise<Case> {
+  await authorizeExternalPath(parentDir, "readWrite")
   const created = await invoke<Case>("create_case", {
     parentDir,
     name,
@@ -428,6 +435,7 @@ export async function createCase(
 
 export async function openCase(path: string): Promise<Case> {
   const normalizedPath = normalizeCasePath(path)
+  await authorizeExternalPath(normalizedPath, "read")
   const entries = await listDirectory(normalizedPath)
   const metadataPath = `${normalizedPath}/.zhenguo/case.json`
   const metadata = await readCaseMetadata(metadataPath)
@@ -509,6 +517,7 @@ export async function importMaterial(
   sourceFile: string,
   target: CaseImportTarget = "materials",
 ): Promise<string> {
+  await authorizeExternalPath(sourceFile, "read")
   const destination = joinPath(casePath, target, basename(sourceFile))
   await copyFile(sourceFile, destination)
   return destination
@@ -519,6 +528,7 @@ export async function importMaterialDirectory(
   sourceDirectory: string,
   target: CaseImportTarget = "materials",
 ): Promise<string[]> {
+  await authorizeExternalPath(sourceDirectory, "read")
   const destination = joinPath(casePath, target, basename(sourceDirectory))
   return copyDirectory(sourceDirectory, destination)
 }

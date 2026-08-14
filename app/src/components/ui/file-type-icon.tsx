@@ -1,5 +1,6 @@
 import { File, FileSpreadsheet, FileText, Image, Presentation } from "lucide-react"
 import { cn } from "@/lib/utils"
+import { getFileExtension } from "@/lib/path-utils"
 
 interface FileTypeIconProps {
   filePath: string
@@ -22,7 +23,7 @@ const SPREADSHEET_EXTENSIONS = new Set(["xls", "xlsx", "ods", "numbers", "csv", 
 const PRESENTATION_EXTENSIONS = new Set(["ppt", "pptx", "odp", "key"])
 
 export function getFileTypeIconKind(filePath: string): FileTypeIconKind {
-  const extension = filePath.split(".").pop()?.toLowerCase() ?? ""
+  const extension = getFileExtension(filePath)
   if (extension === "pdf") return "pdf"
   if (WORD_EXTENSIONS.has(extension)) return "word"
   if (SPREADSHEET_EXTENSIONS.has(extension)) return "spreadsheet"

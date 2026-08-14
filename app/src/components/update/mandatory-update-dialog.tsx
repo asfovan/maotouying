@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
 import { downloadAndInstall, type AvailableUpdate } from "@/lib/updater"
 import { useUpdateStore, type UpdateState } from "@/stores/update-store"
+import { formatDownloadSize } from "@/lib/ai-tools/shared/common"
 
 export function MandatoryUpdateDialog() {
   const state = useUpdateStore((s) => s.state)
@@ -231,18 +232,4 @@ function getMandatoryAvailable(state: UpdateState): AvailableUpdate | null {
 
 function formatError(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
-}
-
-function formatDownloadSize(downloaded: number, total: number): string {
-  const downloadedMB = formatMB(downloaded)
-
-  if (total > 0) {
-    return `${downloadedMB} MB / ${formatMB(total)} MB`
-  }
-
-  return `${downloadedMB} MB / 未知大小`
-}
-
-function formatMB(bytes: number): string {
-  return (bytes / 1024 / 1024).toFixed(1)
 }

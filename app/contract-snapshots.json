@@ -1,0 +1,108 @@
+{
+  "rustErrorCodes": [
+    "ABORTED",
+    "FILE_CONFLICT",
+    "FILE_EXISTS",
+    "FILE_IO",
+    "FILE_NOT_FOUND",
+    "INPUT_TOO_HEAVY",
+    "INVALID_ARGUMENT",
+    "INVALID_CASE_NAME",
+    "INVALID_PAGE_RANGE",
+    "INVALID_PAYMENT_SESSION",
+    "INVALID_PKULAW_ACCESS_TOKEN",
+    "INVALID_PKULAW_PROBE_REQUEST",
+    "INVALID_PKULAW_TOOL_ARGUMENTS",
+    "MISSING_API_KEY",
+    "MISSING_CONFIG",
+    "MISSING_PKULAW_ACCESS_TOKEN",
+    "PATH_OUT_OF_CASE",
+    "PAYMENT_WINDOW_ACCESS_DENIED",
+    "PAYMENT_WINDOW_CLOSE_FAILED",
+    "PAYMENT_WINDOW_OPEN_FAILED",
+    "PAYMENT_WINDOW_SESSION_MISMATCH",
+    "PAYMENT_WINDOW_STATE_POISONED",
+    "PERMISSION_DENIED",
+    "PKULAW_CALL_STATE_POISONED",
+    "PKULAW_CANCELLED",
+    "PKULAW_FORBIDDEN",
+    "PKULAW_NETWORK_ERROR",
+    "PKULAW_NOT_FOUND",
+    "PKULAW_PROBE_STATE_POISONED",
+    "PKULAW_PROTOCOL_ERROR",
+    "PKULAW_RATE_LIMITED",
+    "PKULAW_RESPONSE_TOO_LARGE",
+    "PKULAW_SERVER_ERROR",
+    "PKULAW_TIMEOUT",
+    "PKULAW_TOOL_ARGUMENTS_TOO_LARGE",
+    "PKULAW_UNAUTHORIZED",
+    "PKULAW_UNAVAILABLE",
+    "UNKNOWN_PKULAW_SERVICE",
+    "UNKNOWN_PKULAW_TOOL",
+    "UNSUPPORTED_FORMAT",
+    "UNSUPPORTED_PLATFORM",
+    "UPSTREAM_FAILURE",
+    "WORKFLOW_ENTITLEMENT_ALGORITHM",
+    "WORKFLOW_ENTITLEMENT_AUDIENCE",
+    "WORKFLOW_ENTITLEMENT_CLOCK",
+    "WORKFLOW_ENTITLEMENT_DURATION",
+    "WORKFLOW_ENTITLEMENT_EXPIRED",
+    "WORKFLOW_ENTITLEMENT_INVALID",
+    "WORKFLOW_ENTITLEMENT_ISSUER",
+    "WORKFLOW_ENTITLEMENT_KEYS",
+    "WORKFLOW_ENTITLEMENT_NOT_YET_VALID",
+    "WORKFLOW_ENTITLEMENT_PRODUCT",
+    "WORKFLOW_ENTITLEMENT_SIGNATURE",
+    "WORKFLOW_ENTITLEMENT_UNKNOWN_KID",
+    "WORKFLOW_ENTITLEMENT_USER_MISMATCH"
+  ],
+  "caseSystemDirectories": ["materials", "evidence", "timeline", "drafts", "notes", "exports", ".zhenguo"],
+  "extensions": {
+    "nativeParse": ["docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"],
+    "ocrSource": ["pdf", "docx", "jpg", "jpeg", "png"],
+    "ocrImages": ["jpg", "jpeg", "png"],
+    "legacyOffice": ["doc", "dot", "ppt", "pps", "wps", "et", "dps", "pages", "numbers", "key", "epub", "rtf"],
+    "unifiedDocumentRead": ["pdf", "jpg", "jpeg", "png", "docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"]
+  },
+  "llmAllowedPrefixes": [
+    "https://api.zhenguo.ai/",
+    "https://api.deepseek.com/",
+    "https://api.moonshot.cn/",
+    "https://api.minimax.chat/",
+    "https://open.bigmodel.cn/"
+  ],
+  "glmOcr": {
+    "apiUrl": "https://open.bigmodel.cn/api/paas/v4/layout_parsing",
+    "model": "glm-ocr"
+  },
+  "ocrTimeouts": {
+    "rustRequestSeconds": 180,
+    "rustWindowRetryBudgetSeconds": 300,
+    "chatTimeoutMs": 330000
+  },
+  "fileSizeLimits": {
+    "rustPdfMaxBytes": 67108864,
+    "batchFileSizeLimit": 67108864
+  },
+  "baiduOcrModes": [
+    {
+      "id": "document_parse",
+      "backendId": "baidu:document_parse",
+      "compatibilityBackendId": null,
+      "maxBytes": 20971520
+    },
+    {
+      "id": "accurate_basic",
+      "backendId": "baidu:accurate_basic",
+      "compatibilityBackendId": "baidu:accurate_basic+document_parse",
+      "maxBytes": 3145728
+    },
+    {
+      "id": "office_document",
+      "backendId": "baidu:office_document",
+      "compatibilityBackendId": "baidu:office_document+document_parse",
+      "maxBytes": 7340032
+    }
+  ],
+  "ocrConfigFieldNames": ["accepted_backends", "glm", "baidu", "api_url", "api_key", "model", "secret_key", "mode"]
+}

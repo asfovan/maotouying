@@ -43,6 +43,9 @@ describe("commands/fs openCase", () => {
 
   it("opens a case with metadata", async () => {
     mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "authorize_external_path") {
+        return undefined
+      }
       if (command === "authorize_case_assets") {
         return undefined
       }
@@ -76,6 +79,9 @@ describe("commands/fs openCase", () => {
 
   it("opens a legacy workspace when system directories already exist", async () => {
     mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "authorize_external_path") {
+        return undefined
+      }
       if (command === "authorize_case_assets") {
         return undefined
       }
@@ -102,6 +108,9 @@ describe("commands/fs openCase", () => {
 
   it("rejects a parent directory that merely contains a case workspace", async () => {
     mocks.invoke.mockImplementation(async (command: string, args: { path: string }) => {
+      if (command === "authorize_external_path") {
+        return undefined
+      }
       if (command === "list_directory") {
         return [dir("demo", args.path)]
       }
@@ -118,6 +127,9 @@ describe("commands/fs openCase", () => {
 
   it("does not fall back to a legacy workspace when case metadata is damaged", async () => {
     mocks.invoke.mockImplementation(async (command: string) => {
+      if (command === "authorize_external_path") {
+        return undefined
+      }
       if (command === "list_directory") {
         return [dir("drafts"), dir("evidence")]
       }
@@ -148,6 +160,7 @@ describe("commands/fs createCase", () => {
       createdAt: "2026-07-20T00:00:00.000Z",
     }
     mocks.invoke
+      .mockResolvedValueOnce(undefined)
       .mockResolvedValueOnce(createdCase)
       .mockResolvedValueOnce(undefined)
 
@@ -161,13 +174,17 @@ describe("commands/fs createCase", () => {
       path: "E:/cases/合同纠纷",
     })
 
-    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "create_case", {
+    expect(mocks.invoke).toHaveBeenNthCalledWith(1, "authorize_external_path", {
+      path: "E:/cases",
+      access: "readWrite",
+    })
+    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "create_case", {
       parentDir: "E:/cases",
       name: "合同纠纷",
       caseNumber: "(2026)沪0101民初1号",
       caseType: "合同纠纷",
     })
-    expect(mocks.invoke).toHaveBeenNthCalledWith(2, "authorize_case_assets", {
+    expect(mocks.invoke).toHaveBeenNthCalledWith(3, "authorize_case_assets", {
       casePath: "E:/cases/合同纠纷",
     })
   })
@@ -378,7 +395,7 @@ describe("commands/fs search IPC contract", () => {
       caseSensitive: true,
       maxResults: 20,
       casePath: "/cases/demo",
-      requestId: expect.stringMatching(/^search_/),
+      requestId: expect.stringMatching(/^search-/),
     }))
     for (const [, payload] of mocks.invoke.mock.calls) {
       if (!payload || typeof payload !== "object") continue

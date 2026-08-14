@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest"
-import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
+import {
+  formatAppErrorDetail,
+  isAbortError,
+  RUST_ERROR_CODES,
+  toAppError,
+} from "@/lib/app-error"
 
 describe("app-error", () => {
   it("keeps mapped ApiError messages while using an account-specific title", () => {
@@ -40,5 +45,29 @@ describe("app-error", () => {
   it("still treats explicit abort messages as canceled operations", () => {
     expect(toAppError("操作已取消。").code).toBe("ABORTED")
     expect(toAppError("ABORTED: aborted").code).toBe("ABORTED")
+    expect(toAppError("PKULAW_CANCELLED: 操作已取消").code).toBe("ABORTED")
+  })
+
+  it("recognizes every declared Rust IPC error code without leaking prefixes", () => {
+    for (const code of RUST_ERROR_CODES) {
+      const error = toAppError(`${code}: 可展示详情`)
+      expect(error.code, code).not.toBe("UNKNOWN")
+      if (code === "ABORTED" || code === "PKULAW_CANCELLED") {
+        expect(error.code, code).toBe("ABORTED")
+      } else {
+        expect(error.detail, code).toBe("可展示详情")
+      }
+    }
+  })
+
+  it("strips unknown runtime prefixes and hint syntax before fallback display", () => {
+    const error = toAppError("FUTURE_RUNTIME_CODE: 可展示详情 || hint: 可执行建议")
+    expect(error.code).toBe("UNKNOWN")
+    expect(error.detail).toBe("可展示详情")
+    expect(error.hint).toBe("可执行建议")
+  })
+
+  it("does not treat a real error containing ABORTED in its body as cancellation", () => {
+    expect(isAbortError(new Error("正文中出现 ABORTED 字样但读取失败"))).toBe(false)
   })
 })

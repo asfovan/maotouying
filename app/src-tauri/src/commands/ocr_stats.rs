@@ -1,14 +1,22 @@
-use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{Instant, UNIX_EPOCH};
+use std::time::Instant;
 
-use ignore::WalkBuilder;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
-const OCR_CACHE_SCHEMA_VERSION: u32 = 3;
-const LEGACY_OCR_CACHE_SCHEMA_VERSION: u32 = 2;
-const OCR_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-1";
-const OCR_SUPPORTED_EXTENSIONS: &[&str] = &["pdf", "docx", "jpg", "jpeg", "png"];
+#[cfg(test)]
+use std::fs;
+
+use crate::commands::fs::FileFingerprint;
+use crate::commands::ocr_cache::{
+    accepted_backends, fast_file_fingerprint, list_cache_entries_sync, ValidationMode,
+};
+use crate::commands::path_guard::{
+    normalize_path_for_comparison, normalize_path_string, resolve_existing_case_path,
+    ExpectedPathKind,
+};
+use crate::commands::scan_policy::{
+    case_walk_builder, should_include_entry, OCR_SOURCE_EXTENSIONS,
+};
 
 #[derive(Debug, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -20,41 +28,10 @@ pub struct OcrDirectoryStats {
     pub duration_ms: u64,
 }
 
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct CachedSourceFingerprint {
-    size_bytes: u64,
-    modified_ns: String,
-    #[allow(dead_code)]
-    sha256: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct OcrCacheExtractor {
-    kind: String,
-    version: String,
-    model: Option<String>,
-    backends: Option<Vec<String>>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct OcrCacheMetadata {
-    schema_version: u32,
-    source_relative_path: String,
-    source_fingerprint: CachedSourceFingerprint,
-    extractor: OcrCacheExtractor,
-}
-
 #[derive(Debug)]
 struct SourceFileMetadata {
     relative_path: String,
-    size_bytes: u64,
-    modified_ns: String,
-}
-
-fn normalize_path_string(path: &Path) -> String {
-    path.to_string_lossy().replace('\\', "/")
+    fingerprint: FileFingerprint,
 }
 
 fn normalized_extension(path: &Path) -> String {
@@ -65,117 +42,23 @@ fn normalized_extension(path: &Path) -> String {
 }
 
 fn is_supported_source(path: &Path) -> bool {
-    OCR_SUPPORTED_EXTENSIONS.contains(&normalized_extension(path).as_str())
-}
-
-fn modified_ns(metadata: &fs::Metadata, path: &Path) -> Result<String, String> {
-    metadata
-        .modified()
-        .map_err(|error| {
-            format!(
-                "FILE_IO: 读取文件修改时间失败 '{}': {}",
-                path.display(),
-                error
-            )
-        })?
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos().to_string())
-        .map_err(|error| {
-            format!(
-                "FILE_IO: 解析文件修改时间失败 '{}': {}",
-                path.display(),
-                error
-            )
-        })
-}
-
-fn normalize_backends(backends: Option<Vec<String>>) -> Vec<String> {
-    let mut normalized = backends
-        .unwrap_or_default()
-        .into_iter()
-        .map(|value| value.trim().to_string())
-        .filter(|value| !value.is_empty())
-        .collect::<Vec<_>>();
-    normalized.sort();
-    normalized.dedup();
-    normalized
-}
-
-fn accepted_backends(ocr_backends: Option<Vec<String>>, ocr_model: Option<String>) -> Vec<String> {
-    let normalized = normalize_backends(ocr_backends);
-    if !normalized.is_empty() {
-        return normalized;
-    }
-
-    ocr_model
-        .map(|model| model.trim().to_string())
-        .filter(|model| !model.is_empty())
-        .map(|model| vec![format!("glm:{model}")])
-        .unwrap_or_default()
-}
-
-fn stored_backends(extractor: &OcrCacheExtractor) -> Vec<String> {
-    let explicit = normalize_backends(extractor.backends.clone());
-    if !explicit.is_empty() {
-        return explicit;
-    }
-
-    extractor
-        .model
-        .as_deref()
-        .map(str::trim)
-        .filter(|model| !model.is_empty())
-        .map(|model| vec![format!("glm:{model}")])
-        .unwrap_or_default()
-}
-
-fn extractor_is_compatible(extractor: &OcrCacheExtractor, accepted: &[String]) -> bool {
-    if extractor.kind != "ocr" || accepted.is_empty() {
-        return true;
-    }
-
-    let stored = stored_backends(extractor);
-    !stored.is_empty() && stored.iter().all(|backend| accepted.contains(backend))
+    OCR_SOURCE_EXTENSIONS.contains(&normalized_extension(path).as_str())
 }
 
 fn resolve_scan_paths(case_path: &str, target_dir: &str) -> Result<(PathBuf, PathBuf), String> {
-    let case_root = fs::canonicalize(case_path)
-        .map_err(|error| format!("FILE_IO: 案件路径无法访问 '{}': {}", case_path, error))?;
-    if !case_root.is_dir() {
-        return Err(format!("FILE_IO: 案件路径不是目录：{}", case_path));
-    }
-
-    let target_metadata = fs::symlink_metadata(target_dir)
-        .map_err(|error| format!("FILE_IO: OCR 目标目录无法访问 '{}': {}", target_dir, error))?;
-    if target_metadata.file_type().is_symlink() {
-        return Err(format!(
-            "PATH_OUT_OF_CASE: OCR 目标目录不能是符号链接：{}",
-            target_dir
-        ));
-    }
-
-    let target_root = fs::canonicalize(target_dir)
-        .map_err(|error| format!("FILE_IO: OCR 目标目录无法访问 '{}': {}", target_dir, error))?;
-    if !target_root.is_dir() {
-        return Err(format!("FILE_IO: OCR 目标路径不是目录：{}", target_dir));
-    }
-    if !target_root.starts_with(&case_root) {
-        return Err("PATH_OUT_OF_CASE: OCR 目标目录不在当前案件内".to_string());
-    }
-
-    Ok((case_root, target_root))
+    resolve_existing_case_path(
+        Path::new(case_path),
+        Path::new(target_dir),
+        ExpectedPathKind::Directory,
+    )
 }
 
 fn collect_source_files(
     case_root: &Path,
     target_root: &Path,
 ) -> Result<Vec<SourceFileMetadata>, String> {
-    let walker = WalkBuilder::new(target_root)
-        .hidden(true)
-        .git_ignore(false)
-        .git_exclude(false)
-        .git_global(false)
-        .follow_links(false)
+    let walker = case_walk_builder(target_root)
+        .filter_entry(|entry| should_include_entry(entry.path()))
         .build();
     let mut files = Vec::new();
 
@@ -192,23 +75,18 @@ fn collect_source_files(
             continue;
         }
 
-        let metadata = match entry.metadata() {
-            Ok(metadata) => metadata,
-            Err(_) => continue,
-        };
         let relative_path = entry
             .path()
             .strip_prefix(case_root)
             .map(normalize_path_string)
             .map_err(|error| format!("FILE_IO: 计算 OCR 文件相对路径失败：{}", error))?;
-        let modified_ns = match modified_ns(&metadata, entry.path()) {
-            Ok(modified_ns) => modified_ns,
+        let fingerprint = match fast_file_fingerprint(entry.path()) {
+            Ok(fingerprint) => fingerprint,
             Err(_) => continue,
         };
         files.push(SourceFileMetadata {
             relative_path,
-            size_bytes: metadata.len(),
-            modified_ns,
+            fingerprint,
         });
     }
 
@@ -216,91 +94,36 @@ fn collect_source_files(
     Ok(files)
 }
 
-fn cache_body_path(case_root: &Path, relative_source_path: &str) -> PathBuf {
-    case_root
-        .join(".zhenguo")
-        .join("ocr")
-        .join(format!("{relative_source_path}.txt"))
-}
-
 fn cache_is_valid(case_root: &Path, source: &SourceFileMetadata, accepted: &[String]) -> bool {
-    let body_path = cache_body_path(case_root, &source.relative_path);
-    let body_metadata = match fs::metadata(&body_path) {
-        Ok(metadata) if metadata.is_file() && metadata.len() > 0 => metadata,
-        _ => return false,
-    };
-    drop(body_metadata);
-
-    let mut metadata_file_name = body_path.as_os_str().to_os_string();
-    metadata_file_name.push(".meta.json");
-    let metadata_path = PathBuf::from(metadata_file_name);
-    let metadata: OcrCacheMetadata = match fs::read(&metadata_path)
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-    {
-        Some(metadata) => metadata,
-        None => return false,
-    };
-
-    matches!(
-        metadata.schema_version,
-        LEGACY_OCR_CACHE_SCHEMA_VERSION | OCR_CACHE_SCHEMA_VERSION
-    ) && metadata.source_relative_path.replace('\\', "/") == source.relative_path
-        && metadata.extractor.version == OCR_CACHE_EXTRACTOR_VERSION
-        && metadata.source_fingerprint.size_bytes == source.size_bytes
-        && metadata.source_fingerprint.modified_ns == source.modified_ns
-        && extractor_is_compatible(&metadata.extractor, accepted)
+    crate::commands::ocr_cache::cache_is_valid(
+        case_root,
+        &source.relative_path,
+        &source.fingerprint,
+        accepted,
+        ValidationMode::Fast,
+    )
 }
 
 fn count_stale_cache_files(case_root: &Path, target_root: &Path) -> usize {
-    let cache_root = case_root.join(".zhenguo").join("ocr");
-    if !cache_root.is_dir() {
-        return 0;
-    }
-
     let target_relative = target_root.strip_prefix(case_root).unwrap_or(Path::new(""));
-    let walker = WalkBuilder::new(&cache_root)
-        .hidden(false)
-        .git_ignore(false)
-        .git_exclude(false)
-        .git_global(false)
-        .follow_links(false)
-        .build();
-    let mut stale = 0;
+    let normalized_target = normalize_path_for_comparison(target_relative)
+        .trim_matches('/')
+        .to_string();
 
-    for entry in walker {
-        let entry = match entry {
-            Ok(entry) => entry,
-            Err(_) => continue,
-        };
-        let file_type = match entry.file_type() {
-            Some(file_type) => file_type,
-            None => continue,
-        };
-        if !file_type.is_file() || file_type.is_symlink() {
-            continue;
-        }
-
-        let relative_cache = match entry.path().strip_prefix(&cache_root) {
-            Ok(relative) => relative,
-            Err(_) => continue,
-        };
-        let relative_cache_string = normalize_path_string(relative_cache);
-        let Some(relative_source_string) = relative_cache_string.strip_suffix(".txt") else {
-            continue;
-        };
-        let relative_source = PathBuf::from(relative_source_string);
-        if !relative_source.starts_with(target_relative) || !is_supported_source(&relative_source) {
-            continue;
-        }
-
-        let source_path = case_root.join(&relative_source);
-        if !source_path.exists() {
-            stale += 1;
-        }
-    }
-
-    stale
+    list_cache_entries_sync(case_root)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|entry| entry.absolute_cache_path.is_some())
+        .filter(|entry| {
+            let normalized_source =
+                normalize_path_for_comparison(Path::new(&entry.relative_source_path));
+            normalized_target.is_empty()
+                || normalized_source == normalized_target
+                || normalized_source.starts_with(&format!("{normalized_target}/"))
+        })
+        .filter(|entry| is_supported_source(Path::new(&entry.relative_source_path)))
+        .filter(|entry| !case_root.join(&entry.relative_source_path).exists())
+        .count()
 }
 
 fn scan_ocr_directory_stats_sync(
@@ -346,6 +169,9 @@ pub async fn scan_ocr_directory_stats(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::commands::ocr_cache::{
+        cache_body_path, cache_metadata_path, OCR_CACHE_EXTRACTOR_VERSION, OCR_CACHE_SCHEMA_VERSION,
+    };
     use serde_json::json;
     use tempfile::tempdir;
 
@@ -359,11 +185,8 @@ mod tests {
     }
 
     fn source_facts(path: &Path) -> (u64, String) {
-        let metadata = fs::metadata(path).expect("source metadata");
-        (
-            metadata.len(),
-            modified_ns(&metadata, path).expect("modified ns"),
-        )
+        let fingerprint = fast_file_fingerprint(path).expect("source facts");
+        (fingerprint.size_bytes, fingerprint.modified_ns)
     }
 
     fn write_cache(
@@ -374,7 +197,7 @@ mod tests {
         size_delta: u64,
     ) {
         let relative = normalize_path_string(source.strip_prefix(case_root).expect("relative"));
-        let body_path = cache_body_path(case_root, &relative);
+        let body_path = cache_body_path(case_root, &relative).expect("cache body path");
         fs::create_dir_all(body_path.parent().expect("cache parent")).expect("create cache parent");
         if let Some(body) = body {
             fs::write(&body_path, body).expect("cache body");
@@ -396,7 +219,7 @@ mod tests {
             "createdAt": "2026-07-21T00:00:00Z"
         });
         fs::write(
-            format!("{}.meta.json", body_path.to_string_lossy()),
+            cache_metadata_path(&body_path).expect("metadata path"),
             serde_json::to_vec(&metadata).expect("metadata json"),
         )
         .expect("cache metadata");

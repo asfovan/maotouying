@@ -1,3 +1,5 @@
+import { toAppError } from "@/lib/app-error"
+
 export interface EvidenceOcrFailure {
   fileName: string
   message: string
@@ -44,6 +46,14 @@ export function buildEvidenceOcrFailureMessage({
 }
 
 export function isLikelySettingsErrorMessage(message: string | null | undefined) {
+  if (message && ["MISSING_CONFIG", "MISSING_API_KEY"].includes(
+    /^([A-Z][A-Z0-9_]+)\s*[:：]/.exec(message)?.[1] ?? "",
+  )) {
+    return true
+  }
+  if (message && toAppError(message).code === "MISSING_CONFIG") {
+    return true
+  }
   const normalized = collapseWhitespace(message ?? "").toLowerCase()
   if (!normalized) {
     return false
@@ -52,12 +62,7 @@ export function isLikelySettingsErrorMessage(message: string | null | undefined)
   return [
     "请先在设置中",
     "llm 设置",
-    "ocr api",
     "api key",
-    "api 地址",
-    "模型名",
-    "当前未启用 ocr 引擎",
-    "仅支持 glm-ocr",
     "http 401",
     "http 403",
     "unauthorized",

@@ -9,7 +9,7 @@ import {
   readCaseDocumentText,
   UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
-import { getFileName, normalizePath } from "@/lib/path-utils"
+import { getFileExtension, getFileName, normalizePath } from "@/lib/path-utils"
 import { useChatStore } from "@/stores/chat-store"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import type { ToolExecutionOptions } from "@/lib/ai-tools/context"
@@ -17,7 +17,6 @@ import { getToolSpec } from "@/lib/ai-tools/definitions"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import {
   clampInteger,
-  getExtension,
   getOptionalNumber,
   getRequiredString,
   sliceTextByBytes,
@@ -28,8 +27,11 @@ const READ_FILE_DEFAULT_LIMIT = 32768
 const READ_FILE_MAX_LIMIT = 65536
 const PDF_AUTO_PAGE_MODE_THRESHOLD = 50
 const PDF_DEFAULT_PAGE_WINDOW = 20
+// 与 Rust documents.rs 的单请求 180 秒、单窗口补救总预算 300 秒对应。
+// 聊天层再留 30 秒用于 IPC、渲染与 checkpoint 回读，不能提前截断后端可完成的窗口。
+// 普通聊天单次可读页窗；与 Rust OCR_BATCH_MAX_PAGES 的 OCR 临时 PDF 批次上限无关。
 const PDF_MAX_PAGE_WINDOW = 32
-export const CHAT_PDF_OCR_TIMEOUT_MS = 60_000
+export const CHAT_PDF_OCR_TIMEOUT_MS = 330_000
 const TEXT_RANGE_READ_EXTENSIONS = new Set([
   "txt",
   "md",
@@ -109,7 +111,7 @@ async function readDocumentContent(
   options: ToolExecutionOptions = {},
 ): Promise<string> {
   const fileName = getFileName(path)
-  const ext = getExtension(path).slice(1).toUpperCase()
+  const ext = getFileExtension(path).toUpperCase()
   const { setOcrCachingFile, setStreamingStatus } = useChatStore.getState()
   const updateDocumentStatus = (message: string) => {
     if (options.signal?.aborted) {
@@ -126,6 +128,7 @@ async function readDocumentContent(
       absoluteFilePath: path,
       ocrConfig: getLlmConfigForOcr(),
       owner: "assistant",
+      allowPartial: true,
       bumpDataVersion: true,
       signal: options.signal,
       onCacheMiss: () => {
@@ -142,6 +145,18 @@ async function readDocumentContent(
 
     if (result.source === "cache") {
       updateDocumentStatus(`已命中 OCR 缓存：${fileName}`)
+    }
+
+    if (result.complete === false) {
+      const missingPages = result.missingPages ?? []
+      const warnings = result.warnings ?? []
+      const missing = missingPages.length > 0
+        ? `缺失页：${missingPages.join("、")}`
+        : "仍有页面未完成"
+      const warningText = warnings.length > 0
+        ? `；${warnings.join("；")}`
+        : ""
+      return `[正文提取状态：partial；${missing}${warningText}。以下内容不得视为全文。]\n\n${result.text}`
     }
 
     return result.text
@@ -196,12 +211,13 @@ async function readPdfPageContent(
       if (!timedOut) {
         throw error
       }
-      const timeoutMessage = `PDF 第 ${startPage}-${endPage} 页 OCR 等待超过 60 秒，正在返回已完成页面...`
+      const timeoutSeconds = Math.round(CHAT_PDF_OCR_TIMEOUT_MS / 1000)
+      const timeoutMessage = `PDF 第 ${startPage}-${endPage} 页 OCR 等待超过 ${timeoutSeconds} 秒，正在返回已完成页面...`
       options.onProgress?.({
         message: timeoutMessage,
         userNotice: {
           key: `pdf-ocr-timeout:${normalizePath(path)}`,
-          message: `文件“${fileName}”的 OCR 在聊天读取中等待超过 60 秒，系统已停止继续等待，并保留了已经完成的页面。建议打开“OCR 预处理”，单独完成该文件的 OCR 后再继续提问。`,
+          message: `文件“${fileName}”的 OCR 在聊天读取中等待超过 ${timeoutSeconds} 秒，系统已停止继续等待，并保留了已经完成的页面。建议打开“OCR 预处理”，单独完成该文件的 OCR 后再继续提问。`,
         },
       })
       if (!options.onProgress) setStreamingStatus("primary", timeoutMessage)
@@ -216,7 +232,7 @@ async function readPdfPageContent(
         complete: false,
         warnings: [
           ...result.warnings,
-          `PDF 第 ${startPage}-${endPage} 页 OCR 等待超过 60 秒，本次已停止继续等待；已返回 checkpoint 中完成的页面，请勿自动重试同一页段。`,
+          `PDF 第 ${startPage}-${endPage} 页 OCR 等待超过 ${timeoutSeconds} 秒，本次已停止继续等待；已返回 checkpoint 中完成的页面，请勿自动重试同一页段。`,
         ],
       }
     }
@@ -226,6 +242,9 @@ async function readPdfPageContent(
       : ""
     return [
       `[PDF 共 ${totalPages} 页，本次读取第 ${startPage}-${endPage} 页]`,
+      result.complete !== false
+        ? "[正文提取状态：complete]"
+        : `[正文提取状态：partial；缺失页：${result.missingPages?.join("、") || "未明确"}。以下内容不得视为完整页段。]`,
       result.markdown,
       warnings,
     ].join("\n\n")
@@ -246,7 +265,7 @@ async function executeReadFile(
   const path = await assertWithinCase(args.path, casePath)
   const offset = clampInteger(args.offset, 0, 0, Number.MAX_SAFE_INTEGER)
   const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
-  const ext = getExtension(path).slice(1)
+  const ext = getFileExtension(path)
   const fileName = getFileName(path)
 
   throwIfAborted(options.signal)
