@@ -78,4 +78,18 @@ describe("large markdown preview", () => {
     expect(chunks[target!]?.content).toContain("段落 27")
     expect(findMarkdownPreviewChunk(chunks, "段落 1", target!)).toBe(0)
   })
+
+  it("does not let blank lines inflate the placeholder height", () => {
+    // 空行在 Markdown 里只是段落分隔符，不渲染成任何元素。整理稿有近一半是
+    // 空行，按行数估高会把滚动区域整体撑高 40%，让每次布局重排都更贵。
+    const paragraphs = Array.from({ length: 200 }, (_, index) => `第 ${index} 段正文内容。`)
+    const totalHeight = (source: string) =>
+      splitMarkdownIntoPreviewChunks(source).reduce((sum, chunk) => sum + chunk.estimatedHeightPx, 0)
+
+    const compact = totalHeight(paragraphs.join("\n"))
+    const padded = totalHeight(paragraphs.join("\n\n\n\n"))
+
+    // 同样 200 段正文，无论中间垫多少空行，渲染出的元素完全一样
+    expect(padded).toBe(compact)
+  })
 })

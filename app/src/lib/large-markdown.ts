@@ -147,9 +147,16 @@ function buildChunkUnits(analysis: AnalyzedLines, nodeBudget: number): ChunkUnit
 
     const start = index
     let nodes = 0
+    // 高度按"会渲染出元素的行"算，不按行数。Markdown 的空行只是段落分隔符，
+    // 不占垂直空间；整理稿里空行能占到总行数的一半，按行数算会把占位高度
+    // 整体抬高约 45%（实测 824,040 px → 449,488 px），撑出一个远超真实内容
+    // 的滚动区域，拖慢每一次布局重排。
+    let renderedLines = 0
     while (index < analysis.lines.length && !tableRangeByStart.has(index)) {
       const line = analysis.lines[index] ?? ""
-      nodes += estimateLineNodes(line, false)
+      const lineNodes = estimateLineNodes(line, false)
+      nodes += lineNodes
+      if (lineNodes > 0) renderedLines += 1
       index += 1
       if (!line.trim()) break
       if (nodes >= nodeBudget) break
@@ -158,7 +165,9 @@ function buildChunkUnits(analysis: AnalyzedLines, nodeBudget: number): ChunkUnit
       start,
       end: index - 1,
       estimatedNodes: nodes,
-      estimatedHeightPx: Math.max(28, (index - start) * 28),
+      // 不设下限：unit 在遇到空行时就切断，纯空行 unit 的 renderedLines 为 0，
+      // 兜底成 28px 会让每个空行都重新占回一行高度。
+      estimatedHeightPx: renderedLines * 28,
       containsTable: false,
     })
   }

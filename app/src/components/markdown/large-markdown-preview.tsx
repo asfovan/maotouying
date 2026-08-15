@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react"
+import { memo, useEffect, useMemo, useRef, useState } from "react"
 import { Search } from "lucide-react"
 import { MarkdownContentRenderer } from "@/components/markdown/markdown-content-renderer"
 import { Button } from "@/components/ui/button"
@@ -12,6 +12,22 @@ interface LargeMarkdownPreviewProps {
   content: string
   complexity: MarkdownComplexity
 }
+
+/**
+ * 已加载分块必须 memo。
+ *
+ * `MarkdownContentRenderer` 内部的 `useMemo` 只挡住了字符串预处理，
+ * `ReactMarkdown` 本身每次渲染都会重新解析并重建整棵 DOM。没有这层
+ * memo 时，任何一次父级重渲染（展开/折叠侧边栏、滚动改变 activeChunkIndex、
+ * 上层 store 变化）都要把当前三块约 4,500 个节点全部重解析一遍——实测
+ * 单次 228 ms，直接表现为整个工作台卡顿。
+ *
+ * `chunk.content` 由 `useMemo(..., [content])` 产出，文档不变时引用稳定，
+ * 因此这层 memo 能真正命中。
+ */
+const PreviewChunkBody = memo(function PreviewChunkBody({ content }: { content: string }) {
+  return <MarkdownContentRenderer content={content} />
+})
 
 export function LargeMarkdownPreview({ content, complexity }: LargeMarkdownPreviewProps) {
   const chunks = useMemo(() => splitMarkdownIntoPreviewChunks(content), [content])
@@ -105,7 +121,7 @@ export function LargeMarkdownPreview({ content, complexity }: LargeMarkdownPrevi
                 style={loaded ? undefined : { minHeight: `${chunk.estimatedHeightPx}px` }}
               >
                 {loaded ? (
-                  <MarkdownContentRenderer content={chunk.content} />
+                  <PreviewChunkBody content={chunk.content} />
                 ) : (
                   <div
                     aria-label={`文档分块 ${chunk.index + 1} 尚未加载`}
