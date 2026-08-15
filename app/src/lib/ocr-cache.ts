@@ -29,6 +29,7 @@ import {
 } from "@/lib/document-read-strategy"
 import {
   getFileExtension,
+  joinPath,
   normalizePath,
   normalizePathForComparison,
   relativePath,
@@ -63,6 +64,15 @@ export interface SharedOcrBatchHandle {
   token: string
   casePath: string
   owner: SharedOcrBatchOwner
+  ownerLabel: string
+  scopeLabel: string
+  startedAt: number
+}
+
+export interface SharedOcrBackgroundReadHandle {
+  token: string
+  casePath: string
+  owner: "assistant"
   ownerLabel: string
   scopeLabel: string
   startedAt: number
@@ -126,12 +136,13 @@ export interface OcrDirectoryStats {
   durationMs: number
 }
 
-interface EnsureSharedOcrTextOptions {
+export interface EnsureSharedOcrTextOptions {
   casePath: string
   absoluteFilePath: string
   ocrConfig?: OcrAvailabilityConfig
   owner: SharedOcrOwner
   batch?: SharedOcrBatchHandle | null
+  backgroundRead?: SharedOcrBackgroundReadHandle | null
   force?: boolean
   preferOcr?: boolean
   emptyTextFallback?: string
@@ -157,7 +168,15 @@ const SHARED_OCR_OWNER_LABELS: Record<SharedOcrOwner, string> = {
 }
 
 const activeSharedOcrBatches = new Map<string, SharedOcrBatchHandle>()
+const activeSharedOcrBackgroundReads = new Map<string, Map<string, SharedOcrBackgroundReadHandle>>()
 const pendingSharedOcrReads = new Map<string, Promise<SharedOcrTextResult>>()
+const sharedOcrRuntimeListeners = new Set<() => void>()
+let sharedOcrRuntimeVersion = 0
+
+function emitSharedOcrRuntimeChange() {
+  sharedOcrRuntimeVersion += 1
+  for (const listener of sharedOcrRuntimeListeners) listener()
+}
 
 function normalizeCaseKey(casePath: string) {
   return normalizePath(casePath)
@@ -244,6 +263,32 @@ export function getActiveSharedOcrBatch(casePath: string): SharedOcrBatchHandle 
   return activeSharedOcrBatches.get(normalizeCaseKey(casePath)) ?? null
 }
 
+export function getActiveSharedOcrBackgroundReads(
+  casePath: string,
+): SharedOcrBackgroundReadHandle[] {
+  return [...(activeSharedOcrBackgroundReads.get(normalizeCaseKey(casePath))?.values() ?? [])]
+    .sort((left, right) => left.startedAt - right.startedAt)
+}
+
+export function getSharedOcrRuntimeVersion(): number {
+  return sharedOcrRuntimeVersion
+}
+
+export function subscribeSharedOcrRuntime(listener: () => void): () => void {
+  sharedOcrRuntimeListeners.add(listener)
+  return () => sharedOcrRuntimeListeners.delete(listener)
+}
+
+function isActiveSharedOcrBackgroundRead(
+  casePath: string,
+  handle: SharedOcrBackgroundReadHandle | null,
+): boolean {
+  if (!handle || normalizeCaseKey(handle.casePath) !== normalizeCaseKey(casePath)) return false
+  return activeSharedOcrBackgroundReads
+    .get(normalizeCaseKey(casePath))
+    ?.has(handle.token) === true
+}
+
 export function beginSharedOcrBatch(
   casePath: string,
   owner: SharedOcrBatchOwner,
@@ -270,6 +315,7 @@ export function beginSharedOcrBatch(
   }
 
   activeSharedOcrBatches.set(caseKey, handle)
+  emitSharedOcrRuntimeChange()
   return handle
 }
 
@@ -282,12 +328,49 @@ export function finishSharedOcrBatch(handle: SharedOcrBatchHandle | null | undef
   const current = activeSharedOcrBatches.get(caseKey)
   if (current?.token === handle.token) {
     activeSharedOcrBatches.delete(caseKey)
+    emitSharedOcrRuntimeChange()
   }
+}
+
+export function beginSharedOcrBackgroundRead(
+  casePath: string,
+  scopeLabel: string,
+): SharedOcrBackgroundReadHandle {
+  const caseKey = normalizeCaseKey(casePath)
+  const handle: SharedOcrBackgroundReadHandle = {
+    token:
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `ocr-background-${Date.now()}-${Math.random().toString(36).slice(2)}`,
+    casePath,
+    owner: "assistant",
+    ownerLabel: SHARED_OCR_OWNER_LABELS.assistant,
+    scopeLabel: buildActiveBatchScopeLabel(scopeLabel),
+    startedAt: Date.now(),
+  }
+  const reads = activeSharedOcrBackgroundReads.get(caseKey) ?? new Map()
+  reads.set(handle.token, handle)
+  activeSharedOcrBackgroundReads.set(caseKey, reads)
+  emitSharedOcrRuntimeChange()
+  return handle
+}
+
+export function finishSharedOcrBackgroundRead(
+  handle: SharedOcrBackgroundReadHandle | null | undefined,
+) {
+  if (!handle) return
+  const caseKey = normalizeCaseKey(handle.casePath)
+  const reads = activeSharedOcrBackgroundReads.get(caseKey)
+  if (!reads?.delete(handle.token)) return
+  if (reads.size === 0) activeSharedOcrBackgroundReads.delete(caseKey)
+  emitSharedOcrRuntimeChange()
 }
 
 export function resetSharedOcrRuntimeForTests() {
   activeSharedOcrBatches.clear()
+  activeSharedOcrBackgroundReads.clear()
   pendingSharedOcrReads.clear()
+  emitSharedOcrRuntimeChange()
 }
 
 function isCacheMissError(error: unknown): boolean {
@@ -405,6 +488,7 @@ export async function ensureSharedOcrText(
     ocrConfig,
     owner,
     batch = null,
+    backgroundRead = null,
     force = false,
     preferOcr = false,
     emptyTextFallback,
@@ -438,7 +522,11 @@ export async function ensureSharedOcrText(
   }
 
   const activeBatch = getActiveSharedOcrBatch(casePath)
-  if (activeBatch && activeBatch.token !== batch?.token) {
+  if (
+    activeBatch
+    && activeBatch.token !== batch?.token
+    && !isActiveSharedOcrBackgroundRead(casePath, backgroundRead)
+  ) {
     throw createAppError("INPUT_TOO_HEAVY", buildSharedOcrConflictMessage(activeBatch, owner), {
       hint: "请等待当前任务完成，或先取消正在进行的批处理后再发起。",
     })
@@ -581,6 +669,18 @@ interface GlobalOcrCacheEntry {
   absoluteSourcePath: string
 }
 
+interface PdfProcessingCheckpointEntry {
+  absoluteCheckpointPath: string
+  relativeSourcePath: string
+  absoluteSourcePath: string
+}
+
+export interface GlobalOcrCacheClearSummary {
+  textCacheCount: number
+  checkpointCount: number
+  totalCount: number
+}
+
 function isPathWithinDirectory(directoryPath: string, targetPath: string): boolean {
   return relativePathForComparison(directoryPath, targetPath) !== null
 }
@@ -599,11 +699,59 @@ async function listGlobalOcrCacheEntriesForDirectory(
   )
 }
 
+async function listPdfProcessingCheckpointEntriesForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<PdfProcessingCheckpointEntry[]> {
+  assertCaseRelativePath(casePath, absoluteTargetDir)
+  const checkpointRoot = joinPath(casePath, ".zhenguo", "pdf-processing")
+  if (!(await fileExists(checkpointRoot))) return []
+  let nodes: FileNode[]
+  try {
+    nodes = await listDirectory(checkpointRoot)
+  } catch (error) {
+    if (isCacheMissError(error)) return []
+    throw error
+  }
+
+  return flattenFileTree(nodes).flatMap((node) => {
+    if (node.is_dir || !/\.pdf\.json$/i.test(node.path)) return []
+    const relativeCheckpointPath = relativePath(checkpointRoot, node.path)
+    if (relativeCheckpointPath === null || !relativeCheckpointPath.toLowerCase().endsWith(".json")) {
+      return []
+    }
+    const relativeSourcePath = normalizePath(relativeCheckpointPath.slice(0, -".json".length))
+    const absoluteSourcePath = joinPath(casePath, relativeSourcePath)
+    if (!isPathWithinDirectory(absoluteTargetDir, absoluteSourcePath)) return []
+    return [{
+      absoluteCheckpointPath: node.path,
+      relativeSourcePath,
+      absoluteSourcePath,
+    }]
+  })
+}
+
+export async function getGlobalOcrCacheClearSummaryForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<GlobalOcrCacheClearSummary> {
+  assertCaseRelativePath(casePath, absoluteTargetDir)
+  const [textEntries, checkpointEntries] = await Promise.all([
+    listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir),
+    listPdfProcessingCheckpointEntriesForDirectory(casePath, absoluteTargetDir),
+  ])
+  return {
+    textCacheCount: textEntries.length,
+    checkpointCount: checkpointEntries.length,
+    totalCount: textEntries.length + checkpointEntries.length,
+  }
+}
+
 export async function countGlobalOcrCacheEntriesForDirectory(
   casePath: string,
   absoluteTargetDir: string,
 ): Promise<number> {
-  return (await listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir)).length
+  return (await getGlobalOcrCacheClearSummaryForDirectory(casePath, absoluteTargetDir)).totalCount
 }
 
 /**
@@ -612,8 +760,16 @@ export async function countGlobalOcrCacheEntriesForDirectory(
 export async function clearGlobalOcrCacheForDirectory(
   casePath: string,
   absoluteTargetDir: string,
-): Promise<{ deletedCount: number }> {
-  const entries = await listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir)
+): Promise<{
+  deletedCount: number
+  textCacheDeletedCount: number
+  checkpointDeletedCount: number
+}> {
+  assertCaseRelativePath(casePath, absoluteTargetDir)
+  const [entries, checkpointEntries] = await Promise.all([
+    listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir),
+    listPdfProcessingCheckpointEntriesForDirectory(casePath, absoluteTargetDir),
+  ])
 
   for (const entry of entries) {
     for (const artifactPath of [entry.absoluteCachePath, entry.absoluteMetadataPath]) {
@@ -625,7 +781,17 @@ export async function clearGlobalOcrCacheForDirectory(
     }
   }
 
-  return { deletedCount: entries.length }
+  for (const entry of checkpointEntries) {
+    await deleteFile(entry.absoluteCheckpointPath).catch((error) => {
+      if (!isCacheMissError(error)) throw error
+    })
+  }
+
+  return {
+    deletedCount: entries.length + checkpointEntries.length,
+    textCacheDeletedCount: entries.length,
+    checkpointDeletedCount: checkpointEntries.length,
+  }
 }
 
 async function listInvalidGlobalOcrCacheEntriesForDirectory(

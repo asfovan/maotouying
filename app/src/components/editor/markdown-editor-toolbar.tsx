@@ -17,6 +17,7 @@ interface MarkdownEditorToolbarProps {
   isEditing: boolean
   markdownEditMode: MarkdownEditMode
   showMarkdownModeToggle?: boolean
+  allowEditing?: boolean
   editToggleAriaLabel?: string
   closedEditingLabel?: string
   openedEditingLabel?: string
@@ -34,6 +35,7 @@ export function MarkdownEditorToolbar({
   isEditing,
   markdownEditMode,
   showMarkdownModeToggle = true,
+  allowEditing = true,
   editToggleAriaLabel = "切换编辑模式",
   closedEditingLabel = "开启编辑",
   openedEditingLabel = "关闭编辑",
@@ -61,7 +63,7 @@ export function MarkdownEditorToolbar({
               showMarkdownModeToggle && "min-w-0 flex-1",
             )}
           >
-            {showMarkdownModeToggle ? (
+            {showMarkdownModeToggle && allowEditing ? (
               <Tabs
                 value={activeViewMode}
                 onValueChange={(value) => {
@@ -137,7 +139,7 @@ export function MarkdownEditorToolbar({
                 {statusText}
               </span>
 
-              {!showMarkdownModeToggle ? (
+              {!showMarkdownModeToggle && allowEditing ? (
                 <Tooltip>
                   <TooltipTrigger
                     render={
@@ -157,22 +159,24 @@ export function MarkdownEditorToolbar({
                 </Tooltip>
               ) : null}
 
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="icon-sm"
-                      onClick={() => void onSave()}
-                      disabled={saveDisabled}
-                    />
-                  }
-                >
-                  <Save className="h-4 w-4" />
-                </TooltipTrigger>
-                <TooltipContent>{saveTooltip}</TooltipContent>
-              </Tooltip>
+              {allowEditing ? (
+                <Tooltip>
+                  <TooltipTrigger
+                    render={
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="icon-sm"
+                        onClick={() => void onSave()}
+                        disabled={saveDisabled}
+                      />
+                    }
+                  >
+                    <Save className="h-4 w-4" />
+                  </TooltipTrigger>
+                  <TooltipContent>{saveTooltip}</TooltipContent>
+                </Tooltip>
+              ) : null}
 
               {extraActions ? <div className="flex shrink-0 items-center gap-1.5">{extraActions}</div> : null}
             </div>

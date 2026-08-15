@@ -9,6 +9,10 @@ import {
   readCaseDocumentText,
   UNIFIED_DOCUMENT_READ_EXTENSIONS,
 } from "@/lib/document-text"
+import {
+  beginSharedOcrBackgroundRead,
+  finishSharedOcrBackgroundRead,
+} from "@/lib/ocr-cache"
 import { getFileExtension, getFileName, normalizePath } from "@/lib/path-utils"
 import { useChatStore } from "@/stores/chat-store"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
@@ -120,6 +124,7 @@ async function readDocumentContent(
     options.onProgress?.(message)
     if (!options.onProgress) setStreamingStatus("primary", message)
   }
+  const backgroundRead = beginSharedOcrBackgroundRead(casePath, fileName)
 
   try {
     updateDocumentStatus(`正在解析 ${ext || "文档"}：${fileName}`)
@@ -128,6 +133,7 @@ async function readDocumentContent(
       absoluteFilePath: path,
       ocrConfig: getLlmConfigForOcr(),
       owner: "assistant",
+      backgroundRead,
       allowPartial: true,
       bumpDataVersion: true,
       signal: options.signal,
@@ -161,6 +167,7 @@ async function readDocumentContent(
 
     return result.text
   } finally {
+    finishSharedOcrBackgroundRead(backgroundRead)
     clearOcrCachingStatus(fileName)
   }
 }
@@ -193,6 +200,7 @@ async function readPdfPageContent(
       if (!options.onProgress) setStreamingStatus("primary", message)
     }
   }
+  const backgroundRead = beginSharedOcrBackgroundRead(casePath, fileName)
 
   try {
     updateStatus(`正在分页读取 PDF：${fileName}（第 ${startPage}-${endPage}/${totalPages} 页）`)
@@ -249,6 +257,7 @@ async function readPdfPageContent(
       warnings,
     ].join("\n\n")
   } finally {
+    finishSharedOcrBackgroundRead(backgroundRead)
     globalThis.clearTimeout(timeout)
     options.signal?.removeEventListener("abort", abortFromParent)
     clearOcrCachingStatus(fileName)

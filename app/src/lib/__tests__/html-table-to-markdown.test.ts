@@ -110,12 +110,37 @@ describe("html-table-to-markdown", () => {
     ])
   })
 
-  it("keeps nested tables byte-for-byte instead of partially converting the outer table", () => {
-    const table = "<table><tr><td>外层<table><tr><td>内层</td></tr></table>结尾</td></tr></table>"
+  it("flattens two nested tables into the outer cells without losing visible content", () => {
+    const table = "<table><tr><td>外层<table><tr><td>内层甲</td><td>内层乙</td></tr></table>结尾</td>"
+      + "<td><table><tr><td>第二内表</td></tr></table></td></tr></table>"
     const source = `正文${table}尾注`
+    const converted = convertHtmlTablesToMarkdown(source)
 
-    expect(convertHtmlTableToMarkdown(table)).toBeNull()
-    expect(convertHtmlTablesToMarkdown(source)).toBe(source)
+    expect(convertHtmlTableToMarkdown(table)).not.toBeNull()
+    expect(converted).not.toMatch(/<\/?table/i)
+    for (const text of ["正文", "外层", "内层甲", "内层乙", "结尾", "第二内表", "尾注"]) {
+      expect(converted).toContain(text)
+    }
+  })
+
+  it("does not merge adjacent independent tables", () => {
+    const source = "<table><tr><td>表一</td></tr></table>中间正文<table><tr><td>表二</td></tr></table>"
+    const converted = convertHtmlTablesToMarkdown(source)
+
+    expect(converted.match(/\| --- \|/g)).toHaveLength(2)
+    expect(converted).toContain("中间正文")
+    expect(converted.indexOf("表一")).toBeLessThan(converted.indexOf("中间正文"))
+    expect(converted.indexOf("中间正文")).toBeLessThan(converted.indexOf("表二"))
+  })
+
+  it("flattens three nested levels safely", () => {
+    const source = "<table><tr><td>第一层<table><tr><td>第二层<table><tr><td>第三层</td></tr></table></td></tr></table></td></tr></table>"
+    const converted = convertHtmlTablesToMarkdown(source)
+
+    expect(converted).not.toMatch(/<\/?table/i)
+    expect(converted).toContain("第一层")
+    expect(converted).toContain("第二层")
+    expect(converted).toContain("第三层")
   })
 
   it("quickly returns a large table-free document unchanged", () => {

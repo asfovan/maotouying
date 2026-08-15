@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, type ReactNode } from "react"
+import { useState, useRef, useCallback, useEffect, type ReactNode } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import {
   FileText,
@@ -7,6 +7,7 @@ import {
   Music,
   FileSpreadsheet,
   FileQuestion,
+  Eye,
   ExternalLink,
   RefreshCw,
   ScanText,
@@ -23,13 +24,16 @@ import { cn } from "@/lib/utils"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { Button } from "@/components/ui/button"
 import { Progress } from "@/components/ui/progress"
-import { deleteFile, listDirectory } from "@/commands/fs"
+import { deleteFile, fileExists, listDirectory, readFile } from "@/commands/fs"
 import type { DocumentReadProgress } from "@/commands/documents"
 import { useOcrAvailability, type OcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { getDocumentReadExtension, isImageOcrExtension } from "@/lib/document-read-strategy"
-import { shouldShowFilePreviewExtraction } from "@/lib/file-preview-actions"
+import {
+  getFilePreviewExtractionAction,
+  shouldShowFilePreviewExtraction,
+} from "@/lib/file-preview-actions"
 import { validateChatLlmConfig } from "@/lib/llm-config"
-import { buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
+import { buildDocumentDraftPath, buildLegacyDocumentSidecarPath } from "@/lib/ocr-draft"
 import { extractAndOrganizeDocument } from "@/lib/document-extract-pipeline"
 import { useAppStore } from "@/stores/app-store"
 import { useBackgroundTaskStore } from "@/stores/background-task-store"
@@ -105,6 +109,7 @@ export function FilePreview({
   const [extractionNotice, setExtractionNotice] = useState<string | null>(null)
   const [extractionNoticeVariant, setExtractionNoticeVariant] = useState<"default" | "warning">("default")
   const [docxFallback, setDocxFallback] = useState(false)
+  const [organizedDraftPath, setOrganizedDraftPath] = useState<string | null>()
   const prevFileRef = useRef(filePath)
   if (prevFileRef.current !== filePath) {
     prevFileRef.current = filePath
@@ -119,6 +124,8 @@ export function FilePreview({
 
   const showExtraction = shouldShowFilePreviewExtraction(filePath, currentCase?.path)
   const showExtractionAction = showExtraction && !hideExtractionAction
+  const hasOrganizedDraft = typeof organizedDraftPath === "string"
+  const extractionAction = getFilePreviewExtractionAction(hasOrganizedDraft)
   const ocrAvailability = useOcrAvailability()
   const extractionHint = showExtractionAction
     ? getExtractionHint(filePath, ocrAvailability)
@@ -130,6 +137,27 @@ export function FilePreview({
       ?? (activeTask?.status === "error" ? activeTask.error : null)
       ?? extractionNotice
       ?? workspaceHeader?.status
+
+  useEffect(() => {
+    let cancelled = false
+
+    if (!showExtractionAction || !currentCase) {
+      setOrganizedDraftPath(null)
+      return () => { cancelled = true }
+    }
+
+    setOrganizedDraftPath(undefined)
+    const candidatePath = buildDocumentDraftPath(currentCase.path, filePath)
+    void fileExists(candidatePath)
+      .then((exists) => {
+        if (!cancelled) setOrganizedDraftPath(exists ? candidatePath : null)
+      })
+      .catch(() => {
+        if (!cancelled) setOrganizedDraftPath(null)
+      })
+
+    return () => { cancelled = true }
+  }, [currentCase, filePath, showExtractionAction])
 
   async function refreshCaseTree() {
     if (!currentCase) {
@@ -148,6 +176,17 @@ export function FilePreview({
     const appState = useAppStore.getState()
     if (appState.openFileTab(path)) {
       appState.setFileContent(content)
+    }
+  }
+
+  async function handleOpenOrganizedDraft() {
+    if (!organizedDraftPath || getTaskForFile(filePath)?.status === "running") return
+
+    try {
+      const content = await readFile(organizedDraftPath)
+      openGeneratedDraft(organizedDraftPath, content)
+    } catch (error) {
+      showErrorToast(error, { operation: "打开整理稿" })
     }
   }
 
@@ -199,7 +238,7 @@ export function FilePreview({
         llmConfig,
         ocrConfig: ocrAvailability.config,
         signal: controller.signal,
-        reuseExisting: true,
+        reuseExisting: extractionAction.reuseExisting,
         organizationFailurePolicy: "save-source-fallback",
         onProgress: (message, progress) => updateTask(
           taskId,
@@ -231,6 +270,7 @@ export function FilePreview({
       }
 
       await refreshCaseTree()
+      setOrganizedDraftPath(result.organizedFilePath)
       openGeneratedDraft(result.organizedFilePath, result.organizedMarkdown)
 
       if (result.usedSourceFallback) {
@@ -277,8 +317,8 @@ export function FilePreview({
           type="button"
           onClick={() => void handleExtract()}
           disabled={disableExtract}
-          aria-label="提取正文"
-          tooltip="提取正文"
+          aria-label={extractionAction.label}
+          tooltip={extractionAction.label}
           className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
         >
           {activeTask?.status === "running" ? (
@@ -286,6 +326,19 @@ export function FilePreview({
           ) : (
             <ScanText className="size-3.5" />
           )}
+        </Button>
+      ) : null}
+      {showExtractionAction && hasOrganizedDraft ? (
+        <Button unstyled
+          variant="ghost"
+          type="button"
+          onClick={() => void handleOpenOrganizedDraft()}
+          disabled={disableExtract}
+          aria-label="查看整理稿"
+          tooltip="查看整理稿"
+          className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55"
+        >
+          <Eye className="size-3.5" />
         </Button>
       ) : null}
       {workspaceHeader.onOpenInTab ? (
@@ -413,14 +466,30 @@ export function FilePreview({
               variant="outline"
               size="sm"
               disabled={disableExtract || activeTask?.status === "running"}
+              aria-label={extractionAction.label}
+              tooltip={extractionAction.label}
             >
               {activeTask?.status === "running" ? (
                 <RefreshCw className="animate-spin" />
               ) : (
                 <ScanText />
               )}
-              {getExtractButtonLabel()}
+              {extractionAction.label}
             </Button>
+            {hasOrganizedDraft ? (
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void handleOpenOrganizedDraft()}
+                disabled={disableExtract || activeTask?.status === "running"}
+                aria-label="查看整理稿"
+                tooltip="查看整理稿"
+              >
+                <Eye />
+                查看整理稿
+              </Button>
+            ) : null}
             {activeTask?.status === "running" ? (
               <span
                 className="min-w-0 max-w-full truncate text-xs text-muted-foreground"
@@ -441,7 +510,9 @@ export function FilePreview({
               </span>
             ) : (
               <span className="text-xs text-muted-foreground">
-                优先复用 drafts\整理 - 文件名.md；未命中时读取全局正文缓存或提取正文，整理后写入同一路径
+                {hasOrganizedDraft
+                  ? "可直接查看现有整理稿，或重新提取并覆盖该整理稿"
+                  : "优先复用已有整理稿；未命中时读取全局正文缓存或提取正文，整理后写入 drafts\\整理稿"}
               </span>
             )}
           </div>
@@ -618,10 +689,6 @@ function BinaryPlaceholder({
       </div>
     </div>
   )
-}
-
-function getExtractButtonLabel() {
-  return "提取正文"
 }
 
 function getExtractionHint(filePath: string, availability: OcrAvailability) {

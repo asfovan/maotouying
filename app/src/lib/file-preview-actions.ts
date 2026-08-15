@@ -33,3 +33,12 @@ export function shouldShowFilePreviewExtraction(
   return relativeFilePath === null
     || (relativeFilePath !== "exports" && !relativeFilePath.startsWith("exports/"))
 }
+
+export function getFilePreviewExtractionAction(hasOrganizedDraft: boolean): {
+  label: "提取正文" | "重新提取"
+  reuseExisting: boolean
+} {
+  return hasOrganizedDraft
+    ? { label: "重新提取", reuseExisting: false }
+    : { label: "提取正文", reuseExisting: true }
+}

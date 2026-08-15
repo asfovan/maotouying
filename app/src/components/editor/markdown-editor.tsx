@@ -1,11 +1,12 @@
 import type { ComponentType } from "react"
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import {
   writeCaseFileIfFingerprint,
   type FileFingerprint,
 } from "@/commands/fs"
 import { FilePreview } from "@/components/editor/file-preview"
+import { LargeMarkdownPreview } from "@/components/markdown/large-markdown-preview"
 import { PlainTextEditor } from "@/components/editor/plain-text-editor"
 import type { PlainTextSelection } from "@/components/editor/plain-text-editor"
 import {
@@ -33,6 +34,10 @@ import {
 } from "@/components/editor/pkulaw-selection-actions"
 import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
 import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
+import {
+  estimateMarkdownComplexity,
+  shouldUseLargeMarkdownPreview,
+} from "@/lib/large-markdown"
 
 interface MilkdownEditorProps {
   editorKey: string
@@ -88,6 +93,13 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   const pkulawDocumentAction = usePkulawDocumentAction(activeFilePath)
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
+  const markdownComplexity = useMemo(
+    () => isMarkdownFile && !isEditing ? estimateMarkdownComplexity(content) : null,
+    [content, isEditing, isMarkdownFile],
+  )
+  const isOversizedMarkdown = Boolean(
+    markdownComplexity && shouldUseLargeMarkdownPreview(markdownComplexity),
+  )
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
   const documentSessionKey = currentCasePath
     ? editorDocumentKey(currentCasePath, activeFilePath)
@@ -258,7 +270,13 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   }, [dirty, editorInstanceId, fileRevision, isEditing])
 
   useEffect(() => {
-    if (!isEditing || !isMarkdownFile || MilkdownEditorComponent || milkdownLoadError) {
+    if (
+      !isEditing
+      || !isMarkdownFile
+      || isOversizedMarkdown
+      || MilkdownEditorComponent
+      || milkdownLoadError
+    ) {
       return
     }
 
@@ -279,7 +297,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
     return () => {
       cancelled = true
     }
-  }, [MilkdownEditorComponent, isEditing, isMarkdownFile, milkdownLoadError])
+  }, [MilkdownEditorComponent, isEditing, isMarkdownFile, isOversizedMarkdown, milkdownLoadError])
 
   function handleContentChange(nextContent: string) {
     setContent(nextContent)
@@ -336,6 +354,10 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   function handleViewModeChange(nextMode: MarkdownViewMode) {
     const currentMode: MarkdownViewMode = isEditing ? markdownEditMode : "preview"
     if (nextMode === currentMode) {
+      return
+    }
+    if (isOversizedMarkdown && nextMode !== "preview") {
+      showToast("该文档规模过大，已固定为只读分块预览；如需编辑，请先拆分文档。", "warning")
       return
     }
 
@@ -482,7 +504,9 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
         ? "已保存"
         : dirty
           ? "未保存"
-          : "就绪"
+          : isOversizedMarkdown
+            ? "大型文档只读预览"
+            : "就绪"
 
   if (diffState) {
     return <MarkdownDiffViewer {...diffState} onClose={() => setDiffState(null)} />
@@ -496,7 +520,8 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
         statusVariant={saved ? "saved" : dirty && !saving ? "unsaved" : "default"}
         isEditing={isEditing}
         markdownEditMode={markdownEditMode}
-        showMarkdownModeToggle={isMarkdownFile}
+        showMarkdownModeToggle={isMarkdownFile && !isOversizedMarkdown}
+        allowEditing={!isOversizedMarkdown}
         editToggleAriaLabel="切换编辑模式"
         onViewModeChange={handleViewModeChange}
         onSave={async () => { await handleSave() }}
@@ -505,7 +530,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
           <>
             {isMarkdownFile ? (
               <PkulawMarkdownActions
-                disabled={isLoadingContent || saving}
+                disabled={isLoadingContent || saving || isOversizedMarkdown}
                 runningAction={pkulawDocumentAction.runningAction}
                 status={pkulawDocumentAction.status}
                 onCancel={pkulawDocumentAction.cancel}
@@ -534,7 +559,7 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
         <div ref={documentContentRef} className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#FAF9F5]">
           <PkulawSelectionActions
             containerRef={documentContentRef}
-            enabled={!isEditing && isMarkdownFile && !isLoadingContent}
+            enabled={!isEditing && isMarkdownFile && !isLoadingContent && !isOversizedMarkdown}
             disabled={pkulawDocumentAction.runningAction !== null || saving}
             runningAction={pkulawDocumentAction.runningAction}
             onRun={handlePkulawAction}
@@ -577,6 +602,8 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
                 onSelectionChange={(selection) => { plainSelectionRef.current = selection }}
               />
             )
+          ) : isOversizedMarkdown && markdownComplexity ? (
+            <LargeMarkdownPreview content={content} complexity={markdownComplexity} />
           ) : (
             <div className="min-h-0 flex-1 overflow-auto bg-[#FAF9F5]">
               <FilePreview

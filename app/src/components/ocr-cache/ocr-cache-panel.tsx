@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react"
 import {
   CheckCircle2,
   ChevronDown,
@@ -39,6 +39,11 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
 import { basename, joinPath, relativePath } from "@/lib/path-utils"
+import {
+  getActiveSharedOcrBackgroundReads,
+  getSharedOcrRuntimeVersion,
+  subscribeSharedOcrRuntime,
+} from "@/lib/ocr-cache"
 import { cn } from "@/lib/utils"
 import { useAppStore } from "@/stores/app-store"
 import {
@@ -260,6 +265,7 @@ export function OcrCachePanel() {
   const progress = useOcrCacheStore((state) => state.progress)
   const executionError = useOcrCacheStore((state) => state.executionError)
   const cacheEntryCount = useOcrCacheStore((state) => state.cacheEntryCount)
+  const checkpointEntryCount = useOcrCacheStore((state) => state.checkpointEntryCount)
   const statsStatus = useOcrCacheStore((state) => state.statsStatus)
   const statsSnapshot = useOcrCacheStore((state) => state.statsSnapshot)
   const scanError = useOcrCacheStore((state) => state.scanError)
@@ -281,6 +287,14 @@ export function OcrCachePanel() {
   const [now, setNow] = useState(Date.now())
 
   const casePath = currentCase?.path ?? ""
+  useSyncExternalStore(
+    subscribeSharedOcrRuntime,
+    getSharedOcrRuntimeVersion,
+    getSharedOcrRuntimeVersion,
+  )
+  const activeBackgroundReads = casePath
+    ? getActiveSharedOcrBackgroundReads(casePath)
+    : []
   const selectedTargetDir = casePath ? targetDir || casePath : ""
   const directoryGroups = useMemo(() => collectDirectoryGroups(fileTree), [fileTree])
   const directoryTree = useMemo(() => buildDirectoryTree(casePath, fileTree), [casePath, fileTree])
@@ -317,6 +331,7 @@ export function OcrCachePanel() {
   const successCount = Math.max(0, effectiveProgress.done - effectiveProgress.failures.length)
   const statusMeta = getStatusMeta(phase, statsStatus)
   const elapsed = startedAt ? formatElapsed(now - startedAt) : "0 秒"
+  const clearableEntryCount = cacheEntryCount + checkpointEntryCount
 
   useEffect(() => {
     if (!casePath) {
@@ -410,7 +425,10 @@ export function OcrCachePanel() {
     try {
       const result = await clearCacheForDir(casePath)
       setClearConfirmOpen(false)
-      showToast(`已清除 ${result.deletedCount} 项 OCR 缓存。`, "success")
+      showToast(
+        `已清除正文缓存 ${result.textCacheDeletedCount} 项、OCR 断点 ${result.checkpointDeletedCount} 项（共 ${result.deletedCount} 项）。`,
+        "success",
+      )
     } catch (error) {
       showErrorToast(error)
     } finally {
@@ -455,7 +473,7 @@ export function OcrCachePanel() {
           <AlertDialogHeader>
             <AlertDialogTitle>清除 OCR 缓存</AlertDialogTitle>
             <AlertDialogDescription>
-              将清除「{targetDisplayLabel}」范围内的全部 OCR 缓存（含旧配置与已失效条目），共 {cacheEntryCount} 项。清除后再次预处理时会重新生成正文缓存。
+              将清除「{targetDisplayLabel}」范围内的正文缓存 {cacheEntryCount} 项、OCR 断点 {checkpointEntryCount} 项（共 {clearableEntryCount} 项）。整理稿不会被删除。清除 OCR 断点后，再次提取扫描 PDF 会重新调用 OCR 服务，并可能产生实际费用。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -783,9 +801,13 @@ export function OcrCachePanel() {
         ) : null}
 
         <footer className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2 text-[11px] text-[var(--skill-muted-foreground)]">
-          <span>统计只读取文件元数据；实际使用缓存时仍会校验完整 SHA-256。</span>
+          <span>
+            {activeBackgroundReads.length > 0
+              ? `AI 正在读取 ${activeBackgroundReads.map((read) => read.scopeLabel).join("、")}；该读取与面板任务共享上游额度，但不会互相阻塞。`
+              : "统计只读取文件元数据；实际使用缓存时仍会校验完整 SHA-256。正文缓存与逐页 OCR 断点可在此清除；drafts/整理稿属于用户产出物，不在清理范围内。"}
+          </span>
           <div className="flex items-center gap-2">
-            {cacheEntryCount > 0 && !isProcessing ? (
+            {clearableEntryCount > 0 && !isProcessing ? (
               <Button type="button" variant="ghost" size="sm" onClick={() => setClearConfirmOpen(true)}>清除缓存</Button>
             ) : null}
             {staleCacheFiles > 0 && !isProcessing ? (

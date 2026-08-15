@@ -18,8 +18,8 @@ const mocks = vi.hoisted(() => ({
   getOcrAvailability: vi.fn(),
   clearGlobalOcrCacheForDirectory: vi.fn(),
   clearInvalidGlobalOcrCacheForDirectory: vi.fn(),
-  countGlobalOcrCacheEntriesForDirectory: vi.fn(),
   finishSharedOcrBatch: vi.fn(),
+  getGlobalOcrCacheClearSummaryForDirectory: vi.fn(),
   getOcrDirectoryStats: vi.fn(),
   isOcrConflictErrorMessage: vi.fn(),
   runOcrCache: vi.fn(),
@@ -34,8 +34,8 @@ vi.mock("@/lib/ocr-cache", () => ({
   beginSharedOcrBatch: mocks.beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory: mocks.clearGlobalOcrCacheForDirectory,
   clearInvalidGlobalOcrCacheForDirectory: mocks.clearInvalidGlobalOcrCacheForDirectory,
-  countGlobalOcrCacheEntriesForDirectory: mocks.countGlobalOcrCacheEntriesForDirectory,
   finishSharedOcrBatch: mocks.finishSharedOcrBatch,
+  getGlobalOcrCacheClearSummaryForDirectory: mocks.getGlobalOcrCacheClearSummaryForDirectory,
   getOcrDirectoryStats: mocks.getOcrDirectoryStats,
   isOcrConflictErrorMessage: mocks.isOcrConflictErrorMessage,
   runOcrCache: mocks.runOcrCache,
@@ -90,6 +90,7 @@ function resetStore() {
     lastMode: "full",
     executionError: null,
     cacheEntryCount: 0,
+    checkpointEntryCount: 0,
     statsStatus: "idle",
     statsSnapshot: null,
     statsSnapshots: {},
@@ -109,9 +110,17 @@ describe("ocr-cache-store", () => {
     mocks.getOcrAvailability.mockReturnValue({ engine: "glm", config: OCR_CONFIG })
     mocks.beginSharedOcrBatch.mockReturnValue({ token: "batch", casePath: "/cases/demo" })
     mocks.isOcrConflictErrorMessage.mockReturnValue(false)
-    mocks.clearGlobalOcrCacheForDirectory.mockResolvedValue({ deletedCount: 0 })
+    mocks.clearGlobalOcrCacheForDirectory.mockResolvedValue({
+      deletedCount: 0,
+      textCacheDeletedCount: 0,
+      checkpointDeletedCount: 0,
+    })
     mocks.clearInvalidGlobalOcrCacheForDirectory.mockResolvedValue({ deletedCount: 0 })
-    mocks.countGlobalOcrCacheEntriesForDirectory.mockResolvedValue(0)
+    mocks.getGlobalOcrCacheClearSummaryForDirectory.mockResolvedValue({
+      textCacheCount: 0,
+      checkpointCount: 0,
+      totalCount: 0,
+    })
     resetStore()
   })
 
@@ -348,7 +357,7 @@ describe("ocr-cache-store", () => {
       targetDir: "/cases/old/materials",
       abortController: controller,
       taskId: "ocr-old",
-      statsSnapshots: { old: { ...stats(1, 1), key: "old", casePath: "/cases/old", targetDir: "/cases/old", dataVersion: 0, configSignature: "x", scannedAt: 1, cacheEntryCount: 0 } },
+      statsSnapshots: { old: { ...stats(1, 1), key: "old", casePath: "/cases/old", targetDir: "/cases/old", dataVersion: 0, configSignature: "x", scannedAt: 1, cacheEntryCount: 0, checkpointEntryCount: 0 } },
     })
 
     useOcrCacheStore.getState().initializeForCase("/cases/new")

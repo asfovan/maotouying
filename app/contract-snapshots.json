@@ -73,7 +73,8 @@
   ],
   "glmOcr": {
     "apiUrl": "https://open.bigmodel.cn/api/paas/v4/layout_parsing",
-    "model": "glm-ocr"
+    "model": "glm-ocr",
+    "maxConcurrency": 2
   },
   "ocrTimeouts": {
     "rustRequestSeconds": 180,

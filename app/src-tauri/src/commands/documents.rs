@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use tauri::{Emitter, State, WebviewWindow};
+use tokio::sync::{Semaphore, SemaphorePermit};
 use tokio::time::Instant;
 use uuid::Uuid;
 
@@ -46,7 +47,12 @@ pub(crate) const OCR_WINDOW_RETRY_BUDGET_SECONDS: u64 = 300;
 // 智谱开放平台对 GLM-OCR 的并发上限是 2；取 3 会稳定触发 1302
 // "已达到速率限制"，大 PDF 因批次多而必然撞上（小文件批次少，看起来正常）。
 // 与上游上限保持一致，另配最小请求间隔与限流退避作为二次保护。
-const OCR_BATCH_CONCURRENCY: usize = 2;
+pub(crate) const GLM_OCR_MAX_CONCURRENCY: usize = 2;
+// 单任务内部仍限制为 2，避免一个大文件在有其他入口等待时制造更多本地任务。
+// 账户级硬上限由 GLM_OCR_PERMITS 负责，二者语义不同且必须同时保留。
+pub(crate) const OCR_BATCH_CONCURRENCY: usize = 2;
+const FULL_DOCUMENT_BEST_EFFORT: bool = false;
+const PAGE_RANGE_BEST_EFFORT: bool = true;
 // GLM 侧此前完全没有节流，串行时靠单请求耗时天然限速；并发后必须显式补上。
 const GLM_MIN_REQUEST_INTERVAL_MS: u64 = 400;
 const GLM_RATE_LIMIT_MAX_RETRIES: u32 = 3;
@@ -197,8 +203,201 @@ impl PdfCheckpointLocks {
 }
 
 static GLM_OCR_HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+/// 智谱开放平台账户级 GLM-OCR 在途请求上限。所有入口共用同一组许可。
+static GLM_OCR_PERMITS: Semaphore = Semaphore::const_new(GLM_OCR_MAX_CONCURRENCY);
+static GLM_OCR_PERF_ENABLED: OnceLock<bool> = OnceLock::new();
+static GLM_OCR_CONCURRENCY_METRICS: OnceLock<Mutex<GlmConcurrencyMetrics>> = OnceLock::new();
 /// 下一次 GLM 请求最早可发出的时刻。并发批次共用，串成最小间隔的请求节奏。
 static GLM_NEXT_REQUEST_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+struct GlmConcurrencyMetrics {
+    active: u32,
+    last_changed: Instant,
+    weighted_active_micros: u128,
+}
+
+#[derive(Clone, Copy)]
+struct GlmConcurrencySnapshot {
+    at: Instant,
+    weighted_active_micros: u128,
+}
+
+fn glm_ocr_perf_enabled() -> bool {
+    *GLM_OCR_PERF_ENABLED.get_or_init(|| {
+        std::env::var("ZHENGUO_OCR_PERF_METRICS")
+            .map(|value| {
+                matches!(
+                    value.trim().to_ascii_lowercase().as_str(),
+                    "1" | "true" | "on"
+                )
+            })
+            .unwrap_or(false)
+    })
+}
+
+fn update_glm_concurrency_metrics(delta: i32) -> Option<GlmConcurrencySnapshot> {
+    if !glm_ocr_perf_enabled() {
+        return None;
+    }
+    let metrics = GLM_OCR_CONCURRENCY_METRICS.get_or_init(|| {
+        Mutex::new(GlmConcurrencyMetrics {
+            active: 0,
+            last_changed: Instant::now(),
+            weighted_active_micros: 0,
+        })
+    });
+    let mut metrics = metrics.lock().ok()?;
+    let now = Instant::now();
+    metrics.weighted_active_micros +=
+        now.duration_since(metrics.last_changed).as_micros() * u128::from(metrics.active);
+    metrics.last_changed = now;
+    metrics.active = if delta >= 0 {
+        metrics.active.saturating_add(delta as u32)
+    } else {
+        metrics.active.saturating_sub(delta.unsigned_abs())
+    };
+    Some(GlmConcurrencySnapshot {
+        at: now,
+        weighted_active_micros: metrics.weighted_active_micros,
+    })
+}
+
+fn snapshot_glm_concurrency_metrics() -> Option<GlmConcurrencySnapshot> {
+    update_glm_concurrency_metrics(0)
+}
+
+struct GlmInFlightMetricsGuard {
+    enabled: bool,
+}
+
+impl GlmInFlightMetricsGuard {
+    fn start() -> Self {
+        Self {
+            enabled: update_glm_concurrency_metrics(1).is_some(),
+        }
+    }
+}
+
+impl Drop for GlmInFlightMetricsGuard {
+    fn drop(&mut self) {
+        if self.enabled {
+            update_glm_concurrency_metrics(-1);
+        }
+    }
+}
+
+struct GlmOcrPerfRecorder {
+    upstream_micros: AtomicU64,
+    succeeded: AtomicBool,
+}
+
+struct GlmUpstreamTimer {
+    recorder: Option<Arc<GlmOcrPerfRecorder>>,
+    started_at: Instant,
+}
+
+impl GlmUpstreamTimer {
+    fn start(recorder: Option<Arc<GlmOcrPerfRecorder>>) -> Self {
+        Self {
+            recorder,
+            started_at: Instant::now(),
+        }
+    }
+}
+
+impl Drop for GlmUpstreamTimer {
+    fn drop(&mut self) {
+        if let Some(recorder) = &self.recorder {
+            recorder.record_upstream(self.started_at.elapsed());
+        }
+    }
+}
+
+struct GlmOcrPerfGuard {
+    request_id: String,
+    page_count: usize,
+    input_bytes: usize,
+    started_at: Instant,
+    concurrency_start: GlmConcurrencySnapshot,
+    queue_wait_micros: AtomicU64,
+    recorder: Arc<GlmOcrPerfRecorder>,
+}
+
+impl GlmOcrPerfGuard {
+    fn new(request_id: &str, page_count: usize, input_bytes: usize) -> Option<Self> {
+        if !glm_ocr_perf_enabled() {
+            return None;
+        }
+        Some(Self {
+            request_id: request_id.to_string(),
+            page_count,
+            input_bytes,
+            started_at: Instant::now(),
+            concurrency_start: snapshot_glm_concurrency_metrics()?,
+            queue_wait_micros: AtomicU64::new(0),
+            recorder: Arc::new(GlmOcrPerfRecorder {
+                upstream_micros: AtomicU64::new(0),
+                succeeded: AtomicBool::new(false),
+            }),
+        })
+    }
+
+    fn record_queue_wait(&self, duration: Duration) {
+        self.queue_wait_micros.store(
+            duration.as_micros().min(u128::from(u64::MAX)) as u64,
+            Ordering::Release,
+        );
+    }
+
+    fn recorder(&self) -> Arc<GlmOcrPerfRecorder> {
+        Arc::clone(&self.recorder)
+    }
+
+    fn mark_succeeded(&self) {
+        self.recorder.succeeded.store(true, Ordering::Release);
+    }
+}
+
+impl GlmOcrPerfRecorder {
+    fn record_upstream(&self, duration: Duration) {
+        self.upstream_micros.fetch_add(
+            duration.as_micros().min(u128::from(u64::MAX)) as u64,
+            Ordering::AcqRel,
+        );
+    }
+}
+
+impl Drop for GlmOcrPerfGuard {
+    fn drop(&mut self) {
+        let elapsed_micros = self.started_at.elapsed().as_micros();
+        let queue_micros = u128::from(self.queue_wait_micros.load(Ordering::Acquire));
+        let upstream_micros = u128::from(self.recorder.upstream_micros.load(Ordering::Acquire));
+        let scheduling_micros = elapsed_micros.saturating_sub(queue_micros + upstream_micros);
+        let concurrency_end = snapshot_glm_concurrency_metrics().unwrap_or(self.concurrency_start);
+        let concurrency_elapsed = concurrency_end
+            .at
+            .duration_since(self.concurrency_start.at)
+            .as_micros()
+            .max(1);
+        let average_in_flight = concurrency_end
+            .weighted_active_micros
+            .saturating_sub(self.concurrency_start.weighted_active_micros)
+            as f64
+            / concurrency_elapsed as f64;
+        eprintln!(
+            "[ocr-perf] request={} pages={} bytes={} queue_ms={} upstream_ms={} scheduling_ms={} elapsed_ms={} avg_in_flight={:.2} outcome={}",
+            self.request_id,
+            self.page_count,
+            self.input_bytes,
+            queue_micros / 1_000,
+            upstream_micros / 1_000,
+            scheduling_micros / 1_000,
+            elapsed_micros / 1_000,
+            average_in_flight,
+            if self.recorder.succeeded.load(Ordering::Acquire) { "ok" } else { "error-or-cancel" },
+        );
+    }
+}
 
 /// 让并发批次之间保持最小请求间隔。上游按并发数与频率双重限流，仅靠
 /// 并发上限不足以避免瞬时突发。
@@ -226,6 +425,22 @@ async fn throttle_glm_requests(
             Some(duration) => tokio::time::sleep(duration).await,
             None => return Ok(()),
         }
+    }
+}
+
+async fn acquire_glm_ocr_permit<'a>(
+    permits: &'a Semaphore,
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+) -> Result<SemaphorePermit<'a>, OcrFailure> {
+    tokio::select! {
+        permit = permits.acquire() => permit.map_err(|_| {
+            OcrFailure::new(
+                OcrFailureKind::Transient,
+                "UPSTREAM_FAILURE: GLM-OCR 全局并发许可已关闭。",
+            )
+        }),
+        _ = wait_until_document_cancelled(cancel_state, request_id) => Err(OcrFailure::aborted()),
     }
 }
 
@@ -549,6 +764,7 @@ async fn read_document_as_markdown_impl(
                 ocr_config,
                 prefer_ocr,
                 None,
+                FULL_DOCUMENT_BEST_EFFORT,
             )
             .await
         }
@@ -708,6 +924,7 @@ async fn read_pdf_as_markdown(
     ocr_config: Option<OcrConfig>,
     prefer_ocr: bool,
     page_range: Option<(u32, u32)>,
+    best_effort: bool,
 ) -> Result<DocumentReadResult, String> {
     check_document_cancelled(cancel_state, request_id)?;
     let checkpoint_lock = checkpoint_locks.lock_for_path(Path::new(&path))?;
@@ -734,7 +951,6 @@ async fn read_pdf_as_markdown(
     if page_count == 0 {
         return Err("FILE_IO: PDF 没有可读取页面。".to_string());
     }
-    let best_effort = page_range.is_some();
     let (first_page, last_page) = page_range.unwrap_or((1, page_count));
     if first_page == 0 || last_page < first_page || last_page > page_count {
         return Err(format!(
@@ -1312,6 +1528,7 @@ pub async fn read_pdf_pages_as_markdown(
         ocr_config,
         prefer_ocr.unwrap_or(false),
         Some((start_page, end_page)),
+        PAGE_RANGE_BEST_EFFORT,
     )
     .await;
     cancel_state.clear(&request_id);
@@ -1479,6 +1696,7 @@ async fn perform_ocr_file(
             &payload.mime_type,
             glm,
             None,
+            1,
         )
         .await
         {
@@ -1763,6 +1981,7 @@ async fn perform_pdf_ocr_batch(
             "application/pdf",
             glm,
             Some(progress),
+            pages.len(),
         )
         .await
         {
@@ -1880,7 +2099,9 @@ async fn request_glm_ocr_bytes(
     mime_type: &str,
     config: &GlmOcrConfig,
     progress: Option<&PdfProgressState>,
+    page_count: usize,
 ) -> Result<String, OcrFailure> {
+    let input_bytes = bytes.len();
     check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
     emit_ocr_progress(
         window,
@@ -1902,6 +2123,17 @@ async fn request_glm_ocr_bytes(
         )
     })?;
     check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
+    let perf = GlmOcrPerfGuard::new(request_id, page_count, input_bytes);
+    let permit_wait_started = Instant::now();
+    // 编码等 CPU 工作在许可之外完成；许可只覆盖等待节流、网络往返与响应解析。
+    // RAII guard 会在成功、错误、超时和取消路径自动归还许可。
+    let permit = acquire_glm_ocr_permit(&GLM_OCR_PERMITS, cancel_state, request_id).await;
+    if let Some(perf) = &perf {
+        perf.record_queue_wait(permit_wait_started.elapsed());
+    }
+    let _permit = permit?;
+    let _in_flight_metrics = GlmInFlightMetricsGuard::start();
+    check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
     emit_ocr_progress(
         window,
         request_id,
@@ -1912,10 +2144,12 @@ async fn request_glm_ocr_bytes(
     );
 
     let client = glm_ocr_http_client()?;
+    let perf_recorder = perf.as_ref().map(GlmOcrPerfGuard::recorder);
     let request = async {
         let mut rate_limit_retries = 0_u32;
         loop {
             throttle_glm_requests(cancel_state, request_id).await?;
+            let upstream_timer = GlmUpstreamTimer::start(perf_recorder.clone());
             let response = client
                 .post(&config.api_url)
                 .bearer_auth(&config.api_key)
@@ -1929,6 +2163,7 @@ async fn request_glm_ocr_bytes(
             if !response.status().is_success() {
                 let status = response.status();
                 let body = response.text().await.unwrap_or_default();
+                drop(upstream_timer);
                 let failure = glm_http_error(status, &body);
                 // 限流是可自愈的：退避后重试，并把整个节流窗口后推，
                 // 否则并发批次会在同一时刻再次撞上限流。
@@ -1956,12 +2191,14 @@ async fn request_glm_ocr_bytes(
                 }
                 return Err(failure);
             }
-            return response.json::<GlmOcrResponse>().await.map_err(|error| {
+            let payload = response.json::<GlmOcrResponse>().await.map_err(|error| {
                 OcrFailure::new(
                     OcrFailureKind::Transient,
                     format!("UPSTREAM_FAILURE: 解析 GLM-OCR 响应失败：{}", error),
                 )
             });
+            drop(upstream_timer);
+            return payload;
         }
     };
     let payload = tokio::select! {
@@ -1996,6 +2233,10 @@ async fn request_glm_ocr_bytes(
             OcrFailureKind::Transient,
             "UPSTREAM_FAILURE: GLM-OCR 未返回可用文本。",
         ));
+    }
+
+    if let Some(perf) = &perf {
+        perf.mark_succeeded();
     }
 
     Ok(markdown)
@@ -2632,11 +2873,93 @@ mod tests {
     fn glm_concurrency_stays_within_the_upstream_limit() {
         // 智谱 GLM-OCR 的并发上限为 2；超过会稳定触发 1302。
         assert!(
-            OCR_BATCH_CONCURRENCY <= 2,
-            "GLM-OCR 并发上限为 2，当前 {}",
+            OCR_BATCH_CONCURRENCY <= GLM_OCR_MAX_CONCURRENCY,
+            "GLM-OCR 并发上限为 {}，当前 {}",
+            GLM_OCR_MAX_CONCURRENCY,
             OCR_BATCH_CONCURRENCY,
         );
+        assert_eq!(GLM_OCR_PERMITS.available_permits(), GLM_OCR_MAX_CONCURRENCY);
         assert!(GLM_MIN_REQUEST_INTERVAL_MS >= 200);
+    }
+
+    #[test]
+    fn pdf_command_best_effort_contract_is_explicit() {
+        assert!(!FULL_DOCUMENT_BEST_EFFORT);
+        assert!(PAGE_RANGE_BEST_EFFORT);
+    }
+
+    #[tokio::test]
+    async fn glm_global_permits_cap_four_concurrent_requests_at_two() {
+        async fn simulated_request(
+            permits: &Semaphore,
+            cancel_state: &DocumentCancelState,
+            current: &std::sync::atomic::AtomicUsize,
+            peak: &std::sync::atomic::AtomicUsize,
+            request_id: &str,
+        ) {
+            let _permit = acquire_glm_ocr_permit(permits, cancel_state, request_id)
+                .await
+                .expect("permit should be acquired");
+            let in_flight = current.fetch_add(1, Ordering::AcqRel) + 1;
+            peak.fetch_max(in_flight, Ordering::AcqRel);
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            current.fetch_sub(1, Ordering::AcqRel);
+        }
+
+        let permits = Semaphore::new(2);
+        let cancel_state = DocumentCancelState::default();
+        let current = std::sync::atomic::AtomicUsize::new(0);
+        let peak = std::sync::atomic::AtomicUsize::new(0);
+        tokio::join!(
+            simulated_request(&permits, &cancel_state, &current, &peak, "permit-1"),
+            simulated_request(&permits, &cancel_state, &current, &peak, "permit-2"),
+            simulated_request(&permits, &cancel_state, &current, &peak, "permit-3"),
+            simulated_request(&permits, &cancel_state, &current, &peak, "permit-4"),
+        );
+
+        assert_eq!(peak.load(Ordering::Acquire), 2);
+        assert_eq!(permits.available_permits(), 2);
+    }
+
+    #[tokio::test]
+    async fn waiting_for_glm_permit_exits_after_cancellation() {
+        let permits = Semaphore::new(1);
+        let held = permits.acquire().await.expect("first permit");
+        let cancel_state = DocumentCancelState::default();
+        cancel_state.cancel("permit-cancelled");
+
+        let result = tokio::time::timeout(
+            Duration::from_millis(500),
+            acquire_glm_ocr_permit(&permits, &cancel_state, "permit-cancelled"),
+        )
+        .await
+        .expect("cancelled waiter should exit promptly");
+        assert_eq!(
+            result.expect_err("request should abort").kind,
+            OcrFailureKind::Aborted
+        );
+        drop(held);
+    }
+
+    #[tokio::test]
+    async fn glm_permit_is_returned_after_error_paths() {
+        async fn fail_after_acquire(
+            permits: &Semaphore,
+            cancel_state: &DocumentCancelState,
+        ) -> Result<(), OcrFailure> {
+            let _permit = acquire_glm_ocr_permit(permits, cancel_state, "permit-error").await?;
+            Err(OcrFailure::new(
+                OcrFailureKind::Transient,
+                "UPSTREAM_FAILURE: simulated",
+            ))
+        }
+
+        let permits = Semaphore::new(2);
+        let cancel_state = DocumentCancelState::default();
+        for _ in 0..8 {
+            assert!(fail_after_acquire(&permits, &cancel_state).await.is_err());
+            assert_eq!(permits.available_permits(), 2);
+        }
     }
 
     #[test]

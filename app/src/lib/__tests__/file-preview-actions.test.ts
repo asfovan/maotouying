@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import {
+  getFilePreviewExtractionAction,
   shouldShowFilePreviewExtraction,
   supportsFilePreviewExtraction,
 } from "@/lib/file-preview-actions"
@@ -48,5 +49,19 @@ describe("file preview extraction actions", () => {
     expect(
       shouldShowFilePreviewExtraction("/案件/张三诉李四/materials/说明.txt", "/案件/张三诉李四"),
     ).toBe(false)
+  })
+
+  it("forces a rerun when an organized draft already exists", () => {
+    expect(getFilePreviewExtractionAction(true)).toEqual({
+      label: "重新提取",
+      reuseExisting: false,
+    })
+  })
+
+  it("keeps first extraction reusable when no organized draft exists", () => {
+    expect(getFilePreviewExtractionAction(false)).toEqual({
+      label: "提取正文",
+      reuseExisting: true,
+    })
   })
 })

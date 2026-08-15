@@ -48,12 +48,16 @@ vi.mock("@/stores/app-store", () => ({
 }))
 
 import {
+  beginSharedOcrBackgroundRead,
   beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory,
   countGlobalOcrCacheEntriesForDirectory,
   deleteGlobalOcrCache,
   ensureSharedOcrText,
   finishSharedOcrBatch,
+  finishSharedOcrBackgroundRead,
+  getActiveSharedOcrBackgroundReads,
+  getGlobalOcrCacheClearSummaryForDirectory,
   isOcrSupportedFile,
   readGlobalOcrCache,
   resetSharedOcrRuntimeForTests,
@@ -84,6 +88,7 @@ describe("ocr-cache shared coordination", () => {
     mocks.listOcrCacheEntries.mockResolvedValue([])
     mocks.ftsIndexFile.mockResolvedValue(undefined)
     mocks.preprocessFile.mockResolvedValue("native text")
+    mocks.listDirectory.mockResolvedValue([])
     mocks.getFileFingerprint.mockResolvedValue({
       sizeBytes: 8,
       modifiedNs: "1234567890",
@@ -575,6 +580,48 @@ describe("ocr-cache shared coordination", () => {
     finishSharedOcrBatch(activeBatch)
   })
 
+  it("registers assistant reads without joining the exclusive batch mutex", async () => {
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "聊天读取正文",
+      usedOcr: true,
+      complete: true,
+      warnings: [],
+    })
+    const backgroundRead = beginSharedOcrBackgroundRead("/cases/demo", "contract.pdf")
+    const activeBatch = beginSharedOcrBatch("/cases/demo", "ocr-cache", "materials/")
+
+    await expect(ensureSharedOcrText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/evidence/contract.pdf",
+      ocrConfig: {
+        engine: "glm",
+        apiUrl: "https://example.com/ocr",
+        apiKey: "key",
+        model: "glm-ocr",
+      },
+      owner: "assistant",
+      backgroundRead,
+    })).resolves.toEqual(expect.objectContaining({ text: "聊天读取正文" }))
+
+    expect(getActiveSharedOcrBackgroundReads("/cases/demo")).toEqual([backgroundRead])
+    expect(() => beginSharedOcrBatch("/cases/demo", "evidence-book", "evidence/")).toThrow(
+      "当前正在执行OCR 文档预处理",
+    )
+
+    finishSharedOcrBackgroundRead(backgroundRead)
+    finishSharedOcrBatch(activeBatch)
+    expect(getActiveSharedOcrBackgroundReads("/cases/demo")).toEqual([])
+  })
+
+  it("does not let a background read prevent an exclusive batch from starting", () => {
+    const backgroundRead = beginSharedOcrBackgroundRead("/cases/demo", "brief.pdf")
+    const batch = beginSharedOcrBatch("/cases/demo", "evidence-book", "evidence/")
+
+    expect(batch.owner).toBe("evidence-book")
+    finishSharedOcrBatch(batch)
+    finishSharedOcrBackgroundRead(backgroundRead)
+  })
+
   it("clears every cache entry in scope including old backends, native extensions and orphan metadata", async () => {
     const cacheFiles = [
       "/cases/demo/.zhenguo/ocr/materials/normal.pdf.txt",
@@ -601,18 +648,90 @@ describe("ocr-cache shared coordination", () => {
       absoluteCachePath: body,
       absoluteMetadataPath: metadata,
     })))
+    mocks.listDirectory.mockResolvedValue([
+      {
+        path: "/cases/demo/.zhenguo/pdf-processing/materials",
+        name: "materials",
+        is_dir: true,
+        children: [
+          {
+            path: "/cases/demo/.zhenguo/pdf-processing/materials/normal.pdf.json",
+            name: "normal.pdf.json",
+            is_dir: false,
+            size: 10,
+          },
+          {
+            path: "/cases/demo/.zhenguo/pdf-processing/materials/deleted.pdf.json",
+            name: "deleted.pdf.json",
+            is_dir: false,
+            size: 10,
+          },
+        ],
+      },
+      {
+        path: "/cases/demo/.zhenguo/pdf-processing/outside/keep.pdf.json",
+        name: "keep.pdf.json",
+        is_dir: false,
+        size: 10,
+      },
+    ])
 
     await expect(countGlobalOcrCacheEntriesForDirectory(
       "/cases/demo",
       "/cases/demo/materials",
-    )).resolves.toBe(4)
+    )).resolves.toBe(6)
+    await expect(getGlobalOcrCacheClearSummaryForDirectory(
+      "/cases/demo",
+      "/cases/demo/materials",
+    )).resolves.toEqual({
+      textCacheCount: 4,
+      checkpointCount: 2,
+      totalCount: 6,
+    })
     await expect(clearGlobalOcrCacheForDirectory(
       "/cases/demo",
       "/cases/demo/materials",
-    )).resolves.toEqual({ deletedCount: 4 })
+    )).resolves.toEqual({
+      deletedCount: 6,
+      textCacheDeletedCount: 4,
+      checkpointDeletedCount: 2,
+    })
 
-    expect(mocks.deleteFile).toHaveBeenCalledTimes(7)
+    expect(mocks.deleteFile).toHaveBeenCalledTimes(9)
+    expect(mocks.deleteFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/pdf-processing/materials/deleted.pdf.json",
+    )
     expect(mocks.deleteFile).not.toHaveBeenCalledWith(expect.stringContaining("/outside/"))
+  })
+
+  it("rejects cache clearing outside the current case boundary", async () => {
+    await expect(clearGlobalOcrCacheForDirectory(
+      "/cases/demo",
+      "/cases/other",
+    )).rejects.toThrow("不在当前案件目录内")
+    expect(mocks.deleteFile).not.toHaveBeenCalled()
+  })
+
+  it("treats an absent pdf-processing directory as zero checkpoints", async () => {
+    mocks.listOcrCacheEntries.mockResolvedValue([{
+      relativeSourcePath: "materials/contract.pdf",
+      absoluteSourcePath: "/cases/demo/materials/contract.pdf",
+      absoluteCachePath: "/cases/demo/.zhenguo/ocr/materials/contract.pdf.txt",
+      absoluteMetadataPath: null,
+    }])
+    mocks.fileExists.mockImplementation(async (path: string) => (
+      path !== "/cases/demo/.zhenguo/pdf-processing"
+    ))
+
+    await expect(getGlobalOcrCacheClearSummaryForDirectory(
+      "/cases/demo",
+      "/cases/demo/materials",
+    )).resolves.toEqual({
+      textCacheCount: 1,
+      checkpointCount: 0,
+      totalCount: 1,
+    })
+    expect(mocks.listDirectory).not.toHaveBeenCalled()
   })
 
   it("matches canonical Windows cache paths without case sensitivity", async () => {

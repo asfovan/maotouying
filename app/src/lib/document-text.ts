@@ -17,6 +17,7 @@ import {
   persistGlobalOcrCacheArtifact,
   readGlobalOcrCache,
   type SharedOcrOwner,
+  type SharedOcrBackgroundReadHandle,
 } from "@/lib/ocr-cache"
 
 export {
@@ -38,6 +39,7 @@ export interface ReadCaseDocumentTextOptions {
   absoluteFilePath: string
   ocrConfig?: OcrAvailabilityConfig
   owner: SharedOcrOwner
+  backgroundRead?: SharedOcrBackgroundReadHandle | null
   emptyTextFallback?: string
   bumpDataVersion?: boolean
   preferOcr?: boolean
@@ -61,6 +63,7 @@ export async function readCaseDocumentText(
     absoluteFilePath,
     ocrConfig,
     owner,
+    backgroundRead,
     emptyTextFallback,
     bumpDataVersion = false,
     preferOcr,
@@ -140,6 +143,7 @@ export async function readCaseDocumentText(
     absoluteFilePath,
     ocrConfig,
     owner,
+    backgroundRead,
     preferOcr: preferOcr ?? isImageOcrExtension(extension),
     emptyTextFallback,
     bumpDataVersion,

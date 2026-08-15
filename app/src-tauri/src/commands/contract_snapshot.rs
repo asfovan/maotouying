@@ -11,7 +11,8 @@ use super::baidu_ocr::{
 };
 use super::documents::{
     DEFAULT_GLM_OCR_API_URL, DEFAULT_GLM_OCR_MODEL, DOCUMENT_READ_PROGRESS_FIELD_NAMES,
-    OCR_REQUEST_TIMEOUT_SECONDS, OCR_WINDOW_RETRY_BUDGET_SECONDS,
+    GLM_OCR_MAX_CONCURRENCY, OCR_BATCH_CONCURRENCY, OCR_REQUEST_TIMEOUT_SECONDS,
+    OCR_WINDOW_RETRY_BUDGET_SECONDS,
 };
 use super::fs::{CASE_SYSTEM_DIRS, LEGACY_DOC_EXTS, MAX_PDF_BYTES, OFFICE_EXTS};
 use super::llm::ALLOWED_LLM_URL_PREFIXES;
@@ -45,6 +46,7 @@ struct ExtensionSnapshots {
 struct GlmOcrSnapshot {
     api_url: String,
     model: String,
+    max_concurrency: usize,
 }
 
 #[derive(Debug, Deserialize)]
@@ -161,6 +163,8 @@ fn rust_extensions_directories_and_endpoints_match_the_shared_snapshot() {
     );
     assert_eq!(snapshot.glm_ocr.api_url, DEFAULT_GLM_OCR_API_URL);
     assert_eq!(snapshot.glm_ocr.model, DEFAULT_GLM_OCR_MODEL);
+    assert_eq!(snapshot.glm_ocr.max_concurrency, GLM_OCR_MAX_CONCURRENCY);
+    assert!(OCR_BATCH_CONCURRENCY <= snapshot.glm_ocr.max_concurrency);
     assert_eq!(
         snapshot.ocr_timeouts.rust_request_seconds,
         OCR_REQUEST_TIMEOUT_SECONDS

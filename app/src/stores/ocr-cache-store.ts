@@ -10,8 +10,8 @@ import {
   beginSharedOcrBatch,
   clearGlobalOcrCacheForDirectory,
   clearInvalidGlobalOcrCacheForDirectory,
-  countGlobalOcrCacheEntriesForDirectory,
   finishSharedOcrBatch,
+  getGlobalOcrCacheClearSummaryForDirectory,
   getOcrDirectoryStats,
   isOcrConflictErrorMessage,
   runOcrCache,
@@ -40,6 +40,7 @@ export interface OcrDirectoryStatsSnapshot extends OcrDirectoryStats {
   configSignature: string
   scannedAt: number
   cacheEntryCount: number
+  checkpointEntryCount: number
 }
 
 interface OcrCacheState {
@@ -51,6 +52,7 @@ interface OcrCacheState {
   lastMode: OcrProcessingMode
   executionError: string | null
   cacheEntryCount: number
+  checkpointEntryCount: number
   statsStatus: OcrStatsStatus
   statsSnapshot: OcrDirectoryStatsSnapshot | null
   statsSnapshots: Record<string, OcrDirectoryStatsSnapshot>
@@ -65,7 +67,11 @@ interface OcrCacheActions {
   initializeForCase: (casePath: string) => void
   setTargetDir: (dir: string) => void
   scanDir: (casePath: string, targetDir: string, options?: { force?: boolean }) => Promise<void>
-  clearCacheForDir: (casePath: string) => Promise<{ deletedCount: number }>
+  clearCacheForDir: (casePath: string) => Promise<{
+    deletedCount: number
+    textCacheDeletedCount: number
+    checkpointDeletedCount: number
+  }>
   clearInvalidCacheForDir: (casePath: string) => Promise<{ deletedCount: number }>
   startOcr: (casePath: string, mode: OcrProcessingMode) => Promise<void>
   cancelOcr: () => void
@@ -81,6 +87,7 @@ const DEFAULT_RUNTIME_STATE: Omit<OcrCacheState, "statsSnapshots"> = {
   lastMode: "full",
   executionError: null,
   cacheEntryCount: 0,
+  checkpointEntryCount: 0,
   statsStatus: "idle",
   statsSnapshot: null,
   activeStatsKey: null,
@@ -179,6 +186,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
       progress: state.phase === "processing" || state.phase === "cancelling" ? state.progress : null,
       executionError: null,
       cacheEntryCount: cached?.cacheEntryCount ?? 0,
+      checkpointEntryCount: cached?.checkpointEntryCount ?? 0,
       statsSnapshot: cached,
       statsStatus: cached ? "ready" : "idle",
       scanError: null,
@@ -205,6 +213,7 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         activeStatsKey: null,
         scanError: null,
         cacheEntryCount: cached.cacheEntryCount,
+        checkpointEntryCount: cached.checkpointEntryCount,
       })
       return
     }
@@ -232,13 +241,13 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
     })
 
     try {
-      const [stats, cacheEntryCount] = await Promise.all([
+      const [stats, clearSummary] = await Promise.all([
         getOcrDirectoryStats(
           targetDir,
           casePath,
           getOcrAvailability().config,
         ),
-        countGlobalOcrCacheEntriesForDirectory(casePath, targetDir),
+        getGlobalOcrCacheClearSummaryForDirectory(casePath, targetDir),
       ])
 
       const latestState = get()
@@ -256,7 +265,8 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         casePath,
         targetDir,
         scannedAt: Date.now(),
-        cacheEntryCount,
+        cacheEntryCount: clearSummary.textCacheCount,
+        checkpointEntryCount: clearSummary.checkpointCount,
       }
       set((state) => ({
         statsSnapshot: snapshot,
@@ -264,7 +274,8 @@ export const useOcrCacheStore = create<OcrCacheState & OcrCacheActions>((set, ge
         statsStatus: "ready",
         activeStatsKey: null,
         scanError: null,
-        cacheEntryCount,
+        cacheEntryCount: clearSummary.textCacheCount,
+        checkpointEntryCount: clearSummary.checkpointCount,
       }))
     } catch (error) {
       const latestState = get()

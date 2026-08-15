@@ -54,7 +54,11 @@ describe("cross-language contract snapshots", () => {
     )
     const providerPrefixes = new Set(PROVIDERS.map((provider) => `${new URL(provider.baseUrl).origin}/`))
     expect(sorted(providerPrefixes)).toEqual(sorted(contractSnapshots.llmAllowedPrefixes))
-    expect({ apiUrl: OCR_API_URL, model: OCR_MODEL }).toEqual(contractSnapshots.glmOcr)
+    expect({ apiUrl: OCR_API_URL, model: OCR_MODEL }).toEqual({
+      apiUrl: contractSnapshots.glmOcr.apiUrl,
+      model: contractSnapshots.glmOcr.model,
+    })
+    expect(contractSnapshots.glmOcr.maxConcurrency).toBe(2)
     expect(CHAT_PDF_OCR_TIMEOUT_MS).toBe(contractSnapshots.ocrTimeouts.chatTimeoutMs)
     expect(CHAT_PDF_OCR_TIMEOUT_MS).toBeGreaterThanOrEqual(
       (contractSnapshots.ocrTimeouts.rustWindowRetryBudgetSeconds + 30) * 1_000,

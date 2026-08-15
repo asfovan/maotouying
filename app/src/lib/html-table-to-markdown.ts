@@ -13,9 +13,14 @@
  * 不用 LLM：卷宗里的金额与编号不允许被改写，且转换必须可测试、可重放。
  */
 
-const TABLE_PATTERN = /<table[\s>][\s\S]*?<\/table>/gi
+const TABLE_TAG_PATTERN = /<\/?table(?:\s[^>]*)?>/gi
 const ROW_PATTERN = /<tr[\s>][\s\S]*?<\/tr>/gi
 const CELL_PATTERN = /<(t[dh])([^>]*)>([\s\S]*?)<\/\1>/gi
+
+interface TableRange {
+  start: number
+  end: number
+}
 
 /** 一个已展开到网格上的单元格；null 表示被上方 rowspan 占位。 */
 type GridCell = string | null
@@ -99,6 +104,73 @@ function parseRows(tableHtml: string): ParsedRow[] {
   })
 }
 
+function findOutermostTableRanges(text: string): TableRange[] {
+  const ranges: TableRange[] = []
+  let depth = 0
+  let outerStart = -1
+
+  for (const match of text.matchAll(TABLE_TAG_PATTERN)) {
+    const tag = match[0]
+    const index = match.index ?? 0
+    if (!/^<\//.test(tag)) {
+      if (depth === 0) outerStart = index
+      depth += 1
+      continue
+    }
+    if (depth === 0) continue
+    depth -= 1
+    if (depth === 0 && outerStart >= 0) {
+      ranges.push({ start: outerStart, end: index + tag.length })
+      outerStart = -1
+    }
+  }
+
+  return ranges
+}
+
+function findImmediateNestedTableRanges(tableHtml: string): TableRange[] {
+  const ranges: TableRange[] = []
+  const starts: number[] = []
+
+  for (const match of tableHtml.matchAll(TABLE_TAG_PATTERN)) {
+    const tag = match[0]
+    const index = match.index ?? 0
+    if (!/^<\//.test(tag)) {
+      starts.push(index)
+      continue
+    }
+    const start = starts.pop()
+    if (start === undefined) continue
+    // 闭合后栈中只剩最外层，说明刚闭合的是它的直接内层表格。
+    if (starts.length === 1) ranges.push({ start, end: index + tag.length })
+  }
+
+  return ranges
+}
+
+function replaceImmediateNestedTables(
+  tableHtml: string,
+  replacement: (nestedTable: string) => string,
+): string {
+  let output = tableHtml
+  const ranges = findImmediateNestedTableRanges(tableHtml)
+  for (const range of ranges.reverse()) {
+    const nested = tableHtml.slice(range.start, range.end)
+    output = `${output.slice(0, range.start)} ${replacement(nested)} ${output.slice(range.end)}`
+  }
+  return output
+}
+
+function flattenTableForCell(tableHtml: string): string {
+  const flattenedNested = replaceImmediateNestedTables(tableHtml, flattenTableForCell)
+  const rows = parseRows(flattenedNested).filter((row) => row.cells.length > 0)
+  if (rows.length === 0) return normalizeCellText(flattenedNested)
+  return rows
+    .map((row) => row.cells.map((cell) => cell.text).filter(Boolean).join(" / "))
+    .filter(Boolean)
+    .join("；")
+}
+
 /**
  * 按 HTML 表格布局规则把带 span 的单元格铺到二维网格上。
  * rowspan 会在后续行的对应列留下占位，保证列对齐不错位。
@@ -168,11 +240,11 @@ function renderMarkdownTable(grid: string[][], headerRowIndex = 0): string | nul
 
 /** 导出供测试：单个 `<table>` 片段 → Markdown；无法转换时返回 null。 */
 export function convertHtmlTableToMarkdown(tableHtml: string): string | null {
-  // 非贪婪 TABLE_PATTERN 遇到嵌套表格会停在内层 </table>。显式拒绝转换，
-  // 让调用方原样保留整个输入，避免把外层表格拆成残缺 Markdown。
-  if ((tableHtml.match(/<table[\s>]/gi)?.length ?? 0) > 1) return null
+  const outerRanges = findOutermostTableRanges(tableHtml)
+  if (outerRanges.length !== 1) return null
+  const flattenedNested = replaceImmediateNestedTables(tableHtml, flattenTableForCell)
 
-  const rows = parseRows(tableHtml).filter((row) => row.cells.length > 0)
+  const rows = parseRows(flattenedNested).filter((row) => row.cells.length > 0)
   if (rows.length === 0) return null
   return renderMarkdownTable(
     buildGrid(rows.map((row) => row.cells)),
@@ -187,8 +259,17 @@ export function convertHtmlTableToMarkdown(tableHtml: string): string | null {
 export function convertHtmlTablesToMarkdown(text: string): string {
   // 绝大多数文档不含 HTML 表格，先快速跳过，避免整篇走正则。
   if (!/<table[\s>]/i.test(text)) return text
-  return text.replace(TABLE_PATTERN, (tableHtml) => {
+  const ranges = findOutermostTableRanges(text)
+  if (ranges.length === 0) return text
+
+  let cursor = 0
+  let output = ""
+  for (const range of ranges) {
+    output += text.slice(cursor, range.start)
+    const tableHtml = text.slice(range.start, range.end)
     const converted = convertHtmlTableToMarkdown(tableHtml)
-    return converted ? `\n\n${converted}\n\n` : tableHtml
-  })
+    output += converted ? `\n\n${converted}\n\n` : tableHtml
+    cursor = range.end
+  }
+  return output + text.slice(cursor)
 }
