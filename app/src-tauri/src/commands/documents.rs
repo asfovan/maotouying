@@ -42,7 +42,14 @@ const OCR_SINGLE_PAGE_RETRY_TIMEOUT_SECONDS: u64 = 180;
 pub(crate) const OCR_WINDOW_RETRY_BUDGET_SECONDS: u64 = 300;
 // Bound upstream pressure while allowing large PDFs to advance across windows.
 // Single-page rescue stays separately serialized below.
-const OCR_BATCH_CONCURRENCY: usize = 3;
+//
+// 智谱开放平台对 GLM-OCR 的并发上限是 2；取 3 会稳定触发 1302
+// "已达到速率限制"，大 PDF 因批次多而必然撞上（小文件批次少，看起来正常）。
+// 与上游上限保持一致，另配最小请求间隔与限流退避作为二次保护。
+const OCR_BATCH_CONCURRENCY: usize = 2;
+// GLM 侧此前完全没有节流，串行时靠单请求耗时天然限速；并发后必须显式补上。
+const GLM_MIN_REQUEST_INTERVAL_MS: u64 = 400;
+const GLM_RATE_LIMIT_MAX_RETRIES: u32 = 3;
 const PROGRESS_HEARTBEAT_INTERVAL_SECONDS: u64 = 5;
 const MAX_OCR_INPUT_BYTES: u64 = 20 * 1024 * 1024;
 const PDF_PAGE_FOOTER_HEIGHT: f64 = 32.0;
@@ -190,6 +197,49 @@ impl PdfCheckpointLocks {
 }
 
 static GLM_OCR_HTTP_CLIENT: OnceLock<Result<reqwest::Client, String>> = OnceLock::new();
+/// 下一次 GLM 请求最早可发出的时刻。并发批次共用，串成最小间隔的请求节奏。
+static GLM_NEXT_REQUEST_AT: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// 让并发批次之间保持最小请求间隔。上游按并发数与频率双重限流，仅靠
+/// 并发上限不足以避免瞬时突发。
+async fn throttle_glm_requests(
+    cancel_state: &DocumentCancelState,
+    request_id: &str,
+) -> Result<(), OcrFailure> {
+    loop {
+        check_document_cancelled(cancel_state, request_id).map_err(|_| OcrFailure::aborted())?;
+        let wait = {
+            let Ok(mut next) = GLM_NEXT_REQUEST_AT.lock() else {
+                // 锁损坏时不阻断 OCR：放弃节流也好过让整份文档失败。
+                return Ok(());
+            };
+            let now = Instant::now();
+            match *next {
+                Some(target) if target > now => Some(target.duration_since(now)),
+                _ => {
+                    *next = Some(now + Duration::from_millis(GLM_MIN_REQUEST_INTERVAL_MS));
+                    None
+                }
+            }
+        };
+        match wait {
+            Some(duration) => tokio::time::sleep(duration).await,
+            None => return Ok(()),
+        }
+    }
+}
+
+/// 命中限流后把节流窗口整体后推，让所有并发批次一起让路，
+/// 而不是各自退避后再次同时冲上去。
+fn defer_glm_requests(delay: Duration) {
+    if let Ok(mut next) = GLM_NEXT_REQUEST_AT.lock() {
+        let target = Instant::now() + delay;
+        *next = Some(match *next {
+            Some(existing) if existing > target => existing,
+            _ => target,
+        });
+    }
+}
 
 #[derive(Debug, Deserialize)]
 struct GlmOcrResponse {
@@ -1863,27 +1913,56 @@ async fn request_glm_ocr_bytes(
 
     let client = glm_ocr_http_client()?;
     let request = async {
-        let response = client
-            .post(&config.api_url)
-            .bearer_auth(&config.api_key)
-            .json(&json!({
-                "model": config.model,
-                "file": data_uri,
-            }))
-            .send()
-            .await
-            .map_err(glm_request_error)?;
-        if !response.status().is_success() {
-            let status = response.status();
-            let body = response.text().await.unwrap_or_default();
-            return Err(glm_http_error(status, &body));
+        let mut rate_limit_retries = 0_u32;
+        loop {
+            throttle_glm_requests(cancel_state, request_id).await?;
+            let response = client
+                .post(&config.api_url)
+                .bearer_auth(&config.api_key)
+                .json(&json!({
+                    "model": config.model,
+                    "file": &data_uri,
+                }))
+                .send()
+                .await
+                .map_err(glm_request_error)?;
+            if !response.status().is_success() {
+                let status = response.status();
+                let body = response.text().await.unwrap_or_default();
+                let failure = glm_http_error(status, &body);
+                // 限流是可自愈的：退避后重试，并把整个节流窗口后推，
+                // 否则并发批次会在同一时刻再次撞上限流。
+                if is_glm_rate_limited(status, &body)
+                    && rate_limit_retries < GLM_RATE_LIMIT_MAX_RETRIES
+                {
+                    let delay = Duration::from_secs(2_u64 << rate_limit_retries);
+                    rate_limit_retries += 1;
+                    defer_glm_requests(delay);
+                    emit_ocr_progress(
+                        window,
+                        request_id,
+                        "ocr-wait",
+                        &format!(
+                            "GLM-OCR 触发速率限制，{} 秒后重试（第 {}/{} 次）...",
+                            delay.as_secs(),
+                            rate_limit_retries,
+                            GLM_RATE_LIMIT_MAX_RETRIES,
+                        ),
+                        progress,
+                        None,
+                    );
+                    tokio::time::sleep(delay).await;
+                    continue;
+                }
+                return Err(failure);
+            }
+            return response.json::<GlmOcrResponse>().await.map_err(|error| {
+                OcrFailure::new(
+                    OcrFailureKind::Transient,
+                    format!("UPSTREAM_FAILURE: 解析 GLM-OCR 响应失败：{}", error),
+                )
+            });
         }
-        response.json::<GlmOcrResponse>().await.map_err(|error| {
-            OcrFailure::new(
-                OcrFailureKind::Transient,
-                format!("UPSTREAM_FAILURE: 解析 GLM-OCR 响应失败：{}", error),
-            )
-        })
     };
     let payload = tokio::select! {
         payload = await_with_progress_heartbeat(request, |elapsed_ms| {
@@ -1962,6 +2041,21 @@ fn glm_request_error(error: reqwest::Error) -> OcrFailure {
     )
 }
 
+/// 上游限流的识别。智谱返回 HTTP 200 携带业务错误码 1302 的情况也在内，
+/// 文案形如“您的账户已达到速率限制，请您控制请求频率”。
+fn is_glm_rate_limited(status: reqwest::StatusCode, body: &str) -> bool {
+    let normalized = body.to_ascii_lowercase();
+    status == reqwest::StatusCode::TOO_MANY_REQUESTS
+        || normalized.contains("\"1302\"")
+        || normalized.contains("rate limit")
+        || normalized.contains("too many requests")
+        || normalized.contains("限流")
+        || normalized.contains("限速")
+        || normalized.contains("频率")
+        || normalized.contains("速率限制")
+        || normalized.contains("并发")
+}
+
 fn glm_http_error(status: reqwest::StatusCode, body: &str) -> OcrFailure {
     let normalized = body.to_ascii_lowercase();
     let authentication_failed = matches!(
@@ -1974,13 +2068,7 @@ fn glm_http_error(status: reqwest::StatusCode, body: &str) -> OcrFailure {
         || normalized.contains("令牌已过期")
         || normalized.contains("验证不正确")
         || normalized.contains("鉴权失败");
-    let rate_limited = status == reqwest::StatusCode::TOO_MANY_REQUESTS
-        || normalized.contains("rate limit")
-        || normalized.contains("too many requests")
-        || normalized.contains("限流")
-        || normalized.contains("限速")
-        || normalized.contains("频率")
-        || normalized.contains("并发");
+    let rate_limited = is_glm_rate_limited(status, body);
     let transient = rate_limited
         || status == reqwest::StatusCode::REQUEST_TIMEOUT
         || status.as_u16() == 425
@@ -2530,6 +2618,38 @@ mod tests {
     }
 
     #[test]
+    fn glm_rate_limit_is_detected_from_the_upstream_business_code_and_wording() {
+        // 智谱实际返回：HTTP 200 + 业务错误码 1302。
+        let body = r#"{"error":{"code":"1302","message":"您的账户已达到速率限制，请您控制请求频率"}}"#;
+        assert!(is_glm_rate_limited(reqwest::StatusCode::OK, body));
+        assert!(is_glm_rate_limited(reqwest::StatusCode::TOO_MANY_REQUESTS, ""));
+        assert!(is_glm_rate_limited(reqwest::StatusCode::OK, "concurrency 并发超限"));
+        // 普通失败不得被误判为限流，否则会白白退避重试三次。
+        assert!(!is_glm_rate_limited(reqwest::StatusCode::BAD_REQUEST, "invalid file"));
+    }
+
+    #[test]
+    fn glm_concurrency_stays_within_the_upstream_limit() {
+        // 智谱 GLM-OCR 的并发上限为 2；超过会稳定触发 1302。
+        assert!(
+            OCR_BATCH_CONCURRENCY <= 2,
+            "GLM-OCR 并发上限为 2，当前 {}",
+            OCR_BATCH_CONCURRENCY,
+        );
+        assert!(GLM_MIN_REQUEST_INTERVAL_MS >= 200);
+    }
+
+    #[test]
+    fn deferring_glm_requests_only_pushes_the_window_further_out() {
+        defer_glm_requests(Duration::from_millis(50));
+        let first = *GLM_NEXT_REQUEST_AT.lock().expect("throttle lock");
+        // 更短的退避不得把已推迟的窗口提前，否则并发批次会提早再次冲上去。
+        defer_glm_requests(Duration::from_millis(1));
+        let second = *GLM_NEXT_REQUEST_AT.lock().expect("throttle lock");
+        assert_eq!(first, second);
+    }
+
+    #[test]
     fn glm_auth_errors_are_distinct_from_permanent_input_errors() {
         assert_eq!(
             glm_http_error(reqwest::StatusCode::UNAUTHORIZED, "invalid api key").kind,
@@ -2819,11 +2939,15 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn buffered_ocr_concurrency_three_is_three_times_faster_than_serial() {
+    async fn buffered_ocr_batches_scale_with_the_configured_concurrency() {
+        // 断言跟随 OCR_BATCH_CONCURRENCY，而不是写死倍数：并发上限由上游
+        // 限流策略决定（现为 2），调整它不应该让这条测试失效。
+        const TASKS: u64 = 6;
+        const TASK_MS: u64 = 40;
         async fn elapsed(concurrency: usize) -> Duration {
             let started = Instant::now();
-            buffer_unordered_tasks(0..6, concurrency, |_| async {
-                tokio::time::sleep(Duration::from_millis(40)).await;
+            buffer_unordered_tasks(0..TASKS, concurrency, |_| async {
+                tokio::time::sleep(Duration::from_millis(TASK_MS)).await;
             })
             .collect::<Vec<_>>()
             .await;
@@ -2832,6 +2956,7 @@ mod tests {
 
         let serial = elapsed(1).await;
         let concurrent = elapsed(OCR_BATCH_CONCURRENCY).await;
+        let expected_batches = TASKS.div_ceil(OCR_BATCH_CONCURRENCY as u64);
         eprintln!(
             "PERF-2 fixture: serial={}ms, concurrency-{}={}ms, speedup={:.1}x",
             serial.as_millis(),
@@ -2839,8 +2964,8 @@ mod tests {
             concurrent.as_millis(),
             serial.as_secs_f64() / concurrent.as_secs_f64(),
         );
-        assert_eq!(serial, Duration::from_millis(240));
-        assert_eq!(concurrent, Duration::from_millis(80));
+        assert_eq!(serial, Duration::from_millis(TASKS * TASK_MS));
+        assert_eq!(concurrent, Duration::from_millis(expected_batches * TASK_MS));
     }
 
     #[tokio::test(start_paused = true)]
