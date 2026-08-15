@@ -104,6 +104,22 @@ function parseRows(tableHtml: string): ParsedRow[] {
   })
 }
 
+/**
+ * 未闭合表格的收尾边界：最后一个 `</tr>`。
+ *
+ * OCR 输出不保证格式良好——现场真实出现过同一区间 2 个 `<table>` 只有
+ * 1 个 `</table>`。这类片段的**行级结构通常仍然完整**（27 个 `<tr>`、76 个
+ * 单元格），而 `parseRow` 本就基于 `<tr>…</tr>` 解析、不依赖 `</table>`，
+ * 所以能尽力还原；以最后一个 `</tr>` 收尾可避免吞掉表格之后的正文。
+ */
+function findLastRowEnd(text: string, from: number): number {
+  let end = -1
+  for (const match of text.slice(from).matchAll(/<\/tr\s*>/gi)) {
+    end = from + (match.index ?? 0) + match[0].length
+  }
+  return end
+}
+
 function findOutermostTableRanges(text: string): TableRange[] {
   const ranges: TableRange[] = []
   let depth = 0
@@ -123,6 +139,13 @@ function findOutermostTableRanges(text: string): TableRange[] {
       ranges.push({ start: outerStart, end: index + tag.length })
       outerStart = -1
     }
+  }
+
+  // 标签不配对时不要整段放弃：那会让这一段成为全文唯一带 HTML 标签的内容，
+  // 既渲染不出表格，又会拖垮该段的整理完整性检查。
+  if (depth > 0 && outerStart >= 0) {
+    const end = findLastRowEnd(text, outerStart)
+    if (end > outerStart) ranges.push({ start: outerStart, end })
   }
 
   return ranges

@@ -133,6 +133,30 @@ describe("html-table-to-markdown", () => {
     expect(converted.indexOf("中间正文")).toBeLessThan(converted.indexOf("表二"))
   })
 
+  it("salvages a table whose closing tag is missing instead of leaving raw html", () => {
+    // 现场真实形态：同一区间 2 个 <table> 只有 1 个 </table>（OCR 输出不保证
+    // 格式良好）。此前成对扫描的 depth 回不到 0，整段原样保留，使该段成为
+    // 全文唯一带 HTML 标签的内容并拖垮整理的完整性检查。
+    const source = '<table class="t"><tr><td>认领信息</td><td>住址</td></tr>'
+      + "<table><tr><td>认购信息</td><td>购买人</td></tr></table>\n\n后续正文"
+    const converted = convertHtmlTablesToMarkdown(source)
+
+    expect(converted).not.toContain("<table")
+    for (const text of ["认领信息", "住址", "认购信息", "购买人"]) {
+      expect(converted).toContain(text)
+    }
+    // 表格之后的正文不得被吞进表格
+    expect(converted).toContain("后续正文")
+    expect(converted.indexOf("购买人")).toBeLessThan(converted.indexOf("后续正文"))
+  })
+
+  it("leaves an unclosed table alone when it has no complete row", () => {
+    // 连行级结构都不完整时没有可靠边界，保留原文而不是猜。
+    const source = "<table><tr><td>半行"
+
+    expect(convertHtmlTablesToMarkdown(source)).toBe(source)
+  })
+
   it("flattens three nested levels safely", () => {
     const source = "<table><tr><td>第一层<table><tr><td>第二层<table><tr><td>第三层</td></tr></table></td></tr></table></td></tr></table>"
     const converted = convertHtmlTablesToMarkdown(source)
