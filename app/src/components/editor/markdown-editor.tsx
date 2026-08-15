@@ -351,7 +351,8 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
       return
     }
     if (isOversizedMarkdown && nextMode !== "preview") {
-      showToast("该文档规模过大，已固定为只读分块预览；如需编辑，请先拆分文档。", "warning")
+      // 不写"请先拆分文档"：软件没有提供拆分入口，等于把无法执行的操作推给用户。
+      showToast("这份文档篇幅太大，编辑会让软件卡住，目前只能阅读。", "warning")
       return
     }
 

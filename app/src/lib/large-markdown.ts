@@ -12,6 +12,25 @@ export interface MarkdownComplexity {
   tableRows: number
   tableCount: number
   nonTableNonEmptyLines: number
+  /**
+   * 面向用户的正文字数（不含表格线、标题号等排版符号）。
+   *
+   * `estimatedNodes` 是渲染成本的度量，只对开发者有意义；界面上要让律师
+   * 一眼判断"这份文档有多大"，只能用字数。
+   */
+  approximateCharacters: number
+}
+
+/**
+ * 把字数说成律师能直接判断的量。
+ *
+ * 界面上不出现"渲染节点""分块""降级"这类实现词汇：它们描述的是我们的
+ * 渲染开销，而用户要判断的是"这份卷宗有多大、我现在能做什么"。
+ */
+export function formatDocumentScale(characters: number): string {
+  if (characters >= 10_000) return `约 ${(characters / 10_000).toFixed(1)} 万字`
+  if (characters >= 1_000) return `约 ${Math.round(characters / 1_000)} 千字`
+  return `约 ${characters} 字`
 }
 
 export interface MarkdownPreviewChunk {
@@ -93,8 +112,12 @@ export function estimateMarkdownComplexity(content: string): MarkdownComplexity 
   const analysis = analyzeLines(normalized)
   let tableCellNodes = 0
   let nonTableNonEmptyLines = 0
+  let approximateCharacters = 0
 
   analysis.lines.forEach((line, index) => {
+    // 表格线、标题号、强调符不是正文，计入会让字数虚高（该整理稿含 55.9 万
+    // 字符，其中 12.1 万是排版符号）。
+    approximateCharacters += line.replace(/[|\-\s#*`>]/g, "").length
     if (analysis.tableLineIndexes.has(index)) {
       tableCellNodes += Math.max(1, countUnescapedPipes(line) - 1)
     } else if (line.trim()) {
@@ -110,6 +133,7 @@ export function estimateMarkdownComplexity(content: string): MarkdownComplexity 
     tableRows,
     tableCount,
     nonTableNonEmptyLines,
+    approximateCharacters,
   }
 }
 

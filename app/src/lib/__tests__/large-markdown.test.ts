@@ -24,6 +24,8 @@ describe("large markdown preview", () => {
       tableRows: 3,
       tableCount: 1,
       nonTableNonEmptyLines: 2,
+      // 正文一/正文二/字段/内容/法院/成都 共 14 字，表格线与分隔线不计入
+      approximateCharacters: 14,
     })
   })
 
@@ -42,6 +44,7 @@ describe("large markdown preview", () => {
       tableRows: 0,
       tableCount: 0,
       nonTableNonEmptyLines: LARGE_MARKDOWN_NODE_THRESHOLD,
+      approximateCharacters: 0,
     })).toBe(false)
     expect(shouldUseLargeMarkdownPreview({
       estimatedNodes: LARGE_MARKDOWN_NODE_THRESHOLD + 1,
@@ -49,6 +52,7 @@ describe("large markdown preview", () => {
       tableRows: 0,
       tableCount: 0,
       nonTableNonEmptyLines: LARGE_MARKDOWN_NODE_THRESHOLD + 1,
+      approximateCharacters: 0,
     })).toBe(true)
   })
 

@@ -4,6 +4,7 @@ import { MarkdownContentRenderer } from "@/components/markdown/markdown-content-
 import { Button } from "@/components/ui/button"
 import {
   findMarkdownPreviewChunk,
+  formatDocumentScale,
   splitMarkdownIntoPreviewChunks,
   type MarkdownComplexity,
 } from "@/lib/large-markdown"
@@ -80,14 +81,15 @@ export function LargeMarkdownPreview({ content, complexity }: LargeMarkdownPrevi
       setSearchMessage(query.trim() ? "未找到匹配内容" : "请输入搜索内容")
       return
     }
-    setSearchMessage(`已跳转到第 ${target + 1}/${chunks.length} 块`)
+    // 不报"第几块"：分块是我们的实现单位，用户只需要知道跳到了文档的哪个位置。
+    setSearchMessage(`已跳转到全文约 ${Math.round((target / chunks.length) * 100)}% 处`)
     jumpToChunk(target)
   }
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-[#FAF9F5]">
       <div className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs leading-5 text-amber-900">
-        文档规模约 {complexity.estimatedNodes.toLocaleString("zh-CN")} 个渲染节点，已自动使用只读分块预览（{chunks.length} 块），避免大型文档阻塞工作台。
+        这份文档篇幅很大（{formatDocumentScale(complexity.approximateCharacters)}），编辑会让软件卡住，因此只能阅读、不能修改。用下面的搜索框可以查找全文任意内容。
       </div>
       <div className="flex flex-wrap items-center gap-2 border-b px-4 py-2">
         <div className="flex min-w-56 flex-1 items-center gap-2 rounded-md border bg-white px-2">
@@ -98,8 +100,8 @@ export function LargeMarkdownPreview({ content, complexity }: LargeMarkdownPrevi
             onKeyDown={(event) => {
               if (event.key === "Enter") handleSearch()
             }}
-            aria-label="搜索大型文档"
-            placeholder="搜索全文并跳转到尚未加载的分块"
+            aria-label="搜索文档全文"
+            placeholder="输入关键词，搜索全文内容"
             className="h-8 min-w-0 flex-1 bg-transparent text-xs outline-none"
           />
         </div>
@@ -124,7 +126,7 @@ export function LargeMarkdownPreview({ content, complexity }: LargeMarkdownPrevi
                   <PreviewChunkBody content={chunk.content} />
                 ) : (
                   <div
-                    aria-label={`文档分块 ${chunk.index + 1} 尚未加载`}
+                    aria-label="这一段内容会在滚动到此处时显示"
                     className="rounded-lg border border-dashed bg-muted/15"
                     style={{ minHeight: `${chunk.estimatedHeightPx}px` }}
                   />
