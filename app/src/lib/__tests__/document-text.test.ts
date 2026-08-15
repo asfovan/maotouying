@@ -68,6 +68,27 @@ describe("document-text", () => {
     expect(mocks.preprocessFile).not.toHaveBeenCalled()
   })
 
+  it("converts html tables that survive in an existing cache entry", async () => {
+    // 缓存可能是转换器修好之前写入的。整理流程读的就是这里——不转换的话
+    // 那一段会成为全文唯一带 HTML 表格的内容，导致覆盖率检查失败。
+    mocks.readGlobalOcrCache.mockResolvedValue(
+      "前言\n\n<table><tr><td>项目</td><td>金额</td></tr></table>\n\n结尾",
+    )
+
+    const result = await readCaseDocumentText({
+      casePath: "/cases/demo",
+      absoluteFilePath: "/cases/demo/materials/contract.pdf",
+      owner: "assistant",
+    })
+
+    expect(result.source).toBe("cache")
+    expect(result.text).not.toContain("<table")
+    expect(result.text).toContain("| 项目 | 金额 |")
+    for (const text of ["前言", "结尾"]) {
+      expect(result.text).toContain(text)
+    }
+  })
+
   it("keeps PDF on the smart shared-read path with preferOcr disabled", async () => {
     mocks.ensureSharedOcrText.mockResolvedValue({
       text: "pdf text",

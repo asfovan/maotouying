@@ -6,6 +6,7 @@ import {
   type FileFingerprint,
 } from "@/commands/fs"
 import { FilePreview } from "@/components/editor/file-preview"
+import { LargeMarkdownPreview } from "@/components/markdown/large-markdown-preview"
 import { PlainTextEditor } from "@/components/editor/plain-text-editor"
 import type { PlainTextSelection } from "@/components/editor/plain-text-editor"
 import {
@@ -31,6 +32,7 @@ import {
   PkulawSelectionActions,
   readPkulawSelectionWithin,
 } from "@/components/editor/pkulaw-selection-actions"
+import { useLargeMarkdownGuard } from "@/hooks/use-large-markdown-guard"
 import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
 import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
 
@@ -87,6 +89,9 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
   const pkulawDocumentAction = usePkulawDocumentAction(activeFilePath)
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
+  // 整理稿走 DraftEditor，是唯一会产生超大文档的入口；判定与 MarkdownEditor 共用。
+  const { complexity: markdownComplexity, isOversized: isOversizedMarkdown } =
+    useLargeMarkdownGuard(activeFilePath, content)
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
   const documentSessionKey = currentCasePath
     ? editorDocumentKey(currentCasePath, activeFilePath)
@@ -518,6 +523,9 @@ export function DraftEditor({ filePath, editorInstanceId }: DraftEditorProps) {
               <Loader2 className="h-4 w-4 animate-spin" />
               <span>加载中...</span>
             </div>
+          ) : isOversizedMarkdown && markdownComplexity ? (
+            // 降级优先于编辑态：超大整理稿进编辑器会让整个工作台假死。
+            <LargeMarkdownPreview content={content} complexity={markdownComplexity} />
           ) : isEditing ? (
             isMarkdownFile && markdownEditMode === "rich" && !hasMilkdownError ? (
               MilkdownEditorComponent ? (

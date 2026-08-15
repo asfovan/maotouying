@@ -1,5 +1,5 @@
 import type { ComponentType } from "react"
-import { useEffect, useMemo, useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Loader2 } from "lucide-react"
 import {
   writeCaseFileIfFingerprint,
@@ -34,10 +34,7 @@ import {
 } from "@/components/editor/pkulaw-selection-actions"
 import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
 import type { PkulawMarkdownSelection } from "@/lib/pkulaw-document-actions"
-import {
-  estimateMarkdownComplexity,
-  shouldUseLargeMarkdownPreview,
-} from "@/lib/large-markdown"
+import { useLargeMarkdownGuard } from "@/hooks/use-large-markdown-guard"
 
 interface MilkdownEditorProps {
   editorKey: string
@@ -93,13 +90,10 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
   const pkulawDocumentAction = usePkulawDocumentAction(activeFilePath)
 
   const isMarkdownFile = /\.md$/i.test(activeFilePath)
-  const markdownComplexity = useMemo(
-    () => isMarkdownFile && !isEditing ? estimateMarkdownComplexity(content) : null,
-    [content, isEditing, isMarkdownFile],
-  )
-  const isOversizedMarkdown = Boolean(
-    markdownComplexity && shouldUseLargeMarkdownPreview(markdownComplexity),
-  )
+  // 判定与 DraftEditor 共用，且不受编辑态影响——编辑器渲染更贵，越是编辑态
+  // 越需要降级。
+  const { complexity: markdownComplexity, isOversized: isOversizedMarkdown } =
+    useLargeMarkdownGuard(activeFilePath, content)
   const hasMilkdownError = Boolean(milkdownLoadError || milkdownRuntimeError)
   const documentSessionKey = currentCasePath
     ? editorDocumentKey(currentCasePath, activeFilePath)
@@ -571,6 +565,9 @@ export function MarkdownEditor({ filePath, editorInstanceId }: MarkdownEditorPro
                 <span>正在加载文件...</span>
               </div>
             </div>
+          ) : isOversizedMarkdown && markdownComplexity ? (
+            // 降级优先于编辑态：超大文档进编辑器会阻塞主线程到整个工作台假死。
+            <LargeMarkdownPreview content={content} complexity={markdownComplexity} />
           ) : isEditing ? (
             isMarkdownFile && markdownEditMode === "rich" && !hasMilkdownError ? (
               MilkdownEditorComponent ? (

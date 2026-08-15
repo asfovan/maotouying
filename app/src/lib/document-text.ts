@@ -5,6 +5,7 @@ import {
   type OcrConfig as OcrAvailabilityConfig,
 } from "@/hooks/use-llm-config-for-ocr"
 import { CANCELLED_MESSAGE, createAppError, unsupportedFormatError } from "@/lib/app-error"
+import { convertHtmlTablesToMarkdown } from "@/lib/html-table-to-markdown"
 import {
   getDocumentReadExtension,
   isImageOcrExtension,
@@ -83,7 +84,10 @@ export async function readCaseDocumentText(
   throwIfAborted(signal)
   if (cached) {
     return {
-      text: cached,
+      // 存量缓存可能是转换器修好之前写入的，仍带 raw HTML 表格。转换是幂等的，
+      // 且无表格时走快速路径（实测 0.09 ms），因此这里统一再过一次——否则
+      // 整理流程读到的仍是 HTML，会重演"整段覆盖率不达标"的失败。
+      text: convertHtmlTablesToMarkdown(cached),
       source: "cache",
       complete: true,
       warnings: [],
