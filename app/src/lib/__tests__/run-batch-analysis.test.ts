@@ -87,7 +87,11 @@ vi.mock("@/stores/background-task-store", () => ({
   },
 }))
 
-import { runBatchAnalysisTool } from "@/lib/ai-tools/run-batch-analysis"
+import {
+  captureResumeSnapshot,
+  describeResumeProgress,
+  runBatchAnalysisTool,
+} from "@/lib/ai-tools/run-batch-analysis"
 import { createAppError } from "@/lib/app-error"
 import { fingerprintFolderWorkload } from "@/lib/folder-skill-plan"
 import type {
@@ -133,6 +137,7 @@ function parseResult(raw: string) {
     pendingFiles: number
     processedThisRun: number
     canResume: boolean
+    autoResumed?: boolean
     diagnostics?: ToolOutcomeDiagnostics
     folderSkill?: {
       coverage: {
@@ -207,6 +212,19 @@ describe("run_batch_analysis", () => {
     vi.clearAllMocks()
     checkpoints.clear()
     fingerprintVersions.clear()
+    mocks.listDirectoryEntries.mockImplementation(async (path: string) => {
+      if (path === `${CASE_PATH}/.zhenguo/batch-tasks`) {
+        const entries = [...checkpoints.keys()]
+          .filter((checkpointPath) => checkpointPath.endsWith(".json"))
+          .map((checkpointPath) => ({
+            name: checkpointPath.split("/").pop() ?? checkpointPath,
+            path: checkpointPath,
+            is_dir: false,
+          }))
+        return { entries, truncated: false, total: entries.length }
+      }
+      return { entries: [], truncated: false, total: 0 }
+    })
     mocks.validateChatLlmConfig.mockReturnValue(null)
     mocks.assertWithinCase.mockImplementation(async (path: string, casePath: string) => {
       if (path === ".") {
@@ -318,6 +336,76 @@ describe("run_batch_analysis", () => {
     expect(mocks.streamChat).toHaveBeenCalledTimes(3)
   })
 
+  it("binds a referenced file resume to the checkpoint scope and path", async () => {
+    const filePath = `${CASE_PATH}/materials/1388.pdf`
+    mocks.getPdfPageCount.mockResolvedValue(27)
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 2 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "7".repeat(64),
+    })
+    let failFirstWindow = true
+    mocks.streamChat.mockImplementation(async (
+      _config: unknown,
+      messages: unknown,
+      callbacks: {
+        onToken: (token: string) => void
+        onDone: () => void
+        onFinishReason?: (reason: "stop") => void
+      },
+    ) => {
+      if (failFirstWindow && JSON.stringify(messages).includes("#pages=1-12")) {
+        failFirstWindow = false
+        throw new Error("window interrupted")
+      }
+      callbacks.onToken(JSON.stringify({
+        summary: "已分析",
+        findings: [],
+        classifications: [],
+        comparisons: [],
+        limitations: [],
+      }))
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+    })
+
+    const first = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "file", path: filePath, instruction: "总结全文" },
+      {
+        casePath: CASE_PATH,
+        mentionedFiles: [{ path: filePath, kind: "file" }],
+      },
+    ))
+    expect(first).toMatchObject({ status: "partial", canResume: true })
+
+    const resumed = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "file",
+        path: filePath,
+        instruction: "总结全文",
+        resume_task_id: first.taskId,
+      },
+      {
+        casePath: CASE_PATH,
+        mentionedFiles: [{ path: filePath, kind: "file" }],
+      },
+    ))
+    expect(resumed).toMatchObject({
+      taskId: first.taskId,
+      status: "completed",
+      diagnostics: { resumedTaskId: first.taskId },
+    })
+
+    await expect(runBatchAnalysisTool.execute(
+      {
+        scope: "file",
+        path: `${CASE_PATH}/materials/other.pdf`,
+        resume_task_id: first.taskId,
+      },
+      { casePath: CASE_PATH },
+    )).rejects.toMatchObject({ code: "PERMISSION_DENIED" })
+  })
+
   it("fully analyzes a single referenced file without directory listing or run character caps", async () => {
     const filePath = `${CASE_PATH}/materials/long.txt`
     mocks.readFile.mockResolvedValueOnce(`起点${"字".repeat(610_000)}终点`)
@@ -339,7 +427,10 @@ describe("run_batch_analysis", () => {
       pendingFiles: 0,
       canResume: false,
     })
-    expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
+    expect(mocks.listDirectoryEntries).toHaveBeenCalledWith(
+      `${CASE_PATH}/.zhenguo/batch-tasks`,
+      { recursive: false, maxEntries: 5_000 },
+    )
     expect(mocks.readFile).toHaveBeenCalledWith(filePath)
     expect(mocks.streamChat.mock.calls.length).toBeGreaterThan(50)
   })
@@ -796,6 +887,12 @@ describe("run_batch_analysis", () => {
       update.message.includes("全文 checkpoint")
       && update.message.includes("等待百度 OCR")
     )).toBe(true)
+    expect(progress.some((update) =>
+      update.message.includes("页级 checkpoint 已就绪 25/25 页")
+      && update.message.includes("本次缓存命中 0/25 页")
+      && update.message.includes("OCR 批次 1")
+      && update.message.includes("开始最多 3 窗并行分析")
+    )).toBe(true)
   })
 
   it("persists missing-page OCR diagnostics before failing a PDF window", async () => {
@@ -942,6 +1039,185 @@ describe("run_batch_analysis", () => {
     expect(result.status).toBe("completed")
     expect(result.completedFiles).toBe(2)
     expect(maxActive).toBe(3)
+  })
+
+  it("runs cached PDF page windows with a peak concurrency of three", async () => {
+    const pdfPath = `${CASE_PATH}/materials/concurrent-49-pages.pdf`
+    mocks.getPdfPageCount.mockResolvedValue(49)
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 4 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "9".repeat(64),
+    })
+    let active = 0
+    let maxActive = 0
+    mocks.streamChat.mockImplementation(async (
+      _config: unknown,
+      _messages: unknown,
+      callbacks: {
+        onToken: (token: string) => void
+        onDone: () => void
+        onFinishReason?: (reason: "stop") => void
+      },
+    ) => {
+      active += 1
+      maxActive = Math.max(maxActive, active)
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 5))
+      callbacks.onToken(JSON.stringify({
+        summary: "已分析",
+        findings: [],
+        classifications: [],
+        comparisons: [],
+        limitations: [],
+      }))
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+      active -= 1
+    })
+
+    const result = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "file", path: pdfPath, instruction: "完整总结全部页面" },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(result.status).toBe("completed")
+    expect(maxActive).toBe(3)
+    expect(result.diagnostics).toMatchObject({ pdfWindowMaxConcurrency: 3 })
+  })
+
+  it("auto-resumes the same partial PDF task and skips windows already saved out of order", async () => {
+    const pdfPath = `${CASE_PATH}/materials/resumable-37-pages.pdf`
+    mocks.getPdfPageCount.mockResolvedValue(37)
+    mocks.getFileFingerprint.mockResolvedValue({
+      sizeBytes: 4 * 1024 * 1024,
+      modifiedNs: "1000",
+      sha256: "8".repeat(64),
+    })
+    mocks.readPdfPagesAsMarkdown.mockImplementation(async (
+      _path: string,
+      _ocrConfig: unknown,
+      options: { startPage: number; endPage: number },
+    ) => {
+      const requestedPages = options.endPage - options.startPage + 1
+      return {
+        markdown: `## 第 ${options.startPage} 页\n\n第 ${options.startPage}-${options.endPage} 页正文`,
+        usedOcr: true,
+        complete: true,
+        warnings: [],
+        diagnostics: {
+          requestedPages,
+          checkpointHitPages: requestedPages,
+          nativePagesExtracted: 0,
+          ocrBatchTasks: 0,
+          ocrPagesPersisted: 0,
+          multiPageBoundaryCompleteBatches: 0,
+          multiPageBoundaryIncompleteBatches: 0,
+          singlePageRetryAttempts: 0,
+          singlePageRetrySuccesses: 0,
+          elapsedMs: 1,
+        },
+      }
+    })
+    let failMiddleWindow = true
+    mocks.streamChat.mockImplementation(async (
+      _config: unknown,
+      messages: unknown,
+      callbacks: {
+        onToken: (token: string) => void
+        onDone: () => void
+        onFinishReason?: (reason: "stop") => void
+      },
+    ) => {
+      const serialized = JSON.stringify(messages)
+      if (failMiddleWindow && serialized.includes("#pages=13-24")) {
+        await new Promise((resolve) => globalThis.setTimeout(resolve, 30))
+        throw new Error("window analysis failed")
+      }
+      await new Promise((resolve) => globalThis.setTimeout(resolve, 1))
+      callbacks.onToken(JSON.stringify({
+        summary: "已分析",
+        findings: [],
+        classifications: [],
+        comparisons: [],
+        limitations: [],
+      }))
+      callbacks.onFinishReason?.("stop")
+      callbacks.onDone()
+    })
+
+    const first = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "file", path: pdfPath, instruction: "完整总结全部页面" },
+      { casePath: CASE_PATH },
+    ))
+    expect(first).toMatchObject({ status: "partial", failedFiles: 1, canResume: true })
+    const firstCheckpointPath = `${CASE_PATH}/.zhenguo/batch-tasks/${first.taskId}.json`
+    const partialCheckpoint = checkpoints.get(firstCheckpointPath) as {
+      files: Array<{
+        pdfPageAnalysis?: {
+          nextPage: number
+          windows: Array<{ startPage: number; endPage: number }>
+        }
+      }>
+    }
+    expect(partialCheckpoint.files[0]?.pdfPageAnalysis).toMatchObject({ nextPage: 13 })
+    expect(partialCheckpoint.files[0]?.pdfPageAnalysis?.windows.map((window) => window.startPage))
+      .toEqual([1, 25, 37])
+
+    failMiddleWindow = false
+    const forced = parseResult(await runBatchAnalysisTool.execute(
+      {
+        scope: "file",
+        path: pdfPath,
+        instruction: "完整总结全部页面",
+        force_new: true,
+      },
+      { casePath: CASE_PATH },
+    ))
+    expect(forced).toMatchObject({ autoResumed: false, status: "completed" })
+    expect(forced.taskId).not.toBe(first.taskId)
+
+    mocks.readPdfPagesAsMarkdown.mockClear()
+    const resumed = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "file", path: pdfPath, instruction: "完整总结全部页面" },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(resumed).toMatchObject({
+      taskId: first.taskId,
+      autoResumed: true,
+      status: "completed",
+      completedFiles: 1,
+      diagnostics: {
+        requestedPages: 37,
+        checkpointHitPages: 37,
+        ocrBatchTasks: 0,
+        singlePageRetryAttempts: 0,
+      },
+    })
+    const resumedRanges = mocks.readPdfPagesAsMarkdown.mock.calls.map((call) => {
+      const options = call[2] as { startPage: number; endPage: number }
+      return [options.startPage, options.endPage]
+    })
+    expect(resumedRanges).toEqual([
+      [13, 37],
+      [13, 24],
+    ])
+    const completedCheckpoint = checkpoints.get(firstCheckpointPath) as {
+      files: Array<{
+        pdfPageAnalysis?: {
+          nextPage: number
+          windows: Array<{ startPage: number }>
+          preparations?: Array<{ startPage: number; endPage: number }>
+        }
+      }>
+    }
+    expect(completedCheckpoint.files[0]?.pdfPageAnalysis?.nextPage).toBe(38)
+    expect(completedCheckpoint.files[0]?.pdfPageAnalysis?.windows.map((window) => window.startPage))
+      .toEqual([1, 13, 25, 37])
+    expect(completedCheckpoint.files[0]?.pdfPageAnalysis?.preparations).toEqual([
+      expect.objectContaining({ startPage: 1, endPage: 37 }),
+      expect.objectContaining({ startPage: 13, endPage: 37 }),
+    ])
   })
 
   it("automatically covers an 850-page PDF through the existing page reader", async () => {
@@ -1416,5 +1692,99 @@ describe("documentReadProgressRatio", () => {
     expect(waiting).toBeGreaterThan(0.7)
     expect(retrying).toBeGreaterThan(0.7)
     expect(Math.min(waiting, retrying)).toBeGreaterThanOrEqual(working - 0.05)
+  })
+})
+
+describe("describeResumeProgress", () => {
+  const baseCheckpoint = {
+    schemaVersion: 2,
+    taskId: "batch-1",
+    casePath: "/cases/demo",
+    scopePath: "/cases/demo/materials/a.pdf",
+    instruction: "总结",
+    extensions: ["pdf"],
+    allowSkipped: false,
+    status: "partial" as const,
+    createdAt: "",
+    updatedAt: "",
+  }
+
+  it("states the carried-over progress, so a resume is not mistaken for a restart", () => {
+    // The field case: OCR finished but the run was stopped before any window
+    // completed. "Will resume" alone made it look like nothing was kept.
+    const text = describeResumeProgress({
+      ...baseCheckpoint,
+      files: [{
+        absolutePath: "/cases/demo/materials/a.pdf",
+        relativePath: "materials/a.pdf",
+        sizeBytes: 1,
+        status: "pending",
+        pdfPageAnalysis: { pageCount: 43, nextPage: 1, windows: [] },
+      }],
+    } as never)
+
+    expect(text).toContain("materials/a.pdf")
+    expect(text).toContain("已分析 0 段")
+    expect(text).toContain("0/43 页")
+  })
+
+  it("counts finished windows and pages once some work has landed", () => {
+    const text = describeResumeProgress({
+      ...baseCheckpoint,
+      files: [{
+        absolutePath: "/cases/demo/materials/a.pdf",
+        relativePath: "materials/a.pdf",
+        sizeBytes: 1,
+        status: "pending",
+        pdfPageAnalysis: {
+          pageCount: 43,
+          nextPage: 25,
+          windows: [
+            { startPage: 1, endPage: 12, result: {} },
+            { startPage: 13, endPage: 24, result: {} },
+          ],
+        },
+      }],
+    } as never)
+
+    expect(text).toContain("已分析 2 段")
+    expect(text).toContain("24/43 页")
+  })
+
+  it("reports file counts for a multi-file task", () => {
+    const text = describeResumeProgress({
+      ...baseCheckpoint,
+      files: [
+        { absolutePath: "/a", relativePath: "a.pdf", sizeBytes: 1, status: "completed" },
+        { absolutePath: "/b", relativePath: "b.pdf", sizeBytes: 1, status: "pending" },
+      ],
+    } as never)
+
+    expect(text).toContain("文件 1/2 已完成")
+  })
+
+  it("snapshots the inherited progress before the run advances past it", () => {
+    // The snapshot has to be taken at resume time: by the time the outcome is
+    // built the checkpoint has moved on and would report the final state, which
+    // is indistinguishable from a run that started from scratch.
+    const snapshot = captureResumeSnapshot({
+      ...baseCheckpoint,
+      files: [{
+        absolutePath: "/cases/demo/materials/a.pdf",
+        relativePath: "materials/a.pdf",
+        sizeBytes: 1,
+        status: "pending",
+        pdfPageAnalysis: {
+          pageCount: 43,
+          nextPage: 25,
+          windows: [
+            { startPage: 1, endPage: 12, result: {} },
+            { startPage: 13, endPage: 24, result: {} },
+          ],
+        },
+      }],
+    } as never)
+
+    expect(snapshot).toEqual({ taskId: "batch-1", analysedWindows: 2, analysedPages: 24 })
   })
 })

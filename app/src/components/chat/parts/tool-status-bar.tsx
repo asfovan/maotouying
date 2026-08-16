@@ -1,6 +1,7 @@
 import { Wrench } from "lucide-react"
 import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import type { MessagePart } from "@/lib/message-parts"
+import type { ToolOutcomeDiagnostics } from "@/lib/ai-tool-outcome"
 import { formatBytes as formatByteSize } from "@/lib/ai-tools/shared/common"
 import { formatDuration } from "@/lib/format-duration"
 
@@ -120,6 +121,9 @@ function getOutcomeMeta(part: ToolPart): string[] {
   }
   if (outcome.canResume) meta.push("可恢复")
   const diagnostics = outcome.diagnostics
+  if (diagnostics?.resumedTaskId) {
+    meta.push(describeResumedWork(diagnostics))
+  }
   if (
     part.name === "run_batch_analysis"
     && diagnostics
@@ -128,16 +132,46 @@ function getOutcomeMeta(part: ToolPart): string[] {
   ) {
     meta.push(`OCR 缓存 ${diagnostics.checkpointHitPages}/${diagnostics.requestedPages} 页`)
   }
+  if (part.name === "run_batch_analysis" && typeof diagnostics?.ocrBatchTasks === "number") {
+    meta.push(`OCR 批次任务 ${diagnostics.ocrBatchTasks}`)
+  }
+  if (
+    part.name === "run_batch_analysis"
+    && typeof diagnostics?.singlePageRetryAttempts === "number"
+  ) {
+    meta.push(`单页补救 ${diagnostics.singlePageRetryAttempts} 页`)
+  }
   if (part.name === "run_batch_analysis" && diagnostics?.resultTruncated) {
     meta.push("结果受预算裁剪")
+  }
+  if (
+    part.name === "run_batch_analysis"
+    && typeof diagnostics?.pdfWindowMaxConcurrency === "number"
+    && diagnostics.pdfWindowMaxConcurrency > 1
+  ) {
+    meta.push(`页窗并发 ${diagnostics.pdfWindowMaxConcurrency} 路`)
   }
   return meta
 }
 
-function getBatchDiagnostics(part: ToolPart): string[] {
+/**
+ * A resume that carried nothing over still resumed — say so rather than
+ * printing "续跑 0 段", which reads like the resume itself failed.
+ */
+export function describeResumedWork(diagnostics: ToolOutcomeDiagnostics): string {
+  const windows = diagnostics.resumedAnalysedWindows ?? 0
+  const pages = diagnostics.resumedAnalysedPages ?? 0
+  if (windows === 0 && pages === 0) return "续跑（无已分析进度）"
+  return `续跑 ${windows} 段（${pages} 页已分析）`
+}
+
+export function getBatchDiagnostics(part: ToolPart): string[] {
   if (part.name !== "run_batch_analysis" || !part.outcome?.diagnostics) return []
   const diagnostics = part.outcome.diagnostics
   const lines: string[] = []
+  if (diagnostics.resumedTaskId) {
+    lines.push(`续跑任务 ${diagnostics.resumedTaskId}：${describeResumedWork(diagnostics)}`)
+  }
   if (
     typeof diagnostics.checkpointHitPages === "number"
     && typeof diagnostics.requestedPages === "number"
@@ -160,10 +194,14 @@ function getBatchDiagnostics(part: ToolPart): string[] {
       `模型分析：${diagnostics.llmRequestCount} 次调用，累计等待 ${formatDuration(diagnostics.llmRequestDurationMs ?? 0)}`,
     )
   }
+  if (typeof diagnostics.pdfWindowMaxConcurrency === "number") {
+    lines.push(`页窗并发：峰值 ${diagnostics.pdfWindowMaxConcurrency} 路`)
+  }
   const phaseDurations = [
     ["全文 checkpoint", diagnostics.pdfPreparationReadDurationMs],
     ["页窗读取", diagnostics.pdfWindowReadDurationMs],
-    ["页窗分析", diagnostics.pdfWindowAnalysisDurationMs],
+    ["页窗分析累计", diagnostics.pdfWindowAnalysisDurationMs],
+    ["页窗并发阶段", diagnostics.pdfWindowPhaseDurationMs],
     ["分层归并", diagnostics.pdfReduceDurationMs],
   ] as const
   const phaseText = phaseDurations
@@ -202,14 +240,19 @@ export function formatToolDuration(durationMs?: number): string | null {
 
 export function ToolStatusBar({ part }: ToolStatusBarProps) {
   const summary = part.argumentsSummary?.trim()
+  const outcomeMeta = getOutcomeMeta(part)
+  // 全文工具参数通常是一段很长的 JSON。把关键诊断放在它前面，避免折叠行
+  // 被参数截断后看不到缓存、OCR 与补救计数。
+  const primaryMeta = part.name === "run_batch_analysis"
+    ? [...outcomeMeta, summary]
+    : [summary, ...outcomeMeta]
   if (part.outcome?.status === "partial") {
     return (
       <ChatProcessLine
         status="warning"
         title={getIncompleteToolName(part)}
         meta={[
-          summary,
-          ...getOutcomeMeta(part),
+          ...primaryMeta,
           formatToolBytes(part.resultBytes),
           formatToolDuration(part.durationMs),
         ]}
@@ -224,7 +267,7 @@ export function ToolStatusBar({ part }: ToolStatusBarProps) {
       <ChatProcessLine
         status="neutral"
         title="已取消，进度已保留"
-        meta={[summary, ...getOutcomeMeta(part), formatToolDuration(part.durationMs)]}
+        meta={[...primaryMeta, formatToolDuration(part.durationMs)]}
       />
     )
   }
@@ -234,7 +277,7 @@ export function ToolStatusBar({ part }: ToolStatusBarProps) {
       <ChatProcessLine
         status="error"
         title={`${getCompletedToolName(part)}失败`}
-        meta={[summary, ...getOutcomeMeta(part), formatToolDuration(part.durationMs)]}
+        meta={[...primaryMeta, formatToolDuration(part.durationMs)]}
       />
     )
   }
@@ -245,8 +288,7 @@ export function ToolStatusBar({ part }: ToolStatusBarProps) {
         status="completed"
         title={`${getCompletedToolName(part)}已完成`}
         meta={[
-          summary,
-          ...getOutcomeMeta(part),
+          ...primaryMeta,
           formatToolBytes(part.resultBytes),
           formatToolDuration(part.durationMs),
         ]}

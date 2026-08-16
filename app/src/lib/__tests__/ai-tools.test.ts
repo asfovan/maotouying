@@ -70,7 +70,10 @@ import {
   getAiToolDefinitions,
 } from "@/lib/ai-tools"
 import { getToolDefinitionsForToolset, registerAiTool } from "@/lib/ai-tools/registry"
-import { REFERENCE_SCOPE_DENIED } from "@/lib/ai-tools/reference-scope"
+import {
+  getReferenceScopeDenial,
+  REFERENCE_SCOPE_DENIED,
+} from "@/lib/ai-tools/reference-scope"
 import { sha256Text } from "@/lib/text-artifacts"
 import { clearToolResultRefs, registerToolResultRef } from "@/lib/tool-result-refs"
 import { applyPendingPatch, usePendingPatchStore } from "@/stores/pending-patch-store"
@@ -442,6 +445,37 @@ describe("ai-tools", () => {
     for (const result of results) {
       expect(JSON.parse(result)).toMatchObject({ error: { code: REFERENCE_SCOPE_DENIED } })
     }
+  })
+
+  it("allows a referenced file to resume its own file-scoped batch task", async () => {
+    const mentionedFiles = [{
+      title: "1388.pdf",
+      path: "/cases/demo/materials/1388.pdf",
+      kind: "file" as const,
+    }]
+
+    await expect(getReferenceScopeDenial(
+      "run_batch_analysis",
+      {
+        scope: "file",
+        path: "/cases/demo/materials/1388.pdf",
+        resume_task_id: "batch-current-file",
+      },
+      { casePath: "/cases/demo", mentionedFiles },
+    )).resolves.toBeNull()
+
+    const denied = await getReferenceScopeDenial(
+      "run_batch_analysis",
+      {
+        scope: "file",
+        path: "/cases/demo/materials/other.pdf",
+        resume_task_id: "batch-other-file",
+      },
+      { casePath: "/cases/demo", mentionedFiles },
+    )
+    expect(JSON.parse(denied ?? "{}")).toMatchObject({
+      error: { code: REFERENCE_SCOPE_DENIED },
+    })
   })
 
   it("keeps full-file analysis available while hiding directory and history tools", () => {

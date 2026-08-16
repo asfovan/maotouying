@@ -26,6 +26,15 @@ export function MessagePartsRenderer({
   messageId,
   skillMeta,
 }: MessagePartsRendererProps) {
+  const terminalBatchToolIds = new Set(
+    parts.flatMap((part) => (
+      part.type === "tool"
+      && part.name === "run_batch_analysis"
+      && (part.status === "completed" || part.status === "error")
+        ? [part.toolCallId]
+        : []
+    )),
+  )
   return (
     <div className="space-y-2">
       {parts.map((part, index) => {
@@ -46,6 +55,10 @@ export function MessagePartsRenderer({
           case "memory_update":
             return <MemoryUpdateCard key={`memory-update-${part.revision}`} part={part} />
           case "task_progress":
+            // While running this part owns the progress bar. Once the batch
+            // tool has a terminal row, rendering both produces duplicate
+            // "批量分析失败/已完成" messages for the same call.
+            if (terminalBatchToolIds.has(part.taskId)) return null
             return <TaskProgressInline key={`task-${part.taskId}`} part={part} />
           case "analysis_result":
             return <AnalysisResultPart key={`analysis-${part.resultId}`} part={part} />

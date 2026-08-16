@@ -255,6 +255,11 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
             default: false,
             description: "仅在用户明确同意忽略不支持/超限文件时设为 true；否则存在 skipped 时不会标记全部完成。",
           },
+          force_new: {
+            type: "boolean",
+            default: false,
+            description: "默认 false；同文件、同指令和同分析契约存在未完成 checkpoint 时自动恢复。仅在用户明确要求放弃旧进度并重新分析时设为 true。",
+          },
           max_files_per_run: {
             type: "integer",
             default: 20,

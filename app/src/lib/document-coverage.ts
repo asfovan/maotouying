@@ -11,6 +11,21 @@ export interface DocumentCoverageSummary {
   status: ToolOutcome["status"]
   taskId?: string
   payloadComplete?: boolean
+  reuse?: DocumentCoverageReuse
+}
+
+/**
+ * What a run took from an earlier one. Kept on the coverage entry so a
+ * successful resume still leaves a visible trace: the progress messages that
+ * announce it are overwritten during the run and gone once it ends.
+ */
+export interface DocumentCoverageReuse {
+  resumedTaskId: string
+  analysedWindows: number
+  analysedPages: number
+  checkpointHitPages?: number
+  requestedPages?: number
+  ocrBatchTasks?: number
 }
 
 export interface ToolByteRange {
@@ -73,6 +88,34 @@ export function countCoveredBytes(ranges: readonly ToolByteRange[]): number {
     (total, range) => total + range.endByte - range.startByte,
     0,
   )
+}
+
+function normalizeCoverageReuse(value: unknown): DocumentCoverageReuse | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const resumedTaskId = typeof record.resumedTaskId === "string"
+    ? record.resumedTaskId.trim().slice(0, 512)
+    : ""
+  if (!resumedTaskId) return undefined
+  const asCount = (candidate: unknown) => (
+    typeof candidate === "number" && Number.isFinite(candidate) && candidate >= 0
+      ? Math.floor(candidate)
+      : undefined
+  )
+  return {
+    resumedTaskId,
+    analysedWindows: asCount(record.analysedWindows) ?? 0,
+    analysedPages: asCount(record.analysedPages) ?? 0,
+    ...(asCount(record.checkpointHitPages) !== undefined
+      ? { checkpointHitPages: asCount(record.checkpointHitPages) }
+      : {}),
+    ...(asCount(record.requestedPages) !== undefined
+      ? { requestedPages: asCount(record.requestedPages) }
+      : {}),
+    ...(asCount(record.ocrBatchTasks) !== undefined
+      ? { ocrBatchTasks: asCount(record.ocrBatchTasks) }
+      : {}),
+  }
 }
 
 export function normalizeDocumentCoverageSummaries(
@@ -156,6 +199,9 @@ export function normalizeDocumentCoverageSummaries(
       ...(typeof record.payloadComplete === "boolean"
         ? { payloadComplete: record.payloadComplete }
         : {}),
+      ...(normalizeCoverageReuse(record.reuse)
+        ? { reuse: normalizeCoverageReuse(record.reuse) }
+        : {}),
     }]
   })
 }
@@ -165,6 +211,25 @@ export function countCoveredPages(ranges: readonly ToolPageRange[]): number {
     (total, range) => total + range.endPage - range.startPage + 1,
     0,
   )
+}
+
+function buildCoverageReuse(outcome: ToolOutcome): DocumentCoverageReuse | undefined {
+  const diagnostics = outcome.diagnostics
+  if (!diagnostics?.resumedTaskId) return undefined
+  return {
+    resumedTaskId: diagnostics.resumedTaskId,
+    analysedWindows: diagnostics.resumedAnalysedWindows ?? 0,
+    analysedPages: diagnostics.resumedAnalysedPages ?? 0,
+    ...(typeof diagnostics.checkpointHitPages === "number"
+      ? { checkpointHitPages: diagnostics.checkpointHitPages }
+      : {}),
+    ...(typeof diagnostics.requestedPages === "number"
+      ? { requestedPages: diagnostics.requestedPages }
+      : {}),
+    ...(typeof diagnostics.ocrBatchTasks === "number"
+      ? { ocrBatchTasks: diagnostics.ocrBatchTasks }
+      : {}),
+  }
 }
 
 export function mergeDocumentCoverage(
@@ -180,12 +245,14 @@ export function mergeDocumentCoverage(
   const byteRanges = typeof outcome.startByte === "number" && typeof outcome.endByte === "number"
     ? [{ startByte: outcome.startByte, endByte: outcome.endByte }]
     : []
+  const reuse = buildCoverageReuse(outcome)
   if (
     ranges.length === 0
     && !outcome.totalPages
     && !(outcome.missingPages?.length)
     && byteRanges.length === 0
     && typeof outcome.totalBytes !== "number"
+    && !reuse
   ) {
     return [...current]
   }
@@ -243,6 +310,7 @@ export function mergeDocumentCoverage(
       : outcome.payloadComplete === true || previous?.payloadComplete === true
         ? { payloadComplete: true }
         : {}),
+    ...(reuse ?? previous?.reuse ? { reuse: reuse ?? previous?.reuse } : {}),
   }
 
   if (previousIndex < 0) return [...current, next]
@@ -266,6 +334,9 @@ export function getRenderableDocumentCoverage(
       || bytesIncomplete
       || entry.status !== "completed"
       || entry.payloadComplete === false
+      // A resume that succeeded is exactly the case the reader cannot verify
+      // any other way, so it is worth a card even when coverage is complete.
+      || Boolean(entry.reuse)
   })
 }
 

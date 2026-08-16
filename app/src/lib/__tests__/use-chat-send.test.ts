@@ -15,6 +15,7 @@ import {
   buildToolCallLimitNotice,
   consumeToolUserNotice,
   shouldApplyChatRequestUpdate,
+  upsertTerminalDocumentCoveragePart,
 } from "@/lib/use-chat-send"
 
 describe("use-chat-send helpers", () => {
@@ -316,5 +317,61 @@ describe("use-chat-send helpers", () => {
     expect(shouldApplyChatRequestUpdate(2, 2, false)).toBe(true)
     expect(shouldApplyChatRequestUpdate(1, 2, false)).toBe(false)
     expect(shouldApplyChatRequestUpdate(2, 2, true)).toBe(false)
+  })
+
+  it("pins a delayed cancelled outcome to the original tool message", () => {
+    const parts = upsertTerminalDocumentCoveragePart(
+      [{
+        type: "tool",
+        toolCallId: "batch-call",
+        name: "run_batch_analysis",
+        status: "error",
+        outcome: {
+          status: "cancelled",
+          recoveryAction: "none",
+          failureKind: "cancelled",
+        },
+      }],
+      {
+        status: "cancelled",
+        recoveryAction: "resume",
+        failureKind: "cancelled",
+        scope: "file",
+        taskId: "batch-2eb3186a",
+        path: "/cases/demo/materials/1388.pdf",
+        totalPages: 27,
+        completedPages: 0,
+        coveredPageRanges: [],
+        canResume: true,
+        diagnostics: {
+          resumedTaskId: "batch-2eb3186a",
+          resumedAnalysedWindows: 0,
+          resumedAnalysedPages: 0,
+          checkpointHitPages: 27,
+          requestedPages: 27,
+          ocrBatchTasks: 0,
+        },
+      },
+    )
+
+    expect(parts).toHaveLength(2)
+    expect(parts[1]).toMatchObject({
+      type: "document_coverage",
+      coverage: [{
+        path: "/cases/demo/materials/1388.pdf",
+        totalPages: 27,
+        coveredPageRanges: [],
+        status: "cancelled",
+        taskId: "batch-2eb3186a",
+        reuse: {
+          resumedTaskId: "batch-2eb3186a",
+          analysedWindows: 0,
+          analysedPages: 0,
+          checkpointHitPages: 27,
+          requestedPages: 27,
+          ocrBatchTasks: 0,
+        },
+      }],
+    })
   })
 })

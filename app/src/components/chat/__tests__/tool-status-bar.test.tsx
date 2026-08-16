@@ -1,9 +1,14 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { StreamingMessage } from "@/components/chat/chat-message"
-import { formatToolDuration, ToolStatusBar } from "@/components/chat/parts/tool-status-bar"
+import {
+  formatToolDuration,
+  getBatchDiagnostics,
+  ToolStatusBar,
+} from "@/components/chat/parts/tool-status-bar"
 import { TaskProgressInline } from "@/components/chat/parts/task-progress-inline"
 import { DocumentCoverageNotice } from "@/components/chat/parts/document-coverage-notice"
+import { MessagePartsRenderer } from "@/components/chat/parts/message-parts-renderer"
 
 describe("ToolStatusBar", () => {
   it("states completion in the summary line with arguments, size and duration", () => {
@@ -77,6 +82,7 @@ describe("ToolStatusBar", () => {
           toolCallId: "tool-diagnostics",
           name: "run_batch_analysis",
           status: "completed",
+          argumentsSummary: '{"instruction":"请通读并总结这份超长案卷全文"}',
           outcome: {
             status: "completed",
             recoveryAction: "none",
@@ -93,6 +99,8 @@ describe("ToolStatusBar", () => {
               llmRequestCount: 72,
               llmRequestDurationMs: 95_000,
               pdfPreparationReadDurationMs: 4_000,
+              pdfWindowPhaseDurationMs: 35_000,
+              pdfWindowMaxConcurrency: 3,
               resultTruncated: false,
               resultStoredBytes: 16_276,
             },
@@ -102,7 +110,13 @@ describe("ToolStatusBar", () => {
     )
 
     expect(html).toContain("OCR 缓存 809/809 页")
+    expect(html).toContain("OCR 批次任务 0")
+    expect(html).toContain("单页补救 0 页")
+    expect(html).toContain("页窗并发 3 路")
     expect(html).toContain("aria-expanded")
+    expect(html.indexOf("OCR 缓存 809/809 页")).toBeLessThan(
+      html.indexOf("请通读并总结这份超长案卷全文"),
+    )
   })
 
   it("does not reveal unknown function names", () => {
@@ -222,6 +236,78 @@ describe("ToolStatusBar", () => {
     expect(html).toContain("已取消，进度已保留")
     expect(html).not.toContain("文件读取失败")
   })
+
+  it("surfaces a resume on the process line and in its details", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-resumed",
+          name: "run_batch_analysis",
+          status: "completed",
+          outcome: {
+            status: "completed",
+            recoveryAction: "none",
+            scope: "file",
+            diagnostics: {
+              resumedTaskId: "batch-3bdb0a52",
+              resumedAnalysedWindows: 2,
+              resumedAnalysedPages: 24,
+              checkpointHitPages: 43,
+              requestedPages: 43,
+              ocrBatchTasks: 0,
+            },
+          },
+        }}
+      />,
+    )
+
+    expect(html).toContain("续跑 2 段（24 页已分析）")
+    // The collapsible panel is not in the closed markup, so assert the detail
+    // lines through the builder that feeds it.
+    expect(getBatchDiagnostics({
+      type: "tool",
+      toolCallId: "tool-resumed",
+      name: "run_batch_analysis",
+      status: "completed",
+      outcome: {
+        status: "completed",
+        recoveryAction: "none",
+        scope: "file",
+        diagnostics: {
+          resumedTaskId: "batch-3bdb0a52",
+          resumedAnalysedWindows: 2,
+          resumedAnalysedPages: 24,
+        },
+      },
+    })).toContain("续跑任务 batch-3bdb0a52：续跑 2 段（24 页已分析）")
+  })
+
+  it("does not report a resume that carried nothing over as zero progress", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-resumed-empty",
+          name: "run_batch_analysis",
+          status: "completed",
+          outcome: {
+            status: "completed",
+            recoveryAction: "none",
+            scope: "file",
+            diagnostics: {
+              resumedTaskId: "batch-3bdb0a52",
+              resumedAnalysedWindows: 0,
+              resumedAnalysedPages: 0,
+            },
+          },
+        }}
+      />,
+    )
+
+    expect(html).toContain("续跑（无已分析进度）")
+    expect(html).not.toContain("续跑 0 段")
+  })
 })
 
 describe("TaskProgressInline", () => {
@@ -258,6 +344,39 @@ describe("TaskProgressInline", () => {
 
     expect(html).toContain("全文分析未完成：进度已保留")
     expect(html).toContain("35%")
+  })
+})
+
+describe("MessagePartsRenderer batch terminal progress", () => {
+  it("keeps the live progress bar out of the terminal batch result", () => {
+    const html = renderToStaticMarkup(
+      <MessagePartsRenderer
+        messageId="message-batch-failed"
+        parts={[
+          {
+            type: "tool",
+            toolCallId: "batch-failed",
+            name: "run_batch_analysis",
+            status: "error",
+            outcome: {
+              status: "failed",
+              recoveryAction: "none",
+              failureKind: "unknown",
+            },
+          },
+          {
+            type: "task_progress",
+            taskId: "batch-failed",
+            label: "批量材料分析失败",
+            progressRatio: 0,
+            status: "error",
+          },
+        ]}
+      />,
+    )
+
+    expect(html).toContain("案件材料批量分析失败")
+    expect(html).not.toContain("批量材料分析失败")
   })
 })
 
@@ -380,5 +499,67 @@ describe("DocumentCoverageNotice", () => {
     expect(html).toContain("字节 0-65536")
     expect(html).toContain("共 195.3 KB")
     expect(html).toContain("完整 64.0 KB")
+  })
+
+  it("records a successful resume, which complete coverage alone cannot show", () => {
+    const html = renderToStaticMarkup(
+      <DocumentCoverageNotice
+        part={{
+          type: "document_coverage",
+          coverage: [{
+            path: "/cases/demo/materials/案卷.pdf",
+            totalPages: 43,
+            coveredPageRanges: [{ startPage: 1, endPage: 43 }],
+            missingPages: [],
+            coveredByteRanges: [],
+            status: "completed",
+            reuse: {
+              resumedTaskId: "batch-3bdb0a52",
+              analysedWindows: 2,
+              analysedPages: 24,
+              checkpointHitPages: 43,
+              requestedPages: 43,
+              ocrBatchTasks: 0,
+            },
+          }],
+        }}
+      />,
+    )
+
+    expect(html).toContain("本轮复用了已有进度")
+    expect(html).toContain("续跑任务 batch-3bdb0a52")
+    expect(html).toContain("沿用已分析 2 段（24 页）")
+    expect(html).toContain("OCR 缓存命中 43/43 页")
+    expect(html).toContain("新增 OCR 批次 0")
+    // The reuse line replaces the range recital; repeating "第 1-43 页 / 共 43 页"
+    // under a heading that already says the run was complete is pure noise.
+    expect(html).not.toContain("第 1-43 页")
+  })
+
+  it("keeps the incomplete heading when a resumed run still fell short", () => {
+    const html = renderToStaticMarkup(
+      <DocumentCoverageNotice
+        part={{
+          type: "document_coverage",
+          coverage: [{
+            path: "/cases/demo/materials/案卷.pdf",
+            totalPages: 43,
+            coveredPageRanges: [{ startPage: 1, endPage: 24 }],
+            missingPages: [],
+            coveredByteRanges: [],
+            status: "partial",
+            reuse: {
+              resumedTaskId: "batch-3bdb0a52",
+              analysedWindows: 1,
+              analysedPages: 12,
+            },
+          }],
+        }}
+      />,
+    )
+
+    expect(html).toContain("本轮工具提取/分析不完整")
+    expect(html).toContain("续跑任务 batch-3bdb0a52")
+    expect(html).toContain("第 1-24 页 / 共 43 页")
   })
 })

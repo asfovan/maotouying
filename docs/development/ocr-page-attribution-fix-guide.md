@@ -223,7 +223,7 @@ Rust 侧在 `pdf_processing.rs` 已有 `parses_page_markers_from_ocr_markdown`�
 | **FIX-OCR-4** | **完成并合并进 FIX-OCR-0/2** | Claude 补充的“任何不完整协议禁止页归属”已作为 parser 硬门实现，不再单独维护第二套规则 |
 | FIX-OCR-2 | **三页现场验收通过；全文请求计数待补** | 明确页段和 `run_batch_analysis` 使用 `required`；自动大 PDF 预览保持 `best_effort`；三页测试已证明同一次调用能补齐，全文 task 只证明最终完整，尚不能证明补救次数是否为零或是否“未失控” |
 | 缓存代际隔离 | **完成** | PDF checkpoint、PDF OCR cache、PDF 整理稿、PDF batch task 与 FTS 索引均已升级代际；非 PDF OCR/整理稿/batch 兼容数据保留，FTS 整体重建 |
-| FIX-OCR-3 | **实现完成，待现场验收** | PDF 读取返回结构化 diagnostics；全文工具 outcome 与折叠区显示 checkpoint 命中、OCR 批次、边界完整/不完整、单页补救、LLM 调用和阶段耗时，见第 16 节 |
+| FIX-OCR-3 | **已解决**（2026-08-16 验收） | PDF 读取返回结构化 diagnostics；809 页、27 页和 43 页现场任务均已在聊天 outcome/折叠区留下 checkpoint 命中、OCR 批次、单页补救、LLM 调用和阶段耗时，停止后证据也能保留，见第 16、17 节 |
 
 约定：代码只完成一部分、测试未跑，或现场仍出现「识别成功却丢弃正文」时，不得标记完成。是否提交、合并、推送一律等待用户当前指令。
 
@@ -409,6 +409,7 @@ FIX-OCR-0 只覆盖了 `detected_markers` **完全为空**的情况，`expected_
 | --- | --- | --- | --- |
 | P1 | **冷启动调度串行，且页窗与 Rust 批次能力不对齐** | **已实现调度修复，待现场性能验收** | 新任务先用一次 required 全文页段补齐共享页级 checkpoint，使 Rust 恢复 32 页切批和 OCR 并发 2；随后仍按 12 页业务窗从 checkpoint 读取并分析。取消时已完成 OCR 页继续落盘，恢复时只补剩余页；未升级 `processor_version`。实际收益仍需冷/暖现场数据确认 |
 | P2 | **24 KB 聊天工具结果截断被误归因到内部分页分析** | **当前因果链不成立，待另案核证** | `analyzeLargePdf` 将 `document.markdown` 直接传给内部 `analyzeText`，不经过聊天历史的 `TOOL_RESULT_PERSIST_MAX_BYTES`。`run_batch_analysis` 现在返回的是 32 KB 内且带裁剪诊断的结构化最终结果，不是 32 页正文。第 129—131 页补读若确有发生，应从会话 tool call 与调度逻辑另查，不能据 24 KB 持久化信封解释 |
+| P3 | **OCR 暖缓存后，12 页业务窗仍逐窗串行等待 LLM** | **已实现最多 3 窗并行，待现场性能验收** | 复用 `long-document` item executor 和全局 LLM `PQueue(3)`；页窗可以乱序完成，但每个成功结果立即落 checkpoint，`nextPage` 始终指向第一个缺口，恢复时跳过已保存的后续页窗。新增并发阶段墙钟时间和峰值并发诊断 |
 
 P1 的前端调度优化不应升级 `processor_version`；该版本只在 PDF/OCR 产物语义变化时升级。误升版本会让本次 809 页 checkpoint 失效并触发不必要的第三次冷启动 OCR。
 
@@ -417,8 +418,9 @@ P1 的前端调度优化不应升级 `processor_version`；该版本只在 PDF/O
 | # | 问题 | 状态 |
 | --- | --- | --- |
 | R1 | 重复提问同一全文请求会新建任务、重跑全部窗口的模型分析 | **未解决，且无条目覆盖** |
+| R2 | 相同文件、相同指令的 partial 任务在新一轮工具调用中可能重新建任务 | **已解决**（2026-08-16 验收） |
 
-`run-batch-analysis.ts:1788-1790` 中，没有 `resume_task_id` 就一律 `createCheckpoint` 新建任务，不查「该文件是否已分析过」。
+R1 仍指**已完成结果**的复用：当前不会静默返回旧的 completed 分析。R2 只处理未完成任务：文件指纹、规范化 instruction、扩展名集合、PDF 读取协议和分析契约必须全部一致，且任务不在本机活跃运行，才会自动恢复；用户明确要求从头重跑时可使用 `force_new=true`。
 
 **OCR 正文应始终自动复用**（逐页 checkpoint，跨会话有效），最贵的 OCR 只付一次；本次测试没有命中缓存，是因为用户为验证自然语言冷启动而主动删除了它，不是缓存机制失效。不复用的是**模型分析结果**，这在默认情况下是正确的：分析结果依赖 `instruction`，「总结全文」与「提取所有金额」对同一正文产出完全不同，不能只按文件静默命中。
 
@@ -435,7 +437,7 @@ P1 的前端调度优化不应升级 `processor_version`；该版本只在 PDF/O
 | --- | --- | --- | --- |
 | U1 | pending 状态的扳手图标在旋转 | **已解决** | 只有未传自定义图标的真正 running 状态才旋转；pending 的扳手保持静止，并新增渲染测试 |
 | U2 | 连续多行工具状态看不出是「对同一文件的连续尝试」 | **未解决** | 现场表现：先「第 2-4 页读取不完整」，再「第 2 页已完成」「第 4 页已完成」，用户无法看出这三行是同一次补救过程 |
-| FIX-OCR-3 | 诊断仍靠 warnings 文本传递，未进结构化 outcome | **实现完成，待现场验收** | diagnostics 已进入 PDF 返回值、batch checkpoint、tool outcome 和工具折叠区，不再依赖模型转述；真实 OCR 计数仍待下一次现场任务确认 |
+| FIX-OCR-3 | 诊断仍靠 warnings 文本传递，未进结构化 outcome | **已解决**（2026-08-16 验收） | diagnostics 已进入 PDF 返回值、batch checkpoint、tool outcome 和工具折叠区，不再依赖模型转述；809 页、27 页和 43 页现场任务已确认真实 OCR 缓存、批次、单页补救和续跑诊断可见 |
 
 ### 14.5 状态需要重新评估的旧条目
 
@@ -558,3 +560,88 @@ batch checkpoint 另记录 LLM 调用次数与累计等待、全文 checkpoint�
 - `git diff --check`：通过。
 
 本轮未触发真实 OCR 或 LLM，未删除/失效现有 809 页 checkpoint，也未提交或推送代码。下一步现场验收应先做暖缓存自然语言全文总结；若还需验证冷启动性能，再由用户明确决定是否删除缓存并承担 OCR 成本。
+
+## 17. 全文 LLM 性能优化（2026-08-16）
+
+### 17.1 现场瓶颈复核
+
+网络中断后的 checkpoint 提供了明确分解：任务完成 51/68 个页窗、`nextPage=613`；OCR checkpoint 准备累计约 170 ms、页窗读取累计约 4.6 秒，而 72 次模型调用累计等待约 77 分钟。另一条短任务直接记录 `checkpointHitPages=809/809`、`ocrBatchTasks=0`、`singlePageRetryAttempts=0`，全文 checkpoint 检查约 97 ms。
+
+因此暖缓存后的约 90 分钟主要来自 LLM 页窗串行，不是 OCR 缓存失效。
+
+### 17.2 并行页窗调度
+
+- 继续保持 12 页业务窗口和全局 LLM 并发上限 3，不提高模型供应商的请求上限。
+- 使用现有 `runLongDocumentItemTask` 对未完成页窗最多 3 路调度；每个页窗内部仍通过 `runLongDocumentTask` 分块、重试和归并。
+- 页窗完成顺序可以不同于页码顺序；checkpoint 中按页码排序去重，`nextPage` 重新计算为第一个未完成窗口。
+- 任一页窗失败时，已经成功并写盘的后续窗口继续保留；恢复任务只补缺口，不重复调用已保存页窗。
+- 记录 `pdfWindowPhaseDurationMs` 与 `pdfWindowMaxConcurrency`，区分“各窗口累计模型时间”和“并发阶段墙钟时间”。
+
+### 17.3 partial 自动恢复
+
+- 新建 file scope 任务前只读扫描案件内部 `.zhenguo/batch-tasks`。
+- 仅当文件指纹、规范化 instruction、扩展名集合、PDF 读取协议和 `analysisContractVersion` 全部一致时自动恢复。
+- 活跃任务不抢占；磁盘上残留的 running 任务只有超过 2 分钟未更新才视为可恢复。
+- `force_new=true` 明确绕过自动恢复；completed 结果仍不静默复用。
+- 当前分析契约为 `maotouying-batch-analysis-1`。旧 checkpoint 仍可通过显式 `resume_task_id` 恢复，加载后迁移到当前契约；不会升级 OCR `processor_version`。
+
+### 17.4 即时进度与自动测试
+
+全文 checkpoint 准备完成后立即向运行中提示输出：已就绪页数、本次缓存命中、OCR 批次数、单页补救数和“最多 3 窗并行”，不再要求等到最终 outcome 才确认是否重复 OCR。
+
+新增回归覆盖：
+
+- PDF 页窗模型调用峰值为 3；
+- 页窗乱序成功、一个中间页窗失败时，成功窗口已持久化；
+- 下一次同参数调用自动恢复同一 taskId，只读取和分析缺失页窗；
+- `force_new=true` 会创建新任务；
+- 工具状态展示页窗峰值并发和并发阶段耗时。
+
+自动验证：针对性测试 2 个文件、49 项通过；前端全量测试 181 个文件、1192 项通过；`npm run build`、TypeScript typecheck、`npm run bridge:windows:cargo:check` 和 `git diff --check` 通过。
+
+本节实现未触发真实 OCR 或 LLM；现场性能收益仍需在用户方便时用现有暖缓存和 partial task 验收。上一阶段稳定修复已提交为 `467bc4b`；截至本节记录时，性能优化仍在工作区，后续现场验收与最终提交条件见第 17.5—17.8 节。
+
+### 17.5 暖缓存恢复现场验收与诊断展示修正
+
+用户随后完成了同一 partial task：`batch-1786870579200-64d9553f-a903-46c6-bd16-fb87bc2ed742`。最终 checkpoint 为 `completed`、`nextPage=810`，保存 68 个业务页窗；逐窗诊断合计 `requestedPages=809`、`checkpointHitPages=809`、`ocrBatchTasks=0`、`singlePageRetryAttempts=0`，证明本次全文分析完整复用了 809 页 OCR checkpoint，没有重新发起 OCR 或单页补救。最终恢复调用耗时约 19 分 25 秒，记录 `pdfWindowMaxConcurrency=3`；该调用从第 661 页继续并完成剩余页窗及最终归并，因此只能验收恢复段并行收益，不能把 19 分 25 秒直接当作从第 1 页启动的完整全文耗时。
+
+现场同时暴露两个观测性问题：
+
+- 恢复调用把 `pdfPageAnalysis.preparation` 覆盖为本轮第 661-809 页，导致最终聊天 outcome 显示 `checkpointHitPages=149/149`，虽然 68 个业务页窗已完整记录 809/809；
+- 折叠工具行把很长的 JSON 参数放在诊断前面，缓存、OCR 和单页补救计数会被单行截断；最终 file scope 工具标题实际为“全文分析已完成”，不再叫“案件材料批量分析已完成”。
+
+修正方案已经实现：checkpoint 追加保存 preparation 历史，全文诊断优先使用首次覆盖整份 PDF 的 preparation；对已经丢失首次 preparation 的旧 completed checkpoint，允许用完整逐窗诊断重建 809 页覆盖数。工具行把 `OCR 缓存`、`OCR 批次任务`、`单页补救` 放到长参数之前，展开区继续保留完整阶段耗时和模型调用数据。该修正不会回写既有聊天消息，因此上述已完成消息仍保留历史的 149/149；新任务或后续恢复按新口径显示。
+
+修正后自动验证：针对性测试 2 个文件、49 项通过；前端全量测试 181 个文件、1192 项通过；TypeScript typecheck、Vite 生产构建和 `git diff --check` 通过。未重新触发真实 OCR 或 LLM。
+
+### 17.6 手动停止后的终态证据保留
+
+27 页 `1388.pdf` 的现场记录证明：batch checkpoint 已保存 `checkpointHitPages=27/27`、`ocrBatchTasks=0`、`pdfWindowMaxConcurrency=3` 和 resume snapshot，但聊天中的工具 outcome 仍只剩 `cancelled / none / cancelled` 三个字段，且没有覆盖卡片。第一轮补丁虽然把 `onToolResult/onToolError` 的守卫从“当前且未 abort”缩小为“当前请求”，但停止按钮会先执行 `activeRequestId += 1`，因此迟到的工具终态仍被判为旧请求并直接丢弃；chat-store 保留既有 outcome 与空正文允许保存 parts 的两项修改在真实时序中都没有输入可保存。
+
+最终修正采用终态与实时流解耦：
+
+- token、thinking 和 progress 继续受当前请求代际与 abort 状态限制，避免旧请求污染新请求的实时 UI；
+- `onToolResult/onToolError` 不再按 `activeRequestId` 丢弃终态，而是按原始 `messageId/toolCallId` 更新其所属工具消息；即使用户已经停止、发送新请求或登录状态变化，目标消息仍存在时就保留工具实际报告的 path、页覆盖、OCR 诊断和 resume 数据；
+- 对已停止或已被新请求接管的工具，直接在原工具消息中 upsert `document_coverage`，不依赖后续模型正文或空正文 finalize；会话已删除时原消息不存在，更新自然成为 no-op；
+- 工具未返回结构化 outcome 时不再用 `undefined` 覆盖 chat-store 已写入的 cancelled outcome。
+
+新增回归覆盖 27 页、0 个已完成业务页窗但 OCR checkpoint 27/27 的迟到取消 outcome，确认覆盖卡片仍记录 taskId、续跑状态和 OCR 命中。修正后针对性测试 4 个文件、85 项通过；前端全量测试 181 个文件、1204 项通过；TypeScript typecheck、Vite 生产构建和 `git diff --check` 通过。未触发真实 OCR 或 LLM。随后 27 页和 43 页现场任务均已确认：停止后工具终态、OCR 诊断和覆盖卡片可以保留。
+
+### 17.7 当前引用文件续跑被门禁误拒绝
+
+后续 1388.pdf 现场测试证明 17.6 的终态保存已经生效：取消工具消息完整记录 path、`completedPages=0/27`、`checkpointHitPages=27/27`、`ocrBatchTasks=0`、taskId，并生成 cancelled 覆盖卡片。该次初始调用的 `autoResumed=false`，所以没有 `resumedTaskId`，不应显示“续跑 N 段”。模型随后使用同一 taskId、同一 file path 和 `scope=file` 发起真正续跑，却在 8 毫秒内被引用范围门禁返回 `REFERENCE_SCOPE_DENIED`；失败发生在 batch 工具执行前，并非 OCR、LLM 或 checkpoint 损坏。
+
+原因是引用门禁把任何非 folder-skill 的 `resume_task_id` 一律视为“恢复历史全案或目录批量分析”，没有区分“当前引用文件自己的 file-scope checkpoint”。修正后：
+
+- 当前存在引用时，只允许带 `scope=file + 当前引用 path + resume_task_id` 的普通全文续跑；缺 path、目录 scope、case scope 或未引用 path 继续拒绝；
+- 通过引用门禁后，`loadCheckpoint` 再用可信 checkpoint 校验请求 scope/path，taskId 指向其他文件、目录或全案任务时返回 `PERMISSION_DENIED`，避免仅靠伪造请求 path 绕过边界；
+- 引用范围系统提示明确要求续跑时同时保留 scope、path 和 taskId；
+- 消息渲染在 batch 工具已有完成/取消/失败终态时隐藏同 callId 的旧 task-progress 终态行；运行中仍保留渐变提示、进度条和已用时，终态不再重复显示两行“批量分析失败”。
+
+新增引用文件同 taskId 允许续跑、其他 path 拒绝、checkpoint scope/path 二次绑定及终态去重测试。针对性测试 4 个文件、130 项通过；TypeScript typecheck 和 `git diff --check` 通过。未触发真实 OCR 或 LLM。
+
+现场复验使用 43 页 `1304.pdf`：首次全文分析停止后，连续两次在同一对话发送“继续”，三次调用始终使用同一 taskId `batch-1786886877198-6499d8af-84c9-4032-b370-804b16395e6f`；后两次请求均带原 `resume_task_id`，未再出现 `REFERENCE_SCOPE_DENIED`。两次续跑 outcome 均保存 `resumedTaskId`、`resumedAnalysedWindows=0`、`resumedAnalysedPages=0`，界面按真实状态显示“续跑（无已分析进度）”；同时记录 `checkpointHitPages=43/43`、`ocrBatchTasks=0`、`singlePageRetryAttempts=0` 和 `pdfWindowMaxConcurrency=3`。这证明引用门禁、同会话续跑、停止终态保存和关键诊断展示已贯通；0 段是因为每次停止前仍没有完整业务页窗完成落盘，不代表新建任务或 OCR 重跑。用户已确认终态不再重复显示两行失败提示。
+
+### 17.8 收尾结论
+
+本轮最终验证为：前端全量测试 181 个文件、1207 项通过；TypeScript typecheck 与 Vite 生产构建通过；`git diff --check` 通过。自动验证未触发真实 OCR 或 LLM，也未删除或失效任何 OCR/batch checkpoint。结合 809 页完整任务、27 页停止终态和 43 页同会话续跑的现场记录，本专项中的全文 OCR 复用、页窗并发、partial 续跑、引用范围门禁、取消证据保留及诊断展示已具备提交条件。P1/P3 的“从第 1 页开始跑完整份文档”的绝对耗时仍可作为后续性能观测项，但不再阻塞本次正确性与可恢复性修复收尾。

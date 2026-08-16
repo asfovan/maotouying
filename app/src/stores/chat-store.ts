@@ -14,6 +14,19 @@ import {
 import { clearToolResultRefs } from "@/lib/tool-result-refs"
 import type { ToolOutcome } from "@/lib/ai-tool-outcome"
 
+/**
+ * Cancellation changes the verdict, not the evidence: keep every field the tool
+ * managed to report and only restate the status.
+ */
+function markOutcomeCancelled(outcome: ToolOutcome | undefined): ToolOutcome {
+  return {
+    ...outcome,
+    status: "cancelled",
+    recoveryAction: outcome?.recoveryAction ?? "none",
+    failureKind: "cancelled",
+  }
+}
+
 export interface Conversation {
   id: string
   title: string
@@ -680,7 +693,10 @@ export const useChatStore = create<ChatState>((set, get) => ({
         }
       }
 
-      if (!content.trim()) {
+      // Empty text used to discard the message outright, which also discarded
+      // any application-owned parts riding along — the coverage card of a run
+      // the user stopped before the model had written a word.
+      if (!content.trim() && !(options?.parts?.length)) {
         return {
           isStreaming: false,
           streamingConversationId: null,
@@ -808,6 +824,12 @@ export const useChatStore = create<ChatState>((set, get) => ({
     return replaced
   },
 
+  /**
+   * Mark a tool as cancelled without erasing what it already reported. The tool
+   * publishes its page coverage, OCR cache stats and resume progress on the way
+   * out; replacing that with a bare three-field outcome made every stopped run
+   * look like it had produced nothing.
+   */
   failPendingToolCallsInConversation: (conversationId, error) =>
     set((state) => {
       if (!conversationId) {
@@ -838,13 +860,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                     ...toolCall,
                     error,
                     ...(/aborted|操作已取消|已停止生成/i.test(error)
-                      ? {
-                          outcome: {
-                            status: "cancelled" as const,
-                            recoveryAction: "none" as const,
-                            failureKind: "cancelled" as const,
-                          },
-                        }
+                      ? { outcome: markOutcomeCancelled(toolCall.outcome) }
                       : {}),
                     endedAt: Date.now(),
                   },
@@ -855,15 +871,7 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 return {
                   ...part,
                   status: "error" as const,
-                  ...(cancelled
-                    ? {
-                        outcome: {
-                          status: "cancelled" as const,
-                          recoveryAction: "none" as const,
-                          failureKind: "cancelled" as const,
-                        },
-                      }
-                    : {}),
+                  ...(cancelled ? { outcome: markOutcomeCancelled(part.outcome) } : {}),
                 }
               }
               if (part.type === "task_progress" && pendingToolCallIds.has(part.taskId)) {

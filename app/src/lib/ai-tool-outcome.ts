@@ -40,6 +40,15 @@ export interface ToolOutcome {
 }
 
 export interface ToolOutcomeDiagnostics {
+  /**
+   * Set when a run continued an existing task rather than starting over.
+   * Progress messages are overwritten as a run proceeds and disappear once it
+   * finishes, so a resume that is only announced there is indistinguishable
+   * from a restart afterwards.
+   */
+  resumedTaskId?: string
+  resumedAnalysedWindows?: number
+  resumedAnalysedPages?: number
   checkpointHitPages?: number
   requestedPages?: number
   ocrBatchTasks?: number
@@ -51,6 +60,8 @@ export interface ToolOutcomeDiagnostics {
   pdfPreparationReadDurationMs?: number
   pdfWindowReadDurationMs?: number
   pdfWindowAnalysisDurationMs?: number
+  pdfWindowPhaseDurationMs?: number
+  pdfWindowMaxConcurrency?: number
   pdfReduceDurationMs?: number
   llmRequestCount?: number
   llmRequestDurationMs?: number
@@ -130,7 +141,11 @@ function normalizePageRanges(value: unknown): ToolPageRange[] | undefined {
 function normalizeToolOutcomeDiagnostics(value: unknown): ToolOutcomeDiagnostics | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
   const record = value as Record<string, unknown>
-  const numericFields: Array<Exclude<keyof ToolOutcomeDiagnostics, "resultTruncated">> = [
+  const numericFields: Array<
+    Exclude<keyof ToolOutcomeDiagnostics, "resultTruncated" | "resumedTaskId">
+  > = [
+    "resumedAnalysedWindows",
+    "resumedAnalysedPages",
     "checkpointHitPages",
     "requestedPages",
     "ocrBatchTasks",
@@ -142,6 +157,8 @@ function normalizeToolOutcomeDiagnostics(value: unknown): ToolOutcomeDiagnostics
     "pdfPreparationReadDurationMs",
     "pdfWindowReadDurationMs",
     "pdfWindowAnalysisDurationMs",
+    "pdfWindowPhaseDurationMs",
+    "pdfWindowMaxConcurrency",
     "pdfReduceDurationMs",
     "llmRequestCount",
     "llmRequestDurationMs",
@@ -155,6 +172,9 @@ function normalizeToolOutcomeDiagnostics(value: unknown): ToolOutcomeDiagnostics
   }
   if (typeof record.resultTruncated === "boolean") {
     diagnostics.resultTruncated = record.resultTruncated
+  }
+  if (typeof record.resumedTaskId === "string" && record.resumedTaskId.trim()) {
+    diagnostics.resumedTaskId = record.resumedTaskId.trim().slice(0, 512)
   }
   return Object.keys(diagnostics).length > 0 ? diagnostics : undefined
 }

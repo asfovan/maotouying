@@ -410,6 +410,102 @@ describe("chat-store", () => {
     expect(otherMessage?.toolCalls?.[0]?.endedAt).toBeUndefined()
   })
 
+  it("keeps what a cancelled tool already reported instead of blanking it", () => {
+    // Stop is the only way to interrupt a long run, so this is the normal
+    // ending for one. Overwriting the outcome with three bare fields erased the
+    // page coverage, OCR cache stats and resume progress the tool had published.
+    const conversationId = useChatStore.getState().createConversation()
+    useChatStore.setState({
+      messages: [{
+        id: "m1",
+        role: "assistant",
+        content: "",
+        timestamp: Date.now(),
+        conversationId,
+        toolCalls: [{
+          id: "batch",
+          name: "run_batch_analysis",
+          arguments: {},
+          startedAt: Date.now(),
+          outcome: {
+            status: "partial",
+            recoveryAction: "resume",
+            path: "/cases/demo/materials/案卷.pdf",
+            totalPages: 27,
+            completedPages: 12,
+            diagnostics: {
+              resumedTaskId: "batch-2eb3186a",
+              resumedAnalysedWindows: 1,
+              resumedAnalysedPages: 12,
+              checkpointHitPages: 27,
+              requestedPages: 27,
+            },
+          },
+        }],
+        parts: [{
+          type: "tool",
+          toolCallId: "batch",
+          name: "run_batch_analysis",
+          status: "running",
+          outcome: {
+            status: "partial",
+            recoveryAction: "resume",
+            path: "/cases/demo/materials/案卷.pdf",
+            diagnostics: { resumedTaskId: "batch-2eb3186a" },
+          },
+        }],
+      }],
+    })
+
+    useChatStore.getState().failPendingToolCallsInConversation(conversationId, "aborted")
+
+    const message = useChatStore.getState().messages[0]
+    expect(message?.toolCalls?.[0]?.outcome).toMatchObject({
+      status: "cancelled",
+      failureKind: "cancelled",
+      recoveryAction: "resume",
+      path: "/cases/demo/materials/案卷.pdf",
+      totalPages: 27,
+      completedPages: 12,
+      diagnostics: { resumedTaskId: "batch-2eb3186a", resumedAnalysedPages: 12 },
+    })
+    const toolPart = message?.parts?.[0]
+    expect(toolPart?.type === "tool" ? toolPart.outcome : undefined).toMatchObject({
+      status: "cancelled",
+      path: "/cases/demo/materials/案卷.pdf",
+      diagnostics: { resumedTaskId: "batch-2eb3186a" },
+    })
+  })
+
+  it("keeps an application part when a stopped run produced no answer text", () => {
+    // A run stopped mid-tool has nothing written yet; discarding the message on
+    // empty text also discarded the coverage card that records what the tools
+    // did manage to read.
+    const conversationId = useChatStore.getState().createConversation()
+    useChatStore.getState().setStreaming(true, conversationId)
+    useChatStore.getState().finalizeStream(
+      "",
+      {
+        parts: [{
+          type: "document_coverage",
+          coverage: [{
+            path: "/cases/demo/materials/案卷.pdf",
+            totalPages: 27,
+            coveredPageRanges: [{ startPage: 1, endPage: 12 }],
+            missingPages: [],
+            coveredByteRanges: [],
+            status: "cancelled",
+          }],
+        }],
+      },
+      conversationId,
+    )
+
+    const message = useChatStore.getState().messages.at(-1)
+    expect(message?.parts?.[0]).toMatchObject({ type: "document_coverage" })
+    expect(useChatStore.getState().isStreaming).toBe(false)
+  })
+
   it("tracks and clears OCR caching status", () => {
     useChatStore.getState().setOcrCachingFile("合同.pdf")
     expect(useChatStore.getState().ocrCachingFile).toBe("合同.pdf")

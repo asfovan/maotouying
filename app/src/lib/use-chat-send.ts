@@ -559,7 +559,11 @@ function appendArtifactPartForToolResult(
     parts,
     call.id,
     resultHasError(result) || outcome?.status === "failed" ? "error" : "completed",
-    { resultBytes: getToolResultByteLength(result), durationMs, outcome },
+    {
+      resultBytes: getToolResultByteLength(result),
+      durationMs,
+      ...(outcome ? { outcome } : {}),
+    },
   )
   if (call.function.name === "run_timeline_extraction") {
     nextParts = updateTaskProgressPart(nextParts, call.id, {
@@ -788,6 +792,43 @@ function appendArtifactPartForToolResult(
   return nextParts
 }
 
+/**
+ * A stopped/superseded request will not reach the ordinary final-response
+ * path. Keep its document coverage on the original tool message instead of
+ * relying on a later empty assistant message to carry the card.
+ */
+export function upsertTerminalDocumentCoveragePart(
+  parts: MessagePart[] | undefined,
+  outcome: ToolOutcome | undefined,
+): MessagePart[] {
+  if (!outcome) return parts ?? []
+
+  const existingCoverage = (parts ?? []).flatMap((part) => (
+    part.type === "document_coverage" ? part.coverage : []
+  ))
+  const coverage = getRenderableDocumentCoverage(
+    mergeDocumentCoverage(existingCoverage, outcome),
+  )
+  if (coverage.length === 0) return parts ?? []
+
+  let inserted = false
+  const nextParts: MessagePart[] = []
+  for (const part of parts ?? []) {
+    if (part.type !== "document_coverage") {
+      nextParts.push(part)
+      continue
+    }
+    if (!inserted) {
+      nextParts.push({ type: "document_coverage", coverage })
+      inserted = true
+    }
+  }
+  if (!inserted) {
+    nextParts.push({ type: "document_coverage", coverage })
+  }
+  return nextParts
+}
+
 export async function buildSystemMessages(params: {
   currentCase: ReturnType<typeof useAppStore.getState>["currentCase"]
   userId?: number | null
@@ -865,6 +906,7 @@ export async function buildSystemMessages(params: {
       "- 用户当前引用的文件和文件夹是本轮唯一允许新增读取的案件材料范围；不得回退扫描 materials/、案件根目录或任何未引用路径。",
       "- 文件引用只允许读取该文件；文件夹引用允许读取该目录及其子树；任何越界读取都会被拒绝。",
       "- 不得使用 scope=case，也不得恢复历史批量任务或历史文件读取结果来绕过当前引用范围。",
+      "- 当前引用文件的未完成全文任务可以续跑，但必须同时保留 scope=file、该引用文件的 path 和原 resume_task_id；不得只给 taskId 或改成目录/全案范围。",
       "- 已有聊天文本和案件记忆可以保留为背景，但不得替代当前引用成为材料依据；回答时应以当前引用为唯一案件材料依据。",
       "- write_text_file 和 write_docx_file 仍可在 drafts/ 生成产出物，不受引用读取范围限制。",
       "- 如果用户实际要求全案分析或读取未引用材料，应说明需要先移除当前引用，不要自行扩大范围。",
@@ -955,7 +997,7 @@ export async function buildSystemMessages(params: {
     toolGuidance.push("- run_timeline_extraction(scope, path?)：提取时间事件并增量合并到案件时间线")
   }
   toolGuidance.push(
-    "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?)：完整处理单个文件或确定性批量处理目录/案件，并持久化 checkpoint",
+    "- run_batch_analysis(scope, path?, instruction, extensions?, resume_task_id?, force_new?)：完整处理单个文件或确定性批量处理目录/案件，并持久化 checkpoint；相同未完成全文任务默认自动恢复，仅在用户明确要求从头重跑时 force_new=true",
   )
   toolGuidance.push(
     "调用原则：",
@@ -1455,9 +1497,10 @@ export function useChatSend() {
             }
           },
           onToolResult: (call, result, _round, outcome) => {
-            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
-              return
-            }
+            // Terminal tool records target their original message/toolCallId,
+            // so they remain safe to write after Stop or after a newer request
+            // has taken over the live stream. Only tokens/progress are gated by
+            // the active request generation.
             clearStreamingStatus(call.id)
             const messageId = toolCallMessageIds.get(call.id)
             if (!messageId) {
@@ -1493,7 +1536,7 @@ export function useChatSend() {
                 })
             updateMessageToolCall(messageId, call.id, {
               result,
-              outcome,
+              ...(outcome ? { outcome } : {}),
               endedAt: Date.now(),
             })
             void refIdPromise.then((refId) => {
@@ -1505,13 +1548,25 @@ export function useChatSend() {
             const startedAt = toolCallStartedAt.get(call.id)
             const durationMs = typeof startedAt === "number" ? Date.now() - startedAt : undefined
             toolCallStartedAt.delete(call.id)
-            updateMessageParts(messageId, (parts) =>
-              appendArtifactPartForToolResult(parts, call, result, durationMs, outcome))
+            const pinCoverageToToolMessage = controller.signal.aborted
+              || !isCurrentChatRequest(requestId, activeRequestId)
+            updateMessageParts(messageId, (parts) => {
+              const nextParts = appendArtifactPartForToolResult(
+                parts,
+                call,
+                result,
+                durationMs,
+                outcome,
+              )
+              return pinCoverageToToolMessage
+                ? upsertTerminalDocumentCoveragePart(nextParts, outcome)
+                : nextParts
+            })
           },
           onToolError: (call, error, _round, outcome) => {
-            if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
-              return
-            }
+            // See onToolResult: cancellation/supersession may end the live
+            // request, but it must not erase the terminal evidence produced by
+            // the tool that was already running.
             clearStreamingStatus(call.id)
             const messageId = toolCallMessageIds.get(call.id)
             if (!messageId) {
@@ -1519,20 +1574,27 @@ export function useChatSend() {
             }
             updateMessageToolCall(messageId, call.id, {
               error,
-              outcome,
+              ...(outcome ? { outcome } : {}),
               endedAt: Date.now(),
             })
             documentCoverage = mergeDocumentCoverage(documentCoverage, outcome)
             const startedAt = toolCallStartedAt.get(call.id)
             const durationMs = typeof startedAt === "number" ? Date.now() - startedAt : undefined
             toolCallStartedAt.delete(call.id)
-            updateMessageParts(messageId, (parts) => appendArtifactPartForToolResult(
-              parts,
-              call,
-              JSON.stringify({ error }),
-              durationMs,
-              outcome,
-            ))
+            const pinCoverageToToolMessage = controller.signal.aborted
+              || !isCurrentChatRequest(requestId, activeRequestId)
+            updateMessageParts(messageId, (parts) => {
+              const nextParts = appendArtifactPartForToolResult(
+                parts,
+                call,
+                JSON.stringify({ error }),
+                durationMs,
+                outcome,
+              )
+              return pinCoverageToToolMessage
+                ? upsertTerminalDocumentCoveragePart(nextParts, outcome)
+                : nextParts
+            })
           },
           onToolCallLimitExceeded: ({ round }) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -1598,13 +1660,17 @@ export function useChatSend() {
 
         if (controller.signal.aborted) {
           flushStreamBuffer()
-          if (finalContent.trim()) {
+          // Stopping mid-tool usually means no answer text was produced yet.
+          // The coverage the tools did report still has to be recorded, so
+          // finalize whenever there is either text or an application part.
+          const abortedParts = buildFinalMessageParts(finalContent)
+          if (finalContent.trim() || abortedParts.length > 0) {
             await finalizeAssistantResponse(
               finalContent,
               {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
-                parts: buildFinalMessageParts(finalContent),
+                parts: abortedParts,
                 modelMeta: requestModelMeta,
                 generationMeta,
               },
@@ -1650,13 +1716,17 @@ export function useChatSend() {
 
         if (controller.signal.aborted) {
           flushStreamBuffer()
-          if (finalContent.trim()) {
+          // Stopping mid-tool usually means no answer text was produced yet.
+          // The coverage the tools did report still has to be recorded, so
+          // finalize whenever there is either text or an application part.
+          const abortedParts = buildFinalMessageParts(finalContent)
+          if (finalContent.trim() || abortedParts.length > 0) {
             await finalizeAssistantResponse(
               finalContent,
               {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
-                parts: buildFinalMessageParts(finalContent),
+                parts: abortedParts,
                 modelMeta: requestModelMeta,
                 generationMeta,
               },

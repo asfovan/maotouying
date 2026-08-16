@@ -30,6 +30,35 @@ describe("document coverage", () => {
     }])
   })
 
+  it("keeps a fully covered document visible when the run resumed an earlier task", () => {
+    const coverage = mergeDocumentCoverage([], {
+      status: "completed",
+      recoveryAction: "none",
+      path: "/cases/demo/materials/短文.pdf",
+      totalPages: 5,
+      coveredPageRanges: [{ startPage: 1, endPage: 5 }],
+      diagnostics: {
+        resumedTaskId: "batch-3bdb0a52",
+        resumedAnalysedWindows: 1,
+        resumedAnalysedPages: 3,
+        checkpointHitPages: 5,
+        requestedPages: 5,
+        ocrBatchTasks: 0,
+      },
+    })
+
+    expect(getRenderableDocumentCoverage(coverage)).toMatchObject([{
+      reuse: {
+        resumedTaskId: "batch-3bdb0a52",
+        analysedWindows: 1,
+        analysedPages: 3,
+        checkpointHitPages: 5,
+        requestedPages: 5,
+        ocrBatchTasks: 0,
+      },
+    }])
+  })
+
   it("hides a fully covered document to avoid permanent UI noise", () => {
     const coverage = mergeDocumentCoverage([], {
       status: "completed",

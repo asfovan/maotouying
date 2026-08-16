@@ -118,10 +118,20 @@ export async function getReferenceScopeDenial(
       const requestedPlanId = typeof args.folder_plan_id === "string"
         ? args.folder_plan_id.trim()
         : ""
-      if (!context.folderSkillPlan || requestedPlanId !== context.folderSkillPlan.planId) {
-        return buildDeniedResult("恢复历史全案或目录批量分析")
+      if (context.folderSkillPlan && requestedPlanId === context.folderSkillPlan.planId) {
+        return validatePathAccess(context.folderSkillPlan.targetDirectory, "directory", context)
       }
-      return validatePathAccess(context.folderSkillPlan.targetDirectory, "directory", context)
+      // A file-scoped checkpoint is not a historical scope escape when the
+      // request remains explicitly bound to the currently referenced file.
+      // run_batch_analysis validates the trusted checkpoint scope/path again
+      // after loading it, so a taskId for another file cannot bypass this gate.
+      if (args.scope === "file") {
+        if (typeof args.path !== "string" || !args.path.trim()) {
+          return buildDeniedResult("恢复未绑定到当前引用文件的批量分析")
+        }
+        return validatePathAccess(args.path, "file", context)
+      }
+      return buildDeniedResult("恢复历史全案或目录批量分析")
     }
     if (args.scope === "case") {
       return buildDeniedResult("进行全案批量分析")

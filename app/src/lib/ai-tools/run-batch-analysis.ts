@@ -30,6 +30,7 @@ import {
 import { readJsonFile, writeJsonFile } from "@/lib/json-file-store"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import {
+  runLongDocumentItemTask,
   runLongDocumentTask,
   type LongDocumentProgress,
 } from "@/lib/long-document"
@@ -57,6 +58,7 @@ import {
 
 const BATCH_SCHEMA_VERSION = 2
 const PDF_READ_CONTRACT_VERSION = "maotouying-pdf-boundary-2"
+const BATCH_ANALYSIS_CONTRACT_VERSION = "maotouying-batch-analysis-1"
 const BATCH_MAX_MANIFEST_ENTRIES = 5_000
 const BATCH_DEFAULT_FILES_PER_RUN = 20
 const BATCH_MAX_FILES_PER_RUN = 50
@@ -74,8 +76,12 @@ const BATCH_INSTRUCTION_LIMIT = 2_000
 // 对齐 Rust fs.rs 的 MAX_PDF_BYTES；32-64 MiB PDF 继续走分页分析而非被前端拒绝。
 export const BATCH_FILE_SIZE_LIMIT = 64 * 1024 * 1024
 const BATCH_PDF_PAGE_WINDOW = 12
+const BATCH_PDF_WINDOW_CONCURRENCY = 3
 const BATCH_TEXT_BYTE_WINDOW = 1024 * 1024
 const BATCH_LLM_CONCURRENCY = 3
+const BATCH_AUTO_RESUME_SCAN_LIMIT = 5_000
+const BATCH_AUTO_RESUME_CANDIDATE_LIMIT = 50
+const BATCH_STALE_RUNNING_TASK_MS = 2 * 60 * 1000
 const BATCH_PROGRESS_HEARTBEAT_MS = 30_000
 const BATCH_SUPPORTED_EXTENSIONS = new Set<string>(FOLDER_SKILL_SUPPORTED_EXTENSIONS)
 let folderSkillExecutionActive = false
@@ -139,6 +145,12 @@ interface PdfPageAnalysisWindow {
   analysisDurationMs?: number
 }
 
+interface PdfPageWindowPlan {
+  index: number
+  startPage: number
+  endPage: number
+}
+
 interface PdfPageCheckpointPreparation {
   startPage: number
   endPage: number
@@ -153,6 +165,7 @@ interface PdfPageAnalysisProgress {
   nextPage: number
   windows: PdfPageAnalysisWindow[]
   preparation?: PdfPageCheckpointPreparation
+  preparations?: PdfPageCheckpointPreparation[]
   reduceDurationMs?: number
   lastReadFailure?: PdfPageReadFailure
 }
@@ -166,6 +179,40 @@ interface PdfPageReadFailure {
   ocrBackends: string[]
   hint: string
   failedAt: string
+}
+
+function samePdfPreparationAttempt(
+  left: PdfPageCheckpointPreparation,
+  right: PdfPageCheckpointPreparation,
+): boolean {
+  return left.completedAt === right.completedAt
+    && left.startPage === right.startPage
+    && left.endPage === right.endPage
+}
+
+function getPdfPreparationAttempts(
+  progress: PdfPageAnalysisProgress,
+): PdfPageCheckpointPreparation[] {
+  const attempts = [...(progress.preparations ?? [])]
+  if (
+    progress.preparation
+    && !attempts.some((attempt) => samePdfPreparationAttempt(attempt, progress.preparation!))
+  ) {
+    attempts.push(progress.preparation)
+  }
+  return attempts
+}
+
+function recordPdfPreparationAttempt(
+  progress: PdfPageAnalysisProgress,
+  attempt: PdfPageCheckpointPreparation,
+): void {
+  const attempts = getPdfPreparationAttempts(progress)
+  if (!attempts.some((candidate) => samePdfPreparationAttempt(candidate, attempt))) {
+    attempts.push(attempt)
+  }
+  progress.preparation = attempt
+  progress.preparations = attempts
 }
 
 interface TextRangeAnalysisWindow {
@@ -183,6 +230,7 @@ interface TextRangeAnalysisProgress {
 interface BatchCheckpoint {
   schemaVersion: number
   pdfReadContractVersion?: string
+  analysisContractVersion?: string
   taskId: string
   casePath: string
   scopePath: string
@@ -197,6 +245,18 @@ interface BatchCheckpoint {
   updatedAt: string
   performance?: BatchPerformanceMetrics
   folderSkill?: FolderSkillCheckpoint
+  resume?: BatchResumeSnapshot
+}
+
+/**
+ * What this run inherited when it picked up an existing task. Captured at
+ * resume time because the checkpoint keeps advancing afterwards, and reported
+ * through the outcome because progress messages do not survive the run.
+ */
+interface BatchResumeSnapshot {
+  taskId: string
+  analysedWindows: number
+  analysedPages: number
 }
 
 interface BatchPerformanceMetrics {
@@ -205,6 +265,8 @@ interface BatchPerformanceMetrics {
   pdfPreparationReadDurationMs: number
   pdfWindowReadDurationMs: number
   pdfWindowAnalysisDurationMs: number
+  pdfWindowPhaseDurationMs: number
+  pdfWindowMaxConcurrency: number
   pdfReduceDurationMs: number
 }
 
@@ -225,6 +287,7 @@ interface BatchArgs {
   folderPlanId?: string
   retryFailed: boolean
   allowSkipped: boolean
+  forceNew: boolean
   maxFilesPerRun: number
 }
 
@@ -264,6 +327,8 @@ function normalizePerformanceMetrics(value: unknown): BatchPerformanceMetrics {
     pdfPreparationReadDurationMs: nonNegativeMetric(object.pdfPreparationReadDurationMs),
     pdfWindowReadDurationMs: nonNegativeMetric(object.pdfWindowReadDurationMs),
     pdfWindowAnalysisDurationMs: nonNegativeMetric(object.pdfWindowAnalysisDurationMs),
+    pdfWindowPhaseDurationMs: nonNegativeMetric(object.pdfWindowPhaseDurationMs),
+    pdfWindowMaxConcurrency: nonNegativeMetric(object.pdfWindowMaxConcurrency),
     pdfReduceDurationMs: nonNegativeMetric(object.pdfReduceDurationMs),
   }
 }
@@ -341,6 +406,47 @@ function formatProgressElapsed(elapsedMs: number): string {
   return seconds > 0 ? `${minutes} 分 ${seconds} 秒` : `${minutes} 分钟`
 }
 
+/**
+ * What a resumed task is carrying over, in the reader's terms: files already
+ * finished, and for a paged PDF how much of it has been analysed. OCR reuse is
+ * reported separately once the page checkpoint is prepared.
+ */
+export function captureResumeSnapshot(checkpoint: BatchCheckpoint): BatchResumeSnapshot {
+  let analysedWindows = 0
+  let analysedPages = 0
+  for (const file of checkpoint.files) {
+    const analysis = file.pdfPageAnalysis
+    if (!analysis) continue
+    analysedWindows += analysis.windows.length
+    analysedPages += Math.max(0, (analysis.nextPage ?? 1) - 1)
+  }
+  return { taskId: checkpoint.taskId, analysedWindows, analysedPages }
+}
+
+export function describeResumeProgress(checkpoint: BatchCheckpoint): string {
+  const files = checkpoint.files
+  const completed = files.filter((file) => file.status === "completed").length
+  const parts: string[] = []
+
+  if (files.length > 1) {
+    parts.push(`文件 ${completed}/${files.length} 已完成`)
+  }
+
+  for (const file of files) {
+    const analysis = file.pdfPageAnalysis
+    if (!analysis) continue
+    const analysedPages = Math.max(0, (analysis.nextPage ?? 1) - 1)
+    parts.push(
+      `${file.relativePath} 已分析 ${analysis.windows.length} 段（${analysedPages}/${analysis.pageCount} 页）`,
+    )
+  }
+
+  if (parts.length === 0) {
+    parts.push(files.length === 1 && completed === 1 ? "已全部完成" : "尚无已完成进度")
+  }
+  return parts.join("；")
+}
+
 async function runWithQueue<T>(queue: PQueue, task: () => Promise<T>): Promise<T> {
   return await queue.add(task) as T
 }
@@ -370,6 +476,7 @@ function parseArgs(args: Record<string, unknown>): BatchArgs {
     folderPlanId: asOptionalString(args.folder_plan_id),
     retryFailed: args.retry_failed !== false,
     allowSkipped: args.allow_skipped === true,
+    forceNew: args.force_new === true,
     maxFilesPerRun: clampInteger(
       typeof args.max_files_per_run === "number" ? args.max_files_per_run : undefined,
       BATCH_DEFAULT_FILES_PER_RUN,
@@ -940,6 +1047,49 @@ async function analyzeText(
   return result
 }
 
+function pdfWindowKey(window: Pick<PdfPageWindowPlan, "startPage" | "endPage">): string {
+  return `${window.startPage}-${window.endPage}`
+}
+
+function buildPdfPageWindowPlans(pageCount: number): PdfPageWindowPlan[] {
+  const plans: PdfPageWindowPlan[] = []
+  for (let startPage = 1; startPage <= pageCount; startPage += BATCH_PDF_PAGE_WINDOW) {
+    plans.push({
+      index: plans.length,
+      startPage,
+      endPage: Math.min(pageCount, startPage + BATCH_PDF_PAGE_WINDOW - 1),
+    })
+  }
+  return plans
+}
+
+function syncPdfPageProgress(
+  progress: PdfPageAnalysisProgress,
+  plans: readonly PdfPageWindowPlan[],
+): Set<string> {
+  const validPlanKeys = new Set(plans.map(pdfWindowKey))
+  const byKey = new Map<string, PdfPageAnalysisWindow>()
+  for (const window of progress.windows) {
+    const key = pdfWindowKey(window)
+    if (validPlanKeys.has(key)) byKey.set(key, window)
+  }
+  progress.windows = [...byKey.values()].sort((left, right) => left.startPage - right.startPage)
+  const completedKeys = new Set(progress.windows.map(pdfWindowKey))
+  progress.nextPage = plans.find((plan) => !completedKeys.has(pdfWindowKey(plan)))?.startPage
+    ?? progress.pageCount + 1
+  return completedKeys
+}
+
+function upsertPdfPageWindow(
+  progress: PdfPageAnalysisProgress,
+  window: PdfPageAnalysisWindow,
+): void {
+  const key = pdfWindowKey(window)
+  const index = progress.windows.findIndex((candidate) => pdfWindowKey(candidate) === key)
+  if (index >= 0) progress.windows[index] = window
+  else progress.windows.push(window)
+}
+
 async function analyzeLargePdf(
   file: BatchManifestFile,
   checkpoint: BatchCheckpoint,
@@ -956,12 +1106,15 @@ async function analyzeLargePdf(
     !file.pdfPageAnalysis
     || file.pdfPageAnalysis.pageCount !== pageCount
     || file.pdfPageAnalysis.nextPage < 1
+    || file.pdfPageAnalysis.nextPage > pageCount + 1
     || !Array.isArray(file.pdfPageAnalysis.windows)
   ) {
     file.pdfPageAnalysis = { pageCount, nextPage: 1, windows: [] }
     await persistProgress()
   }
   const progress = file.pdfPageAnalysis
+  const windowPlans = buildPdfPageWindowPlans(pageCount)
+  syncPdfPageProgress(progress, windowPlans)
   const ocrConfig = getOcrAvailabilityFromConfig(config).config
   onProgress?.({
     message: progress.nextPage > 1
@@ -997,14 +1150,14 @@ async function analyzeLargePdf(
     throwIfAborted(signal)
     // 即使 required 读取最终为 partial，也要保留本次请求的结构化计数；
     // 否则最需要诊断的失败现场反而只能看到耗时，看不到 OCR/补救情况。
-    progress.preparation = {
+    recordPdfPreparationAttempt(progress, {
       startPage: preparationStartPage,
       endPage: pageCount,
       complete: prepared.complete,
       completedAt: new Date().toISOString(),
       readDurationMs: preparationDurationMs,
       ...(prepared.diagnostics ? { diagnostics: prepared.diagnostics } : {}),
-    }
+    })
     if (!prepared.complete) {
       const missingPages = prepared.missingPages ?? []
       const missingLabel = missingPages.length > 0
@@ -1029,109 +1182,155 @@ async function analyzeLargePdf(
     }
     delete progress.lastReadFailure
     await persistProgress()
+    const diagnostics = prepared.diagnostics
+    const requestedPages = diagnostics?.requestedPages
+      ?? Math.max(0, pageCount - preparationStartPage + 1)
+    const checkpointHitPages = diagnostics?.checkpointHitPages
+      ?? prepared.checkpointHitPages?.length
+      ?? 0
+    onProgress?.({
+      message: [
+        `${file.relativePath} 页级 checkpoint 已就绪 ${pageCount}/${pageCount} 页`,
+        `本次缓存命中 ${checkpointHitPages}/${requestedPages} 页`,
+        `OCR 批次 ${diagnostics?.ocrBatchTasks ?? 0}`,
+        `单页补救 ${diagnostics?.singlePageRetryAttempts ?? 0}`,
+        `开始最多 ${BATCH_PDF_WINDOW_CONCURRENCY} 窗并行分析`,
+      ].join("；"),
+      progressRatio: 0.35,
+    })
   }
 
-  while (progress.nextPage <= pageCount) {
-    throwIfAborted(signal)
-    const startPage = progress.nextPage
-    const endPage = Math.min(pageCount, startPage + BATCH_PDF_PAGE_WINDOW - 1)
-    const windowStart = 0.35 + 0.55 * ((startPage - 1) / pageCount)
-    const windowEnd = 0.35 + 0.55 * (endPage / pageCount)
-    onProgress?.({
-      message: `正在读取 ${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页...`,
-      progressRatio: windowStart,
-    })
-    const readStartedAt = Date.now()
-    const document = await readPdfPagesAsMarkdown(file.absolutePath, ocrConfig, {
-      casePath: checkpoint.casePath,
-      startPage,
-      endPage,
-      completeness: "required",
-      signal,
-      onProgress: (readProgress) => onProgress?.({
-        message: `${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页：${readProgress.message}`,
-        progressRatio: scaleProgress(
-          windowStart,
-          windowStart + (windowEnd - windowStart) * 0.35,
-          documentReadProgressRatio(readProgress),
-        ),
-      }),
-    })
-    const readDurationMs = Math.max(0, Date.now() - readStartedAt)
-    performance.pdfWindowReadDurationMs += readDurationMs
-    throwIfAborted(signal)
-    if (!document.complete) {
-      const missingPages = document.missingPages ?? []
-      const checkpointHitPages = document.checkpointHitPages ?? []
-      const missingLabel = missingPages.length > 0
-        ? `第 ${missingPages.join("、")} 页`
-        : `第 ${startPage}-${endPage} 页中的部分页面`
-      const boundaryMissing = document.warnings.some((warning) => (
-        /稳定页边界|页边界|未返回第/.test(warning)
-      ))
-      const hint = !ocrConfig
-        ? "当前未配置 OCR，请完成 OCR 设置后重试该页段。"
-        : boundaryMissing
-          ? `${missingLabel}的 OCR 页边界缺失；请从原文件点击“提取正文”触发受控单页补齐后，再恢复本任务。`
-          : `${missingLabel}尚未完成；请先从原文件继续“提取正文”，完成后再恢复本任务。`
-      progress.lastReadFailure = {
-        startPage,
-        endPage,
-        missingPages,
-        warnings: [...document.warnings],
-        checkpointHitPages,
-        ocrBackends: [...(document.ocrBackends ?? [])],
-        hint,
-        failedAt: new Date().toISOString(),
-      }
-      await persistProgress()
-      throw createAppError(
-        "FILE_IO",
-        `PDF 第 ${startPage}-${endPage} 页未完整提取（${missingLabel}缺失）。`,
-        {
-          hint: [hint, ...document.warnings].filter(Boolean).join("；"),
-        },
-      )
-    }
+  const completedWindowKeys = syncPdfPageProgress(progress, windowPlans)
+  const pendingWindowPlans = windowPlans.filter((plan) => !completedWindowKeys.has(pdfWindowKey(plan)))
+  if (pendingWindowPlans.length > 0) {
     delete progress.lastReadFailure
-    const analysisStartedAt = Date.now()
-    const result = await analyzeText(
-      document.markdown,
-      checkpoint.instruction,
-      `${file.relativePath}#pages=${startPage}-${endPage}`,
-      config,
-      reserveChars,
-      llmQueue,
-      performance,
-      (analysisProgress) => onProgress?.({
-        message: analysisProgress.message,
-        progressRatio: scaleProgress(
-          windowStart + (windowEnd - windowStart) * 0.35,
-          windowEnd,
-          analysisProgress.progressRatio,
-        ),
-      }),
-      signal,
-    )
-    if (result === null) {
-      return null
+    const localProgress = new Map<string, number>()
+    let activeWindows = 0
+    const publishParallelProgress = (
+      plan: PdfPageWindowPlan,
+      message: string,
+      ratio: number,
+    ) => {
+      localProgress.set(pdfWindowKey(plan), clampProgressRatio(ratio))
+      const completed = new Set(progress.windows.map(pdfWindowKey)).size
+      const activeFraction = [...localProgress.values()].reduce((total, value) => total + value, 0)
+      const aggregateRatio = (completed + activeFraction) / Math.max(1, windowPlans.length)
+      onProgress?.({
+        message: `正在并行分析 ${file.relativePath}：已完成 ${completed}/${windowPlans.length} 个页窗，进行中 ${activeWindows}；第 ${plan.startPage}-${plan.endPage} 页：${message}`,
+        progressRatio: scaleProgress(0.35, 0.9, aggregateRatio),
+      })
     }
-    const analysisDurationMs = Math.max(0, Date.now() - analysisStartedAt)
-    performance.pdfWindowAnalysisDurationMs += analysisDurationMs
-    progress.windows.push({
-      startPage,
-      endPage,
-      result,
-      readDurationMs,
-      analysisDurationMs,
-      ...(document.diagnostics ? { readDiagnostics: document.diagnostics } : {}),
-    })
-    progress.nextPage = endPage + 1
+    const phaseStartedAt = Date.now()
+    let allWindowsCompleted = false
+    try {
+      allWindowsCompleted = await runLongDocumentItemTask({
+        items: pendingWindowPlans,
+        maxBatchWeight: 1,
+        getItemWeight: () => 1,
+        concurrency: BATCH_PDF_WINDOW_CONCURRENCY,
+        signal,
+        shouldRetry: () => false,
+        processBatch: async (batch, context) => {
+          const plan = batch.items[0]!
+          const { startPage, endPage } = plan
+          activeWindows += 1
+          performance.pdfWindowMaxConcurrency = Math.max(
+            performance.pdfWindowMaxConcurrency,
+            activeWindows,
+          )
+          publishParallelProgress(plan, "正在读取页级 checkpoint...", 0.02)
+          try {
+            const readStartedAt = Date.now()
+            const document = await readPdfPagesAsMarkdown(file.absolutePath, ocrConfig, {
+              casePath: checkpoint.casePath,
+              startPage,
+              endPage,
+              completeness: "required",
+              signal: context.signal,
+              onProgress: (readProgress) => publishParallelProgress(
+                plan,
+                readProgress.message,
+                0.02 + 0.28 * documentReadProgressRatio(readProgress),
+              ),
+            })
+            const readDurationMs = Math.max(0, Date.now() - readStartedAt)
+            performance.pdfWindowReadDurationMs += readDurationMs
+            if (!document.complete) {
+              const missingPages = document.missingPages ?? []
+              const checkpointHitPages = document.checkpointHitPages ?? []
+              const missingLabel = missingPages.length > 0
+                ? `第 ${missingPages.join("、")} 页`
+                : `第 ${startPage}-${endPage} 页中的部分页面`
+              const boundaryMissing = document.warnings.some((warning) => (
+                /稳定页边界|页边界|未返回第/.test(warning)
+              ))
+              const hint = !ocrConfig
+                ? "当前未配置 OCR，请完成 OCR 设置后重试该页段。"
+                : boundaryMissing
+                  ? `${missingLabel}的 OCR 页边界缺失；请从原文件点击“提取正文”触发受控单页补齐后，再恢复本任务。`
+                  : `${missingLabel}尚未完成；请先从原文件继续“提取正文”，完成后再恢复本任务。`
+              progress.lastReadFailure = {
+                startPage,
+                endPage,
+                missingPages,
+                warnings: [...document.warnings],
+                checkpointHitPages,
+                ocrBackends: [...(document.ocrBackends ?? [])],
+                hint,
+                failedAt: new Date().toISOString(),
+              }
+              await persistProgress()
+              throw createAppError(
+                "FILE_IO",
+                `PDF 第 ${startPage}-${endPage} 页未完整提取（${missingLabel}缺失）。`,
+                { hint: [hint, ...document.warnings].filter(Boolean).join("；") },
+              )
+            }
+
+            const analysisStartedAt = Date.now()
+            const result = await analyzeText(
+              document.markdown,
+              checkpoint.instruction,
+              `${file.relativePath}#pages=${startPage}-${endPage}`,
+              config,
+              reserveChars,
+              llmQueue,
+              performance,
+              (analysisProgress) => publishParallelProgress(
+                plan,
+                analysisProgress.message,
+                0.3 + 0.7 * analysisProgress.progressRatio,
+              ),
+              context.signal,
+            )
+            if (result === null) return false
+            const analysisDurationMs = Math.max(0, Date.now() - analysisStartedAt)
+            performance.pdfWindowAnalysisDurationMs += analysisDurationMs
+            upsertPdfPageWindow(progress, {
+              startPage,
+              endPage,
+              result,
+              readDurationMs,
+              analysisDurationMs,
+              ...(document.diagnostics ? { readDiagnostics: document.diagnostics } : {}),
+            })
+            syncPdfPageProgress(progress, windowPlans)
+            await persistProgress()
+            return true
+          } finally {
+            activeWindows = Math.max(0, activeWindows - 1)
+            localProgress.delete(pdfWindowKey(plan))
+          }
+        },
+        merge: (results) => results.every(Boolean),
+      })
+    } finally {
+      performance.pdfWindowPhaseDurationMs += Math.max(0, Date.now() - phaseStartedAt)
+    }
+    if (!allWindowsCompleted) return null
+    delete progress.lastReadFailure
+    syncPdfPageProgress(progress, windowPlans)
     await persistProgress()
-    onProgress?.({
-      message: `${file.relativePath} 已完成第 ${startPage}-${endPage}/${pageCount} 页并保存进度。`,
-      progressRatio: windowEnd,
-    })
   }
 
   const reduceStartedAt = Date.now()
@@ -1521,6 +1720,7 @@ async function createFolderSkillCheckpoint(
   return {
     schemaVersion: BATCH_SCHEMA_VERSION,
     pdfReadContractVersion: PDF_READ_CONTRACT_VERSION,
+    analysisContractVersion: BATCH_ANALYSIS_CONTRACT_VERSION,
     taskId: createTaskId(),
     casePath: normalizePath(resolvePath(plan.casePath)),
     scopePath: normalizePath(resolvePath(plan.targetDirectory)),
@@ -1665,6 +1865,7 @@ async function createCheckpoint(
   return {
     schemaVersion: BATCH_SCHEMA_VERSION,
     pdfReadContractVersion: PDF_READ_CONTRACT_VERSION,
+    analysisContractVersion: BATCH_ANALYSIS_CONTRACT_VERSION,
     taskId: createTaskId(),
     casePath: normalizePath(canonicalCasePath),
     scopePath: normalizePath(scopePath),
@@ -1677,6 +1878,135 @@ async function createCheckpoint(
     createdAt: now,
     updatedAt: now,
     performance: normalizePerformanceMetrics(null),
+  }
+}
+
+function normalizeInstructionIdentity(instruction: string): string {
+  return instruction.trim().replace(/\s+/g, " ")
+}
+
+function sameStringSet(left: readonly string[], right: readonly string[]): boolean {
+  if (left.length !== right.length) return false
+  const normalizedLeft = [...left].sort()
+  const normalizedRight = [...right].sort()
+  return normalizedLeft.every((value, index) => value === normalizedRight[index])
+}
+
+function checkpointCanAutoResume(
+  candidate: BatchCheckpoint,
+  draft: BatchCheckpoint,
+  activeTaskIds: ReadonlySet<string>,
+): boolean {
+  if (
+    candidate.schemaVersion !== BATCH_SCHEMA_VERSION
+    || candidate.pdfReadContractVersion !== PDF_READ_CONTRACT_VERSION
+    || candidate.analysisContractVersion !== BATCH_ANALYSIS_CONTRACT_VERSION
+    || candidate.folderSkill
+    || candidate.scopeKind !== "file"
+    || candidate.status === "completed"
+    || candidate.finalResult
+    || activeTaskIds.has(candidate.taskId)
+    || candidate.files.length !== 1
+    || draft.files.length !== 1
+    || !isBatchManifestFile(candidate.files[0])
+    || resolvePath(candidate.casePath) !== resolvePath(draft.casePath)
+    || resolvePath(candidate.scopePath) !== resolvePath(draft.scopePath)
+    || normalizeInstructionIdentity(candidate.instruction)
+      !== normalizeInstructionIdentity(draft.instruction)
+    || !sameStringSet(candidate.extensions, draft.extensions)
+    || !fingerprintsEqual(candidate.files[0]?.fingerprint, draft.files[0]?.fingerprint)
+  ) {
+    return false
+  }
+
+  if (candidate.status !== "running") return true
+  const updatedAt = Date.parse(candidate.updatedAt)
+  return Number.isFinite(updatedAt) && Date.now() - updatedAt >= BATCH_STALE_RUNNING_TASK_MS
+}
+
+async function findAutoResumeTaskId(
+  draft: BatchCheckpoint,
+  signal?: AbortSignal,
+): Promise<string | undefined> {
+  const taskDirectory = `${normalizePath(draft.casePath)}/.zhenguo/batch-tasks`
+  let listing
+  try {
+    listing = await listDirectoryEntries(taskDirectory, {
+      recursive: false,
+      maxEntries: BATCH_AUTO_RESUME_SCAN_LIMIT,
+    })
+  } catch {
+    return undefined
+  }
+  throwIfAborted(signal)
+
+  const activeTaskIds = new Set(
+    (useBackgroundTaskStore.getState().tasks ?? [])
+      .filter((task) => task.status === "running")
+      .map((task) => task.id),
+  )
+  const entries = listing.entries
+    .filter((entry) => {
+      const candidateRelativePath = relativePath(taskDirectory, entry.path)
+      return !entry.is_dir
+        && candidateRelativePath === entry.name
+        && /^batch-[A-Za-z0-9-]{1,100}\.json$/.test(entry.name)
+    })
+    .sort((left, right) => right.name.localeCompare(left.name))
+    .slice(0, BATCH_AUTO_RESUME_CANDIDATE_LIMIT)
+
+  for (const entry of entries) {
+    throwIfAborted(signal)
+    try {
+      const candidate = await readJsonFile<BatchCheckpoint | null>(entry.path, null)
+      if (candidate && checkpointCanAutoResume(candidate, draft, activeTaskIds)) {
+        return candidate.taskId
+      }
+    } catch {
+      // 单个损坏或正在被替换的 checkpoint 不应阻断新任务。
+    }
+  }
+  return undefined
+}
+
+async function createOrResumeCheckpoint(
+  args: BatchArgs,
+  casePath: string,
+  ctx: Parameters<AiToolDef["execute"]>[1],
+  signal?: AbortSignal,
+): Promise<{ checkpoint: BatchCheckpoint; autoResumed: boolean }> {
+  if (args.resumeTaskId) {
+    return {
+      checkpoint: await loadCheckpoint(
+        args.resumeTaskId,
+        casePath,
+        args.retryFailed,
+        args,
+        ctx,
+        signal,
+      ),
+      autoResumed: false,
+    }
+  }
+
+  const draft = await createCheckpoint(args, casePath, ctx, signal)
+  if (args.forceNew || draft.scopeKind !== "file" || draft.folderSkill) {
+    return { checkpoint: draft, autoResumed: false }
+  }
+
+  const taskId = await findAutoResumeTaskId(draft, signal)
+  if (!taskId) {
+    return { checkpoint: draft, autoResumed: false }
+  }
+  try {
+    return {
+      checkpoint: await loadCheckpoint(taskId, casePath, args.retryFailed, args, ctx, signal),
+      autoResumed: true,
+    }
+  } catch (error) {
+    throwIfAborted(signal)
+    console.warn("Failed to auto-resume a matching batch checkpoint; creating a new task instead:", error)
+    return { checkpoint: draft, autoResumed: false }
   }
 }
 
@@ -1709,6 +2039,28 @@ async function loadCheckpoint(
     || !checkpoint.files.every(isBatchManifestFile)
   ) {
     throw createAppError("JSON_PARSE", "批处理 checkpoint 结构无效。")
+  }
+  // Explicit resume arguments are an authorization binding, not merely UI
+  // hints. The reference gate validates the requested path; the trusted
+  // checkpoint must independently prove that the task belongs to that same
+  // scope/path rather than another historical file, directory or case task.
+  if (!checkpoint.folderSkill && args.resumeTaskId) {
+    if (args.scope && checkpoint.scopeKind !== args.scope) {
+      throw createAppError(
+        "PERMISSION_DENIED",
+        "resume_task_id 的任务范围与本次请求不一致。",
+      )
+    }
+    if (args.path) {
+      const requestedPath = await assertWithinCase(args.path, canonicalCasePath)
+      const trustedScopePath = await assertWithinCase(checkpoint.scopePath, canonicalCasePath)
+      if (resolvePath(requestedPath) !== resolvePath(trustedScopePath)) {
+        throw createAppError(
+          "PERMISSION_DENIED",
+          "resume_task_id 不属于本次请求的文件或目录。",
+        )
+      }
+    }
   }
   checkpoint.performance = normalizePerformanceMetrics(checkpoint.performance)
   if (checkpoint.folderSkill) {
@@ -1902,6 +2254,7 @@ async function loadCheckpoint(
     }
   })))
   checkpoint.pdfReadContractVersion = PDF_READ_CONTRACT_VERSION
+  checkpoint.analysisContractVersion = BATCH_ANALYSIS_CONTRACT_VERSION
   delete checkpoint.finalResult
   checkpoint.status = "pending"
   return checkpoint
@@ -1951,35 +2304,84 @@ function buildBatchDiagnostics(
   pdfProgress?: PdfPageAnalysisProgress,
 ): ToolOutcomeDiagnostics | undefined {
   const performance = normalizePerformanceMetrics(checkpoint.performance)
-  const preparationDiagnostics = pdfProgress?.preparation?.diagnostics
+  const preparationAttempts = pdfProgress ? getPdfPreparationAttempts(pdfProgress) : []
+  const fullPreparationDiagnostics = preparationAttempts.find((attempt) => (
+    attempt.startPage === 1
+    && attempt.endPage === pdfProgress?.pageCount
+    && attempt.diagnostics
+  ))?.diagnostics
+  const latestPreparationDiagnostics = pdfProgress?.preparation?.diagnostics
   const windowDiagnostics = pdfProgress?.windows
     .map((window) => window.readDiagnostics)
     .filter((diagnostics): diagnostics is PdfReadDiagnostics => Boolean(diagnostics)) ?? []
-  // preparation 覆盖整个待处理页段；再叠加业务窗口会重复计算缓存命中页。
-  // 旧 checkpoint 没有 preparation 时，才退回汇总逐窗诊断。
-  const reads = preparationDiagnostics ? [preparationDiagnostics] : windowDiagnostics
-  const sum = (field: keyof PdfReadDiagnostics) => reads.reduce((total, item) => {
+  const preparationDiagnostics = preparationAttempts
+    .map((attempt) => attempt.diagnostics)
+    .filter((diagnostics): diagnostics is PdfReadDiagnostics => Boolean(diagnostics))
+  const completedWindowRanges = pdfProgress
+    ? mergePageRanges(pdfProgress.windows.map((window) => ({
+        startPage: window.startPage,
+        endPage: window.endPage,
+      })))
+    : []
+  const hasFullWindowCoverage = Boolean(
+    pdfProgress
+    && completedWindowRanges.length === 1
+    && completedWindowRanges[0]?.startPage === 1
+    && completedWindowRanges[0]?.endPage === pdfProgress.pageCount
+    && windowDiagnostics.length === pdfProgress.windows.length,
+  )
+  // 首次完整 preparation 才代表整份 PDF 的冷/暖缓存口径。恢复时的 preparation
+  // 只覆盖剩余页，不能覆盖掉此前的 809/809。旧 checkpoint 若已经丢失首次记录，
+  // 但所有业务页窗均完整保存，则用逐窗诊断重建全文覆盖数。
+  const coverageReads = fullPreparationDiagnostics
+    ? [fullPreparationDiagnostics]
+    : latestPreparationDiagnostics
+      && latestPreparationDiagnostics.requestedPages === pdfProgress?.pageCount
+      ? [latestPreparationDiagnostics]
+      : hasFullWindowCoverage
+        ? windowDiagnostics
+        : latestPreparationDiagnostics
+          ? [latestPreparationDiagnostics]
+          : windowDiagnostics
+  // OCR 批次与单页补救是任务生命周期计数；多次恢复时累加 preparation 尝试，
+  // 但不再叠加随后只读同一 checkpoint 的业务页窗，避免重复计算。
+  const operationReads = preparationDiagnostics.length > 0
+    ? preparationDiagnostics
+    : windowDiagnostics
+  const sum = (
+    reads: readonly PdfReadDiagnostics[],
+    field: keyof PdfReadDiagnostics,
+  ) => reads.reduce((total, item) => {
     const value = item[field]
     return total + (typeof value === "number" && Number.isFinite(value) ? value : 0)
   }, 0)
   const resultBudget = checkpoint.finalResult?.resultBudget
     ?? (checkpoint.scopeKind === "file" ? checkpoint.files[0]?.result?.resultBudget : undefined)
   const diagnostics: ToolOutcomeDiagnostics = {
-    ...(reads.length > 0
+    ...(checkpoint.resume
       ? {
-          checkpointHitPages: sum("checkpointHitPages"),
-          requestedPages: sum("requestedPages"),
-          ocrBatchTasks: sum("ocrBatchTasks"),
-          ocrPagesPersisted: sum("ocrPagesPersisted"),
-          boundaryCompleteBatches: sum("multiPageBoundaryCompleteBatches"),
-          boundaryIncompleteBatches: sum("multiPageBoundaryIncompleteBatches"),
-          singlePageRetryAttempts: sum("singlePageRetryAttempts"),
-          singlePageRetrySuccesses: sum("singlePageRetrySuccesses"),
+          resumedTaskId: checkpoint.resume.taskId,
+          resumedAnalysedWindows: checkpoint.resume.analysedWindows,
+          resumedAnalysedPages: checkpoint.resume.analysedPages,
+        }
+      : {}),
+    ...(coverageReads.length > 0 || operationReads.length > 0
+      ? {
+          checkpointHitPages: sum(coverageReads, "checkpointHitPages"),
+          requestedPages: sum(coverageReads, "requestedPages"),
+          ocrBatchTasks: sum(operationReads, "ocrBatchTasks"),
+          ocrPagesPersisted: sum(operationReads, "ocrPagesPersisted"),
+          boundaryCompleteBatches: sum(operationReads, "multiPageBoundaryCompleteBatches"),
+          boundaryIncompleteBatches: sum(operationReads, "multiPageBoundaryIncompleteBatches"),
+          singlePageRetryAttempts: sum(operationReads, "singlePageRetryAttempts"),
+          singlePageRetrySuccesses: sum(operationReads, "singlePageRetrySuccesses"),
         }
       : {}),
     pdfPreparationReadDurationMs: performance.pdfPreparationReadDurationMs,
     pdfWindowReadDurationMs: performance.pdfWindowReadDurationMs,
     pdfWindowAnalysisDurationMs: performance.pdfWindowAnalysisDurationMs,
+    pdfWindowPhaseDurationMs: performance.pdfWindowPhaseDurationMs,
+    pdfWindowMaxConcurrency: performance.pdfWindowMaxConcurrency,
     pdfReduceDurationMs: performance.pdfReduceDurationMs,
     llmRequestCount: performance.llmRequestCount,
     llmRequestDurationMs: performance.llmRequestDurationMs,
@@ -2176,13 +2578,29 @@ async function executeBatchAnalysis(
     status: "running",
   })
   try {
-    const checkpoint = args.resumeTaskId
-      ? await loadCheckpoint(args.resumeTaskId, casePath, args.retryFailed, args, ctx, signal)
-      : await createCheckpoint(args, casePath, ctx, signal)
+    const { checkpoint, autoResumed } = await createOrResumeCheckpoint(
+      args,
+      casePath,
+      ctx,
+      signal,
+    )
+    const resumed = Boolean(args.resumeTaskId || autoResumed)
     ensurePerformanceMetrics(checkpoint)
     activeCheckpoint = checkpoint
-    if (args.resumeTaskId && args.allowSkipped) {
+    if (resumed && args.allowSkipped) {
       checkpoint.allowSkipped = true
+    }
+    if (resumed) {
+      checkpoint.resume = captureResumeSnapshot(checkpoint)
+      // Saying only "will resume" leaves the reader unable to tell a resume
+      // from a fresh start, which reads as the resume having failed. State the
+      // progress that is actually being carried over.
+      ctx.onProgress?.({
+        message: `${autoResumed ? "检测到相同未完成任务" : "正在续跑任务"} ${checkpoint.taskId}：${describeResumeProgress(checkpoint)}。`,
+        progressRatio: lastProgressRatio,
+        status: "running",
+        taskId: checkpoint.taskId,
+      })
     }
     await persistCheckpoint(checkpoint)
     activeTaskId = checkpoint.taskId
@@ -2197,7 +2615,7 @@ async function executeBatchAnalysis(
       abort: () => controller.abort(),
     })
 
-    let latestProgressMessage = args.resumeTaskId
+    let latestProgressMessage = resumed
       ? "批量分析 checkpoint 已加载，准备继续处理..."
       : "批量分析任务已建立，准备读取材料..."
     let latestStageStartedAt = Date.now()
@@ -2485,6 +2903,7 @@ async function executeBatchAnalysis(
     return JSON.stringify(
       {
         taskId: checkpoint.taskId,
+        autoResumed,
         status: checkpoint.status,
         totalFiles: checkpoint.files.length,
         completedFiles: finalLists.completed.length,
