@@ -3,7 +3,7 @@ import { AlertTriangle, CheckCircle2, ChevronDown, Circle, Loader2, type LucideI
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { cn } from "@/lib/utils"
 
-export type ChatProcessStatus = "running" | "completed" | "error" | "neutral"
+export type ChatProcessStatus = "running" | "completed" | "warning" | "error" | "neutral"
 
 interface ChatProcessLineProps {
   status: ChatProcessStatus
@@ -20,6 +20,7 @@ interface ChatProcessLineProps {
 const STATUS_ICON: Record<ChatProcessStatus, LucideIcon> = {
   running: Loader2,
   completed: CheckCircle2,
+  warning: AlertTriangle,
   error: AlertTriangle,
   neutral: Circle,
 }
@@ -27,6 +28,7 @@ const STATUS_ICON: Record<ChatProcessStatus, LucideIcon> = {
 const STATUS_TONE: Record<ChatProcessStatus, string> = {
   running: "text-muted-foreground",
   completed: "text-emerald-600 dark:text-emerald-400",
+  warning: "text-amber-600 dark:text-amber-400",
   error: "text-destructive",
   neutral: "text-muted-foreground",
 }

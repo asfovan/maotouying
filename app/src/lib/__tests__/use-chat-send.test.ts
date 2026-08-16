@@ -40,6 +40,10 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("不要在每轮自动读取全部材料")
     expect(systemMessage?.content).toContain("write_memory")
     expect(systemMessage?.content).toContain("写入后应用会用聊天卡片告知用户")
+    expect(systemMessage?.content).toContain("看一看所有内容")
+    expect(systemMessage?.content).toContain("文档都写了些什么")
+    expect(systemMessage?.content).toContain("体量很大而意图不明时先澄清")
+    expect(systemMessage?.content).not.toContain("超过 100 页必须")
   })
 
   it("handles disabled timeline persistence as an ordinary prompt", async () => {

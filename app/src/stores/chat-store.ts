@@ -12,6 +12,7 @@ import {
   budgetToolResultsForLlm,
 } from "@/lib/tool-result-budget"
 import { clearToolResultRefs } from "@/lib/tool-result-refs"
+import type { ToolOutcome } from "@/lib/ai-tool-outcome"
 
 export interface Conversation {
   id: string
@@ -56,6 +57,7 @@ export interface ToolCallRecord {
   refId?: string
   result?: string
   error?: string
+  outcome?: ToolOutcome
   startedAt: number
   endedAt?: number
 }
@@ -835,15 +837,42 @@ export const useChatStore = create<ChatState>((set, get) => ({
                 : {
                     ...toolCall,
                     error,
+                    ...(/aborted|操作已取消|已停止生成/i.test(error)
+                      ? {
+                          outcome: {
+                            status: "cancelled" as const,
+                            recoveryAction: "none" as const,
+                            failureKind: "cancelled" as const,
+                          },
+                        }
+                      : {}),
                     endedAt: Date.now(),
                   },
             ),
             parts: message.parts?.map((part) => {
               if (part.type === "tool" && pendingToolCallIds.has(part.toolCallId)) {
-                return { ...part, status: "error" as const }
+                const cancelled = /aborted|操作已取消|已停止生成/i.test(error)
+                return {
+                  ...part,
+                  status: "error" as const,
+                  ...(cancelled
+                    ? {
+                        outcome: {
+                          status: "cancelled" as const,
+                          recoveryAction: "none" as const,
+                          failureKind: "cancelled" as const,
+                        },
+                      }
+                    : {}),
+                }
               }
               if (part.type === "task_progress" && pendingToolCallIds.has(part.taskId)) {
-                return { ...part, status: "error" as const }
+                return {
+                  ...part,
+                  status: /aborted|操作已取消|已停止生成/i.test(error)
+                    ? "cancelled" as const
+                    : "error" as const,
+                }
               }
               return part
             }),

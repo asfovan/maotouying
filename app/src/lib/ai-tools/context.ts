@@ -1,7 +1,7 @@
 export interface ToolProgressUpdate {
   message: string
   progressRatio?: number
-  status?: "running" | "done" | "error"
+  status?: "running" | "done" | "partial" | "cancelled" | "error"
   taskId?: string
   userNotice?: {
     key: string
@@ -25,6 +25,7 @@ export interface AiToolContext {
   userId?: number | null
   authGeneration?: number
   folderSkillPlan?: import("@/lib/folder-skill-types").FolderSkillExecutionPlan
+  setOutcome?: (outcome: import("@/lib/ai-tool-outcome").ToolOutcome) => void
 }
 
 export interface ToolExecutionOptions {
@@ -36,4 +37,5 @@ export interface ToolExecutionOptions {
   userId?: number | null
   authGeneration?: number
   folderSkillPlan?: import("@/lib/folder-skill-types").FolderSkillExecutionPlan
+  setOutcome?: (outcome: import("@/lib/ai-tool-outcome").ToolOutcome) => void
 }

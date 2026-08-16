@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   canonicalizePath: vi.fn(),
   createDirectory: vi.fn(),
   fileExists: vi.fn(),
+  getPdfFileInfo: vi.fn(),
   listDirectoryEntries: vi.fn(),
   listDirectory: vi.fn(),
   readCaseDocumentText: vi.fn(),
@@ -30,6 +31,7 @@ vi.mock("@/commands/fs", () => ({
   canonicalizePath: mocks.canonicalizePath,
   createDirectory: mocks.createDirectory,
   fileExists: mocks.fileExists,
+  getPdfFileInfo: mocks.getPdfFileInfo,
   listDirectoryEntries: mocks.listDirectoryEntries,
   listDirectory: mocks.listDirectory,
   readFile: mocks.readFile,
@@ -64,6 +66,7 @@ import {
   assertWithinCase,
   buildMentionContext,
   executeToolCall,
+  executeToolCallDetailed,
   getAiToolDefinitions,
 } from "@/lib/ai-tools"
 import { getToolDefinitionsForToolset, registerAiTool } from "@/lib/ai-tools/registry"
@@ -94,6 +97,7 @@ describe("ai-tools", () => {
     })
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
     mocks.fileExists.mockResolvedValue(false)
+    mocks.getPdfFileInfo.mockResolvedValue({ sizeBytes: 344_059_572 })
     mocks.createDirectory.mockResolvedValue(undefined)
     mocks.listDirectory.mockResolvedValue([])
     mocks.writeFile.mockResolvedValue(undefined)
@@ -199,6 +203,38 @@ describe("ai-tools", () => {
     )
   })
 
+  it("reports byte coverage when a unified non-PDF document is sliced", async () => {
+    mocks.readCaseDocumentText.mockResolvedValue({
+      text: "hello",
+      source: "native",
+      complete: true,
+      warnings: [],
+    })
+
+    const result = await executeToolCallDetailed(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({
+            path: "/cases/demo/materials/contract.docx",
+            offset: 0,
+            limit: 3,
+          }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(result.outcome).toMatchObject({
+      status: "completed",
+      path: "/cases/demo/materials/contract.docx",
+      startByte: 0,
+      endByte: 3,
+      totalBytes: 5,
+      payloadComplete: false,
+    })
+  })
+
   it("tells the model to read a referenced PDF so cache lookup or paged OCR can run", async () => {
     const context = await buildMentionContext(
       [{
@@ -209,12 +245,32 @@ describe("ai-tools", () => {
       "/cases/demo",
     )
 
-    expect(context).toContain("必须先调用 read_file")
+    expect(context).toContain("普通单点或指定页段问题使用 read_file")
+    expect(context).toContain("通读全部内容的意图时使用 run_batch_analysis(scope=file)")
     expect(context).toContain("优先命中已有缓存")
     expect(context).toContain("分页 OCR")
     expect(context).toContain("/cases/demo/materials/案卷.pdf")
+    expect(context).toContain("共 10 页")
+    expect(context).toContain("328.1 MB")
     expect(context).toContain("唯一允许新增读取")
     expect(mocks.listDirectoryEntries).not.toHaveBeenCalled()
+  })
+
+  it("keeps mention context usable when PDF metadata is unavailable", async () => {
+    mocks.getPdfFileInfo.mockRejectedValue(new Error("metadata unavailable"))
+    mocks.getPdfPageCount.mockRejectedValue(new Error("page count unavailable"))
+
+    const context = await buildMentionContext(
+      [{
+        title: "待处理案卷.pdf",
+        path: "/cases/demo/materials/待处理案卷.pdf",
+        kind: "file",
+      }],
+      "/cases/demo",
+    )
+
+    expect(context).toContain("大小未知")
+    expect(context).toContain("页数未知")
   })
 
   it("limits a single file reference to that exact file", async () => {
@@ -503,6 +559,43 @@ describe("ai-tools", () => {
       }),
     )
     expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
+  })
+
+  it("returns a structured partial outcome beside a PDF page result", async () => {
+    mocks.getPdfPageCount.mockResolvedValue(809)
+    mocks.readPdfPagesAsMarkdown.mockResolvedValue({
+      markdown: "## 第 11 页\n\n正文",
+      usedOcr: true,
+      complete: false,
+      warnings: ["OCR 批次缺少稳定页边界"],
+      missingPages: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12],
+    })
+
+    const result = await executeToolCallDetailed(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({
+            path: "/cases/demo/materials/large.pdf",
+            start_page: 1,
+            end_page: 12,
+          }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(result.content).toContain("正文提取状态：partial")
+    expect(result.outcome).toMatchObject({
+      status: "partial",
+      recoveryAction: "preprocess_then_resume",
+      failureKind: "ocr_incomplete",
+      path: "/cases/demo/materials/large.pdf",
+      totalPages: 809,
+      completedPages: 1,
+      coveredPageRanges: [{ startPage: 11, endPage: 11 }],
+      missingPages: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12],
+    })
   })
 
   it("returns checkpoint pages after the chat OCR wait budget instead of failing read_file", async () => {

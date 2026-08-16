@@ -358,6 +358,11 @@ describe("chat-store", () => {
           arguments: {},
           startedAt: expect.any(Number),
           error: "aborted",
+          outcome: {
+            status: "cancelled",
+            recoveryAction: "none",
+            failureKind: "cancelled",
+          },
           endedAt: expect.any(Number),
         },
         {
@@ -375,6 +380,11 @@ describe("chat-store", () => {
           toolCallId: "pending",
           name: "read_file",
           status: "error",
+          outcome: {
+            status: "cancelled",
+            recoveryAction: "none",
+            failureKind: "cancelled",
+          },
         },
         {
           type: "tool",

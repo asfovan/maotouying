@@ -12,6 +12,7 @@ import {
   fileExists,
   getFileFingerprint,
   listDirectory,
+  pathExists,
   preprocessFile,
   type FileFingerprint,
 } from "@/commands/fs"
@@ -705,7 +706,9 @@ async function listPdfProcessingCheckpointEntriesForDirectory(
 ): Promise<PdfProcessingCheckpointEntry[]> {
   assertCaseRelativePath(casePath, absoluteTargetDir)
   const checkpointRoot = joinPath(casePath, ".zhenguo", "pdf-processing")
-  if (!(await fileExists(checkpointRoot))) return []
+  // fileExists is false for directories by contract; probing the root with it
+  // hid every checkpoint from both the count and the clear.
+  if (!(await pathExists(checkpointRoot))) return []
   let nodes: FileNode[]
   try {
     nodes = await listDirectory(checkpointRoot)

@@ -1,4 +1,5 @@
-import { alignUtf8ByteRange } from "@/lib/ai-tools/shared/common"
+import { alignUtf8ByteRange, formatBytes } from "@/lib/ai-tools/shared/common"
+import { getFileName } from "@/lib/path-utils"
 
 const encoder = new TextEncoder()
 const decoder = new TextDecoder()
@@ -94,6 +95,11 @@ function truncateText(text: string, maxChars: number): string {
   return text.length > maxChars ? `${text.slice(0, maxChars)}...` : text
 }
 
+function summarizePath(path: string): string {
+  if (!path) return ""
+  return /^(?:[A-Za-z]:[\\/]|\/|\\\\)/.test(path) ? getFileName(path) : path
+}
+
 export function summarizeToolArguments(
   toolName: string,
   argumentsValue?: Record<string, unknown>,
@@ -108,8 +114,24 @@ export function summarizeToolArguments(
     case "read_file": {
       const offset = typeof argumentsValue.offset === "number" ? Math.max(0, Math.trunc(argumentsValue.offset)) : 0
       const limit = typeof argumentsValue.limit === "number" ? Math.max(0, Math.trunc(argumentsValue.limit)) : undefined
+      const startPage = typeof argumentsValue.start_page === "number"
+        ? Math.max(1, Math.trunc(argumentsValue.start_page))
+        : undefined
+      const endPage = typeof argumentsValue.end_page === "number"
+        ? Math.max(1, Math.trunc(argumentsValue.end_page))
+        : undefined
+      const label = summarizePath(path)
+      if (startPage !== undefined || endPage !== undefined) {
+        const firstPage = startPage ?? endPage
+        const lastPage = endPage ?? startPage
+        const pageRange = firstPage === lastPage
+          ? `第 ${firstPage} 页`
+          : `第 ${firstPage}-${lastPage} 页`
+        const textLimit = typeof limit === "number" ? ` · 文本上限 ${formatBytes(limit)}` : ""
+        return `${label} · ${pageRange}${textLimit}`
+      }
       const rangeEnd = typeof limit === "number" ? String(offset + limit) : "default"
-      return `${path}:${offset}-${rangeEnd}`
+      return `${label} · 字节 ${offset}-${rangeEnd}`
     }
     case "list_directory":
       return path

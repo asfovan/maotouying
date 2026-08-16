@@ -64,7 +64,7 @@ function getCompletedToolName(part: ToolPart): string {
     case "run_timeline_extraction":
       return "时间线提取"
     case "run_batch_analysis":
-      return "案件材料批量分析"
+      return part.outcome?.scope === "file" ? "全文分析" : "案件材料批量分析"
     case "read_memory":
       return "记忆读取"
     case "write_memory":
@@ -85,14 +85,88 @@ function formatToolBytes(bytes?: number): string | null {
   return formatByteSize(bytes)
 }
 
+function getIncompleteToolName(part: ToolPart): string {
+  if (part.name === "read_file") return "文件页段读取不完整"
+  if (part.name === "run_batch_analysis") {
+    return part.outcome?.scope === "file" ? "全文分析未完成" : "批量材料分析未完成"
+  }
+  return `${getCompletedToolName(part)}未完成`
+}
+
+function getOutcomeMeta(part: ToolPart): string[] {
+  const outcome = part.outcome
+  if (!outcome) return []
+  const meta: string[] = []
+  if (typeof outcome.completedPages === "number" && typeof outcome.totalPages === "number") {
+    const requestedPages = part.name === "read_file"
+      && typeof outcome.startPage === "number"
+      && typeof outcome.endPage === "number"
+      && outcome.endPage >= outcome.startPage
+      ? Math.max(0, outcome.endPage - outcome.startPage + 1)
+      : outcome.totalPages
+    meta.push(`完整 ${outcome.completedPages}/${requestedPages} 页`)
+    if (part.name === "read_file" && requestedPages !== outcome.totalPages) {
+      meta.push(`文档共 ${outcome.totalPages} 页`)
+    }
+  }
+  if (outcome.missingPages?.length) {
+    meta.push(`缺失 ${outcome.missingPages.length} 页`)
+  }
+  if (typeof outcome.completedFiles === "number") {
+    const totalFiles = outcome.completedFiles
+      + (outcome.failedFiles ?? 0)
+      + (outcome.pendingFiles ?? 0)
+    if (totalFiles > 0) meta.push(`完成 ${outcome.completedFiles}/${totalFiles} 个文件`)
+  }
+  if (outcome.canResume) meta.push("可恢复")
+  return meta
+}
+
 export function formatToolDuration(durationMs?: number): string | null {
   if (typeof durationMs !== "number" || !Number.isFinite(durationMs) || durationMs < 0) return null
   return formatDuration(durationMs, { showMilliseconds: true })
 }
 
 export function ToolStatusBar({ part }: ToolStatusBarProps) {
+  const summary = part.argumentsSummary?.trim()
+  if (part.outcome?.status === "partial") {
+    return (
+      <ChatProcessLine
+        status="warning"
+        title={getIncompleteToolName(part)}
+        meta={[
+          summary,
+          ...getOutcomeMeta(part),
+          formatToolBytes(part.resultBytes),
+          formatToolDuration(part.durationMs),
+        ]}
+      >
+        {part.outcome.hint ? <p className="break-words">{part.outcome.hint}</p> : null}
+      </ChatProcessLine>
+    )
+  }
+
+  if (part.outcome?.status === "cancelled") {
+    return (
+      <ChatProcessLine
+        status="neutral"
+        title="已取消，进度已保留"
+        meta={[summary, ...getOutcomeMeta(part), formatToolDuration(part.durationMs)]}
+      />
+    )
+  }
+
+  if (part.outcome?.status === "failed") {
+    return (
+      <ChatProcessLine
+        status="error"
+        title={`${getCompletedToolName(part)}失败`}
+        meta={[summary, ...getOutcomeMeta(part), formatToolDuration(part.durationMs)]}
+      />
+    )
+  }
+
   if (part.status === "completed") {
-    const summary = part.argumentsSummary?.trim()
     return (
       <ChatProcessLine
         status="completed"

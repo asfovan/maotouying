@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 const mocks = vi.hoisted(() => ({
   deleteFile: vi.fn(),
   fileExists: vi.fn(),
+  pathExists: vi.fn(),
   preprocessFile: vi.fn(),
   readDocumentAsMarkdown: vi.fn(),
   ftsIndexFile: vi.fn(),
@@ -34,6 +35,7 @@ vi.mock("@/commands/ocr", () => ({
 vi.mock("@/commands/fs", () => ({
   deleteFile: mocks.deleteFile,
   fileExists: mocks.fileExists,
+  pathExists: mocks.pathExists,
   getFileFingerprint: mocks.getFileFingerprint,
   listDirectory: mocks.listDirectory,
   preprocessFile: mocks.preprocessFile,
@@ -81,6 +83,7 @@ describe("ocr-cache shared coordination", () => {
     mocks.readOcrCacheText.mockResolvedValue(null)
     mocks.deleteFile.mockResolvedValue(undefined)
     mocks.fileExists.mockResolvedValue(true)
+    mocks.pathExists.mockResolvedValue(true)
     mocks.writeOcrCacheText.mockResolvedValue(undefined)
     mocks.filterUncachedOcrFiles.mockImplementation(async (_casePath, files: Array<{ absolutePath: string }>) => (
       files.map((file) => file.absolutePath)
@@ -704,6 +707,35 @@ describe("ocr-cache shared coordination", () => {
     expect(mocks.deleteFile).not.toHaveBeenCalledWith(expect.stringContaining("/outside/"))
   })
 
+  it("still finds checkpoints when the root is a directory, not a file", async () => {
+    // fileExists is false for directories by contract, so probing the
+    // checkpoint root with it hid every checkpoint from counting and clearing.
+    mocks.fileExists.mockImplementation(async (path: string) => (
+      !path.endsWith("/.zhenguo/pdf-processing")
+    ))
+    mocks.listOcrCacheEntries.mockResolvedValue([])
+    mocks.listDirectory.mockResolvedValue([{
+      path: "/cases/demo/.zhenguo/pdf-processing/materials/一审笔录/庭前会议笔录.pdf.json",
+      name: "庭前会议笔录.pdf.json",
+      is_dir: false,
+      size: 10,
+    }])
+
+    await expect(getGlobalOcrCacheClearSummaryForDirectory(
+      "/cases/demo",
+      "/cases/demo/materials",
+    )).resolves.toEqual({ textCacheCount: 0, checkpointCount: 1, totalCount: 1 })
+
+    await expect(clearGlobalOcrCacheForDirectory(
+      "/cases/demo",
+      "/cases/demo/materials",
+    )).resolves.toMatchObject({ checkpointDeletedCount: 1 })
+
+    expect(mocks.deleteFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/pdf-processing/materials/一审笔录/庭前会议笔录.pdf.json",
+    )
+  })
+
   it("rejects cache clearing outside the current case boundary", async () => {
     await expect(clearGlobalOcrCacheForDirectory(
       "/cases/demo",
@@ -719,7 +751,7 @@ describe("ocr-cache shared coordination", () => {
       absoluteCachePath: "/cases/demo/.zhenguo/ocr/materials/contract.pdf.txt",
       absoluteMetadataPath: null,
     }])
-    mocks.fileExists.mockImplementation(async (path: string) => (
+    mocks.pathExists.mockImplementation(async (path: string) => (
       path !== "/cases/demo/.zhenguo/pdf-processing"
     ))
 

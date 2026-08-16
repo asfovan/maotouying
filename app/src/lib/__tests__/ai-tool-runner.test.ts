@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { LlmConfig } from "@/stores/app-store"
-import type { StreamCallbacks } from "@/lib/llm-client"
+import type { StreamCallbacks, ToolCallRequest } from "@/lib/llm-client"
 import {
   HARD_TOOL_ROUND_LIMIT,
   runConversation,
@@ -10,6 +10,7 @@ import { LlmContextBudgetExceededError } from "@/lib/llm-context-budget"
 import { createAppError } from "@/lib/app-error"
 import { chatMessagesToLLM } from "@/stores/chat-store"
 import { getEffectiveInputTokenBudget } from "@/lib/llm-context-budget"
+import { createFullDocumentContinuationPolicy } from "@/lib/ai-tool-continuation-policy"
 
 const mocks = vi.hoisted(() => ({
   streamChat: vi.fn(),
@@ -51,6 +52,17 @@ function readCall(id: string, path = "materials/a.md") {
     function: {
       name: "read_file",
       arguments: JSON.stringify({ path, offset: 0, limit: 100 }),
+    },
+  }
+}
+
+function batchCall(id: string, args: Record<string, unknown>) {
+  return {
+    id,
+    type: "function" as const,
+    function: {
+      name: "run_batch_analysis",
+      arguments: JSON.stringify(args),
     },
   }
 }
@@ -251,6 +263,433 @@ describe("ai-tool-runner", () => {
     expect(JSON.parse(doomResult ?? "{}")).toMatchObject({
       error: "DOOM_LOOP",
     })
+  })
+
+  it("blocks a call the model repeats once per round, not just within a round", async () => {
+    // The real runaway shape: one identical read every round, forever.
+    const toolResults: string[] = []
+    const executeToolCall = vi.fn(async () => "ok")
+    const onToolCallLimitExceeded = vi.fn()
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onToolCalls?.([readCall(`call-${executeToolCall.mock.calls.length}`)])
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "总结整个文档" }],
+      tools: [],
+      executeToolCall,
+      onToolResult: (_call, result) => {
+        toolResults.push(result)
+      },
+      onToolCallLimitExceeded,
+    })
+
+    expect(toolResults.some((result) => result.includes("DOOM_LOOP"))).toBe(true)
+    // It must stop early rather than grinding to the runaway backstop.
+    expect(executeToolCall.mock.calls.length).toBeLessThan(10)
+    // And once every call in a round is blocked, the loop wraps up instead of
+    // spinning through rounds that can no longer do anything.
+    expect(toolResults.filter((result) => result.includes("DOOM_LOOP")).length).toBeLessThan(4)
+    expect(onToolCallLimitExceeded).not.toHaveBeenCalled()
+  })
+
+  it("forgives a call that comes back only after a gap", async () => {
+    const toolResults: string[] = []
+    const executeToolCall = vi.fn(async () => "ok")
+    let round = 0
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round > 6) {
+          callbacks.onToken("done")
+          callbacks.onDone()
+          return
+        }
+        // Same path on odd rounds, a different one in between.
+        const path = round % 2 === 1 ? "materials/a.md" : `materials/other-${round}.md`
+        callbacks.onToolCalls?.([readCall(`call-${round}`, path)])
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "交替读取" }],
+      tools: [],
+      executeToolCall,
+      onToolResult: (_call, result) => {
+        toolResults.push(result)
+      },
+    })
+
+    expect(toolResults.some((result) => result.includes("DOOM_LOOP"))).toBe(false)
+    expect(executeToolCall).toHaveBeenCalledTimes(6)
+  })
+
+  it("finalizes a full-document request immediately after preprocessing is required", async () => {
+    let round = 0
+    const executeToolCall = vi.fn(async (_call: ToolCallRequest) => ({
+      content: JSON.stringify({ taskId: "batch-1", status: "partial" }),
+      outcome: {
+        status: "partial" as const,
+        recoveryAction: "preprocess_then_resume" as const,
+        failureKind: "ocr_incomplete" as const,
+        scope: "file" as const,
+        taskId: "batch-1",
+        path: "/cases/demo/materials/large.pdf",
+        totalPages: 809,
+        completedPages: 1,
+        coveredPageRanges: [{ startPage: 11, endPage: 11 }],
+        missingPages: [1, 2, 3],
+      },
+    }))
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([batchCall("batch-call", {
+            scope: "file",
+            path: "/cases/demo/materials/large.pdf",
+            instruction: "完整总结",
+          })])
+        } else {
+          callbacks.onToken("全文分析未完成，请先补齐 OCR。")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "看一看所有内容" }],
+      tools: [],
+      executeToolCall,
+      continuationPolicy: createFullDocumentContinuationPolicy("/cases/demo"),
+    })
+
+    expect(executeToolCall).toHaveBeenCalledOnce()
+    expect(mocks.streamChat).toHaveBeenCalledTimes(2)
+  })
+
+  it("blocks read_file after a resumable full-document partial instead of executing the fallback", async () => {
+    let round = 0
+    const toolResults: string[] = []
+    const executeToolCall = vi.fn(async (call: ToolCallRequest) => {
+      if (call.function.name !== "run_batch_analysis") return "unexpected"
+      return {
+        content: JSON.stringify({ taskId: "batch-2", status: "partial" }),
+        outcome: {
+          status: "partial" as const,
+          recoveryAction: "resume" as const,
+          failureKind: "analysis_incomplete" as const,
+          scope: "file" as const,
+          taskId: "batch-2",
+          path: "/cases/demo/materials/large.pdf",
+        },
+      }
+    })
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([batchCall("batch-call", {
+            scope: "file",
+            path: "/cases/demo/materials/large.pdf",
+            instruction: "完整总结",
+          })])
+        } else if (round === 2) {
+          callbacks.onToolCalls?.([readCall("fallback-read", "/cases/demo/materials/large.pdf")])
+        } else {
+          callbacks.onToken("任务未完成。")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "过一遍这个案卷" }],
+      tools: [],
+      executeToolCall,
+      continuationPolicy: createFullDocumentContinuationPolicy("/cases/demo"),
+      onToolResult: (_call, result) => toolResults.push(result),
+    })
+
+    expect(executeToolCall).toHaveBeenCalledOnce()
+    expect(toolResults.some((result) => result.includes("FULL_DOCUMENT_FALLBACK_FORBIDDEN"))).toBe(true)
+    expect(mocks.streamChat).toHaveBeenCalledTimes(3)
+  })
+
+  it("allows only one same-task resume before finalizing another partial", async () => {
+    let round = 0
+    const executeToolCall = vi.fn(async (_call: ToolCallRequest) => ({
+      content: JSON.stringify({ taskId: "batch-resume", status: "partial" }),
+      outcome: {
+        status: "partial" as const,
+        recoveryAction: "resume" as const,
+        failureKind: "analysis_incomplete" as const,
+        scope: "file" as const,
+        taskId: "batch-resume",
+        path: "/cases/demo/materials/large.pdf",
+      },
+    }))
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([batchCall("batch-start", {
+            scope: "file",
+            path: "/cases/demo/materials/large.pdf",
+            instruction: "完整总结",
+          })])
+        } else if (round === 2) {
+          callbacks.onToolCalls?.([batchCall("batch-resume", {
+            resume_task_id: "batch-resume",
+          })])
+        } else {
+          callbacks.onToken("任务仍未完成，已保留原任务。")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "总结全部内容" }],
+      tools: [],
+      executeToolCall,
+      continuationPolicy: createFullDocumentContinuationPolicy("/cases/demo"),
+    })
+
+    expect(executeToolCall).toHaveBeenCalledTimes(2)
+    expect(JSON.parse(executeToolCall.mock.calls[1]![0].function.arguments)).toEqual({
+      resume_task_id: "batch-resume",
+    })
+    expect(mocks.streamChat).toHaveBeenCalledTimes(3)
+  })
+
+  it("blocks a new full-document task after a resumable partial", async () => {
+    let round = 0
+    const toolResults: string[] = []
+    const executeToolCall = vi.fn(async () => ({
+      content: JSON.stringify({ taskId: "batch-original", status: "partial" }),
+      outcome: {
+        status: "partial" as const,
+        recoveryAction: "resume" as const,
+        failureKind: "analysis_incomplete" as const,
+        scope: "file" as const,
+        taskId: "batch-original",
+        path: "/cases/demo/materials/large.pdf",
+      },
+    }))
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([batchCall("batch-start", {
+            scope: "file",
+            path: "/cases/demo/materials/large.pdf",
+            instruction: "完整总结",
+          })])
+        } else if (round === 2) {
+          callbacks.onToolCalls?.([batchCall("batch-new", {
+            scope: "file",
+            path: "/cases/demo/materials/large.pdf",
+            instruction: "重新完整总结",
+          })])
+        } else {
+          callbacks.onToken("请恢复原任务。")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "过一遍案卷" }],
+      tools: [],
+      executeToolCall,
+      continuationPolicy: createFullDocumentContinuationPolicy("/cases/demo"),
+      onToolResult: (_call, result) => toolResults.push(result),
+    })
+
+    expect(executeToolCall).toHaveBeenCalledOnce()
+    expect(toolResults.some((result) => result.includes("FULL_DOCUMENT_FALLBACK_FORBIDDEN"))).toBe(true)
+    expect(mocks.streamChat).toHaveBeenCalledTimes(3)
+  })
+
+  it("leaves ordinary page questions alone when no full-document task ran", async () => {
+    // The guard can block work, so it needs a negative case: without a prior
+    // full-document partial it must be entirely transparent.
+    let round = 0
+    const executeToolCall = vi.fn(async () => "第 89 页正文")
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([{
+            id: "page-89",
+            type: "function" as const,
+            function: {
+              name: "read_file",
+              arguments: JSON.stringify({
+                path: "/cases/demo/materials/large.pdf",
+                start_page: 89,
+                end_page: 89,
+              }),
+            },
+          }])
+        } else {
+          callbacks.onToken("第 89 页写的是……")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    const toolResults: string[] = []
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "第89页说了些啥" }],
+      tools: [],
+      executeToolCall,
+      continuationPolicy: createFullDocumentContinuationPolicy("/cases/demo"),
+      onToolResult: (_call, result) => toolResults.push(result),
+    })
+
+    expect(executeToolCall).toHaveBeenCalledOnce()
+    expect(toolResults.some((result) => result.includes("FULL_DOCUMENT_FALLBACK_FORBIDDEN"))).toBe(false)
+  })
+
+  it("does not restrict a file whose full-document task completed", async () => {
+    let round = 0
+    const executeToolCall = vi.fn(async (call: ToolCallRequest) => {
+      if (call.function.name === "run_batch_analysis") {
+        return {
+          content: JSON.stringify({ taskId: "batch-ok", status: "completed" }),
+          outcome: {
+            status: "completed" as const,
+            recoveryAction: "none" as const,
+            scope: "file" as const,
+            taskId: "batch-ok",
+            path: "/cases/demo/materials/large.pdf",
+          },
+        }
+      }
+      return "补充页正文"
+    })
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([batchCall("batch-done", {
+            scope: "file",
+            path: "/cases/demo/materials/large.pdf",
+            instruction: "完整总结",
+          })])
+        } else if (round === 2) {
+          callbacks.onToolCalls?.([{
+            id: "recheck",
+            type: "function" as const,
+            function: {
+              name: "read_file",
+              arguments: JSON.stringify({
+                path: "/cases/demo/materials/large.pdf",
+                start_page: 89,
+                end_page: 89,
+              }),
+            },
+          }])
+        } else {
+          callbacks.onToken("已完成。")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    const toolResults: string[] = []
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "总结全文，再确认第 89 页" }],
+      tools: [],
+      executeToolCall,
+      continuationPolicy: createFullDocumentContinuationPolicy("/cases/demo"),
+      onToolResult: (_call, result) => toolResults.push(result),
+    })
+
+    // A completed full-document task is not a reason to refuse later reads.
+    expect(executeToolCall).toHaveBeenCalledTimes(2)
+    expect(toolResults.some((result) => result.includes("FULL_DOCUMENT_FALLBACK_FORBIDDEN"))).toBe(false)
+  })
+
+  it("also halts unrelated tools after a resumable partial, per the finalize rule", async () => {
+    // Documents a deliberate consequence of §5.3 rule 2 ("only the same-taskId
+    // resume may follow"): a compound request loses its unrelated half. Pinned
+    // so that narrowing the block later is a visible decision, not a drift.
+    let round = 0
+    const toolResults: string[] = []
+    const executeToolCall = vi.fn(async (call: ToolCallRequest) => {
+      if (call.function.name !== "run_batch_analysis") return "目录列表"
+      return {
+        content: JSON.stringify({ taskId: "batch-x", status: "partial" }),
+        outcome: {
+          status: "partial" as const,
+          recoveryAction: "resume" as const,
+          failureKind: "analysis_incomplete" as const,
+          scope: "file" as const,
+          taskId: "batch-x",
+          path: "/cases/demo/materials/large.pdf",
+        },
+      }
+    })
+
+    mocks.streamChat.mockImplementation(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        round += 1
+        if (round === 1) {
+          callbacks.onToolCalls?.([batchCall("batch-start", {
+            scope: "file",
+            path: "/cases/demo/materials/large.pdf",
+            instruction: "完整总结",
+          })])
+        } else if (round === 2) {
+          callbacks.onToolCalls?.([{
+            id: "list-other",
+            type: "function" as const,
+            function: {
+              name: "list_directory",
+              arguments: JSON.stringify({ path: "/cases/demo/materials" }),
+            },
+          }])
+        } else {
+          callbacks.onToken("已收尾。")
+        }
+        callbacks.onDone()
+      },
+    )
+
+    await runConversation({
+      config,
+      messages: [{ role: "user", content: "总结这份卷宗，顺便看看 materials 里还有什么" }],
+      tools: [],
+      executeToolCall,
+      continuationPolicy: createFullDocumentContinuationPolicy("/cases/demo"),
+      onToolResult: (_call, result) => toolResults.push(result),
+    })
+
+    expect(executeToolCall).toHaveBeenCalledOnce()
+    expect(toolResults.some((result) => result.includes("FULL_DOCUMENT_FALLBACK_FORBIDDEN"))).toBe(true)
   })
 
   it("allows one retry before blocking the same failed tool call", async () => {
@@ -551,13 +990,19 @@ describe("ai-tool-runner", () => {
 
   it("compacts a crowded window and keeps gathering instead of giving up", async () => {
     let request = 0
+    let messagesAfterCompaction: Array<{ role: string; content: string; tool_calls?: ToolCallRequest[] }> = []
     const executeToolCall = vi.fn(async () => "ok")
     const onContextCompacted = vi.fn()
     const onToolCallLimitExceeded = vi.fn()
 
     mocks.streamChat.mockImplementation(
-      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+      async (
+        _config: unknown,
+        messages: Array<{ role: string; content: string; tool_calls?: ToolCallRequest[] }>,
+        callbacks: StreamCallbacks,
+      ) => {
         request += 1
+        if (request === 3) messagesAfterCompaction = messages
         if (request <= 5) {
           callbacks.onToolCalls?.([readCall(`call-${request}`, `materials/${request}.md`)])
         } else {
@@ -581,6 +1026,10 @@ describe("ai-tool-runner", () => {
     expect(executeToolCall).toHaveBeenCalledTimes(5)
     expect(result.finishReason).toBe("stop")
     expect(onToolCallLimitExceeded).not.toHaveBeenCalled()
+    const secondAssistant = messagesAfterCompaction.find((message) => (
+      message.role === "assistant" && message.tool_calls?.[0]?.id === "call-2"
+    ))
+    expect(secondAssistant?.content).toBe("")
   })
 
   it("stops when compaction cannot free anything, rather than looping forever", async () => {

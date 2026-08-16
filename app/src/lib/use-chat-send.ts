@@ -1,7 +1,13 @@
 import { useCallback } from "react"
 import { listDirectory } from "@/commands/fs"
-import { buildMentionContext, createToolCallRecords, executeToolCall, getAiToolDefinitions } from "@/lib/ai-tools"
+import {
+  buildMentionContext,
+  createToolCallRecords,
+  executeToolCallDetailed,
+  getAiToolDefinitions,
+} from "@/lib/ai-tools"
 import { HARD_TOOL_ROUND_LIMIT, runConversation } from "@/lib/ai-tool-runner"
+import { createFullDocumentContinuationPolicy } from "@/lib/ai-tool-continuation-policy"
 import { ApiError } from "@/lib/api-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { friendlyChatErrorMessage, isRemoteKeyRotatedMessage } from "@/lib/llm-errors"
@@ -53,6 +59,12 @@ import {
   getToolResultByteLength,
   summarizeToolArguments,
 } from "@/lib/tool-result-budget"
+import type { ToolOutcome } from "@/lib/ai-tool-outcome"
+import {
+  getRenderableDocumentCoverage,
+  mergeDocumentCoverage,
+  type DocumentCoverageSummary,
+} from "@/lib/document-coverage"
 
 export interface SendMessageOptions extends AddMessageOptions {
   systemAddon?: string
@@ -470,7 +482,10 @@ function updateToolPartStatus(
   parts: MessagePart[] | undefined,
   toolCallId: string,
   status: Extract<MessagePart, { type: "tool" }>["status"],
-  patch: Pick<Extract<MessagePart, { type: "tool" }>, "resultBytes" | "durationMs"> = {},
+  patch: Pick<
+    Extract<MessagePart, { type: "tool" }>,
+    "resultBytes" | "durationMs" | "outcome"
+  > = {},
 ): MessagePart[] {
   return (parts ?? []).map((part) =>
     part.type === "tool" && part.toolCallId === toolCallId
@@ -538,12 +553,13 @@ function appendArtifactPartForToolResult(
   call: ToolCallRequest,
   result: string,
   durationMs?: number,
+  outcome?: ToolOutcome,
 ): MessagePart[] {
   let nextParts = updateToolPartStatus(
     parts,
     call.id,
-    resultHasError(result) ? "error" : "completed",
-    { resultBytes: getToolResultByteLength(result), durationMs },
+    resultHasError(result) || outcome?.status === "failed" ? "error" : "completed",
+    { resultBytes: getToolResultByteLength(result), durationMs, outcome },
   )
   if (call.function.name === "run_timeline_extraction") {
     nextParts = updateTaskProgressPart(nextParts, call.id, {
@@ -553,10 +569,35 @@ function appendArtifactPartForToolResult(
     })
   }
   if (call.function.name === "run_batch_analysis") {
+    const completedFiles = outcome?.completedFiles ?? 0
+    const totalFiles = completedFiles
+      + (outcome?.failedFiles ?? 0)
+      + (outcome?.pendingFiles ?? 0)
+    const outcomeProgress = typeof outcome?.completedPages === "number"
+      && typeof outcome.totalPages === "number"
+      && outcome.totalPages > 0
+      ? outcome.completedPages / outcome.totalPages
+      : totalFiles > 0
+        ? completedFiles / totalFiles
+        : undefined
     nextParts = updateTaskProgressPart(nextParts, call.id, {
-      message: resultHasError(result) ? "批量材料分析失败" : "批量材料分析已结束",
-      progressRatio: resultHasError(result) ? undefined : 1,
-      status: resultHasError(result) ? "error" : "done",
+      message: outcome?.status === "partial"
+        ? `${outcome.scope === "file" ? "全文分析" : "批量材料分析"}未完成${totalFiles > 0 ? `：完成 ${completedFiles}/${totalFiles}` : ""}`
+        : outcome?.status === "cancelled"
+          ? "已取消，分析进度已保留"
+          : resultHasError(result) || outcome?.status === "failed"
+            ? "批量材料分析失败"
+            : "批量材料分析已完成",
+      progressRatio: outcome?.status === "completed"
+        ? 1
+        : outcomeProgress,
+      status: outcome?.status === "partial"
+        ? "partial"
+        : outcome?.status === "cancelled"
+          ? "cancelled"
+          : resultHasError(result) || outcome?.status === "failed"
+            ? "error"
+            : "done",
     })
   }
   const parsed = parseJsonObject(result)
@@ -581,7 +622,7 @@ function appendArtifactPartForToolResult(
           ? "目录范围变化，当前批次完成后已暂停"
           : `${typedCoverage.label}：完成 ${typedCoverage.completed}/${typedCoverage.total}`,
         progressRatio: typedCoverage.total > 0 ? handled / typedCoverage.total : 1,
-        status: "done",
+        status: typedCoverage.status === "completed" ? "done" : "partial",
       })
       return [
         ...nextParts,
@@ -838,8 +879,9 @@ export async function buildSystemMessages(params: {
       }
     } else {
       systemParts.push(
-        "- 当前仅引用文件：不要列目录、搜索目录或恢复历史结果。普通单点问答使用 read_file；明确要求完整总结、全文抽取或全面分析时，可对某个引用文件调用 run_batch_analysis，并使用 scope=file。",
+        "- 当前仅引用文件：不要列目录、搜索目录或恢复历史结果。普通单点问答使用 read_file；用户表达通读全部内容的意图时（例如“总结全文”“看一看所有内容”“文档都写了些什么”“过一遍这个案卷”），可对某个引用文件调用 run_batch_analysis，并使用 scope=file；不要求用户必须说出“全文”或“总结”字样。",
         "- 引用了多个文件时，在同一轮并行调用 read_file 读取全部相关引用文件，不要扫描它们的父目录。",
+        "- 引用上下文会提供文件体量。文件很大且用户究竟要局部查看还是完整通读并不明确时，可以先说明体量和耗时并向用户澄清；不得默读少量页面后作出整份文档级断言。",
       )
       if (timelineWriteAllowed) {
         systemParts.push("- 时间线提取只可逐个使用 file scope，并填写某个当前引用文件的 path。")
@@ -848,7 +890,8 @@ export async function buildSystemMessages(params: {
   } else {
     systemParts.push(
       "本轮没有用户引用。只有问题确实需要案件材料时，才默认从 materials/ 开始按需列目录、检索或读取；不要在每轮自动读取全部材料。",
-      "用户明确要求完整总结、全文抽取或全面分析某个文件时，使用 run_batch_analysis(scope=file, path, instruction) 自动覆盖全文；不要依赖模型自行多次续读 read_file。",
+      "用户表达完整通读某个文件的意图时（包括“总结全文”“看一看所有内容”“文档都写了些什么”“过一遍这个案卷”等等价说法），使用 run_batch_analysis(scope=file, path, instruction) 自动覆盖全文；不要依赖模型自行多次续读 read_file，也不要要求用户必须使用某个关键词。",
+      "文件体量很大且完整通读意图不明确时，可以先说明体量和预计代价并向用户澄清；不得只读开头一小段后给出整份文档结论。",
       "当用户要求对一个目录或整个案件做逐份摘要、批量分类、跨文件比较、信息抽取、矛盾核对等通用多文件任务时，首选 run_batch_analysis；不要逐文件反复 read_file。若返回 partial，保留 taskId，并在预算允许时用 resume_task_id 继续。",
       "当历史里出现形如 <omitted_tool_result ref=\"ref-...\" ...> 的占位时，可调 read_by_ref(ref) 直接拿回该工具结果。优先用 read_by_ref 而不是重新 read_file，因为前者跳过路径解析、节省轮次。",
     )
@@ -916,7 +959,7 @@ export async function buildSystemMessages(params: {
   )
   toolGuidance.push(
     "调用原则：",
-    "1. 用户指向具体文件（@file）且是单点问题时先 read_file；要求完整总结、全文抽取或全面分析时使用 run_batch_analysis(scope=file)",
+    "1. 用户指向具体文件（@file）且是单点问题时先 read_file；表达通读全部内容的意图时使用 run_batch_analysis(scope=file)。完整意图按语义判断，不依赖“全文/总结”等固定词；体量很大而意图不明时先澄清",
   )
   if (!hasReferenceScope || hasDirectoryReference) {
     toolGuidance.push(
@@ -1007,7 +1050,8 @@ export function useChatSend() {
         {
           skillMeta: options.skillMeta,
           thinkingBlocks: options.thinkingBlocks,
-          parts: displayContent.trim() ? [{ type: "text", text: displayContent }] : undefined,
+          parts: options.parts
+            ?? (displayContent.trim() ? [{ type: "text", text: displayContent }] : undefined),
           modelMeta: options.modelMeta,
           generationMeta: options.generationMeta,
         },
@@ -1118,8 +1162,19 @@ export function useChatSend() {
       let finalThinkingBlocks: ThinkingBlock[] = []
       let toolLimitExceeded = false
       let generationMeta: MessageGenerationMeta = {}
+      let documentCoverage: DocumentCoverageSummary[] = []
       let streamBuffer = ""
       let streamFlushTimer: ReturnType<typeof setTimeout> | null = null
+
+      const buildFinalMessageParts = (content: string): MessagePart[] => {
+        const coverage = getRenderableDocumentCoverage(documentCoverage)
+        return [
+          ...(content.trim() ? [{ type: "text" as const, text: content }] : []),
+          ...(coverage.length > 0
+            ? [{ type: "document_coverage" as const, coverage }]
+            : []),
+        ]
+      }
 
       const flushStreamBuffer = () => {
         if (streamFlushTimer) {
@@ -1273,13 +1328,14 @@ export function useChatSend() {
           tools: requestTools,
           initialToolChoice: directDocumentDesensitization ? "required" : undefined,
           signal: controller.signal,
+          continuationPolicy: createFullDocumentContinuationPolicy(currentCase.path),
           executeToolCall: async (call) => {
             const deniedTag = await requestToolPermissions(call)
             if (deniedTag) {
               return createPermissionDeniedToolResult(deniedTag)
             }
 
-            return executeToolCall(call, currentCase.path, {
+            return executeToolCallDetailed(call, currentCase.path, {
               mentionedFiles: workflowMentions,
               folderSkillPlan: options.skillMeta?.folderPlan,
               signal: controller.signal,
@@ -1398,7 +1454,7 @@ export function useChatSend() {
               toolCallMessageIds.set(call.id, messageId)
             }
           },
-          onToolResult: (call, result) => {
+          onToolResult: (call, result, _round, outcome) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
@@ -1408,6 +1464,7 @@ export function useChatSend() {
               return
             }
             const args = safeParseToolArgs(call.function.arguments)
+            documentCoverage = mergeDocumentCoverage(documentCoverage, outcome)
             if (call.function.name === "run_batch_analysis" && options.skillMeta) {
               const parsedResult = parseJsonObject(result)
               const coverage = (parsedResult?.folderSkill as { coverage?: unknown } | undefined)?.coverage
@@ -1415,7 +1472,9 @@ export function useChatSend() {
                 options.skillMeta.folderCoverage = coverage as FolderSkillCoverageReport
               }
             }
-            const refIdPromise = resultHasError(result) || !canRegisterToolResultRef(call.function.name)
+            const refIdPromise = resultHasError(result)
+              || outcome?.status !== "completed"
+              || !canRegisterToolResultRef(call.function.name)
               ? Promise.resolve<string | undefined>(undefined)
               : registerToolResultRef({
                 conversationId,
@@ -1434,6 +1493,7 @@ export function useChatSend() {
                 })
             updateMessageToolCall(messageId, call.id, {
               result,
+              outcome,
               endedAt: Date.now(),
             })
             void refIdPromise.then((refId) => {
@@ -1446,9 +1506,9 @@ export function useChatSend() {
             const durationMs = typeof startedAt === "number" ? Date.now() - startedAt : undefined
             toolCallStartedAt.delete(call.id)
             updateMessageParts(messageId, (parts) =>
-              appendArtifactPartForToolResult(parts, call, result, durationMs))
+              appendArtifactPartForToolResult(parts, call, result, durationMs, outcome))
           },
-          onToolError: (call, error) => {
+          onToolError: (call, error, _round, outcome) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
               return
             }
@@ -1459,9 +1519,20 @@ export function useChatSend() {
             }
             updateMessageToolCall(messageId, call.id, {
               error,
+              outcome,
               endedAt: Date.now(),
             })
-            updateMessageParts(messageId, (parts) => updateToolPartStatus(parts, call.id, "error"))
+            documentCoverage = mergeDocumentCoverage(documentCoverage, outcome)
+            const startedAt = toolCallStartedAt.get(call.id)
+            const durationMs = typeof startedAt === "number" ? Date.now() - startedAt : undefined
+            toolCallStartedAt.delete(call.id)
+            updateMessageParts(messageId, (parts) => appendArtifactPartForToolResult(
+              parts,
+              call,
+              JSON.stringify({ error }),
+              durationMs,
+              outcome,
+            ))
           },
           onToolCallLimitExceeded: ({ round }) => {
             if (!shouldApplyChatRequestUpdate(requestId, activeRequestId, controller.signal.aborted)) {
@@ -1533,6 +1604,7 @@ export function useChatSend() {
               {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
+                parts: buildFinalMessageParts(finalContent),
                 modelMeta: requestModelMeta,
                 generationMeta,
               },
@@ -1553,6 +1625,7 @@ export function useChatSend() {
             {
               ...options,
               thinkingBlocks: finalThinkingBlocks,
+              parts: buildFinalMessageParts(finalContent),
               modelMeta: requestModelMeta,
               generationMeta,
             },
@@ -1583,6 +1656,7 @@ export function useChatSend() {
               {
                 ...options,
                 thinkingBlocks: finalThinkingBlocks,
+                parts: buildFinalMessageParts(finalContent),
                 modelMeta: requestModelMeta,
                 generationMeta,
               },
@@ -1609,6 +1683,7 @@ export function useChatSend() {
             {
               ...options,
               thinkingBlocks: finalThinkingBlocks,
+              parts: buildFinalMessageParts(finalContent),
               modelMeta: requestModelMeta,
               generationMeta,
             },

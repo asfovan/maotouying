@@ -498,6 +498,9 @@ struct PdfOcrOutput {
     detected_markers: Vec<u32>,
     response_chars: usize,
     single_page_retries: HashSet<u32>,
+    /// Recognised text with no usable page boundary. Reported to the reader but
+    /// never persisted as any page's content.
+    unattributed_text: Option<String>,
 }
 
 #[derive(Debug)]
@@ -1276,6 +1279,16 @@ async fn read_pdf_as_markdown(
                             checkpoint.pages.len(),
                         ));
                     }
+                    // The provider did recognise body text; only the page
+                    // boundaries were lost. Report it instead of dropping it,
+                    // but never as any particular page's content.
+                    if let Some(text) = output.unattributed_text.as_ref() {
+                        warnings.push(format!(
+                            "本批次识别出 {} 字符正文，但未返回任何页边界，无法确定各段属于第几页；以下内容不得作为“第 X 页载明”的依据：\n{}",
+                            text.chars().count(),
+                            text
+                        ));
+                    }
                     if best_effort && !missing.is_empty() {
                         warnings.push(format!(
                             "OCR 批次未返回第 {} 页的稳定页边界；聊天读取不在同一轮继续单页重试。",
@@ -2007,6 +2020,7 @@ async fn perform_pdf_ocr_batch(
                     detected_markers: parsed_result.detected_markers,
                     response_chars,
                     single_page_retries: HashSet::new(),
+                    unattributed_text: parsed_result.unattributed_text,
                 });
             }
             Err(error) if error.kind == OcrFailureKind::Aborted => return Err(error.message),
@@ -2057,6 +2071,7 @@ async fn perform_pdf_ocr_batch(
                         None => glm_fallback_warning(error.kind, true),
                     }),
                     single_page_retries,
+                    unattributed_text: None,
                 });
             }
             Err(error) => return Err(error.message),
@@ -2088,6 +2103,7 @@ async fn perform_pdf_ocr_batch(
         page_backends: output.page_backends,
         warning,
         single_page_retries,
+        unattributed_text: None,
     })
 }
 
@@ -3209,6 +3225,7 @@ mod tests {
             detected_markers: vec![1, 2],
             response_chars: 8,
             single_page_retries: HashSet::new(),
+            unattributed_text: None,
         };
 
         assert_eq!(output.backend_for_page(1), "baidu:accurate_basic");

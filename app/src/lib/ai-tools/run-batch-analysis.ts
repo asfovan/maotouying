@@ -13,7 +13,7 @@ import {
   type DocumentReadProgress,
 } from "@/commands/documents"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
-import { createAppError } from "@/lib/app-error"
+import { createAppError, toAppError } from "@/lib/app-error"
 import type { ToolProgressUpdate } from "@/lib/ai-tools/context"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import { getToolSpec } from "@/lib/ai-tools/definitions"
@@ -47,6 +47,7 @@ import {
   type FolderSkillCoverageReport,
   type FolderSkillExecutionPlan,
 } from "@/lib/folder-skill-types"
+import { pageRangesExcluding, type ToolOutcome, type ToolPageRange } from "@/lib/ai-tool-outcome"
 
 const BATCH_SCHEMA_VERSION = 2
 const BATCH_MAX_MANIFEST_ENTRIES = 5_000
@@ -1570,6 +1571,102 @@ function resultLists(checkpoint: BatchCheckpoint) {
   return { completed, failed, skipped, pending }
 }
 
+function mergePageRanges(ranges: readonly ToolPageRange[]): ToolPageRange[] {
+  const sorted = [...ranges].sort(
+    (left, right) => left.startPage - right.startPage || left.endPage - right.endPage,
+  )
+  const merged: ToolPageRange[] = []
+  for (const range of sorted) {
+    const previous = merged.at(-1)
+    if (!previous || range.startPage > previous.endPage + 1) {
+      merged.push({ ...range })
+    } else {
+      previous.endPage = Math.max(previous.endPage, range.endPage)
+    }
+  }
+  return merged
+}
+
+function pagesToRanges(pages: readonly number[]): ToolPageRange[] {
+  return mergePageRanges(
+    [...new Set(pages)]
+      .sort((left, right) => left - right)
+      .map((page) => ({ startPage: page, endPage: page })),
+  )
+}
+
+function buildBatchToolOutcome(
+  checkpoint: BatchCheckpoint,
+  cancelled: boolean,
+): ToolOutcome {
+  const lists = resultLists(checkpoint)
+  const file = checkpoint.scopeKind === "file" ? checkpoint.files[0] : undefined
+  const pdfProgress = file?.pdfPageAnalysis
+  const lastReadFailure = pdfProgress?.lastReadFailure
+  const coveredPageRanges = pdfProgress
+    ? mergePageRanges([
+        ...pdfProgress.windows.map((window) => ({
+          startPage: window.startPage,
+          endPage: window.endPage,
+        })),
+        ...(lastReadFailure
+          ? lastReadFailure.missingPages.length > 0
+            ? pageRangesExcluding(
+                lastReadFailure.startPage,
+                lastReadFailure.endPage,
+                lastReadFailure.missingPages,
+              )
+            : pagesToRanges(lastReadFailure.checkpointHitPages)
+          : []),
+      ])
+    : []
+  const completedPages = coveredPageRanges.reduce(
+    (total, range) => total + range.endPage - range.startPage + 1,
+    0,
+  )
+  const status = cancelled
+    ? "cancelled"
+    : checkpoint.status === "completed"
+      ? "completed"
+      : "partial"
+  const recoveryAction = status === "completed"
+    ? "none"
+    : lastReadFailure
+      ? "preprocess_then_resume"
+      : "resume"
+  const hint = lastReadFailure?.hint
+    ?? file?.error
+    ?? (status === "partial" ? "请使用原 taskId 恢复该任务。" : undefined)
+
+  return {
+    status,
+    recoveryAction,
+    ...(status === "cancelled"
+      ? { failureKind: "cancelled" as const }
+      : status === "partial"
+        ? { failureKind: lastReadFailure ? "ocr_incomplete" as const : "analysis_incomplete" as const }
+        : {}),
+    ...(checkpoint.scopeKind ? { scope: checkpoint.scopeKind } : {}),
+    taskId: checkpoint.taskId,
+    path: file?.absolutePath ?? checkpoint.scopePath,
+    ...(pdfProgress
+      ? {
+          totalPages: pdfProgress.pageCount,
+          completedPages,
+          coveredPageRanges,
+          ...(lastReadFailure?.missingPages.length
+            ? { missingPages: lastReadFailure.missingPages }
+            : {}),
+        }
+      : {}),
+    completedFiles: lists.completed.length,
+    failedFiles: lists.failed.length,
+    pendingFiles: lists.pending.length,
+    canResume: status !== "completed",
+    ...(hint ? { hint } : {}),
+  }
+}
+
 function sameSnapshotVersion(
   left: FolderSkillExecutionPlan["workload"]["files"][number] | undefined,
   right: FolderSkillExecutionPlan["workload"]["files"][number],
@@ -1729,10 +1826,17 @@ async function executeBatchAnalysis(
         taskId: checkpoint.taskId,
       }
       ctx.onProgress?.(normalizedUpdate)
+      const backgroundStatus = status === "partial"
+        ? "done"
+        : status === "cancelled"
+          ? "cancelled"
+          : status
       background.updateTask(checkpoint.taskId, {
         progress: normalizedUpdate.message,
         progressRatio: nextRatio,
-        ...(status === "done" || status === "error" ? { status } : {}),
+        ...(backgroundStatus === "done" || backgroundStatus === "error" || backgroundStatus === "cancelled"
+          ? { status: backgroundStatus }
+          : {}),
         ...(status === "error" ? { error: normalizedUpdate.message } : {}),
       })
     }
@@ -1963,8 +2067,14 @@ async function executeBatchAnalysis(
             ? "目录范围变化，已暂停等待确认"
             : "本轮批量分析已结束，checkpoint 已保存，可继续处理",
       progressRatio: signal.aborted ? lastProgressRatio : 1,
-      status: signal.aborted ? "error" : "done",
+      status: checkpoint.status === "completed"
+        ? "done"
+        : signal.aborted
+          ? "cancelled"
+          : "partial",
     })
+
+    ctx.setOutcome?.(buildBatchToolOutcome(checkpoint, signal.aborted))
 
     return JSON.stringify(
       {
@@ -2024,6 +2134,20 @@ async function executeBatchAnalysis(
       }
     }
     const errorMessage = error instanceof Error ? error.message : String(error)
+    const appError = toAppError(error)
+    if (activeCheckpoint) {
+      const baseOutcome = buildBatchToolOutcome(
+        activeCheckpoint,
+        appError.code === "ABORTED" || signal.aborted,
+      )
+      ctx.setOutcome?.({
+        ...baseOutcome,
+        status: appError.code === "ABORTED" || signal.aborted ? "cancelled" : "failed",
+        recoveryAction: activeCheckpoint.status === "completed" ? "none" : baseOutcome.recoveryAction,
+        failureKind: appError.code === "ABORTED" || signal.aborted ? "cancelled" : "unknown",
+        hint: appError.hint ?? appError.detail ?? baseOutcome.hint,
+      })
+    }
     if (publishProgress) {
       publishProgress({
         message: `批量材料分析失败：${errorMessage}`,

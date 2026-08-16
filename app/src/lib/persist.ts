@@ -10,6 +10,8 @@ import type {
   ToolCallRecord,
 } from "@/stores/chat-store"
 import type { MessagePart } from "@/lib/message-parts"
+import { inferToolOutcome, normalizeToolOutcome } from "@/lib/ai-tool-outcome"
+import { normalizeDocumentCoverageSummaries } from "@/lib/document-coverage"
 import type { LlmUsage } from "@/lib/llm-client"
 import { normalizePath } from "@/lib/path-utils"
 import { isProviderId } from "@/lib/zhenguo-models"
@@ -146,6 +148,7 @@ function normalizeToolCall(toolCall: ToolCallRecord): ToolCallRecord {
             TOOL_RESULT_PERSIST_MAX_BYTES,
           )
         : undefined,
+    outcome: normalizeToolOutcome(toolCall.outcome),
   }
 }
 
@@ -208,13 +211,24 @@ function normalizeLlmUsage(usage?: LlmUsage): LlmUsage | undefined {
 }
 
 function normalizeMessageParts(parts?: MessagePart[]): MessagePart[] | undefined {
-  if (!parts) {
+  if (!Array.isArray(parts)) {
     return undefined
   }
   let remaining = ANALYSIS_PAYLOAD_MESSAGE_TOTAL_MAX_BYTES
-  return parts.map((part) => {
+  return parts.flatMap((part): MessagePart[] => {
+    if (!part || typeof part !== "object") return []
+    if (part.type === "tool") {
+      return [{
+        ...part,
+        outcome: normalizeToolOutcome(part.outcome),
+      }]
+    }
+    if (part.type === "document_coverage") {
+      const coverage = normalizeDocumentCoverageSummaries(part.coverage)
+      return coverage.length > 0 ? [{ ...part, coverage }] : []
+    }
     if (part.type === "pkulaw_result") {
-      return {
+      return [{
         ...part,
         querySummary: part.querySummary.slice(0, 2_000),
         result: {
@@ -237,35 +251,67 @@ function normalizeMessageParts(parts?: MessagePart[]): MessagePart[] | undefined
             sourceUrl: item.sourceUrl?.slice(0, 4_000),
           })),
         },
-      }
+      }]
     }
     if (part.type !== "analysis_result" || part.payload === undefined) {
-      return part
+      return [part]
     }
     try {
       const bytes = new TextEncoder().encode(JSON.stringify(part.payload)).length
       if (bytes > ANALYSIS_PAYLOAD_MAX_BYTES || bytes > remaining) {
         const { payload: _payload, ...withoutPayload } = part
-        return withoutPayload
+        return [withoutPayload]
       }
       remaining -= bytes
-      return part
+      return [part]
     } catch {
       const { payload: _payload, ...withoutPayload } = part
-      return withoutPayload
+      return [withoutPayload]
     }
   })
 }
 
+/**
+ * Conversations written before ToolOutcome existed still carry the tool result
+ * string, so a partial task can be recovered rather than shown as a plain green
+ * "completed". Results truncated for the persistence budget are left alone: the
+ * truncation envelope has no `status`, and guessing from it would relabel a
+ * finished task as unfinished.
+ */
+function backfillLegacyToolOutcomes(
+  parts: MessagePart[] | undefined,
+  toolCalls: ToolCallRecord[] | undefined,
+): MessagePart[] | undefined {
+  if (!parts?.length || !toolCalls?.length) return parts
+
+  return parts.map((part) => {
+    if (part.type !== "tool" || part.outcome) return part
+    const record = toolCalls.find((toolCall) => toolCall.id === part.toolCallId)
+    if (!record || typeof record.result !== "string") return part
+    if (isTruncatedToolResult(record.result)) return part
+    return { ...part, outcome: inferToolOutcome(part.name, record.arguments, record.result) }
+  })
+}
+
+function isTruncatedToolResult(result: string): boolean {
+  try {
+    const parsed = JSON.parse(result) as { truncated?: unknown }
+    return parsed !== null && typeof parsed === "object" && parsed.truncated === true
+  } catch {
+    return false
+  }
+}
+
 function normalizeMessage(message: DisplayMessage): DisplayMessage {
+  const toolCalls = message.toolCalls?.map(normalizeToolCall)
   return {
     ...message,
     displayContent: typeof message.displayContent === "string" ? message.displayContent : undefined,
     references: message.references?.map(normalizeReference),
     mentionedFiles: message.mentionedFiles?.map(normalizeReference),
-    toolCalls: message.toolCalls?.map(normalizeToolCall),
+    toolCalls,
     skillMeta: normalizeSkillMeta(message.skillMeta),
-    parts: normalizeMessageParts(message.parts),
+    parts: backfillLegacyToolOutcomes(normalizeMessageParts(message.parts), toolCalls),
     modelMeta: normalizeMessageModelMeta(message.modelMeta),
     usage: normalizeLlmUsage(message.usage),
   }

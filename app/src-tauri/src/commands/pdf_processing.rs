@@ -80,6 +80,12 @@ struct ScanDominantPageCandidate {
 pub struct OcrBatchParseResult {
     pub pages: BTreeMap<u32, String>,
     pub detected_markers: Vec<u32>,
+    /// Text the provider returned that no page marker could be attributed to.
+    ///
+    /// Kept on its own channel rather than folded into `pages`: the caller must
+    /// be able to surface recognised body text without any of it being mistaken
+    /// for "what page N says". Never write this into the per-page checkpoint.
+    pub unattributed_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -1087,9 +1093,21 @@ pub fn parse_ocr_batch_markdown_with_diagnostics(
         }
     }
 
+    // A multi-page response whose markers never came back used to be discarded
+    // whole, losing body text the provider had in fact recognised. Hand it back
+    // separately so the caller can show it without claiming a page for it.
+    let unattributed_text = if pages.is_empty() && expected_pages.len() > 1 {
+        let stripped = marker.replace_all(markdown, "");
+        let text = normalize_page_text(&stripped);
+        if text.is_empty() { None } else { Some(text) }
+    } else {
+        None
+    };
+
     OcrBatchParseResult {
         pages,
         detected_markers,
+        unattributed_text,
     }
 }
 
@@ -1290,6 +1308,43 @@ mod tests {
         );
         assert_eq!(parsed.get(&1).map(String::as_str), Some("第一页正文"));
         assert_eq!(parsed.get(&2).map(String::as_str), Some("第二页正文"));
+    }
+
+    #[test]
+    fn keeps_multi_page_text_when_no_marker_came_back() {
+        // The field failure: GLM returned real body text but transcribed none of
+        // the stamped markers, and the whole batch used to be discarded.
+        let parsed = parse_ocr_batch_markdown_with_diagnostics(
+            "民事起诉状\n原告……\n\n第二页正文……",
+            &[2, 3, 4],
+        );
+
+        assert!(parsed.pages.is_empty(), "no page may claim unattributed text");
+        assert!(parsed.detected_markers.is_empty());
+        let recovered = parsed
+            .unattributed_text
+            .expect("recognised text must survive the missing markers");
+        assert!(recovered.contains("民事起诉状"));
+        assert!(recovered.contains("第二页正文"));
+    }
+
+    #[test]
+    fn does_not_report_unattributed_text_when_pages_were_attributed() {
+        let parsed = parse_ocr_batch_markdown_with_diagnostics(
+            "MAOTOUYING_PAGE_0001\n第一页正文\n\nMAOTOUYING_PAGE_0002\n第二页正文",
+            &[1, 2],
+        );
+
+        assert_eq!(parsed.pages.len(), 2);
+        assert!(parsed.unattributed_text.is_none());
+    }
+
+    #[test]
+    fn keeps_the_single_page_fallback_instead_of_reporting_it_unattributed() {
+        let parsed = parse_ocr_batch_markdown_with_diagnostics("单页正文，无标记", &[7]);
+
+        assert_eq!(parsed.pages.get(&7).map(String::as_str), Some("单页正文，无标记"));
+        assert!(parsed.unattributed_text.is_none());
     }
 
     #[test]

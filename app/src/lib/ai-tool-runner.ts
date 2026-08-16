@@ -19,6 +19,17 @@ import {
   LlmContextBudgetExceededError,
 } from "@/lib/llm-context-budget"
 import { compactConversationMessages } from "@/lib/chat-context-compaction"
+import {
+  normalizeToolExecutionResponse,
+  getToolOutcomeFromError,
+  type ToolExecutionResponse,
+  type ToolOutcome,
+} from "@/lib/ai-tool-outcome"
+import type {
+  ToolContinuationDecision,
+  ToolContinuationPolicy,
+} from "@/lib/ai-tool-continuation-policy"
+import { toAppError } from "@/lib/app-error"
 
 const DOOM_LOOP_THRESHOLD = 3
 const TOOL_CONCURRENCY_PER_NAME = 4
@@ -41,7 +52,7 @@ interface RunConversationParams {
   tools: ToolDefinition[]
   initialToolChoice?: "auto" | "none" | "required"
   signal?: AbortSignal
-  executeToolCall: (call: ToolCallRequest) => Promise<string>
+  executeToolCall: (call: ToolCallRequest) => Promise<string | ToolExecutionResponse>
   onAssistantContent?: (token: string, round: number) => void
   onAssistantThinkingBlocks?: (blocks: ThinkingBlock[], round: number) => void
   onToolCallDelta?: (call: ToolCallRequest, round: number) => void
@@ -53,8 +64,19 @@ interface RunConversationParams {
     usage?: LlmUsage,
   ) => void
   onToolExecuting?: (call: ToolCallRequest, round: number, index: number, total: number) => void
-  onToolResult?: (call: ToolCallRequest, result: string, round: number) => void
-  onToolError?: (call: ToolCallRequest, error: string, round: number) => void
+  onToolResult?: (
+    call: ToolCallRequest,
+    result: string,
+    round: number,
+    outcome?: ToolOutcome,
+  ) => void
+  onToolError?: (
+    call: ToolCallRequest,
+    error: string,
+    round: number,
+    outcome?: ToolOutcome,
+  ) => void
+  continuationPolicy?: ToolContinuationPolicy
   onRoundComplete?: (round: number, hardLimit: number) => void
   /** Fired when history was summarised mid-task to keep gathering material. */
   onContextCompacted?: (round: number, tokensBefore: number, tokensAfter: number) => void
@@ -152,6 +174,23 @@ function createToolLimitFinalAnswerPrompt(completedRounds: number): ChatMessage 
   }
 }
 
+function createPolicyFinalAnswerPrompt(instruction: string): ChatMessage {
+  return {
+    role: "system",
+    content: instruction,
+  }
+}
+
+function createBlockedToolFinalAnswerPrompt(): ChatMessage {
+  return {
+    role: "system",
+    content: [
+      "本轮新的工具调用均因重复、已知失败或安全策略被拦截，新的工具不会继续执行。",
+      "请立即基于已经取得的工具结果给出最终回答；信息不足时准确说明限制和下一步，不得再次调用工具。",
+    ].join("\n"),
+  }
+}
+
 function createOutputContinuationPrompt(): ChatMessage {
   return {
     role: "system",
@@ -196,6 +235,7 @@ export async function runConversation({
   onToolCallLimitExceeded,
   onOutputContinuation,
   onNonFatalError,
+  continuationPolicy,
 }: RunConversationParams): Promise<RunConversationResult> {
   let conversationMessages = [...messages]
   const repeatedToolCalls = new Map<string, number>()
@@ -208,13 +248,10 @@ export async function runConversation({
   let stoppedAtRound = HARD_TOOL_ROUND_LIMIT
   let lastToolCalls: ToolCallRequest[] = []
   let lastAssistantContent = ""
+  let continuationDecision: Extract<ToolContinuationDecision, { action: "finalize" }> | null = null
+  let allCallsBlocked = false
 
   for (let round = 1; round <= HARD_TOOL_ROUND_LIMIT; round += 1) {
-    for (const [signature, count] of repeatedToolCalls) {
-      const decayed = Math.floor(count / 2)
-      if (decayed > 0) repeatedToolCalls.set(signature, decayed)
-      else repeatedToolCalls.delete(signature)
-    }
     let assistantContent = ""
     let thinkingBlocks: ThinkingBlock[] = []
     let toolCalls: ToolCallRequest[] = []
@@ -240,6 +277,10 @@ export async function runConversation({
         tools,
         signal,
       })
+      // Compaction rewrites the message array and invalidates every stored
+      // message index. The compacted summary already represents those older
+      // tool results, so only results added after this point remain budgetable.
+      activeToolResults.length = 0
       compressedThisRound = true
       const after = requestTokens()
       if (after >= before || after >= effectiveInputTokens * HARD_TOOL_TOKEN_BUDGET_RATIO) {
@@ -410,23 +451,62 @@ export async function runConversation({
         }
       }),
     )
+    continuationPolicy?.prepareRound?.(toolCalls)
+
+    // Decay only what the model dropped this round. Decaying everything let a
+    // call repeated once per round reset to 1 forever and never trip the guard,
+    // while a genuine one-off retry still fades out after a couple of rounds.
+    const signaturesThisRound = new Set(preparedToolCalls.map((prepared) => prepared.signature))
+    for (const [signature, count] of repeatedToolCalls) {
+      if (signaturesThisRound.has(signature)) continue
+      const decayed = Math.floor(count / 2)
+      if (decayed > 0) repeatedToolCalls.set(signature, decayed)
+      else repeatedToolCalls.delete(signature)
+    }
 
     const toolResults = await Promise.all(
       preparedToolCalls.map(async ({ call, signature, doomLoop }, index) => {
         if ((failedToolCallCounts.get(signature) ?? 0) >= 2) {
           const result = createRepeatedFailureResult()
-          onToolResult?.(call, result, round)
+          const response = normalizeToolExecutionResponse(
+            result,
+            call.function.name,
+            parseToolArguments(call.function.arguments),
+          )
+          onToolResult?.(call, response.content, round, response.outcome)
           return {
             call,
-            content: result,
+            response,
+            executed: false,
           }
         }
         if (doomLoop) {
           const result = createDoomLoopResult()
-          onToolResult?.(call, result, round)
+          const response = normalizeToolExecutionResponse(
+            result,
+            call.function.name,
+            parseToolArguments(call.function.arguments),
+          )
+          onToolResult?.(call, response.content, round, response.outcome)
           return {
             call,
-            content: result,
+            response,
+            executed: false,
+          }
+        }
+
+        const policyResponse = continuationPolicy?.beforeExecute?.(call)
+        if (policyResponse) {
+          const response = normalizeToolExecutionResponse(
+            policyResponse,
+            call.function.name,
+            parseToolArguments(call.function.arguments),
+          )
+          onToolResult?.(call, response.content, round, response.outcome)
+          return {
+            call,
+            response,
+            executed: false,
           }
         }
 
@@ -440,22 +520,47 @@ export async function runConversation({
           try {
             onToolExecuting?.(call, round, index + 1, toolCalls.length)
             const result = await executeToolCall(call)
-            onToolResult?.(call, result, round)
+            const response = normalizeToolExecutionResponse(
+              result,
+              call.function.name,
+              parseToolArguments(call.function.arguments),
+            )
+            onToolResult?.(call, response.content, round, response.outcome)
             return {
               call,
-              content: result,
+              response,
+              executed: true,
             }
           } catch (error) {
             const accessError = normalizeLlmAccessError(error)
+            const attachedOutcome = getToolOutcomeFromError(error)
             if (accessError) {
+              if (attachedOutcome) {
+                const message = error instanceof Error ? error.message : String(error)
+                onToolError?.(call, message, round, attachedOutcome)
+              }
               throw accessError
             }
             const message = error instanceof Error ? error.message : String(error)
+            const appError = toAppError(error)
+            const outcome: ToolOutcome = attachedOutcome ?? {
+              status: appError.code === "ABORTED" ? "cancelled" : "failed",
+              recoveryAction: "none",
+              failureKind: appError.code === "ABORTED" ? "cancelled" : "unknown",
+              ...(typeof parseToolArguments(call.function.arguments)?.path === "string"
+                ? { path: parseToolArguments(call.function.arguments)?.path as string }
+                : {}),
+              hint: appError.hint ?? appError.detail,
+            }
             failedToolCallCounts.set(signature, (failedToolCallCounts.get(signature) ?? 0) + 1)
-            onToolError?.(call, message, round)
+            onToolError?.(call, message, round, outcome)
             return {
               call,
-              content: JSON.stringify({ error: message }),
+              response: {
+                content: JSON.stringify({ error: message }),
+                outcome,
+              },
+              executed: true,
             }
           } finally {
             globalToolSemaphore.release()
@@ -471,7 +576,7 @@ export async function runConversation({
       activeToolResults.push({
         key: toolResult.call.id,
         toolName: toolResult.call.function.name,
-        result: toolResult.content,
+        result: toolResult.response.content,
         argumentsValue: parseToolArguments(toolResult.call.function.arguments),
         messageIndex,
       })
@@ -491,16 +596,44 @@ export async function runConversation({
     }
 
     onRoundComplete?.(round, HARD_TOOL_ROUND_LIMIT)
+
+    const nextDecision = continuationPolicy?.afterRound?.(toolResults)
+    if (nextDecision?.action === "finalize") {
+      continuationDecision = nextDecision
+      stoppedAtRound = round
+      break
+    }
+    if (nextDecision?.action === "continue" && nextDecision.nextInstruction) {
+      conversationMessages.push({ role: "system", content: nextDecision.nextInstruction })
+    }
+
+    // Every call this round was blocked as a repeat or a known failure, so the
+    // model is re-issuing what it has already been refused. Waiting for it to
+    // change course only burns rounds; ask for the answer instead.
+    if (toolResults.length > 0 && toolResults.every((result) => !result.executed)) {
+      allCallsBlocked = true
+      stoppedAtRound = round
+      break
+    }
   }
 
-  onToolCallLimitExceeded?.({
-    calls: lastToolCalls,
-    content: lastAssistantContent,
-    round: stoppedAtRound,
-    hardLimit: HARD_TOOL_ROUND_LIMIT,
-    reason: "hard_limit",
-  })
-  conversationMessages.push(createToolLimitFinalAnswerPrompt(stoppedAtRound))
+  if (continuationDecision) {
+    conversationMessages.push(createPolicyFinalAnswerPrompt(continuationDecision.finalInstruction))
+  } else if (allCallsBlocked) {
+    conversationMessages.push(createBlockedToolFinalAnswerPrompt())
+  } else {
+    onToolCallLimitExceeded?.({
+      calls: lastToolCalls,
+      content: lastAssistantContent,
+      round: stoppedAtRound,
+      hardLimit: HARD_TOOL_ROUND_LIMIT,
+      reason: "hard_limit",
+    })
+    conversationMessages.push(createToolLimitFinalAnswerPrompt(stoppedAtRound))
+  }
+  const finalRound = continuationDecision || allCallsBlocked
+    ? stoppedAtRound + 1
+    : HARD_TOOL_ROUND_LIMIT + 1
 
   let finalStreamError: Error | null = null
   let finalThinkingBlocks: ThinkingBlock[] = []
@@ -513,12 +646,12 @@ export async function runConversation({
     {
       onToken: (token) => {
         finalContent += token
-        onAssistantContent?.(token, HARD_TOOL_ROUND_LIMIT + 1)
+        onAssistantContent?.(token, finalRound)
       },
       onThinkingBlocks: (blocks) => {
         finalThinkingBlocks = blocks
         if (blocks.length > 0) {
-          onAssistantThinkingBlocks?.(blocks, HARD_TOOL_ROUND_LIMIT + 1)
+          onAssistantThinkingBlocks?.(blocks, finalRound)
         }
       },
       onToolCallDelta: () => {},
@@ -529,7 +662,7 @@ export async function runConversation({
       onUsage: (usage) => {
         finalUsage = usage
       },
-      onNonFatalError: (error) => onNonFatalError?.(error, HARD_TOOL_ROUND_LIMIT + 1),
+      onNonFatalError: (error) => onNonFatalError?.(error, finalRound),
       onDone: () => {},
       onError: (error) => {
         finalStreamError = error
@@ -552,7 +685,7 @@ export async function runConversation({
     }
   }
   if (finalThinkingBlocks.length > 0) {
-    onAssistantThinkingBlocks?.(finalThinkingBlocks, HARD_TOOL_ROUND_LIMIT + 1)
+    onAssistantThinkingBlocks?.(finalThinkingBlocks, finalRound)
   }
 
   if (finalFinishReason !== "length") {
@@ -578,16 +711,16 @@ export async function runConversation({
       {
         onToken: (token) => {
           continuationContent += token
-          onAssistantContent?.(token, HARD_TOOL_ROUND_LIMIT + 1)
+          onAssistantContent?.(token, finalRound)
         },
         onThinkingBlocks: (blocks) => {
-          if (blocks.length > 0) onAssistantThinkingBlocks?.(blocks, HARD_TOOL_ROUND_LIMIT + 1)
+          if (blocks.length > 0) onAssistantThinkingBlocks?.(blocks, finalRound)
         },
         onToolCallDelta: () => {},
         onToolCalls: () => {},
         onFinishReason: (reason) => { continuationFinishReason = reason },
         onUsage: (usage) => { latestUsage = usage },
-        onNonFatalError: (error) => onNonFatalError?.(error, HARD_TOOL_ROUND_LIMIT + 1),
+        onNonFatalError: (error) => onNonFatalError?.(error, finalRound),
         onDone: () => {},
         onError: (error) => { continuationError = error },
       },

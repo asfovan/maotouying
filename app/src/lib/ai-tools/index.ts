@@ -27,6 +27,11 @@ import type { AiToolReference, ToolExecutionOptions } from "@/lib/ai-tools/conte
 import { parseToolArguments } from "@/lib/ai-tools/shared/common"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { parseToolArgumentsFromMarkup } from "@/lib/content-tool-call-parser"
+import {
+  attachToolOutcomeToError,
+  type ToolExecutionResponse,
+  type ToolOutcome,
+} from "@/lib/ai-tool-outcome"
 
 const GENERAL_CHAT_TOOLS = [
   readByRefTool,
@@ -137,8 +142,32 @@ export async function executeToolCall(
   casePath: string,
   options: ToolExecutionOptions = {},
 ): Promise<string> {
+  return (await executeToolCallDetailed(call, casePath, options)).content
+}
+
+export async function executeToolCallDetailed(
+  call: Pick<ToolCallRequest, "function"> | { name: string; arguments: Record<string, unknown> },
+  casePath: string,
+  options: ToolExecutionOptions = {},
+): Promise<ToolExecutionResponse> {
   const name = "function" in call ? call.function.name : call.name
   const args = "function" in call ? parseToolCallArguments(name, call.function.arguments) : call.arguments
-  const result = await executeRegisteredTool(name, args, { ...options, casePath })
-  return typeof result === "string" ? result : JSON.stringify(result, null, 2)
+  let outcome: ToolOutcome | undefined
+  let result: unknown
+  try {
+    result = await executeRegisteredTool(name, args, {
+      ...options,
+      casePath,
+      setOutcome: (nextOutcome) => {
+        outcome = nextOutcome
+        options.setOutcome?.(nextOutcome)
+      },
+    })
+  } catch (error) {
+    throw outcome ? attachToolOutcomeToError(error, outcome) : error
+  }
+  return {
+    content: typeof result === "string" ? result : JSON.stringify(result, null, 2),
+    ...(outcome ? { outcome } : {}),
+  }
 }

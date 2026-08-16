@@ -9,6 +9,7 @@ import { FolderSkillCoverageCard } from "@/components/chat/folder-skill-coverage
 import { MemoryUpdateCard } from "@/components/chat/memory-update-card"
 import { PkulawResultPart } from "@/components/chat/parts/pkulaw-result-part"
 import type { SkillExecutionMeta } from "@/stores/chat-store"
+import { DocumentCoverageNotice } from "@/components/chat/parts/document-coverage-notice"
 
 interface MessagePartsRendererProps {
   parts: MessagePart[]
@@ -57,6 +58,8 @@ export function MessagePartsRenderer({
                 skillMeta={skillMeta}
               />
             )
+          case "document_coverage":
+            return <DocumentCoverageNotice key={`document-coverage-${index}`} part={part} />
           case "pkulaw_result":
             return <PkulawResultPart key={`pkulaw-${part.command}-${index}`} part={part} />
           default:

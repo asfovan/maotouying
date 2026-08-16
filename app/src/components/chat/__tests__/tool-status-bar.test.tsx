@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { StreamingMessage } from "@/components/chat/chat-message"
 import { formatToolDuration, ToolStatusBar } from "@/components/chat/parts/tool-status-bar"
+import { DocumentCoverageNotice } from "@/components/chat/parts/document-coverage-notice"
 
 describe("ToolStatusBar", () => {
   it("states completion in the summary line with arguments, size and duration", () => {
@@ -67,6 +68,106 @@ describe("ToolStatusBar", () => {
     expect(html).toContain("正在执行工具")
     expect(html).toContain("合同.pdf")
     expect(html).not.toContain("internal_secret_tool")
+  })
+
+  it("renders partial batch outcomes as a warning instead of completion", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-partial",
+          name: "run_batch_analysis",
+          status: "completed",
+          argumentsSummary: "案卷.pdf",
+          outcome: {
+            status: "partial",
+            recoveryAction: "preprocess_then_resume",
+            failureKind: "ocr_incomplete",
+            scope: "file",
+            completedFiles: 0,
+            failedFiles: 1,
+            pendingFiles: 0,
+            missingPages: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12],
+            canResume: true,
+            hint: "缺失第 1-10、12 页",
+          },
+        }}
+      />,
+    )
+
+    expect(html).toContain("全文分析未完成")
+    expect(html).toContain("可恢复")
+    expect(html).toContain("缺失 11 页")
+    expect(html).not.toContain("案件材料批量分析已完成")
+  })
+
+  it("uses the requested window as the read_file completion denominator", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-window",
+          name: "read_file",
+          status: "completed",
+          argumentsSummary: "案卷.pdf · 第 13-44 页 · 文本上限 64.0 KB",
+          outcome: {
+            status: "partial",
+            recoveryAction: "preprocess_then_resume",
+            scope: "file",
+            startPage: 13,
+            endPage: 44,
+            totalPages: 809,
+            completedPages: 0,
+          },
+        }}
+      />,
+    )
+
+    expect(html).toContain("完整 0/32 页")
+    expect(html).toContain("文档共 809 页")
+    expect(html).not.toContain("完整 0/809 页")
+  })
+
+  it("keeps directory batch partial labels generic", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-directory-partial",
+          name: "run_batch_analysis",
+          status: "completed",
+          outcome: {
+            status: "partial",
+            recoveryAction: "resume",
+            scope: "directory",
+          },
+        }}
+      />,
+    )
+
+    expect(html).toContain("批量材料分析未完成")
+    expect(html).not.toContain("全文分析未完成")
+  })
+
+  it("renders cancellation as neutral retained progress", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-cancelled",
+          name: "read_file",
+          status: "error",
+          outcome: {
+            status: "cancelled",
+            recoveryAction: "none",
+            failureKind: "cancelled",
+          },
+        }}
+      />,
+    )
+
+    expect(html).toContain("已取消，进度已保留")
+    expect(html).not.toContain("文件读取失败")
   })
 })
 
@@ -142,5 +243,52 @@ describe("StreamingMessage parallel tool status", () => {
 
     expect(html.match(/status-circle/g)).toHaveLength(2)
     expect(html.match(/status-blocks/g)).toHaveLength(1)
+  })
+})
+
+describe("DocumentCoverageNotice", () => {
+  it("renders application-owned partial coverage independently of answer text", () => {
+    const html = renderToStaticMarkup(
+      <DocumentCoverageNotice
+        part={{
+          type: "document_coverage",
+          coverage: [{
+            path: "/cases/demo/materials/案卷.pdf",
+            totalPages: 809,
+            coveredPageRanges: [{ startPage: 1, endPage: 20 }],
+            missingPages: [],
+            coveredByteRanges: [],
+            status: "completed",
+          }],
+        }}
+      />,
+    )
+
+    expect(html).toContain("本轮工具提取/分析范围")
+    expect(html).toContain("案卷.pdf")
+    expect(html).toContain("第 1-20 页 / 共 809 页")
+  })
+
+  it("renders application-owned byte coverage for a sliced text result", () => {
+    const html = renderToStaticMarkup(
+      <DocumentCoverageNotice
+        part={{
+          type: "document_coverage",
+          coverage: [{
+            path: "/cases/demo/materials/长文本.txt",
+            totalBytes: 200_000,
+            coveredPageRanges: [],
+            missingPages: [],
+            coveredByteRanges: [{ startByte: 0, endByte: 65_536 }],
+            status: "completed",
+            payloadComplete: false,
+          }],
+        }}
+      />,
+    )
+
+    expect(html).toContain("字节 0-65536")
+    expect(html).toContain("共 195.3 KB")
+    expect(html).toContain("完整 64.0 KB")
   })
 })

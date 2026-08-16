@@ -5,6 +5,8 @@ import type {
 } from "@/lib/folder-skill-types"
 import type { PkulawNormalizedResult } from "@/lib/pkulaw-mcp-types"
 import type { PkulawMcpToolName } from "@/commands/pkulaw-mcp"
+import type { ToolOutcome } from "@/lib/ai-tool-outcome"
+import type { DocumentCoverageSummary } from "@/lib/document-coverage"
 
 export type AnalysisType = "contract_review" | "timeline_extraction"
 
@@ -18,6 +20,7 @@ export type MessagePart =
       argumentsSummary?: string
       resultBytes?: number
       durationMs?: number
+      outcome?: ToolOutcome
     }
   | { type: "patch"; patchId: string; path: string; summary: string }
   | {
@@ -40,7 +43,7 @@ export type MessagePart =
       taskId: string
       label: string
       progressRatio: number
-      status: "running" | "done" | "error"
+      status: "running" | "done" | "partial" | "cancelled" | "error"
     }
   | {
       type: "analysis_result"
@@ -54,6 +57,10 @@ export type MessagePart =
       coverage: FolderSkillCoverageReport
       plan: FolderSkillExecutionPlan
       continuation?: FolderSkillContinuation
+    }
+  | {
+      type: "document_coverage"
+      coverage: DocumentCoverageSummary[]
     }
   | {
       type: "pkulaw_result"

@@ -26,6 +26,7 @@ import {
   sliceTextByBytes,
   throwIfAborted,
 } from "@/lib/ai-tools/shared/common"
+import { pageRangesExcluding, type ToolOutcome } from "@/lib/ai-tool-outcome"
 
 const READ_FILE_DEFAULT_LIMIT = 32768
 const READ_FILE_MAX_LIMIT = 65536
@@ -113,6 +114,7 @@ async function readDocumentContent(
   path: string,
   casePath: string,
   options: ToolExecutionOptions = {},
+  totalPages?: number,
 ): Promise<string> {
   const fileName = getFileName(path)
   const ext = getFileExtension(path).toUpperCase()
@@ -162,9 +164,46 @@ async function readDocumentContent(
       const warningText = warnings.length > 0
         ? `；${warnings.join("；")}`
         : ""
+      const coveredPageRanges = totalPages && missingPages.length > 0
+        ? pageRangesExcluding(1, totalPages, missingPages)
+        : []
+      options.setOutcome?.({
+        status: "partial",
+        recoveryAction: "preprocess_then_resume",
+        failureKind: "ocr_incomplete",
+        scope: "file",
+        path,
+        ...(totalPages ? { startPage: 1, endPage: totalPages, totalPages } : {}),
+        ...(coveredPageRanges.length > 0 ? { coveredPageRanges } : {}),
+        ...(coveredPageRanges.length > 0
+          ? {
+              completedPages: coveredPageRanges.reduce(
+                (total, range) => total + range.endPage - range.startPage + 1,
+                0,
+              ),
+            }
+          : {}),
+        ...(missingPages.length > 0 ? { missingPages } : {}),
+        ...(warnings.length > 0 ? { hint: warnings.join("；") } : {}),
+      })
       return `[正文提取状态：partial；${missing}${warningText}。以下内容不得视为全文。]\n\n${result.text}`
     }
 
+    options.setOutcome?.({
+      status: "completed",
+      recoveryAction: "none",
+      scope: "file",
+      path,
+      ...(totalPages
+        ? {
+            startPage: 1,
+            endPage: totalPages,
+            totalPages,
+            completedPages: totalPages,
+            coveredPageRanges: [{ startPage: 1, endPage: totalPages }],
+          }
+        : {}),
+    })
     return result.text
   } finally {
     finishSharedOcrBackgroundRead(backgroundRead)
@@ -248,6 +287,29 @@ async function readPdfPageContent(
     const warnings = result.warnings.length > 0
       ? `\n\n[分页提取提示：${result.warnings.join("；")}]`
       : ""
+    const missingPages = result.missingPages ?? []
+    const coveredPageRanges = result.complete !== false
+      ? [{ startPage, endPage }]
+      : missingPages.length > 0
+        ? pageRangesExcluding(startPage, endPage, missingPages)
+        : []
+    options.setOutcome?.({
+      status: result.complete !== false ? "completed" : "partial",
+      recoveryAction: result.complete !== false ? "none" : "preprocess_then_resume",
+      ...(result.complete !== false ? {} : { failureKind: "ocr_incomplete" as const }),
+      scope: "file",
+      path,
+      startPage,
+      endPage,
+      totalPages,
+      completedPages: coveredPageRanges.reduce(
+        (total, range) => total + range.endPage - range.startPage + 1,
+        0,
+      ),
+      coveredPageRanges,
+      ...(missingPages.length > 0 ? { missingPages } : {}),
+      ...(result.warnings.length > 0 ? { hint: result.warnings.join("；") } : {}),
+    })
     return [
       `[PDF 共 ${totalPages} 页，本次读取第 ${startPage}-${endPage} 页]`,
       result.complete !== false
@@ -276,16 +338,28 @@ async function executeReadFile(
   const limit = clampInteger(args.limit, READ_FILE_DEFAULT_LIMIT, 1, READ_FILE_MAX_LIMIT)
   const ext = getFileExtension(path)
   const fileName = getFileName(path)
+  let pdfTotalPages: number | undefined
 
   throwIfAborted(options.signal)
   if (!UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext) && canReadTextRange(ext)) {
     options.onProgress?.(`正在读取文件片段：${fileName}`)
     const range = await readTextFileRange(path, offset, limit)
+    options.setOutcome?.({
+      status: "completed",
+      recoveryAction: "none",
+      scope: "file",
+      path,
+      startByte: offset,
+      endByte: range.nextOffset,
+      totalBytes: range.totalBytes,
+      payloadComplete: range.nextOffset >= range.totalBytes,
+    })
     return formatSlicedText(range)
   }
 
   if (ext === "pdf") {
     const totalPages = await getPdfPageCount(path)
+    pdfTotalPages = totalPages
     const explicitPageRange = args.startPage !== undefined || args.endPage !== undefined
     if (explicitPageRange || totalPages > PDF_AUTO_PAGE_MODE_THRESHOLD) {
       const requestedStart = args.startPage ?? (
@@ -301,15 +375,27 @@ async function executeReadFile(
         startPage,
         Math.min(totalPages, startPage + PDF_MAX_PAGE_WINDOW - 1),
       )
+      let pageOutcome: ToolOutcome | undefined
       const content = await readPdfPageContent(
         path,
         casePath,
         startPage,
         endPage,
         totalPages,
-        options,
+        {
+          ...options,
+          setOutcome: (outcome) => {
+            pageOutcome = outcome
+          },
+        },
       )
       const sliced = sliceTextByBytes(content, offset, limit)
+      if (pageOutcome) {
+        options.setOutcome?.({
+          ...pageOutcome,
+          payloadComplete: sliced.nextOffset >= sliced.totalBytes,
+        })
+      }
       const continuation = endPage < totalPages
         ? `\n\n[后续可用 start_page=${endPage + 1}、end_page=${Math.min(totalPages, endPage + PDF_DEFAULT_PAGE_WINDOW)} 继续读取]`
         : ""
@@ -318,11 +404,41 @@ async function executeReadFile(
   }
 
   options.onProgress?.(`正在读取文件：${fileName}`)
+  let documentOutcome: ToolOutcome | undefined
   const content = UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext)
-    ? await readDocumentContent(path, casePath, options)
+    ? await readDocumentContent(path, casePath, {
+        ...options,
+        setOutcome: (outcome) => {
+          documentOutcome = outcome
+        },
+      }, pdfTotalPages)
     : await readFsFile(path)
   throwIfAborted(options.signal)
   const sliced = sliceTextByBytes(content, offset, limit)
+  if (documentOutcome) {
+    options.setOutcome?.({
+      ...documentOutcome,
+      ...(!documentOutcome.totalPages
+        ? {
+            startByte: offset,
+            endByte: sliced.nextOffset,
+            totalBytes: sliced.totalBytes,
+          }
+        : {}),
+      payloadComplete: sliced.nextOffset >= sliced.totalBytes,
+    })
+  } else if (!UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext)) {
+    options.setOutcome?.({
+      status: "completed",
+      recoveryAction: "none",
+      scope: "file",
+      path,
+      startByte: offset,
+      endByte: sliced.nextOffset,
+      totalBytes: sliced.totalBytes,
+      payloadComplete: sliced.nextOffset >= sliced.totalBytes,
+    })
+  }
   return formatSlicedText(sliced)
 }
 

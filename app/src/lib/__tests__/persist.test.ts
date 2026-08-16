@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import type { Conversation, DisplayMessage } from "@/stores/chat-store"
+import type { MessagePart } from "@/lib/message-parts"
 
 const mocks = vi.hoisted(() => ({
   createDirectory: vi.fn(),
@@ -395,8 +396,26 @@ describe("chat v3 persistence", () => {
         arguments: { path: "materials/a.md" },
         refId: "ref-ephemeral",
         result: "content",
+        outcome: {
+          status: "partial",
+          recoveryAction: "preprocess_then_resume",
+          failureKind: "ocr_incomplete",
+          path: "materials/a.pdf",
+          missingPages: [2],
+        },
         startedAt: 1,
         endedAt: 2,
+      }],
+      parts: [{
+        type: "tool",
+        toolCallId: "call-1",
+        name: "read_file",
+        status: "completed",
+        outcome: {
+          status: "partial",
+          recoveryAction: "preprocess_then_resume",
+          missingPages: [2],
+        },
       }],
     }]
 
@@ -410,5 +429,129 @@ describe("chat v3 persistence", () => {
     }
     expect(file.compactionCheckpoint).toEqual(checkpoint)
     expect(file.messages[0]?.toolCalls?.[0]?.refId).toBeUndefined()
+    expect(file.messages[0]?.toolCalls?.[0]?.outcome).toMatchObject({
+      status: "partial",
+      missingPages: [2],
+    })
+    expect(file.messages[0]?.parts?.[0]).toMatchObject({
+      type: "tool",
+      outcome: { status: "partial", missingPages: [2] },
+    })
+  })
+
+  it("sanitizes persisted document coverage and drops unusable entries", async () => {
+    mocks.readJsonFile.mockResolvedValue(null)
+    const withCoverage = [{
+      ...messages[0]!,
+      role: "assistant" as const,
+      parts: [{
+        type: "document_coverage" as const,
+        coverage: [
+          {
+            path: "/cases/demo/materials/案卷.pdf",
+            totalPages: 5,
+            coveredPageRanges: [{ startPage: 1, endPage: 99 }],
+            missingPages: [2, 8],
+            coveredByteRanges: [],
+            status: "partial" as const,
+          },
+          {
+            path: "",
+            coveredPageRanges: [],
+            missingPages: [],
+            coveredByteRanges: [],
+            status: "completed" as const,
+          },
+        ],
+      }],
+    }]
+
+    await saveChatHistory("/cases/demo", conversations, withCoverage)
+
+    const file = mocks.writeJsonFile.mock.calls[0]?.[1] as { messages: DisplayMessage[] }
+    expect(file.messages[0]?.parts).toEqual([{
+      type: "document_coverage",
+      coverage: [{
+        path: "/cases/demo/materials/案卷.pdf",
+        totalPages: 5,
+        coveredPageRanges: [{ startPage: 1, endPage: 5 }],
+        missingPages: [],
+        coveredByteRanges: [],
+        status: "partial",
+      }],
+    }])
+  })
+
+  it("recovers an outcome for legacy tool parts from the stored result", async () => {
+    mocks.readJsonFile.mockResolvedValue(null)
+    const legacy = [{
+      ...messages[0]!,
+      role: "assistant" as const,
+      // Written before ToolOutcome existed: the part carries no outcome.
+      parts: [{
+        type: "tool" as const,
+        toolCallId: "call-1",
+        name: "run_batch_analysis",
+        status: "completed" as const,
+      }],
+      toolCalls: [{
+        id: "call-1",
+        name: "run_batch_analysis",
+        arguments: { scope: "file", path: "/cases/demo/materials/案卷.pdf" },
+        result: JSON.stringify({
+          taskId: "batch-legacy",
+          status: "partial",
+          completedFiles: 0,
+          failedFiles: 1,
+          pendingFiles: 0,
+          canResume: true,
+        }),
+        startedAt: 0,
+        endedAt: 1,
+      }],
+    }]
+
+    await saveChatHistory("/cases/demo", conversations, legacy)
+
+    const file = mocks.writeJsonFile.mock.calls[0]?.[1] as { messages: DisplayMessage[] }
+    const part = file.messages[0]?.parts?.[0] as Extract<MessagePart, { type: "tool" }>
+    expect(part.outcome?.status).toBe("partial")
+    expect(part.outcome?.scope).toBe("file")
+    expect(part.outcome?.taskId).toBe("batch-legacy")
+  })
+
+  it("leaves a legacy tool part neutral when the stored result was truncated", async () => {
+    mocks.readJsonFile.mockResolvedValue(null)
+    // A truncated payload parses as the truncation envelope, so `status` is
+    // absent — inferring from it would mislabel a finished task as unfinished.
+    const legacy = [{
+      ...messages[0]!,
+      role: "assistant" as const,
+      parts: [{
+        type: "tool" as const,
+        toolCallId: "call-2",
+        name: "run_batch_analysis",
+        status: "completed" as const,
+      }],
+      toolCalls: [{
+        id: "call-2",
+        name: "run_batch_analysis",
+        arguments: { scope: "file", path: "/cases/demo/materials/案卷.pdf" },
+        result: JSON.stringify({
+          truncated: true,
+          tool: "run_batch_analysis",
+          originalBytes: 999_999,
+          preview: "{\"taskId\":\"batch-big\",\"status\":\"comp",
+        }),
+        startedAt: 0,
+        endedAt: 1,
+      }],
+    }]
+
+    await saveChatHistory("/cases/demo", conversations, legacy)
+
+    const file = mocks.writeJsonFile.mock.calls[0]?.[1] as { messages: DisplayMessage[] }
+    const part = file.messages[0]?.parts?.[0] as Extract<MessagePart, { type: "tool" }>
+    expect(part.outcome).toBeUndefined()
   })
 })

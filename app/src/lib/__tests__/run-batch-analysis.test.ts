@@ -419,7 +419,7 @@ describe("run_batch_analysis", () => {
     const progress: Array<{
       message: string
       progressRatio?: number
-      status?: "running" | "done" | "error"
+      status?: "running" | "done" | "partial" | "cancelled" | "error"
     }> = []
     mocks.readCaseDocumentText.mockImplementation(async (options: {
       onProgress?: (progress: { requestId: string; stage: string; message: string }) => void
@@ -748,9 +748,10 @@ describe("run_batch_analysis", () => {
       ocrBackends: ["glm:glm-ocr"],
     })
 
+    let outcome: unknown
     const result = parseResult(await runBatchAnalysisTool.execute(
       { scope: "file", path: pdfPath, instruction: "梳理完整时间线" },
-      { casePath: CASE_PATH },
+      { casePath: CASE_PATH, setOutcome: (nextOutcome) => { outcome = nextOutcome } },
     ))
 
     expect(result).toMatchObject({ status: "partial", failedFiles: 1, completedFiles: 0 })
@@ -772,6 +773,23 @@ describe("run_batch_analysis", () => {
       checkpointHitPages: [1, 2, 3, 4],
       ocrBackends: ["glm:glm-ocr"],
       hint: expect.stringContaining("提取正文"),
+    })
+    expect(outcome).toMatchObject({
+      status: "partial",
+      recoveryAction: "preprocess_then_resume",
+      failureKind: "ocr_incomplete",
+      scope: "file",
+      taskId: result.taskId,
+      path: pdfPath,
+      totalPages: 25,
+      completedPages: 11,
+      coveredPageRanges: [
+        { startPage: 1, endPage: 4 },
+        { startPage: 6, endPage: 12 },
+      ],
+      missingPages: [5],
+      failedFiles: 1,
+      canResume: true,
     })
   })
 
@@ -951,6 +969,7 @@ describe("run_batch_analysis", () => {
   it("keeps a resumable checkpoint and skips reduce after cancellation", async () => {
     setFiles(["materials/a.txt"])
     const controller = new AbortController()
+    let outcome: unknown
     mocks.streamChat.mockImplementationOnce(async () => {
       controller.abort()
     })
@@ -960,7 +979,11 @@ describe("run_batch_analysis", () => {
         scope: "case",
         instruction: "提取事实",
       },
-      { casePath: CASE_PATH, signal: controller.signal },
+      {
+        casePath: CASE_PATH,
+        signal: controller.signal,
+        setOutcome: (nextOutcome) => { outcome = nextOutcome },
+      },
     ))
 
     expect(result).toMatchObject({
@@ -968,6 +991,14 @@ describe("run_batch_analysis", () => {
       completedFiles: 0,
       failedFiles: 0,
       pendingFiles: 1,
+      canResume: true,
+    })
+    expect(outcome).toMatchObject({
+      status: "cancelled",
+      recoveryAction: "resume",
+      failureKind: "cancelled",
+      scope: "case",
+      taskId: result.taskId,
       canResume: true,
     })
     expect(mocks.streamChat).toHaveBeenCalledTimes(1)
