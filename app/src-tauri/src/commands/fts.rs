@@ -20,7 +20,7 @@ const CHUNK_OVERLAP: usize = 150;
 const MAX_RESULTS: usize = 50;
 const SCANNED_PDF_TEXT_THRESHOLD: usize = 100;
 const DOCUMENT_SIDECAR_PREFIX: &str = "整理 - ";
-const FTS_PARSER_SCHEMA_VERSION: u64 = 3;
+const FTS_PARSER_SCHEMA_VERSION: u64 = 4;
 // 只有这三种图片目前能从产品入口进入 OCR；其余图片不能标记为 needs_ocr，
 // 否则案件“待 OCR”计数会永久无法归零。
 const PREPROCESS_EXTS: &[&str] = &["docx", "pptx", "xlsx", "xls", "odt", "ods", "odp"];
@@ -254,6 +254,27 @@ fn fts_open_or_create_db(case_root: &Path) -> Result<Connection, String> {
         ",
     )
     .map_err(|error| format!("FILE_IO: 初始化案件索引数据库失败：{}", error))?;
+
+    let stored_schema = conn
+        .pragma_query_value(None, "user_version", |row| row.get::<_, u64>(0))
+        .map_err(|error| format!("FILE_IO: 读取案件索引版本失败：{}", error))?;
+    if stored_schema > FTS_PARSER_SCHEMA_VERSION {
+        return Err(format!(
+            "FILE_IO: 案件索引版本 {} 高于当前支持的 {}，请使用更新版本的应用。",
+            stored_schema, FTS_PARSER_SCHEMA_VERSION
+        ));
+    }
+    if stored_schema < FTS_PARSER_SCHEMA_VERSION {
+        conn.execute_batch(&format!(
+            "BEGIN IMMEDIATE;
+             DELETE FROM fts_content;
+             DELETE FROM fts_files;
+             PRAGMA user_version = {};
+             COMMIT;",
+            FTS_PARSER_SCHEMA_VERSION
+        ))
+        .map_err(|error| format!("FILE_IO: 升级案件索引版本失败：{}", error))?;
+    }
 
     Ok(conn)
 }
@@ -781,6 +802,35 @@ mod tests {
         assert_ne!(baseline, file_version_key(1_000_000_002, 10, 2));
         assert_ne!(baseline, file_version_key(1_000_000_001, 11, 2));
         assert_ne!(baseline, file_version_key(1_000_000_001, 10, 3));
+    }
+
+    #[test]
+    fn parser_schema_upgrade_discards_rebuildable_legacy_index_content() {
+        let case = tempdir().expect("case");
+        let conn = fts_open_or_create_db(case.path()).expect("case index");
+        replace_file_chunks(
+            &conn,
+            "materials/old.pdf",
+            "旧 OCR 页归属污染正文",
+            42,
+            "indexed",
+        )
+        .expect("seed legacy index");
+        conn.execute_batch(&format!(
+            "PRAGMA user_version = {};",
+            FTS_PARSER_SCHEMA_VERSION - 1
+        ))
+        .expect("downgrade schema marker");
+        drop(conn);
+
+        let migrated = fts_open_or_create_db(case.path()).expect("migrated index");
+        let result = execute_search(&migrated, "污染正文", "%", 10).expect("search index");
+        let stored_schema = migrated
+            .pragma_query_value(None, "user_version", |row| row.get::<_, u64>(0))
+            .expect("schema marker");
+
+        assert_eq!(stored_schema, FTS_PARSER_SCHEMA_VERSION);
+        assert_eq!(result.total, 0);
     }
 
     #[test]

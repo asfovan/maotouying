@@ -662,14 +662,59 @@ describe("run_batch_analysis", () => {
       1,
       largePdfPath,
       undefined,
-      expect.objectContaining({ startPage: 1, endPage: 12 }),
+      expect.objectContaining({ startPage: 1, endPage: 12, completeness: "required" }),
     )
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
       3,
       largePdfPath,
       undefined,
-      expect.objectContaining({ startPage: 25, endPage: 25 }),
+      expect.objectContaining({ startPage: 25, endPage: 25, completeness: "required" }),
     )
+  })
+
+  it("reprocesses only PDF results when resuming a legacy page-read checkpoint", async () => {
+    const pdfPath = `${CASE_PATH}/materials/legacy.pdf`
+    setFiles(["materials/legacy.pdf", "materials/keep.txt"])
+
+    const first = parseResult(await runBatchAnalysisTool.execute(
+      { scope: "case", instruction: "完整分析全部材料" },
+      { casePath: CASE_PATH },
+    ))
+    expect(first.status).toBe("completed")
+
+    const checkpointEntry = [...checkpoints.entries()].find(([, value]) => (
+      (value as { taskId?: string }).taskId === first.taskId
+    ))
+    expect(checkpointEntry).toBeDefined()
+    const [checkpointPath, storedCheckpoint] = checkpointEntry!
+    const legacyCheckpoint = structuredClone(storedCheckpoint) as {
+      pdfReadContractVersion?: string
+    }
+    delete legacyCheckpoint.pdfReadContractVersion
+    checkpoints.set(checkpointPath, legacyCheckpoint)
+
+    mocks.readPdfPagesAsMarkdown.mockClear()
+    mocks.readFile.mockClear()
+    mocks.readCaseDocumentText.mockClear()
+
+    const resumed = parseResult(await runBatchAnalysisTool.execute(
+      { resume_task_id: first.taskId },
+      { casePath: CASE_PATH },
+    ))
+
+    expect(resumed).toMatchObject({ status: "completed", processedThisRun: 1 })
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(3)
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledWith(
+      pdfPath,
+      undefined,
+      expect.objectContaining({ completeness: "required" }),
+    )
+    expect(mocks.readFile).not.toHaveBeenCalled()
+    expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
+    const migratedCheckpoint = checkpoints.get(checkpointPath) as {
+      pdfReadContractVersion?: string
+    }
+    expect(migratedCheckpoint.pdfReadContractVersion).toBe("maotouying-pdf-boundary-2")
   })
 
   it("uses resumable page windows for a many-page PDF even when it is smaller than 32 MB", async () => {
@@ -864,13 +909,13 @@ describe("run_batch_analysis", () => {
       1,
       largePdfPath,
       undefined,
-      expect.objectContaining({ startPage: 1, endPage: 12 }),
+      expect.objectContaining({ startPage: 1, endPage: 12, completeness: "required" }),
     )
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
       71,
       largePdfPath,
       undefined,
-      expect.objectContaining({ startPage: 841, endPage: 850 }),
+      expect.objectContaining({ startPage: 841, endPage: 850, completeness: "required" }),
     )
   })
 

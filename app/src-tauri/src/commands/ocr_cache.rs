@@ -13,7 +13,8 @@ use crate::commands::path_guard::{
 
 pub const OCR_CACHE_SCHEMA_VERSION: u32 = 3;
 pub const LEGACY_OCR_CACHE_SCHEMA_VERSION: u32 = 2;
-pub const OCR_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-1";
+pub const OCR_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-2";
+const LEGACY_OCR_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-1";
 pub const NATIVE_CACHE_EXTRACTOR_VERSION: &str = "oxidize-pdf-4.1.0-maotouying-2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,6 +217,24 @@ fn expected_extractor_version(kind: &str) -> Option<&'static str> {
     }
 }
 
+fn extractor_version_is_compatible(
+    extractor: &OcrCacheExtractor,
+    relative_source_path: &str,
+) -> bool {
+    match extractor.kind.as_str() {
+        "native" => extractor.version == NATIVE_CACHE_EXTRACTOR_VERSION,
+        "ocr" => {
+            extractor.version == OCR_CACHE_EXTRACTOR_VERSION
+                || (extractor.version == LEGACY_OCR_CACHE_EXTRACTOR_VERSION
+                    && !Path::new(relative_source_path)
+                        .extension()
+                        .and_then(|value| value.to_str())
+                        .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf")))
+        }
+        _ => false,
+    }
+}
+
 pub fn cache_is_valid(
     case_root: &Path,
     relative_source_path: &str,
@@ -242,15 +261,12 @@ pub fn cache_is_valid(
         Some(metadata) => metadata,
         None => return false,
     };
-    let Some(expected_version) = expected_extractor_version(&metadata.extractor.kind) else {
-        return false;
-    };
     if !matches!(
         metadata.schema_version,
         LEGACY_OCR_CACHE_SCHEMA_VERSION | OCR_CACHE_SCHEMA_VERSION
     ) || normalize_contract_path(&metadata.source_relative_path)
         != normalize_contract_path(relative_source_path)
-        || metadata.extractor.version != expected_version
+        || !extractor_version_is_compatible(&metadata.extractor, relative_source_path)
         || metadata.source_fingerprint.size_bytes != source_fingerprint.size_bytes
         || metadata.source_fingerprint.modified_ns != source_fingerprint.modified_ns
         || (mode == ValidationMode::Strict
@@ -648,6 +664,44 @@ mod tests {
             &relative,
             &fingerprint,
             &[],
+            ValidationMode::Strict,
+        ));
+    }
+
+    #[test]
+    fn legacy_ocr_cache_is_invalidated_only_for_pdf_sources() {
+        let (_directory, case_root, _source, _relative, fingerprint) = seed_source();
+        let pdf_relative = "materials/old.pdf";
+        write_fixture(
+            &case_root,
+            pdf_relative,
+            &fingerprint,
+            "ocr",
+            LEGACY_OCR_CACHE_EXTRACTOR_VERSION,
+            &["glm:glm-ocr"],
+        );
+        assert!(!cache_is_valid(
+            &case_root,
+            pdf_relative,
+            &fingerprint,
+            &["glm:glm-ocr".to_string()],
+            ValidationMode::Strict,
+        ));
+
+        let image_relative = "materials/old.jpg";
+        write_fixture(
+            &case_root,
+            image_relative,
+            &fingerprint,
+            "ocr",
+            LEGACY_OCR_CACHE_EXTRACTOR_VERSION,
+            &["glm:glm-ocr"],
+        );
+        assert!(cache_is_valid(
+            &case_root,
+            image_relative,
+            &fingerprint,
+            &["glm:glm-ocr".to_string()],
             ValidationMode::Strict,
         ));
     }

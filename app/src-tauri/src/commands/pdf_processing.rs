@@ -21,7 +21,8 @@ use crate::commands::pdf_page_edit::{
     add_pdf_page_labels, get_page_media_box, PdfPageLabelAlignment, PdfPageLabelPosition,
 };
 
-pub const PDF_PROCESSOR_VERSION: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-4";
+pub const PDF_PROCESSOR_VERSION: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-5";
+const PDF_PROCESSOR_VERSION_V4: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-4";
 const PDF_PROCESSOR_VERSION_V3: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-3";
 const PDF_PROCESSOR_VERSION_V2: &str = "oxidize-pdf-4.1.0-lopdf-0.34.0-maotouying-2";
 pub const PDF_PAGE_BATCH_SIZE: usize = 32;
@@ -410,8 +411,34 @@ fn checkpoint_path(case_path: &Path, source_path: &Path) -> Result<PathBuf, Stri
 fn is_compatible_pdf_processor_version(version: &str) -> bool {
     matches!(
         version,
-        PDF_PROCESSOR_VERSION | PDF_PROCESSOR_VERSION_V3 | PDF_PROCESSOR_VERSION_V2
+        PDF_PROCESSOR_VERSION
+            | PDF_PROCESSOR_VERSION_V4
+            | PDF_PROCESSOR_VERSION_V3
+            | PDF_PROCESSOR_VERSION_V2
     )
+}
+
+fn migrate_checkpoint_processor_version(checkpoint: &mut PdfProcessingCheckpoint) {
+    match checkpoint.processor_version.as_str() {
+        PDF_PROCESSOR_VERSION => {}
+        PDF_PROCESSOR_VERSION_V4 | PDF_PROCESSOR_VERSION_V3 => {
+            // Processor v5 replaces the ambiguous same-token multi-page OCR
+            // boundary contract. Older OCR pages cannot reveal whether they
+            // came from a safe single-page request or a contaminated multi-page
+            // slice, so retain only native text pages.
+            checkpoint
+                .pages
+                .retain(|_, page| page.source == PdfPageTextSource::Native);
+            checkpoint.processor_version = PDF_PROCESSOR_VERSION.to_string();
+        }
+        PDF_PROCESSOR_VERSION_V2 => {
+            // Native normalization changed after v2, while v5 also invalidates
+            // every old OCR page. No v2 page is safe to migrate.
+            checkpoint.pages.clear();
+            checkpoint.processor_version = PDF_PROCESSOR_VERSION.to_string();
+        }
+        _ => {}
+    }
 }
 
 pub fn load_pdf_checkpoint(
@@ -462,18 +489,7 @@ pub fn load_pdf_checkpoint(
         checkpoint.schema_version = CHECKPOINT_SCHEMA_VERSION;
         checkpoint.ocr_model = None;
     }
-    if checkpoint.processor_version == PDF_PROCESSOR_VERSION_V2 {
-        // Native page normalization changed in processor v3. Preserve paid OCR
-        // pages from v2, but force native pages through the corrected parser.
-        checkpoint
-            .pages
-            .retain(|_, page| page.source == PdfPageTextSource::Ocr);
-        checkpoint.processor_version = PDF_PROCESSOR_VERSION.to_string();
-    } else if checkpoint.processor_version == PDF_PROCESSOR_VERSION_V3 {
-        // Processor v4 only changes how OCR input PDFs are assembled. Existing
-        // native and already-paid OCR results remain semantically valid.
-        checkpoint.processor_version = PDF_PROCESSOR_VERSION.to_string();
-    }
+    migrate_checkpoint_processor_version(&mut checkpoint);
     if !accepted_ocr_backends.is_empty() {
         checkpoint.pages.retain(|_, page| {
             page.source == PdfPageTextSource::Native
@@ -515,7 +531,7 @@ pub fn read_pdf_checkpoint_markdown(
             ))
         }
     };
-    let checkpoint = serde_json::from_slice::<PdfProcessingCheckpoint>(&bytes)
+    let mut checkpoint = serde_json::from_slice::<PdfProcessingCheckpoint>(&bytes)
         .map_err(|error| format!("FILE_IO: 解析大 PDF 检查点失败：{}", error))?;
     let (source_size_bytes, source_modified_ns) = source_version(source_path)?;
     let page_count = get_pdf_page_count(source_path)?;
@@ -530,15 +546,15 @@ pub fn read_pdf_checkpoint_markdown(
     {
         return Ok(None);
     }
+    migrate_checkpoint_processor_version(&mut checkpoint);
     let pages = checkpoint
         .pages
         .iter()
-        .filter(|(_, page)| {
-            checkpoint.processor_version != PDF_PROCESSOR_VERSION_V2
-                || page.source == PdfPageTextSource::Ocr
-        })
         .map(|(page_number, page)| (*page_number, page.text.clone()))
         .collect::<BTreeMap<_, _>>();
+    if pages.is_empty() {
+        return Ok(None);
+    }
     Ok(Some(PdfCheckpointMarkdown {
         markdown: render_pdf_markdown(page_count, &pages, false),
         processed_pages: pages.len(),
@@ -804,13 +820,13 @@ where
     let mut document = load_document()?;
     let source_pages = document.get_pages();
     let requested = pages.iter().copied().collect::<HashSet<_>>();
-    let labels = pages
+    let page_entries = pages
         .iter()
         .map(|page_number| {
             source_pages
                 .get(page_number)
                 .copied()
-                .map(|page_id| (page_id, format!("MAOTOUYING_PAGE_{:04}", page_number)))
+                .map(|page_id| (*page_number, page_id))
                 .ok_or_else(|| {
                     format!(
                         "FILE_IO: OCR 请求包含不存在的 PDF 第 {} 页（文件共 {} 页）。",
@@ -820,10 +836,23 @@ where
                 })
         })
         .collect::<Result<Vec<_>, _>>()?;
+    let begin_labels = page_entries
+        .iter()
+        .map(|(page_number, page_id)| {
+            (
+                *page_id,
+                format!("MAOTOUYING_PAGE_{:04}_BEGIN", page_number),
+            )
+        })
+        .collect::<Vec<_>>();
+    let end_labels = page_entries
+        .iter()
+        .map(|(page_number, page_id)| (*page_id, format!("MAOTOUYING_PAGE_{:04}_END", page_number)))
+        .collect::<Vec<_>>();
 
     #[cfg(test)]
     let mut rebuilt_pages = HashSet::new();
-    for (_page_number, (page_id, _)) in pages.iter().zip(labels.iter()) {
+    for (_page_number, page_id) in &page_entries {
         let Some(candidate) = scan_dominant_page_candidate(&document, *page_id) else {
             continue;
         };
@@ -839,7 +868,7 @@ where
 
     add_pdf_page_labels(
         &mut document,
-        &labels,
+        &begin_labels,
         OCR_PAGE_HEADER_HEIGHT,
         OCR_PAGE_HEADER_FONT_SIZE,
         OCR_PAGE_HEADER_BASELINE_OFFSET,
@@ -849,37 +878,18 @@ where
         },
         b"MtyOcrF1",
     )?;
-    // Put the same stable boundary token in a second visible page band. OCR
-    // providers occasionally omit a single header line; top+bottom carriers
-    // keep page attribution deterministic without heuristic remapping.
+    // The bottom carrier has a distinct END token. Multi-page OCR output is
+    // attributed only when every expected page returns an ordered BEGIN/END
+    // pair; a lone middle/bottom token can never masquerade as a page start.
     add_pdf_page_labels(
         &mut document,
-        &labels,
+        &end_labels,
         OCR_PAGE_HEADER_HEIGHT,
         OCR_PAGE_HEADER_FONT_SIZE,
         OCR_PAGE_HEADER_BASELINE_OFFSET,
         PdfPageLabelPosition::Bottom,
         PdfPageLabelAlignment::Center,
         b"MtyOcrF2",
-    )?;
-    // FIX-OCR-1 variant A. The top and bottom carriers live in blank bands
-    // added outside the page, which a provider that crops to the content region
-    // discards. A third carrier inside the page cannot be cropped away, so if
-    // this one is also missing from the response, cropping is ruled out and the
-    // stamped vector text is simply invisible to the provider's OCR.
-    add_pdf_page_labels(
-        &mut document,
-        &labels,
-        OCR_PAGE_HEADER_HEIGHT,
-        OCR_PAGE_HEADER_FONT_SIZE,
-        OCR_PAGE_HEADER_BASELINE_OFFSET,
-        PdfPageLabelPosition::Middle,
-        // Left margin rather than centred: mid-height survives any content
-        // crop, and hugging the edge keeps the white plate off the body text.
-        PdfPageLabelAlignment::Left {
-            margin: OCR_PAGE_HEADER_LEFT_MARGIN,
-        },
-        b"MtyOcrF3",
     )?;
 
     let pages_to_delete = source_pages
@@ -1060,73 +1070,108 @@ pub fn parse_ocr_batch_markdown_with_diagnostics(
     markdown: &str,
     expected_pages: &[u32],
 ) -> OcrBatchParseResult {
-    let marker = Regex::new(r"(?i)MAOTOUYING[\s_-]*PAGE[\s_-]*0*(\d{1,6})")
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum BoundaryKind {
+        Begin,
+        End,
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    struct BoundaryEvent {
+        page_number: u32,
+        kind: Option<BoundaryKind>,
+        start: usize,
+        end: usize,
+    }
+
+    let marker = Regex::new(r"(?i)MAOTOUYING[\s_-]*PAGE[\s_-]*0*(\d{1,6})(?:[\s_-]*(BEGIN|END))?")
         .expect("static OCR page marker regex");
-    let expected = expected_pages.iter().copied().collect::<HashSet<_>>();
-    let matches = marker.captures_iter(markdown).collect::<Vec<_>>();
-    let mut detected_markers = matches
-        .iter()
+    let events = marker
+        .captures_iter(markdown)
         .filter_map(|captures| {
-            captures
-                .get(1)
-                .and_then(|value| value.as_str().parse::<u32>().ok())
+            let page_number = captures.get(1)?.as_str().parse::<u32>().ok()?;
+            let full = captures.get(0)?;
+            let kind = captures.get(2).and_then(|value| {
+                if value.as_str().eq_ignore_ascii_case("BEGIN") {
+                    Some(BoundaryKind::Begin)
+                } else if value.as_str().eq_ignore_ascii_case("END") {
+                    Some(BoundaryKind::End)
+                } else {
+                    None
+                }
+            });
+            Some(BoundaryEvent {
+                page_number,
+                kind,
+                start: full.start(),
+                end: full.end(),
+            })
         })
+        .collect::<Vec<_>>();
+    let mut detected_markers = events
+        .iter()
+        .map(|event| event.page_number)
         .collect::<Vec<_>>();
     detected_markers.sort_unstable();
     detected_markers.dedup();
-    let mut pages = BTreeMap::new();
 
-    for (index, captures) in matches.iter().enumerate() {
-        let Some(page_number) = captures
-            .get(1)
-            .and_then(|value| value.as_str().parse::<u32>().ok())
-        else {
-            continue;
-        };
-        if !expected.contains(&page_number) {
-            continue;
-        }
-        let start = captures.get(0).map(|value| value.end()).unwrap_or(0);
-        let end = matches
-            .get(index + 1)
-            .and_then(|next| next.get(0))
-            .map(|value| value.start())
-            .unwrap_or(markdown.len());
-        let text = normalize_page_text(&markdown[start..end]);
-        if !text.is_empty() {
-            pages
-                .entry(page_number)
-                .and_modify(|current: &mut String| {
-                    current.push_str("\n\n");
-                    current.push_str(&text);
-                })
-                .or_insert(text);
-        }
-    }
-
-    if pages.is_empty() && expected_pages.len() == 1 {
+    if expected_pages.len() == 1 {
         let stripped = marker.replace_all(markdown, "");
         let text = normalize_page_text(&stripped);
+        let mut pages = BTreeMap::new();
         if !text.is_empty() {
             pages.insert(expected_pages[0], text);
         }
+        return OcrBatchParseResult {
+            pages,
+            detected_markers,
+            unattributed_text: None,
+        };
     }
 
-    // A multi-page response whose markers never came back used to be discarded
-    // whole, losing body text the provider had in fact recognised. Hand it back
-    // separately so the caller can show it without claiming a page for it.
-    let unattributed_text = if pages.is_empty() && expected_pages.len() > 1 {
+    let boundary_contract_complete = events.len() == expected_pages.len() * 2
+        && expected_pages
+            .iter()
+            .enumerate()
+            .all(|(index, page_number)| {
+                let begin = events.get(index * 2);
+                let end = events.get(index * 2 + 1);
+                matches!(
+                    (begin, end),
+                    (Some(begin), Some(end))
+                        if begin.page_number == *page_number
+                            && begin.kind == Some(BoundaryKind::Begin)
+                            && end.page_number == *page_number
+                            && end.kind == Some(BoundaryKind::End)
+                            && begin.end <= end.start
+                )
+            });
+
+    if !boundary_contract_complete {
         let stripped = marker.replace_all(markdown, "");
         let text = normalize_page_text(&stripped);
-        if text.is_empty() { None } else { Some(text) }
-    } else {
-        None
-    };
+        return OcrBatchParseResult {
+            pages: BTreeMap::new(),
+            detected_markers,
+            unattributed_text: (!text.is_empty()).then_some(text),
+        };
+    }
+
+    let pages = expected_pages
+        .iter()
+        .enumerate()
+        .filter_map(|(index, page_number)| {
+            let begin = events[index * 2];
+            let end = events[index * 2 + 1];
+            let text = normalize_page_text(&markdown[begin.end..end.start]);
+            (!text.is_empty()).then_some((*page_number, text))
+        })
+        .collect::<BTreeMap<_, _>>();
 
     OcrBatchParseResult {
         pages,
         detected_markers,
-        unattributed_text,
+        unattributed_text: None,
     }
 }
 
@@ -1322,7 +1367,8 @@ mod tests {
     #[test]
     fn parses_page_markers_from_ocr_markdown() {
         let parsed = parse_ocr_batch_markdown(
-            "MAOTOUYING_PAGE_0001\n第一页正文\n\nMAOTOUYING-PAGE-0002\n第二页正文",
+            "MAOTOUYING_PAGE_0001_BEGIN\n第一页正文\nMAOTOUYING_PAGE_0001_END\n\
+             MAOTOUYING-PAGE-0002-BEGIN\n第二页正文\nMAOTOUYING-PAGE-0002-END",
             &[1, 2],
         );
         assert_eq!(parsed.get(&1).map(String::as_str), Some("第一页正文"));
@@ -1338,7 +1384,10 @@ mod tests {
             &[2, 3, 4],
         );
 
-        assert!(parsed.pages.is_empty(), "no page may claim unattributed text");
+        assert!(
+            parsed.pages.is_empty(),
+            "no page may claim unattributed text"
+        );
         assert!(parsed.detected_markers.is_empty());
         let recovered = parsed
             .unattributed_text
@@ -1350,7 +1399,8 @@ mod tests {
     #[test]
     fn does_not_report_unattributed_text_when_pages_were_attributed() {
         let parsed = parse_ocr_batch_markdown_with_diagnostics(
-            "MAOTOUYING_PAGE_0001\n第一页正文\n\nMAOTOUYING_PAGE_0002\n第二页正文",
+            "MAOTOUYING_PAGE_0001_BEGIN\n第一页正文\nMAOTOUYING_PAGE_0001_END\n\
+             MAOTOUYING_PAGE_0002_BEGIN\n第二页正文\nMAOTOUYING_PAGE_0002_END",
             &[1, 2],
         );
 
@@ -1362,18 +1412,104 @@ mod tests {
     fn keeps_the_single_page_fallback_instead_of_reporting_it_unattributed() {
         let parsed = parse_ocr_batch_markdown_with_diagnostics("单页正文，无标记", &[7]);
 
-        assert_eq!(parsed.pages.get(&7).map(String::as_str), Some("单页正文，无标记"));
+        assert_eq!(
+            parsed.pages.get(&7).map(String::as_str),
+            Some("单页正文，无标记")
+        );
         assert!(parsed.unattributed_text.is_none());
     }
 
     #[test]
     fn page_marker_diagnostics_report_detected_and_missing_pages() {
         let parsed = parse_ocr_batch_markdown_with_diagnostics(
-            "MAOTOUYING_PAGE_0001\n第一页正文\nMAOTOUYING_PAGE_0003\n第三页正文",
+            "MAOTOUYING_PAGE_0001_BEGIN\n第一页正文\nMAOTOUYING_PAGE_0001_END\n\
+             MAOTOUYING_PAGE_0003_BEGIN\n第三页正文\nMAOTOUYING_PAGE_0003_END",
             &[1, 2, 3],
         );
         assert_eq!(parsed.detected_markers, vec![1, 3]);
-        assert_eq!(parsed.pages.keys().copied().collect::<Vec<_>>(), vec![1, 3]);
+        assert!(parsed.pages.is_empty());
+        let unattributed = parsed
+            .unattributed_text
+            .expect("an incomplete boundary contract must remain unattributed");
+        assert!(unattributed.contains("第一页正文"));
+        assert!(unattributed.contains("第三页正文"));
+    }
+
+    #[test]
+    fn legacy_same_token_markers_never_attribute_multi_page_text() {
+        let parsed = parse_ocr_batch_markdown_with_diagnostics(
+            "MAOTOUYING_PAGE_0002\n第二页正文\nMAOTOUYING_PAGE_0003\n第三页正文",
+            &[2, 3],
+        );
+
+        assert_eq!(parsed.detected_markers, vec![2, 3]);
+        assert!(parsed.pages.is_empty());
+        let unattributed = parsed
+            .unattributed_text
+            .expect("legacy multi-page markers are ambiguous");
+        assert!(unattributed.contains("第二页正文"));
+        assert!(unattributed.contains("第三页正文"));
+    }
+
+    #[test]
+    fn partial_marker_cannot_swallow_the_following_page() {
+        let parsed = parse_ocr_batch_markdown_with_diagnostics(
+            "第二页未标记正文\nMAOTOUYING_PAGE_0003\n第四页正文不得写入第三页",
+            &[2, 3, 4],
+        );
+
+        assert_eq!(parsed.detected_markers, vec![3]);
+        assert!(parsed.pages.is_empty());
+        let unattributed = parsed
+            .unattributed_text
+            .expect("partial markers must preserve text without page claims");
+        assert!(unattributed.contains("第四页正文不得写入第三页"));
+    }
+
+    #[test]
+    fn complete_but_out_of_order_boundary_pairs_are_rejected() {
+        let parsed = parse_ocr_batch_markdown_with_diagnostics(
+            "MAOTOUYING_PAGE_0001_BEGIN\n第一页\nMAOTOUYING_PAGE_0001_END\n\
+             MAOTOUYING_PAGE_0003_BEGIN\n第三页\nMAOTOUYING_PAGE_0003_END\n\
+             MAOTOUYING_PAGE_0002_BEGIN\n第二页\nMAOTOUYING_PAGE_0002_END",
+            &[1, 2, 3],
+        );
+
+        assert_eq!(parsed.detected_markers, vec![1, 2, 3]);
+        assert!(parsed.pages.is_empty());
+        assert!(parsed.unattributed_text.is_some());
+    }
+
+    #[test]
+    fn duplicate_or_incomplete_boundary_events_are_rejected() {
+        for markdown in [
+            "MAOTOUYING_PAGE_0001_BEGIN\n第一页\nMAOTOUYING_PAGE_0001_BEGIN\n\
+             MAOTOUYING_PAGE_0001_END\nMAOTOUYING_PAGE_0002_BEGIN\n第二页\n\
+             MAOTOUYING_PAGE_0002_END",
+            "MAOTOUYING_PAGE_0001_BEGIN\n第一页\nMAOTOUYING_PAGE_0001_END\n\
+             MAOTOUYING_PAGE_0002_BEGIN\n第二页缺少 END",
+        ] {
+            let parsed = parse_ocr_batch_markdown_with_diagnostics(markdown, &[1, 2]);
+
+            assert!(parsed.pages.is_empty());
+            assert!(parsed.unattributed_text.is_some());
+        }
+    }
+
+    #[test]
+    fn unknown_boundary_page_rejects_an_otherwise_complete_batch() {
+        let parsed = parse_ocr_batch_markdown_with_diagnostics(
+            "MAOTOUYING_PAGE_0001_BEGIN\n第一页\nMAOTOUYING_PAGE_0001_END\n\
+             MAOTOUYING_PAGE_0099_BEGIN\n未知页\nMAOTOUYING_PAGE_0099_END\n\
+             MAOTOUYING_PAGE_0002_BEGIN\n第二页\nMAOTOUYING_PAGE_0002_END",
+            &[1, 2],
+        );
+
+        assert_eq!(parsed.detected_markers, vec![1, 2, 99]);
+        assert!(parsed.pages.is_empty());
+        assert!(parsed
+            .unattributed_text
+            .is_some_and(|text| text.contains("未知页")));
     }
 
     #[test]
@@ -1408,10 +1544,17 @@ mod tests {
                 .get_page_content(*page_id)
                 .expect("output page content should be readable");
             let content = String::from_utf8_lossy(&content);
-            let marker = format!("MAOTOUYING_PAGE_{:04}", source_page);
-            let marker_position = content.find(&marker).expect("page marker should exist");
+            let begin_marker = format!("MAOTOUYING_PAGE_{:04}_BEGIN", source_page);
+            let end_marker = format!("MAOTOUYING_PAGE_{:04}_END", source_page);
+            let begin_position = content
+                .find(&begin_marker)
+                .expect("BEGIN page marker should exist");
+            let end_position = content
+                .find(&end_marker)
+                .expect("END page marker should exist");
             let source_position = content.find("/Im0 Do").expect("source page should remain");
-            assert!(marker_position < source_position);
+            assert!(begin_position < source_position);
+            assert!(source_position < end_position);
         }
 
         let mut preserved_streams = batch
@@ -1557,7 +1700,7 @@ mod tests {
     }
 
     #[test]
-    fn previous_checkpoint_migration_preserves_ocr_and_discards_native_pages() {
+    fn v2_checkpoint_migration_discards_all_untrusted_pages() {
         let directory = tempdir().expect("temporary directory");
         let source_path = directory.path().join("source.pdf");
         fs::write(&source_path, b"checkpoint source").expect("source should be written");
@@ -1592,12 +1735,11 @@ mod tests {
         )
         .expect("old checkpoint should migrate");
         assert_eq!(migrated.processor_version, PDF_PROCESSOR_VERSION);
-        assert!(migrated.pages.contains_key(&1));
-        assert!(!migrated.pages.contains_key(&2));
+        assert!(migrated.pages.is_empty());
     }
 
     #[test]
-    fn v3_checkpoint_migration_preserves_native_and_paid_ocr_pages() {
+    fn v3_checkpoint_migration_preserves_only_native_pages() {
         let directory = tempdir().expect("temporary directory");
         let source_path = directory.path().join("source.pdf");
         fs::write(&source_path, b"checkpoint source").expect("source should be written");
@@ -1632,6 +1774,49 @@ mod tests {
         )
         .expect("v3 checkpoint should migrate");
         assert_eq!(migrated.processor_version, PDF_PROCESSOR_VERSION);
-        assert_eq!(migrated.pages.len(), 2);
+        assert_eq!(migrated.pages.len(), 1);
+        assert!(!migrated.pages.contains_key(&1));
+        assert!(migrated.pages.contains_key(&2));
+    }
+
+    #[test]
+    fn v4_checkpoint_migration_drops_ambiguous_ocr_pages() {
+        let directory = tempdir().expect("temporary directory");
+        let source_path = directory.path().join("source.pdf");
+        fs::write(&source_path, b"checkpoint source").expect("source should be written");
+        let (checkpoint_path, mut checkpoint) =
+            load_pdf_checkpoint(Some(directory.path()), &source_path, 2, &[])
+                .expect("checkpoint should initialize");
+        checkpoint.processor_version = PDF_PROCESSOR_VERSION_V4.to_string();
+        checkpoint.pages.insert(
+            1,
+            PdfPageCheckpoint {
+                text: "可能被多页边界污染的 OCR 页".to_string(),
+                source: PdfPageTextSource::Ocr,
+                ocr_backend: Some("glm:glm-ocr".to_string()),
+            },
+        );
+        checkpoint.pages.insert(
+            2,
+            PdfPageCheckpoint {
+                text: "有效 native 页".to_string(),
+                source: PdfPageTextSource::Native,
+                ocr_backend: None,
+            },
+        );
+        save_pdf_checkpoint(checkpoint_path.as_deref(), &checkpoint)
+            .expect("v4 checkpoint should save");
+
+        let (_, migrated) = load_pdf_checkpoint(
+            Some(directory.path()),
+            &source_path,
+            2,
+            &["glm:glm-ocr".to_string()],
+        )
+        .expect("v4 checkpoint should migrate");
+        assert_eq!(migrated.processor_version, PDF_PROCESSOR_VERSION);
+        assert_eq!(migrated.pages.len(), 1);
+        assert!(!migrated.pages.contains_key(&1));
+        assert!(migrated.pages.contains_key(&2));
     }
 }

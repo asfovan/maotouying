@@ -556,9 +556,34 @@ describe("ai-tools", () => {
         casePath: "/cases/demo",
         startPage: 21,
         endPage: 40,
+        completeness: "required",
       }),
     )
     expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
+  })
+
+  it("keeps automatic large-PDF preview windows best-effort", async () => {
+    mocks.getPdfPageCount.mockResolvedValue(809)
+
+    await executeToolCall(
+      {
+        function: {
+          name: "read_file",
+          arguments: JSON.stringify({ path: "/cases/demo/materials/large.pdf" }),
+        },
+      },
+      "/cases/demo",
+    )
+
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/materials/large.pdf",
+      expect.objectContaining({ model: "glm-ocr" }),
+      expect.objectContaining({
+        startPage: 1,
+        endPage: 20,
+        completeness: "best_effort",
+      }),
+    )
   })
 
   it("returns a structured partial outcome beside a PDF page result", async () => {

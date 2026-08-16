@@ -91,7 +91,7 @@ describe("document-extract-pipeline", () => {
     mocks.readFile.mockResolvedValue("# 已整理正文")
     mocks.readJsonFile.mockResolvedValue({
       schemaVersion: 1,
-      extractorVersion: "maotouying-organizer-2026-08-02-long-document-1",
+      extractorVersion: "maotouying-organizer-2026-08-16-pdf-boundary-2",
       sourceRelativePath: "materials/contract.pdf",
       sourceFingerprint,
       createdAt: "2026-07-13T00:00:00.000Z",
@@ -113,6 +113,48 @@ describe("document-extract-pipeline", () => {
     expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
     expect(mocks.streamChat).not.toHaveBeenCalled()
     expect(mocks.writeCaseFile).not.toHaveBeenCalled()
+  })
+
+  it("invalidates legacy PDF drafts but keeps legacy non-PDF drafts reusable", async () => {
+    mocks.fileExists.mockResolvedValue(true)
+    mocks.readFile.mockResolvedValue("# 已整理正文")
+    mocks.readJsonFile.mockResolvedValue({
+      schemaVersion: 1,
+      extractorVersion: "maotouying-organizer-2026-08-02-long-document-1",
+      sourceRelativePath: "materials/contract.pdf",
+      sourceFingerprint,
+      createdAt: "2026-08-02T00:00:00.000Z",
+    })
+
+    const pdfResult = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/contract.pdf",
+      llmConfig,
+      signal: new AbortController().signal,
+    })
+    expect(pdfResult.source).toBe("fresh")
+    expect(mocks.readCaseDocumentText).toHaveBeenCalledTimes(1)
+
+    vi.clearAllMocks()
+    mocks.fileExists.mockResolvedValue(true)
+    mocks.getFileFingerprint.mockResolvedValue(sourceFingerprint)
+    mocks.readFile.mockResolvedValue("# 已整理 DOCX")
+    mocks.readJsonFile.mockResolvedValue({
+      schemaVersion: 1,
+      extractorVersion: "maotouying-organizer-2026-08-02-long-document-1",
+      sourceRelativePath: "materials/contract.docx",
+      sourceFingerprint,
+      createdAt: "2026-08-02T00:00:00.000Z",
+    })
+
+    const docxResult = await extractAndOrganizeDocument({
+      currentCase,
+      filePath: "/cases/demo/materials/contract.docx",
+      llmConfig,
+      signal: new AbortController().signal,
+    })
+    expect(docxResult.source).toBe("cache-file")
+    expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
   })
 
   it("does not reuse an organized draft when source fingerprint metadata is stale", async () => {
@@ -556,7 +598,7 @@ describe("document-extract-pipeline", () => {
     mocks.readFile.mockResolvedValue("> ⚠️ **未完成智能整理**\n\n旧的完整原文")
     mocks.readJsonFile.mockResolvedValue({
       schemaVersion: 1,
-      extractorVersion: "maotouying-organizer-2026-08-02-long-document-1",
+      extractorVersion: "maotouying-organizer-2026-08-16-pdf-boundary-2",
       sourceRelativePath: "materials/contract.pdf",
       sourceFingerprint,
       usedSourceFallback: true,

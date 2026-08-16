@@ -62,6 +62,19 @@ const PDF_PAGE_FOOTER_HEIGHT: f64 = 32.0;
 const PDF_PAGE_FOOTER_FONT_SIZE: f64 = 11.0;
 const PDF_PAGE_FOOTER_BASELINE_OFFSET: f64 = 10.0;
 
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PdfPageReadCompleteness {
+    BestEffort,
+    Required,
+}
+
+impl PdfPageReadCompleteness {
+    fn best_effort(self) -> bool {
+        matches!(self, Self::BestEffort)
+    }
+}
+
 #[derive(Serialize, Deserialize, Clone)]
 pub struct GlmOcrConfig {
     pub api_url: String,
@@ -902,6 +915,22 @@ fn build_pdf_read_result(
     }
 }
 
+fn extend_unresolved_boundary_warnings(
+    warnings: &mut Vec<String>,
+    deferred: Vec<(Vec<u32>, Vec<String>)>,
+    remaining_pages: &[u32],
+) {
+    let remaining = remaining_pages.iter().copied().collect::<HashSet<_>>();
+    for (affected_pages, messages) in deferred {
+        if affected_pages
+            .iter()
+            .any(|page_number| remaining.contains(page_number))
+        {
+            warnings.extend(messages);
+        }
+    }
+}
+
 async fn persist_pdf_checkpoint(
     checkpoint_path: &Option<PathBuf>,
     checkpoint: &PdfProcessingCheckpoint,
@@ -980,6 +1009,7 @@ async fn read_pdf_as_markdown(
     .await
     .map_err(|error| format!("FILE_IO: 大 PDF 检查点读取线程失败：{}", error))??;
     let mut warnings = Vec::new();
+    let mut deferred_boundary_warnings = Vec::new();
     let ocr_route_state = PdfOcrRouteState::default();
     let checkpoint_hit_pages = (first_page..=last_page)
         .filter(|page_number| {
@@ -1245,9 +1275,10 @@ async fn read_pdf_as_markdown(
                             !checkpoint_page_satisfies(&checkpoint.pages, *page_number, prefer_ocr)
                         })
                         .collect::<Vec<_>>();
+                    let mut boundary_warnings = Vec::new();
                     if !missing.is_empty() {
-                        warnings.push(format!(
-                            "OCR 诊断：request={}，source={}，strategy=scan-dominant-clean-or-preserved-top-bottom-marker，期望页={}，检测标记={}，解析页={}，missing={}，响应={}字符，backend={}，输入={:.1}MiB，拆分层级={}，checkpoint已完成={}页。",
+                        boundary_warnings.push(format!(
+                            "OCR 诊断：request={}，source={}，strategy=scan-dominant-begin-end-boundary，期望页={}，检测标记={}，解析页={}，missing={}，响应={}字符，backend={}，输入={:.1}MiB，拆分层级={}，checkpoint已完成={}页。",
                             request_id,
                             anonymous_source_id(&path),
                             task.pages
@@ -1279,15 +1310,20 @@ async fn read_pdf_as_markdown(
                             checkpoint.pages.len(),
                         ));
                     }
-                    // The provider did recognise body text; only the page
-                    // boundaries were lost. Report it instead of dropping it,
-                    // but never as any particular page's content.
+                    // The provider did recognise body text, but the multi-page
+                    // BEGIN/END contract was incomplete or ambiguous. Report it
+                    // instead of dropping it, never as any page's content.
                     if let Some(text) = output.unattributed_text.as_ref() {
-                        warnings.push(format!(
-                            "本批次识别出 {} 字符正文，但未返回任何页边界，无法确定各段属于第几页；以下内容不得作为“第 X 页载明”的依据：\n{}",
+                        boundary_warnings.push(format!(
+                            "本批次识别出 {} 字符正文，但未形成完整、严格有序的 BEGIN/END 页边界，无法确定各段属于第几页；以下内容不得作为“第 X 页载明”的依据：\n{}",
                             text.chars().count(),
                             text
                         ));
+                    }
+                    if best_effort {
+                        warnings.extend(boundary_warnings);
+                    } else if !boundary_warnings.is_empty() {
+                        deferred_boundary_warnings.push((missing.clone(), boundary_warnings));
                     }
                     if best_effort && !missing.is_empty() {
                         warnings.push(format!(
@@ -1467,6 +1503,7 @@ async fn read_pdf_as_markdown(
     ocr_pending.retain(|page_number| {
         !checkpoint_page_satisfies(&checkpoint.pages, *page_number, prefer_ocr)
     });
+    extend_unresolved_boundary_warnings(&mut warnings, deferred_boundary_warnings, &ocr_pending);
     if !ocr_pending.is_empty() {
         warnings.push(format!(
             "仍有 {} 页未完成正文提取：{}{}",
@@ -1519,6 +1556,7 @@ pub async fn read_pdf_pages_as_markdown(
     case_path: Option<String>,
     start_page: u32,
     end_page: u32,
+    completeness: Option<PdfPageReadCompleteness>,
     request_id: Option<String>,
     ocr_config: Option<OcrConfig>,
     prefer_ocr: Option<bool>,
@@ -1541,7 +1579,9 @@ pub async fn read_pdf_pages_as_markdown(
         ocr_config,
         prefer_ocr.unwrap_or(false),
         Some((start_page, end_page)),
-        PAGE_RANGE_BEST_EFFORT,
+        completeness
+            .map(PdfPageReadCompleteness::best_effort)
+            .unwrap_or(PAGE_RANGE_BEST_EFFORT),
     )
     .await;
     cancel_state.clear(&request_id);
@@ -2877,12 +2917,22 @@ mod tests {
     #[test]
     fn glm_rate_limit_is_detected_from_the_upstream_business_code_and_wording() {
         // 智谱实际返回：HTTP 200 + 业务错误码 1302。
-        let body = r#"{"error":{"code":"1302","message":"您的账户已达到速率限制，请您控制请求频率"}}"#;
+        let body =
+            r#"{"error":{"code":"1302","message":"您的账户已达到速率限制，请您控制请求频率"}}"#;
         assert!(is_glm_rate_limited(reqwest::StatusCode::OK, body));
-        assert!(is_glm_rate_limited(reqwest::StatusCode::TOO_MANY_REQUESTS, ""));
-        assert!(is_glm_rate_limited(reqwest::StatusCode::OK, "concurrency 并发超限"));
+        assert!(is_glm_rate_limited(
+            reqwest::StatusCode::TOO_MANY_REQUESTS,
+            ""
+        ));
+        assert!(is_glm_rate_limited(
+            reqwest::StatusCode::OK,
+            "concurrency 并发超限"
+        ));
         // 普通失败不得被误判为限流，否则会白白退避重试三次。
-        assert!(!is_glm_rate_limited(reqwest::StatusCode::BAD_REQUEST, "invalid file"));
+        assert!(!is_glm_rate_limited(
+            reqwest::StatusCode::BAD_REQUEST,
+            "invalid file"
+        ));
     }
 
     #[test]
@@ -2902,6 +2952,32 @@ mod tests {
     fn pdf_command_best_effort_contract_is_explicit() {
         assert!(!FULL_DOCUMENT_BEST_EFFORT);
         assert!(PAGE_RANGE_BEST_EFFORT);
+        assert!(PdfPageReadCompleteness::BestEffort.best_effort());
+        assert!(!PdfPageReadCompleteness::Required.best_effort());
+    }
+
+    #[test]
+    fn recovered_required_pages_do_not_leak_deferred_unattributed_text() {
+        let deferred = vec![
+            (
+                vec![2, 3, 4],
+                vec!["边界诊断".to_string(), "无法归属正文".to_string()],
+            ),
+            (vec![8], vec!["其他批次".to_string()]),
+        ];
+        let mut warnings = Vec::new();
+
+        extend_unresolved_boundary_warnings(&mut warnings, deferred, &[4]);
+
+        assert_eq!(warnings, vec!["边界诊断", "无法归属正文"]);
+
+        let mut fully_recovered_warnings = Vec::new();
+        extend_unresolved_boundary_warnings(
+            &mut fully_recovered_warnings,
+            vec![(vec![2, 3, 4], vec!["不应泄漏".to_string()])],
+            &[],
+        );
+        assert!(fully_recovered_warnings.is_empty());
     }
 
     #[tokio::test]
@@ -3305,7 +3381,10 @@ mod tests {
             serial.as_secs_f64() / concurrent.as_secs_f64(),
         );
         assert_eq!(serial, Duration::from_millis(TASKS * TASK_MS));
-        assert_eq!(concurrent, Duration::from_millis(expected_batches * TASK_MS));
+        assert_eq!(
+            concurrent,
+            Duration::from_millis(expected_batches * TASK_MS)
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -437,7 +437,6 @@ fn http_status_error(service_name: &str, status: StatusCode, body: &str) -> Baid
     ))
 }
 
-
 fn normalize_text(text: &str) -> String {
     let marker = BAIDU_PAGE_MARKER_REGEX.get_or_init(|| {
         Regex::new(r"(?i)MAOTOUYING[\s_-]*PAGE[\s_-]*[A-Z0-9_-]+")
@@ -1311,11 +1310,8 @@ pub async fn recognize(
         secret_key: secret_key.to_string(),
         mode: config.mode,
     };
-    let compatibility_route = should_use_document_parse_compatibility_route(
-        normalized.mode,
-        mime_type,
-        bytes.len(),
-    );
+    let compatibility_route =
+        should_use_document_parse_compatibility_route(normalized.mode, mime_type, bytes.len());
     let effective_mode = if compatibility_route {
         BaiduOcrMode::DocumentParse
     } else {
@@ -1554,13 +1550,26 @@ mod tests {
     #[test]
     fn multi_page_markdown_uses_embedded_page_markers() {
         let pages = document_markdown_pages(
-            "MAOTOUYING_PAGE_0008\n第一页正文\n\nMAOTOUYING_PAGE_0009\n第二页正文",
+            "MAOTOUYING_PAGE_0008_BEGIN\n第一页正文\nMAOTOUYING_PAGE_0008_END\n\
+             MAOTOUYING_PAGE_0009_BEGIN\n第二页正文\nMAOTOUYING_PAGE_0009_END",
             Some(&[8, 9]),
         )
         .expect("page markers should be recoverable");
 
         assert_eq!(pages.get(&8).map(String::as_str), Some("第一页正文"));
         assert_eq!(pages.get(&9).map(String::as_str), Some("第二页正文"));
+    }
+
+    #[test]
+    fn legacy_multi_page_markers_request_page_by_page_retry() {
+        let error = document_markdown_pages(
+            "MAOTOUYING_PAGE_0008\n第一页正文\n\nMAOTOUYING_PAGE_0009\n第二页正文",
+            Some(&[8, 9]),
+        )
+        .expect_err("legacy markers must not be treated as stable page boundaries");
+
+        assert!(error.should_retry_page_by_page());
+        assert!(error.message.contains("无法恢复 2 页的稳定页边界"));
     }
 
     #[test]

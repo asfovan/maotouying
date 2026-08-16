@@ -113,7 +113,8 @@ pub async fn open_stripe_payment_window(
     *app.state::<StripePaymentWindowState>()
         .binding
         .lock()
-        .map_err(|_| "PAYMENT_WINDOW_STATE_POISONED: 支付窗口状态锁已损坏".to_string())? = Some(binding.clone());
+        .map_err(|_| "PAYMENT_WINDOW_STATE_POISONED: 支付窗口状态锁已损坏".to_string())? =
+        Some(binding.clone());
 
     let app_handle = app.clone();
     payment_window.on_window_event(move |event| {

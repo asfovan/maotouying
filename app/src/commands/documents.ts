@@ -63,7 +63,10 @@ export interface ReadDocumentOptions {
 export interface ReadPdfPagesOptions extends ReadDocumentOptions {
   startPage: number
   endPage: number
+  completeness?: PdfPageReadCompleteness
 }
+
+export type PdfPageReadCompleteness = "best_effort" | "required"
 
 function createRequestId() {
   return createUniqueRequestId("document-read")
@@ -196,6 +199,7 @@ export async function readPdfPagesAsMarkdown(
       casePath: options.casePath ?? null,
       startPage: options.startPage,
       endPage: options.endPage,
+      completeness: options.completeness ?? "best_effort",
       requestId,
       preferOcr: options.preferOcr ?? false,
       ocrConfig: serializeOcrConfig(ocrConfig),

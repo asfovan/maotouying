@@ -222,10 +222,8 @@ mod tests {
         "MC4CAQAwBQYDK2VwBCIEIJ1hsZ3v/VpguoRK9JLsLMREScVpezJpGXA7rAMcrn9g";
     const PREVIOUS_PRIVATE_DER_B64: &str =
         "MC4CAQAwBQYDK2VwBCIEIEzNCJso/5banbbDRuwRTg9bijGfNaumJNqM9u1PuKb7";
-    const CURRENT_PUBLIC_DER_B64: &str =
-        "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
-    const PREVIOUS_PUBLIC_DER_B64: &str =
-        "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=";
+    const CURRENT_PUBLIC_DER_B64: &str = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo=";
+    const PREVIOUS_PUBLIC_DER_B64: &str = "PUAXw+hDiVqStwqnTRt+vJyYLM8uxJaMwM1V8Sr0Zgw=";
 
     fn claims(now: u64) -> WorkflowEntitlementClaims {
         WorkflowEntitlementClaims {
@@ -256,11 +254,15 @@ mod tests {
         BTreeMap::from([
             (
                 "mty-workflow-2026-01".to_string(),
-                STANDARD.decode(CURRENT_PUBLIC_DER_B64).expect("current public der"),
+                STANDARD
+                    .decode(CURRENT_PUBLIC_DER_B64)
+                    .expect("current public der"),
             ),
             (
                 "mty-workflow-2025-12".to_string(),
-                STANDARD.decode(PREVIOUS_PUBLIC_DER_B64).expect("previous public der"),
+                STANDARD
+                    .decode(PREVIOUS_PUBLIC_DER_B64)
+                    .expect("previous public der"),
             ),
         ])
     }
@@ -318,7 +320,9 @@ mod tests {
             &claims(now),
             PREVIOUS_PRIVATE_DER_B64,
         );
-        assert!(verify_test_token(&wrong, 42).unwrap_err().contains("SIGNATURE"));
+        assert!(verify_test_token(&wrong, 42)
+            .unwrap_err()
+            .contains("SIGNATURE"));
 
         let unknown = sign_with("unknown", &claims(now), CURRENT_PRIVATE_DER_B64);
         assert!(verify_test_token(&unknown, 42)
@@ -345,7 +349,9 @@ mod tests {
             &wrong_audience,
             CURRENT_PRIVATE_DER_B64,
         );
-        assert!(verify_test_token(&token, 42).unwrap_err().contains("AUDIENCE"));
+        assert!(verify_test_token(&token, 42)
+            .unwrap_err()
+            .contains("AUDIENCE"));
 
         let mut wrong_product = claims(now);
         wrong_product.product = "doctor".to_string();
@@ -354,7 +360,9 @@ mod tests {
             &wrong_product,
             CURRENT_PRIVATE_DER_B64,
         );
-        assert!(verify_test_token(&token, 42).unwrap_err().contains("PRODUCT"));
+        assert!(verify_test_token(&token, 42)
+            .unwrap_err()
+            .contains("PRODUCT"));
     }
 
     #[test]
@@ -366,7 +374,9 @@ mod tests {
         expired.iat = now - 3600;
         let token = sign_with("mty-workflow-2026-01", &expired, CURRENT_PRIVATE_DER_B64);
         assert_eq!(
-            verify_test_token(&token, 42).expect("expired verified").status,
+            verify_test_token(&token, 42)
+                .expect("expired verified")
+                .status,
             "expired"
         );
 
@@ -408,7 +418,9 @@ mod tests {
         let mut overlong = claims(now);
         overlong.exp = now + MAX_LEASE_SECONDS + CLOCK_SKEW_SECONDS + 1;
         let token = sign_with("mty-workflow-2026-01", &overlong, CURRENT_PRIVATE_DER_B64);
-        assert!(verify_test_token(&token, 42).unwrap_err().contains("DURATION"));
+        assert!(verify_test_token(&token, 42)
+            .unwrap_err()
+            .contains("DURATION"));
     }
 
     #[test]

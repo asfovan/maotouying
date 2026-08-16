@@ -3,6 +3,7 @@ import {
   getPdfPageCount,
   readPdfPagesAsMarkdown,
   type DocumentReadResult,
+  type PdfPageReadCompleteness,
 } from "@/commands/documents"
 import { getLlmConfigForOcr } from "@/hooks/use-llm-config-for-ocr"
 import {
@@ -217,6 +218,7 @@ async function readPdfPageContent(
   startPage: number,
   endPage: number,
   totalPages: number,
+  completeness: PdfPageReadCompleteness,
   options: ToolExecutionOptions,
 ): Promise<string> {
   const fileName = getFileName(path)
@@ -250,6 +252,7 @@ async function readPdfPageContent(
         casePath,
         startPage,
         endPage,
+        completeness,
         signal: timeoutController.signal,
         onProgress: (progress) => updateStatus(progress.message),
       })
@@ -272,6 +275,7 @@ async function readPdfPageContent(
         casePath,
         startPage,
         endPage,
+        completeness: "best_effort",
         signal: options.signal,
       })
       result = {
@@ -382,6 +386,7 @@ async function executeReadFile(
         startPage,
         endPage,
         totalPages,
+        explicitPageRange ? "required" : "best_effort",
         {
           ...options,
           setOutcome: (outcome) => {

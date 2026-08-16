@@ -58,4 +58,34 @@ describe("document commands", () => {
       expect(Object.keys(payload).every((key) => !key.includes("_"))).toBe(true)
     }
   })
+
+  it("passes an explicit PDF page completeness contract to Rust", async () => {
+    mocks.invoke.mockResolvedValue({
+      markdown: "",
+      usedOcr: false,
+      complete: true,
+      warnings: [],
+    })
+
+    await readPdfPagesAsMarkdown("/cases/demo/a.pdf", undefined, {
+      startPage: 1,
+      endPage: 2,
+    })
+    await readPdfPagesAsMarkdown("/cases/demo/a.pdf", undefined, {
+      startPage: 3,
+      endPage: 4,
+      completeness: "required",
+    })
+
+    expect(mocks.invoke).toHaveBeenNthCalledWith(
+      1,
+      "read_pdf_pages_as_markdown",
+      expect.objectContaining({ completeness: "best_effort" }),
+    )
+    expect(mocks.invoke).toHaveBeenNthCalledWith(
+      2,
+      "read_pdf_pages_as_markdown",
+      expect.objectContaining({ completeness: "required" }),
+    )
+  })
 })

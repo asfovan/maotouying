@@ -56,7 +56,8 @@ const DOCUMENT_ORGANIZATION_OUTPUT_SAFETY_RATIO = 0.65
 const DOCUMENT_ORGANIZATION_CONCURRENCY = 3
 const DOCUMENT_ORGANIZATION_IDLE_TIMEOUT_MS = 5 * 60 * 1000
 const ORGANIZED_DRAFT_SCHEMA_VERSION = 1
-const ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-08-02-long-document-1"
+const ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-08-16-pdf-boundary-2"
+const LEGACY_ORGANIZED_DRAFT_EXTRACTOR_VERSION = "maotouying-organizer-2026-08-02-long-document-1"
 
 interface OrganizedDraftMetadata {
   schemaVersion: number
@@ -135,10 +136,15 @@ function organizedDraftMatchesSource(
   sourceRelativePath: string,
   sourceFingerprint: FileFingerprint,
 ): boolean {
+  const extractorVersionMatches = metadata?.extractorVersion === ORGANIZED_DRAFT_EXTRACTOR_VERSION
+    || (
+      metadata?.extractorVersion === LEGACY_ORGANIZED_DRAFT_EXTRACTOR_VERSION
+      && getDocumentReadExtension(sourceRelativePath) !== "pdf"
+    )
   return Boolean(
     metadata
     && metadata.schemaVersion === ORGANIZED_DRAFT_SCHEMA_VERSION
-    && metadata.extractorVersion === ORGANIZED_DRAFT_EXTRACTOR_VERSION
+    && extractorVersionMatches
     && metadata.sourceRelativePath === sourceRelativePath
     && metadata.sourceFingerprint
     && fingerprintsEqual(metadata.sourceFingerprint, sourceFingerprint),

@@ -339,80 +339,80 @@ pub async fn start_llm_stream(
             Ok(())
         } else {
             async {
-            let client = llm_http_client()?;
-            let mut request_builder = client
-                .post(&request_url)
-                .headers(headers)
-                .json(&request_body);
-            if let Some(timeout_ms) = request_timeout_ms {
-                request_builder = request_builder.timeout(Duration::from_millis(timeout_ms));
-            }
-            let mut response = wait_for_llm_io(
-                request_builder.send(),
-                request_idle_timeout,
-                LlmWaitStage::ResponseStart,
-            )
-            .await?;
-
-            if !response.status().is_success() {
-                let status = response.status();
-                let status_text = status.canonical_reason().unwrap_or("Unknown Status");
-                let body_result = read_response_body(
-                    &mut response,
+                let client = llm_http_client()?;
+                let mut request_builder = client
+                    .post(&request_url)
+                    .headers(headers)
+                    .json(&request_body);
+                if let Some(timeout_ms) = request_timeout_ms {
+                    request_builder = request_builder.timeout(Duration::from_millis(timeout_ms));
+                }
+                let mut response = wait_for_llm_io(
+                    request_builder.send(),
                     request_idle_timeout,
-                    LLM_ERROR_BODY_MAX_BYTES,
-                )
-                .await;
-                let body = body_result
-                    .as_ref()
-                    .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
-                    .unwrap_or_default();
-                let detail = if body.trim().is_empty() {
-                    match body_result {
-                        Ok(_) => format!("HTTP {}: {}", status.as_u16(), status_text),
-                        Err(error) => format!(
-                            "HTTP {}: {} — 响应体读取失败：{}",
-                            status.as_u16(),
-                            status_text,
-                            error
-                        ),
-                    }
-                } else {
-                    format!("HTTP {}: {} — {}", status.as_u16(), status_text, body)
-                };
-                emit_error(&window_for_task, &request_id_for_task, detail);
-                return Ok(());
-            }
-
-            let content_type = response
-                .headers()
-                .get(CONTENT_TYPE)
-                .and_then(|value| value.to_str().ok())
-                .unwrap_or("")
-                .to_string();
-
-            emit_meta(&window_for_task, &request_id_for_task, content_type.clone());
-
-            loop {
-                let chunk = wait_for_llm_io(
-                    response.chunk(),
-                    request_idle_timeout,
-                    LlmWaitStage::ResponseChunk,
+                    LlmWaitStage::ResponseStart,
                 )
                 .await?;
 
-                match chunk {
-                    Some(bytes) => {
-                        if !bytes.is_empty() {
-                            emit_chunk(&window_for_task, &request_id_for_task, bytes.to_vec());
+                if !response.status().is_success() {
+                    let status = response.status();
+                    let status_text = status.canonical_reason().unwrap_or("Unknown Status");
+                    let body_result = read_response_body(
+                        &mut response,
+                        request_idle_timeout,
+                        LLM_ERROR_BODY_MAX_BYTES,
+                    )
+                    .await;
+                    let body = body_result
+                        .as_ref()
+                        .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+                        .unwrap_or_default();
+                    let detail = if body.trim().is_empty() {
+                        match body_result {
+                            Ok(_) => format!("HTTP {}: {}", status.as_u16(), status_text),
+                            Err(error) => format!(
+                                "HTTP {}: {} — 响应体读取失败：{}",
+                                status.as_u16(),
+                                status_text,
+                                error
+                            ),
+                        }
+                    } else {
+                        format!("HTTP {}: {} — {}", status.as_u16(), status_text, body)
+                    };
+                    emit_error(&window_for_task, &request_id_for_task, detail);
+                    return Ok(());
+                }
+
+                let content_type = response
+                    .headers()
+                    .get(CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .unwrap_or("")
+                    .to_string();
+
+                emit_meta(&window_for_task, &request_id_for_task, content_type.clone());
+
+                loop {
+                    let chunk = wait_for_llm_io(
+                        response.chunk(),
+                        request_idle_timeout,
+                        LlmWaitStage::ResponseChunk,
+                    )
+                    .await?;
+
+                    match chunk {
+                        Some(bytes) => {
+                            if !bytes.is_empty() {
+                                emit_chunk(&window_for_task, &request_id_for_task, bytes.to_vec());
+                            }
+                        }
+                        None => {
+                            emit_done(&window_for_task, &request_id_for_task);
+                            return Ok(());
                         }
                     }
-                    None => {
-                        emit_done(&window_for_task, &request_id_for_task);
-                        return Ok(());
-                    }
                 }
-            }
             }
             .await
         };

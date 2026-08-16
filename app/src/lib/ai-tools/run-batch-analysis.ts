@@ -50,6 +50,7 @@ import {
 import { pageRangesExcluding, type ToolOutcome, type ToolPageRange } from "@/lib/ai-tool-outcome"
 
 const BATCH_SCHEMA_VERSION = 2
+const PDF_READ_CONTRACT_VERSION = "maotouying-pdf-boundary-2"
 const BATCH_MAX_MANIFEST_ENTRIES = 5_000
 const BATCH_DEFAULT_FILES_PER_RUN = 20
 const BATCH_MAX_FILES_PER_RUN = 50
@@ -138,6 +139,7 @@ interface TextRangeAnalysisProgress {
 
 interface BatchCheckpoint {
   schemaVersion: number
+  pdfReadContractVersion?: string
   taskId: string
   casePath: string
   scopePath: string
@@ -747,6 +749,7 @@ async function analyzeLargePdf(
       casePath: checkpoint.casePath,
       startPage,
       endPage,
+      completeness: "required",
       signal,
       onProgress: (readProgress) => onProgress?.({
         message: `${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页：${readProgress.message}`,
@@ -1194,6 +1197,7 @@ async function createFolderSkillCheckpoint(
   const now = new Date().toISOString()
   return {
     schemaVersion: BATCH_SCHEMA_VERSION,
+    pdfReadContractVersion: PDF_READ_CONTRACT_VERSION,
     taskId: createTaskId(),
     casePath: normalizePath(resolvePath(plan.casePath)),
     scopePath: normalizePath(resolvePath(plan.targetDirectory)),
@@ -1336,6 +1340,7 @@ async function createCheckpoint(
   const now = new Date().toISOString()
   return {
     schemaVersion: BATCH_SCHEMA_VERSION,
+    pdfReadContractVersion: PDF_READ_CONTRACT_VERSION,
     taskId: createTaskId(),
     casePath: normalizePath(canonicalCasePath),
     scopePath: normalizePath(scopePath),
@@ -1490,6 +1495,7 @@ async function loadCheckpoint(
   checkpoint.scopePath = safeScopeRelative
     ? resolvePath(checkpoint.scopePath)
     : checkpoint.casePath
+  const pdfReadContractChanged = checkpoint.pdfReadContractVersion !== PDF_READ_CONTRACT_VERSION
   const fingerprintQueue = new PQueue({ concurrency: 4 })
   await Promise.all(checkpoint.files.map((file) => fingerprintQueue.add(async () => {
     throwIfAborted(signal)
@@ -1516,9 +1522,11 @@ async function loadCheckpoint(
       const currentFingerprint = await getFileFingerprint(safePath)
       throwIfAborted(signal)
       const sourceChanged = !fingerprintsEqual(file.fingerprint, currentFingerprint)
+      const pdfReadContractInvalid = pdfReadContractChanged
+        && getFileExtension(safePath) === "pdf"
       file.fingerprint = currentFingerprint
       file.sizeBytes = currentFingerprint.sizeBytes
-      if (sourceChanged) {
+      if (sourceChanged || pdfReadContractInvalid) {
         delete file.pdfPageAnalysis
         delete file.textRangeAnalysis
       }
@@ -1527,6 +1535,7 @@ async function loadCheckpoint(
       }
       if (
         sourceChanged
+        || pdfReadContractInvalid
         || file.status === "processing"
         || (retryFailed && file.status === "failed")
       ) {
@@ -1551,6 +1560,7 @@ async function loadCheckpoint(
       file.error = normalizeString(message) || "文件重新校验失败。"
     }
   })))
+  checkpoint.pdfReadContractVersion = PDF_READ_CONTRACT_VERSION
   delete checkpoint.finalResult
   checkpoint.status = "pending"
   return checkpoint

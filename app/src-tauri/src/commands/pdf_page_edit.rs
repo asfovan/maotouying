@@ -16,13 +16,6 @@ pub enum PdfPageLabelAlignment {
 pub enum PdfPageLabelPosition {
     Top,
     Bottom,
-    /// Vertically centred **inside** the original page, without growing it.
-    ///
-    /// `Top`/`Bottom` add a blank band outside the page content, which an OCR
-    /// provider that crops to the content region will discard along with the
-    /// marker. A centred label cannot be cropped away, at the cost of sitting
-    /// over one line of body text.
-    Middle,
 }
 
 pub fn add_pdf_page_labels(
@@ -53,15 +46,8 @@ pub fn add_pdf_page_labels(
 
     for (page_id, label) in labels {
         ensure_page_font_resource(document, *page_id, font_id, font_name)?;
-        // Middle keeps the page geometry untouched; the others add a band.
-        let (left, bottom, right, original_top) = match position {
-            PdfPageLabelPosition::Middle => get_page_media_box(document, *page_id)?,
-            _ => {
-                let (left, bottom, right, original_top, _) =
-                    expand_page_for_label(document, *page_id, band_height)?;
-                (left, bottom, right, original_top)
-            }
-        };
+        let (left, bottom, right, original_top, _) =
+            expand_page_for_label(document, *page_id, band_height)?;
         let x = match alignment {
             PdfPageLabelAlignment::Left { margin } => left + margin.max(0.0),
             PdfPageLabelAlignment::Center => {
@@ -73,40 +59,9 @@ pub fn add_pdf_page_labels(
         let y = match position {
             PdfPageLabelPosition::Top => original_top + baseline_offset,
             PdfPageLabelPosition::Bottom => bottom + baseline_offset,
-            PdfPageLabelPosition::Middle => bottom + (original_top - bottom) / 2.0,
-        };
-        // Inside the page the marker can collide with body text and become
-        // unreadable to OCR. A white plate behind it keeps it legible; the
-        // bands added outside the page need no plate.
-        let plate_operations = match position {
-            PdfPageLabelPosition::Middle => {
-                let label_width = estimate_page_label_width(label, font_size);
-                let padding = font_size * 0.4;
-                vec![
-                    Operation::new("q", vec![]),
-                    Operation::new(
-                        "rg",
-                        vec![Object::Real(1.0), Object::Real(1.0), Object::Real(1.0)],
-                    ),
-                    Operation::new(
-                        "re",
-                        vec![
-                            Object::Real((x - padding) as f32),
-                            Object::Real((y - padding) as f32),
-                            Object::Real((label_width + padding * 2.0) as f32),
-                            Object::Real((font_size + padding * 2.0) as f32),
-                        ],
-                    ),
-                    Operation::new("f", vec![]),
-                    Operation::new("Q", vec![]),
-                ]
-            }
-            _ => Vec::new(),
         };
         let label_content = Content {
-            operations: plate_operations
-                .into_iter()
-                .chain(vec![
+            operations: vec![
                 Operation::new("BT", vec![]),
                 Operation::new(
                     "Tf",
@@ -118,8 +73,7 @@ pub fn add_pdf_page_labels(
                 Operation::new("Td", vec![Object::Real(x as f32), Object::Real(y as f32)]),
                 Operation::new("Tj", vec![Object::string_literal(label.as_str())]),
                 Operation::new("ET", vec![]),
-                ])
-                .collect::<Vec<_>>(),
+            ],
         }
         .encode()
         .map_err(|error| format!("FILE_IO: 生成 PDF 页面标记内容失败：{}", error))?;

@@ -106,7 +106,9 @@ pub async fn account_api_request(request: AccountApiRequest) -> Result<AccountAp
     let method = parse_method(&request.method)?;
     let headers = build_headers(request.headers)?;
     let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_millis(timeout_ms.min(MAX_CONNECT_TIMEOUT_MS)))
+        .connect_timeout(Duration::from_millis(
+            timeout_ms.min(MAX_CONNECT_TIMEOUT_MS),
+        ))
         .timeout(Duration::from_millis(timeout_ms))
         .build()
         .map_err(|error| {
