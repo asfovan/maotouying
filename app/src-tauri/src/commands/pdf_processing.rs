@@ -862,6 +862,25 @@ where
         PdfPageLabelAlignment::Center,
         b"MtyOcrF2",
     )?;
+    // FIX-OCR-1 variant A. The top and bottom carriers live in blank bands
+    // added outside the page, which a provider that crops to the content region
+    // discards. A third carrier inside the page cannot be cropped away, so if
+    // this one is also missing from the response, cropping is ruled out and the
+    // stamped vector text is simply invisible to the provider's OCR.
+    add_pdf_page_labels(
+        &mut document,
+        &labels,
+        OCR_PAGE_HEADER_HEIGHT,
+        OCR_PAGE_HEADER_FONT_SIZE,
+        OCR_PAGE_HEADER_BASELINE_OFFSET,
+        PdfPageLabelPosition::Middle,
+        // Left margin rather than centred: mid-height survives any content
+        // crop, and hugging the edge keeps the white plate off the body text.
+        PdfPageLabelAlignment::Left {
+            margin: OCR_PAGE_HEADER_LEFT_MARGIN,
+        },
+        b"MtyOcrF3",
+    )?;
 
     let pages_to_delete = source_pages
         .keys()
