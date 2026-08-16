@@ -28,8 +28,10 @@ import {
   isNativeParseExtension,
   normalizeExtractedDocumentText,
 } from "@/lib/document-read-strategy"
+import { isOcrPreprocessingCasePathAllowed } from "@/lib/case-folders"
 import {
   getFileExtension,
+  getFileName,
   joinPath,
   normalizePath,
   normalizePathForComparison,
@@ -135,6 +137,11 @@ export interface OcrDirectoryStats {
   cachedFiles: number
   staleCacheFiles: number
   durationMs: number
+}
+
+export interface OcrCacheTarget {
+  kind: "file" | "directory"
+  path: string
 }
 
 export interface EnsureSharedOcrTextOptions {
@@ -686,25 +693,37 @@ function isPathWithinDirectory(directoryPath: string, targetPath: string): boole
   return relativePathForComparison(directoryPath, targetPath) !== null
 }
 
+function isPathWithinTarget(target: OcrCacheTarget, candidatePath: string): boolean {
+  return target.kind === "directory"
+    ? isPathWithinDirectory(target.path, candidatePath)
+    : normalizePathForComparison(target.path) === normalizePathForComparison(candidatePath)
+}
+
+function isOcrPreprocessingAbsolutePathAllowed(casePath: string, absolutePath: string): boolean {
+  return isOcrPreprocessingCasePathAllowed(relativePathForComparison(casePath, absolutePath))
+}
+
 async function listGlobalOcrCacheEntries(casePath: string): Promise<GlobalOcrCacheEntry[]> {
   return listOcrCacheEntries(casePath)
 }
 
-async function listGlobalOcrCacheEntriesForDirectory(
+async function listGlobalOcrCacheEntriesForTarget(
   casePath: string,
-  absoluteTargetDir: string,
+  target: OcrCacheTarget,
 ): Promise<GlobalOcrCacheEntry[]> {
+  assertCaseRelativePath(casePath, target.path)
   const entries = await listGlobalOcrCacheEntries(casePath)
   return entries.filter((entry) =>
-    isPathWithinDirectory(absoluteTargetDir, entry.absoluteSourcePath),
+    isPathWithinTarget(target, entry.absoluteSourcePath)
+      && isOcrPreprocessingAbsolutePathAllowed(casePath, entry.absoluteSourcePath),
   )
 }
 
-async function listPdfProcessingCheckpointEntriesForDirectory(
+async function listPdfProcessingCheckpointEntriesForTarget(
   casePath: string,
-  absoluteTargetDir: string,
+  target: OcrCacheTarget,
 ): Promise<PdfProcessingCheckpointEntry[]> {
-  assertCaseRelativePath(casePath, absoluteTargetDir)
+  assertCaseRelativePath(casePath, target.path)
   const checkpointRoot = joinPath(casePath, ".zhenguo", "pdf-processing")
   // fileExists is false for directories by contract; probing the root with it
   // hid every checkpoint from both the count and the clear.
@@ -725,7 +744,10 @@ async function listPdfProcessingCheckpointEntriesForDirectory(
     }
     const relativeSourcePath = normalizePath(relativeCheckpointPath.slice(0, -".json".length))
     const absoluteSourcePath = joinPath(casePath, relativeSourcePath)
-    if (!isPathWithinDirectory(absoluteTargetDir, absoluteSourcePath)) return []
+    if (
+      !isPathWithinTarget(target, absoluteSourcePath)
+      || !isOcrPreprocessingAbsolutePathAllowed(casePath, absoluteSourcePath)
+    ) return []
     return [{
       absoluteCheckpointPath: node.path,
       relativeSourcePath,
@@ -734,20 +756,30 @@ async function listPdfProcessingCheckpointEntriesForDirectory(
   })
 }
 
-export async function getGlobalOcrCacheClearSummaryForDirectory(
+export async function getGlobalOcrCacheClearSummaryForTarget(
   casePath: string,
-  absoluteTargetDir: string,
+  target: OcrCacheTarget,
 ): Promise<GlobalOcrCacheClearSummary> {
-  assertCaseRelativePath(casePath, absoluteTargetDir)
+  assertCaseRelativePath(casePath, target.path)
   const [textEntries, checkpointEntries] = await Promise.all([
-    listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir),
-    listPdfProcessingCheckpointEntriesForDirectory(casePath, absoluteTargetDir),
+    listGlobalOcrCacheEntriesForTarget(casePath, target),
+    listPdfProcessingCheckpointEntriesForTarget(casePath, target),
   ])
   return {
     textCacheCount: textEntries.length,
     checkpointCount: checkpointEntries.length,
     totalCount: textEntries.length + checkpointEntries.length,
   }
+}
+
+export async function getGlobalOcrCacheClearSummaryForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<GlobalOcrCacheClearSummary> {
+  return getGlobalOcrCacheClearSummaryForTarget(casePath, {
+    kind: "directory",
+    path: absoluteTargetDir,
+  })
 }
 
 export async function countGlobalOcrCacheEntriesForDirectory(
@@ -757,21 +789,18 @@ export async function countGlobalOcrCacheEntriesForDirectory(
   return (await getGlobalOcrCacheClearSummaryForDirectory(casePath, absoluteTargetDir)).totalCount
 }
 
-/**
- * 按缓存条目清除目录范围内全部正文与元数据，包括旧 backend、失效指纹和孤儿文件。
- */
-export async function clearGlobalOcrCacheForDirectory(
+export async function clearGlobalOcrCacheForTarget(
   casePath: string,
-  absoluteTargetDir: string,
+  target: OcrCacheTarget,
 ): Promise<{
   deletedCount: number
   textCacheDeletedCount: number
   checkpointDeletedCount: number
 }> {
-  assertCaseRelativePath(casePath, absoluteTargetDir)
+  assertCaseRelativePath(casePath, target.path)
   const [entries, checkpointEntries] = await Promise.all([
-    listGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir),
-    listPdfProcessingCheckpointEntriesForDirectory(casePath, absoluteTargetDir),
+    listGlobalOcrCacheEntriesForTarget(casePath, target),
+    listPdfProcessingCheckpointEntriesForTarget(casePath, target),
   ])
 
   for (const entry of entries) {
@@ -797,14 +826,33 @@ export async function clearGlobalOcrCacheForDirectory(
   }
 }
 
-async function listInvalidGlobalOcrCacheEntriesForDirectory(
+/**
+ * 按缓存条目清除目录范围内全部正文与元数据，包括旧 backend、失效指纹和孤儿文件。
+ */
+export async function clearGlobalOcrCacheForDirectory(
   casePath: string,
   absoluteTargetDir: string,
+): Promise<{
+  deletedCount: number
+  textCacheDeletedCount: number
+  checkpointDeletedCount: number
+}> {
+  return clearGlobalOcrCacheForTarget(casePath, {
+    kind: "directory",
+    path: absoluteTargetDir,
+  })
+}
+
+async function listInvalidGlobalOcrCacheEntriesForTarget(
+  casePath: string,
+  target: OcrCacheTarget,
 ): Promise<GlobalOcrCacheEntry[]> {
+  assertCaseRelativePath(casePath, target.path)
   const entries = await listGlobalOcrCacheEntries(casePath)
   const scopedEntries = entries.filter((entry) =>
     entry.absoluteCachePath !== null
-      && isPathWithinDirectory(absoluteTargetDir, entry.absoluteSourcePath),
+      && isPathWithinTarget(target, entry.absoluteSourcePath)
+      && isOcrPreprocessingAbsolutePathAllowed(casePath, entry.absoluteSourcePath),
   )
   const invalidEntries = await Promise.all(
     scopedEntries.map(async (entry) =>
@@ -815,15 +863,11 @@ async function listInvalidGlobalOcrCacheEntriesForDirectory(
   return invalidEntries.filter((entry): entry is GlobalOcrCacheEntry => entry !== null)
 }
 
-/**
- * 清除目录内所有无效 OCR 缓存。
- * 无效缓存指其源文件已不存在，但缓存文件仍残留。
- */
-export async function clearInvalidGlobalOcrCacheForDirectory(
+export async function clearInvalidGlobalOcrCacheForTarget(
   casePath: string,
-  absoluteTargetDir: string,
+  target: OcrCacheTarget,
 ): Promise<{ deletedCount: number }> {
-  const invalidEntries = await listInvalidGlobalOcrCacheEntriesForDirectory(casePath, absoluteTargetDir)
+  const invalidEntries = await listInvalidGlobalOcrCacheEntriesForTarget(casePath, target)
 
   for (const entry of invalidEntries) {
     if (entry.absoluteCachePath) {
@@ -837,16 +881,39 @@ export async function clearInvalidGlobalOcrCacheForDirectory(
   return { deletedCount: invalidEntries.length }
 }
 
+/**
+ * 清除目录内所有无效 OCR 缓存。
+ * 无效缓存指其源文件已不存在，但缓存文件仍残留。
+ */
+export async function clearInvalidGlobalOcrCacheForDirectory(
+  casePath: string,
+  absoluteTargetDir: string,
+): Promise<{ deletedCount: number }> {
+  return clearInvalidGlobalOcrCacheForTarget(casePath, {
+    kind: "directory",
+    path: absoluteTargetDir,
+  })
+}
+
 export async function listOcrCandidates(
   targetDir: string,
   casePath: string,
   signal?: AbortSignal,
 ): Promise<OcrFileEntry[]> {
+  assertCaseRelativePath(casePath, targetDir)
+  if (!isOcrPreprocessingAbsolutePathAllowed(casePath, targetDir)) {
+    return []
+  }
+
   const entries = flattenFileTree(await awaitWithAbort(listDirectory(targetDir), signal))
   throwIfAborted(signal)
 
   return entries
-    .filter((entry) => !entry.is_dir && isOcrSupportedFile(entry.path))
+    .filter((entry) =>
+      !entry.is_dir
+        && isOcrSupportedFile(entry.path)
+        && isOcrPreprocessingAbsolutePathAllowed(casePath, entry.path),
+    )
     .map((entry) => ({
       absolutePath: entry.path,
       relativePath: assertCaseRelativePath(casePath, entry.path),
@@ -854,6 +921,34 @@ export async function listOcrCandidates(
       sizeBytes: entry.size ?? 0,
     }))
     .sort((left, right) => left.relativePath.localeCompare(right.relativePath, "zh-CN"))
+}
+
+export async function listOcrCandidatesForTarget(
+  target: OcrCacheTarget,
+  casePath: string,
+  signal?: AbortSignal,
+): Promise<OcrFileEntry[]> {
+  if (target.kind === "directory") {
+    return listOcrCandidates(target.path, casePath, signal)
+  }
+
+  throwIfAborted(signal)
+  const relativeFilePath = assertCaseRelativePath(casePath, target.path)
+  if (
+    !isOcrPreprocessingCasePathAllowed(relativeFilePath)
+    || !isOcrSupportedFile(target.path)
+    || !(await awaitWithAbort(fileExists(target.path), signal))
+  ) {
+    return []
+  }
+  throwIfAborted(signal)
+
+  return [{
+    absolutePath: target.path,
+    relativePath: relativeFilePath,
+    name: getFileName(target.path),
+    sizeBytes: 0,
+  }]
 }
 
 export async function filterUncachedFiles(
@@ -880,20 +975,67 @@ export async function getOcrDirectoryStats(
   casePath: string,
   ocrConfig?: OcrAvailabilityConfig,
 ): Promise<OcrDirectoryStats> {
-  return scanOcrDirectoryStats(
-    casePath,
-    targetDir,
-    getOcrCacheExpectation(ocrConfig),
-  )
+  const relativeTargetPath = assertCaseRelativePath(casePath, targetDir)
+  if (relativeTargetPath && isOcrPreprocessingCasePathAllowed(relativeTargetPath)) {
+    return scanOcrDirectoryStats(
+      casePath,
+      targetDir,
+      getOcrCacheExpectation(ocrConfig),
+    )
+  }
+
+  const startedAt = Date.now()
+  const target: OcrCacheTarget = { kind: "directory", path: targetDir }
+  const candidates = await listOcrCandidates(targetDir, casePath)
+  const [incrementalCandidates, invalidEntries] = await Promise.all([
+    candidates.length > 0
+      ? filterUncachedFiles(candidates, casePath, ocrConfig)
+      : Promise.resolve([]),
+    listInvalidGlobalOcrCacheEntriesForTarget(casePath, target),
+  ])
+
+  return {
+    totalFiles: candidates.length,
+    incrementalFiles: incrementalCandidates.length,
+    cachedFiles: candidates.length - incrementalCandidates.length,
+    staleCacheFiles: invalidEntries.length,
+    durationMs: Date.now() - startedAt,
+  }
 }
 
-export async function runOcrCache(
+export async function getOcrTargetStats(
+  target: OcrCacheTarget,
   casePath: string,
-  targetDir: string,
+  ocrConfig?: OcrAvailabilityConfig,
+): Promise<OcrDirectoryStats> {
+  if (target.kind === "directory") {
+    return getOcrDirectoryStats(target.path, casePath, ocrConfig)
+  }
+
+  const startedAt = Date.now()
+  const candidates = await listOcrCandidatesForTarget(target, casePath)
+  const [incrementalCandidates, invalidEntries] = await Promise.all([
+    candidates.length > 0
+      ? filterUncachedFiles(candidates, casePath, ocrConfig)
+      : Promise.resolve([]),
+    listInvalidGlobalOcrCacheEntriesForTarget(casePath, target),
+  ])
+
+  return {
+    totalFiles: candidates.length,
+    incrementalFiles: incrementalCandidates.length,
+    cachedFiles: candidates.length - incrementalCandidates.length,
+    staleCacheFiles: invalidEntries.length,
+    durationMs: Date.now() - startedAt,
+  }
+}
+
+async function runOcrCandidates(
+  casePath: string,
+  candidates: OcrFileEntry[],
   ocrConfig: OcrAvailabilityConfig,
   options: OcrRunOptions,
 ): Promise<{ succeededCount: number; failures: OcrRunProgress["failures"] }> {
-  const candidates = await listOcrCandidates(targetDir, casePath, options.signal)
   throwIfAborted(options.signal)
   const files =
     options.mode === "incremental"
@@ -977,4 +1119,24 @@ export async function runOcrCache(
   }
 
   return { succeededCount, failures }
+}
+
+export async function runOcrCache(
+  casePath: string,
+  targetDir: string,
+  ocrConfig: OcrAvailabilityConfig,
+  options: OcrRunOptions,
+): Promise<{ succeededCount: number; failures: OcrRunProgress["failures"] }> {
+  const candidates = await listOcrCandidates(targetDir, casePath, options.signal)
+  return runOcrCandidates(casePath, candidates, ocrConfig, options)
+}
+
+export async function runOcrCacheForTarget(
+  casePath: string,
+  target: OcrCacheTarget,
+  ocrConfig: OcrAvailabilityConfig,
+  options: OcrRunOptions,
+): Promise<{ succeededCount: number; failures: OcrRunProgress["failures"] }> {
+  const candidates = await listOcrCandidatesForTarget(target, casePath, options.signal)
+  return runOcrCandidates(casePath, candidates, ocrConfig, options)
 }

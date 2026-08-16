@@ -1,4 +1,4 @@
-import { FileText } from "lucide-react"
+import { ExternalLink, FileText } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
@@ -73,17 +73,27 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
       title={result?.mode === "overwrite_draft" ? "已覆盖草稿" : "已生成草稿"}
       headerMeta={<Badge variant="success" size="xs">{formatBytes(result?.bytesWritten)}</Badge>}
       subtitle={result?.summary}
-      actions={targetPath ? (
-        <Button type="button" variant="outline" size="sm" onClick={() => openFileTab(targetPath)}>
-          打开
-        </Button>
-      ) : null}
     >
-      <ChatFileRef
-        path={displayPath}
-        showFullPath
-        onOpen={targetPath ? () => openFileTab(targetPath) : undefined}
-      />
+      <div className="inline-flex max-w-full items-center gap-1.5">
+        <ChatFileRef
+          path={displayPath}
+          showFullPath
+          showTooltip={false}
+          className="min-w-0"
+        />
+        {targetPath ? (
+          <Button
+            unstyled
+            type="button"
+            variant="ghost"
+            onClick={() => openFileTab(targetPath)}
+            tooltip="新窗口打开"
+            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
+          >
+            <ExternalLink className="size-3.5" />
+          </Button>
+        ) : null}
+      </div>
     </ChatResultCard>
   )
 }

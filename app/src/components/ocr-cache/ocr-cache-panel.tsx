@@ -38,6 +38,7 @@ import { ScrollArea } from "@/components/ui/scroll-area"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
+import { isOcrPreprocessingCasePathAllowed } from "@/lib/case-folders"
 import { basename, joinPath, relativePath } from "@/lib/path-utils"
 import {
   getActiveSharedOcrBackgroundReads,
@@ -73,9 +74,10 @@ interface DirectoryTreeNode {
   children: DirectoryTreeNode[]
 }
 
-function buildTargetDirLabel(casePath: string, targetDir: string) {
-  const pathLabel = relativePath(casePath, targetDir)
-  return pathLabel ? `${pathLabel}/` : "案件根目录"
+function buildTargetLabel(casePath: string, target: { kind: "file" | "directory"; path: string }) {
+  const pathLabel = relativePath(casePath, target.path)
+  if (!pathLabel) return "案件根目录"
+  return target.kind === "directory" ? `${pathLabel}/` : pathLabel
 }
 
 function collectDirectoryGroups(nodes: FileNode[]): DirectoryGroup[] {
@@ -107,6 +109,29 @@ function buildDirectoryTree(casePath: string, nodes: FileNode[]): DirectoryTreeN
 
 function collectDirectoryValues(nodes: DirectoryTreeNode[]): string[] {
   return nodes.flatMap((node) => [node.path, ...collectDirectoryValues(node.children)])
+}
+
+function collectFileValues(nodes: FileNode[]): string[] {
+  return nodes.flatMap((node) => (
+    node.is_dir
+      ? collectFileValues(node.children ?? [])
+      : [node.path]
+  ))
+}
+
+function filterOcrPreprocessingNodes(casePath: string, nodes: FileNode[]): FileNode[] {
+  return nodes.flatMap((node) => {
+    if (!isOcrPreprocessingCasePathAllowed(relativePath(casePath, node.path))) {
+      return []
+    }
+    if (!node.children?.length) {
+      return [node]
+    }
+    return [{
+      ...node,
+      children: filterOcrPreprocessingNodes(casePath, node.children),
+    }]
+  })
 }
 
 function findAncestorKeys(nodes: DirectoryTreeNode[], targetPath: string): string[] {
@@ -261,7 +286,7 @@ export function OcrCachePanel() {
   const ocrConfigSignature = getOcrStatsConfigSignature(ocrAvailability.config)
 
   const phase = useOcrCacheStore((state) => state.phase)
-  const targetDir = useOcrCacheStore((state) => state.targetDir)
+  const target = useOcrCacheStore((state) => state.target)
   const progress = useOcrCacheStore((state) => state.progress)
   const executionError = useOcrCacheStore((state) => state.executionError)
   const cacheEntryCount = useOcrCacheStore((state) => state.cacheEntryCount)
@@ -271,10 +296,10 @@ export function OcrCachePanel() {
   const scanError = useOcrCacheStore((state) => state.scanError)
   const startedAt = useOcrCacheStore((state) => state.startedAt)
   const initializeForCase = useOcrCacheStore((state) => state.initializeForCase)
-  const setTargetDir = useOcrCacheStore((state) => state.setTargetDir)
-  const scanDir = useOcrCacheStore((state) => state.scanDir)
-  const clearCacheForDir = useOcrCacheStore((state) => state.clearCacheForDir)
-  const clearInvalidCacheForDir = useOcrCacheStore((state) => state.clearInvalidCacheForDir)
+  const setTarget = useOcrCacheStore((state) => state.setTarget)
+  const scanTarget = useOcrCacheStore((state) => state.scanTarget)
+  const clearCacheForTarget = useOcrCacheStore((state) => state.clearCacheForTarget)
+  const clearInvalidCacheForTarget = useOcrCacheStore((state) => state.clearInvalidCacheForTarget)
   const startOcr = useOcrCacheStore((state) => state.startOcr)
   const cancelOcr = useOcrCacheStore((state) => state.cancelOcr)
   const reset = useOcrCacheStore((state) => state.reset)
@@ -295,20 +320,34 @@ export function OcrCachePanel() {
   const activeBackgroundReads = casePath
     ? getActiveSharedOcrBackgroundReads(casePath)
     : []
-  const selectedTargetDir = casePath ? targetDir || casePath : ""
-  const directoryGroups = useMemo(() => collectDirectoryGroups(fileTree), [fileTree])
-  const directoryTree = useMemo(() => buildDirectoryTree(casePath, fileTree), [casePath, fileTree])
+  const selectedTargetKind = target?.kind ?? "directory"
+  const selectedTargetPath = casePath ? target?.path || casePath : ""
+  const eligibleFileTree = useMemo(
+    () => casePath ? filterOcrPreprocessingNodes(casePath, fileTree) : [],
+    [casePath, fileTree],
+  )
+  const directoryGroups = useMemo(() => collectDirectoryGroups(eligibleFileTree), [eligibleFileTree])
+  const directoryTree = useMemo(
+    () => buildDirectoryTree(casePath, eligibleFileTree),
+    [casePath, eligibleFileTree],
+  )
   const allDirectoryValues = useMemo(
     () => new Set(casePath ? [casePath, ...collectDirectoryValues(directoryTree)] : []),
     [casePath, directoryTree],
   )
-  const selectedRelativePath = casePath ? relativePath(casePath, selectedTargetDir) ?? "" : ""
+  const allFileValues = useMemo(() => new Set(collectFileValues(eligibleFileTree)), [eligibleFileTree])
+  const selectedRelativePath = casePath ? relativePath(casePath, selectedTargetPath) ?? "" : ""
+  const selectedTargetAllowed = casePath
+    ? isOcrPreprocessingCasePathAllowed(relativePath(casePath, selectedTargetPath))
+    : false
   const selectedSegments = selectedRelativePath.split("/").filter(Boolean)
   const selectedFirstLevelPath = selectedSegments[0] ? joinPath(casePath, selectedSegments[0]) : casePath
   const shortcutDirectoryLabel = selectedFirstLevelPath === casePath
     ? "全部"
     : `${basename(selectedFirstLevelPath)}/`
-  const targetDisplayLabel = casePath ? buildTargetDirLabel(casePath, selectedTargetDir) : ""
+  const targetDisplayLabel = casePath
+    ? buildTargetLabel(casePath, { kind: selectedTargetKind, path: selectedTargetPath })
+    : ""
   const effectiveProgress = progress ?? { done: 0, total: 0, currentFile: "", failures: [] }
   const totalFiles = statsSnapshot?.totalFiles ?? 0
   const cachedFiles = statsSnapshot?.cachedFiles ?? 0
@@ -344,42 +383,68 @@ export function OcrCachePanel() {
   useEffect(() => {
     if (
       !casePath
-      || !selectedTargetDir
+      || !selectedTargetPath
+      || !selectedTargetAllowed
       || isProcessing
-      || (fileTree.length > 0 && !allDirectoryValues.has(selectedTargetDir))
+      || (
+        fileTree.length > 0
+        && (selectedTargetKind === "directory"
+          ? !allDirectoryValues.has(selectedTargetPath)
+          : !allFileValues.has(selectedTargetPath))
+      )
     ) {
       return
     }
-    void scanDir(casePath, selectedTargetDir)
+    void scanTarget(casePath, { kind: selectedTargetKind, path: selectedTargetPath })
   }, [
     allDirectoryValues,
+    allFileValues,
     casePath,
     dataVersion,
     fileTree.length,
     isProcessing,
     ocrConfigSignature,
-    scanDir,
-    selectedTargetDir,
+    scanTarget,
+    selectedTargetKind,
+    selectedTargetPath,
+    selectedTargetAllowed,
   ])
 
   useEffect(() => {
     if (
       casePath
-      && fileTree.length > 0
       && !isProcessing
-      && selectedTargetDir
-      && !allDirectoryValues.has(selectedTargetDir)
+      && selectedTargetPath
+      && (
+        !selectedTargetAllowed
+        || (
+          fileTree.length > 0
+          && (selectedTargetKind === "directory"
+            ? !allDirectoryValues.has(selectedTargetPath)
+            : !allFileValues.has(selectedTargetPath))
+        )
+      )
     ) {
-      setTargetDir(casePath)
+      setTarget({ kind: "directory", path: casePath })
     }
-  }, [allDirectoryValues, casePath, fileTree.length, isProcessing, selectedTargetDir, setTargetDir])
+  }, [
+    allDirectoryValues,
+    allFileValues,
+    casePath,
+    fileTree.length,
+    isProcessing,
+    selectedTargetKind,
+    selectedTargetPath,
+    selectedTargetAllowed,
+    setTarget,
+  ])
 
   useEffect(() => {
     if (!directoryPickerOpen) return
     const expanded = new Set(directoryTree.map((node) => node.key))
-    for (const key of findAncestorKeys(directoryTree, selectedTargetDir)) expanded.add(key)
+    for (const key of findAncestorKeys(directoryTree, selectedTargetPath)) expanded.add(key)
     setExpandedDirectoryKeys(expanded)
-  }, [directoryPickerOpen, directoryTree, selectedTargetDir])
+  }, [directoryPickerOpen, directoryTree, selectedTargetPath])
 
   useEffect(() => {
     if (!isProcessing || !startedAt) return
@@ -402,11 +467,11 @@ export function OcrCachePanel() {
       return
     }
     if (isStatsBusy || !statsSnapshot) {
-      showToast("目录统计尚未完成，请稍候。", "info")
+      showToast("范围统计尚未完成，请稍候。", "info")
       return
     }
     if (totalFiles === 0) {
-      showToast("所选目录中没有可处理的 PDF、DOCX、JPG、JPEG 或 PNG 文件。", "error")
+      showToast("所选范围中没有可处理的 PDF、DOCX、JPG、JPEG 或 PNG 文件。", "error")
       return
     }
     if (mode === "incremental" && incrementalFiles === 0) {
@@ -423,7 +488,7 @@ export function OcrCachePanel() {
   async function handleClearCache() {
     setClearing("all")
     try {
-      const result = await clearCacheForDir(casePath)
+      const result = await clearCacheForTarget(casePath)
       setClearConfirmOpen(false)
       showToast(
         `已清除正文缓存 ${result.textCacheDeletedCount} 项、OCR 断点 ${result.checkpointDeletedCount} 项（共 ${result.deletedCount} 项）。`,
@@ -439,7 +504,7 @@ export function OcrCachePanel() {
   async function handleClearInvalidCache() {
     setClearing("invalid")
     try {
-      const result = await clearInvalidCacheForDir(casePath)
+      const result = await clearInvalidCacheForTarget(casePath)
       setClearInvalidConfirmOpen(false)
       showToast(`已清除 ${result.deletedCount} 个无效 OCR 缓存文件。`, "success")
     } catch (error) {
@@ -459,8 +524,9 @@ export function OcrCachePanel() {
   }
 
   function handleSelectDirectory(path: string) {
-    setTargetDir(path)
-    setDirectoryPickerOpen(false)
+    if (setTarget({ kind: "directory", path })) {
+      setDirectoryPickerOpen(false)
+    }
   }
 
   return (
@@ -518,7 +584,9 @@ export function OcrCachePanel() {
               onClick={() => handleSelectDirectory(casePath)}
               className={cn(
                 "flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition-colors hover:bg-[var(--skill-muted)]",
-                selectedTargetDir === casePath && "bg-[var(--skill-accent-soft)] text-[var(--skill-accent)]",
+                selectedTargetKind === "directory"
+                  && selectedTargetPath === casePath
+                  && "bg-[var(--skill-accent-soft)] text-[var(--skill-accent)]",
               )}
             >
               <Folder className="size-4 shrink-0 text-[var(--skill-muted-foreground)]" />
@@ -532,7 +600,7 @@ export function OcrCachePanel() {
                     node={node}
                     depth={0}
                     expandedKeys={expandedDirectoryKeys}
-                    selectedPath={selectedTargetDir}
+                    selectedPath={selectedTargetKind === "directory" ? selectedTargetPath : ""}
                     onToggle={toggleDirectoryExpanded}
                     onSelect={handleSelectDirectory}
                   />
@@ -571,7 +639,11 @@ export function OcrCachePanel() {
               variant="outline"
               size="sm"
               className="rounded-full border-[var(--skill-border)] bg-[var(--skill-card)] shadow-none"
-              onClick={() => void scanDir(casePath, selectedTargetDir, { force: true })}
+              onClick={() => void scanTarget(
+                casePath,
+                { kind: selectedTargetKind, path: selectedTargetPath },
+                { force: true },
+              )}
               disabled={isProcessing || isStatsBusy}
             >
               <RefreshCw className={cn("size-3.5", isStatsBusy && "animate-spin")} />
@@ -583,38 +655,42 @@ export function OcrCachePanel() {
         <section className="min-w-0 space-y-2">
           <div className="flex items-center gap-2 px-1">
             <span className="text-[10px] font-semibold tracking-[0.16em] text-[var(--skill-accent)]">STEP 1</span>
-            <h2 className="text-sm font-semibold">选择需要处理的目录</h2>
+            <h2 className="text-sm font-semibold">选择需要处理的范围</h2>
           </div>
-          <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
-            <Select
-              value={selectedFirstLevelPath}
-              onValueChange={(value) => value && setTargetDir(value)}
-              disabled={isProcessing}
-            >
-              <SelectTrigger className="h-8 w-28 rounded-full border-[var(--skill-border)] bg-transparent text-[12px] font-normal shadow-none">
-                <SelectValue placeholder="快捷目录">{shortcutDirectoryLabel}</SelectValue>
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={casePath} className="text-[12px] font-normal">全部</SelectItem>
-                {directoryGroups.map((group) => (
-                  <SelectItem key={group.value} value={group.value} className="text-[12px] font-normal">
-                    {group.label}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Button
-              type="button"
-              variant="outline"
-              className="h-8 w-28 rounded-full border-[var(--skill-border)] bg-transparent px-3 text-[12px] font-normal shadow-none"
-              onClick={() => setDirectoryPickerOpen(true)}
-              disabled={isProcessing}
-            >
-              选择更多目录
-            </Button>
-            <div className="flex min-w-0 flex-1 items-center text-[11px] text-[var(--skill-muted-foreground)]">
-              <span className="shrink-0">已选择：</span>
-              <span className="min-w-0 truncate text-[var(--skill-foreground)]">{targetDisplayLabel}</span>
+          <div className="flex min-w-0 flex-col gap-2">
+            <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-center">
+              <Select
+                value={selectedFirstLevelPath}
+                onValueChange={(value) => value && setTarget({ kind: "directory", path: value })}
+                disabled={isProcessing}
+              >
+                <SelectTrigger className="h-8 w-28 rounded-full border-[var(--skill-border)] bg-transparent text-[12px] font-normal shadow-none">
+                  <SelectValue placeholder="快捷目录">{shortcutDirectoryLabel}</SelectValue>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={casePath} className="text-[12px] font-normal">全部</SelectItem>
+                  {directoryGroups.map((group) => (
+                    <SelectItem key={group.value} value={group.value} className="text-[12px] font-normal">
+                      {group.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-8 w-28 rounded-full border-[var(--skill-border)] bg-transparent px-3 text-[12px] font-normal shadow-none"
+                onClick={() => setDirectoryPickerOpen(true)}
+                disabled={isProcessing}
+              >
+                选择更多目录
+              </Button>
+            </div>
+            <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-start gap-2 px-1 py-1">
+              <span className="text-xs font-normal leading-5 text-[var(--skill-muted-foreground)]">已选择：</span>
+              <span className="min-w-0 break-all text-xs font-normal leading-5 text-[var(--skill-foreground)]">
+                {targetDisplayLabel}
+              </span>
             </div>
           </div>
         </section>
@@ -661,11 +737,20 @@ export function OcrCachePanel() {
             <div className="flex min-w-0 gap-3">
               <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" />
               <div className="min-w-0">
-                <p className="text-sm font-medium">目录统计失败</p>
+                <p className="text-sm font-medium">范围统计失败</p>
                 <p className="mt-0.5 break-words text-xs text-[var(--skill-muted-foreground)]">{scanError}</p>
               </div>
             </div>
-            <Button type="button" variant="outline" size="sm" onClick={() => void scanDir(casePath, selectedTargetDir, { force: true })}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void scanTarget(
+                casePath,
+                { kind: selectedTargetKind, path: selectedTargetPath },
+                { force: true },
+              )}
+            >
               重试统计
             </Button>
           </section>
@@ -684,7 +769,7 @@ export function OcrCachePanel() {
                   <h2 className="text-sm font-semibold">
                     {isCancelling
                       ? "正在停止 OCR 任务"
-                      : effectiveProgress.detail || "正在整理当前目录"}
+                      : effectiveProgress.detail || "正在整理当前范围"}
                   </h2>
                   <TruncatedTextTooltip
                     text={effectiveProgress.currentFile || "正在准备文件列表…"}
@@ -753,11 +838,11 @@ export function OcrCachePanel() {
         </section>
 
         {phase === "done" ? (
-          <section className="flex items-start gap-3 rounded-[18px] border border-emerald-200 bg-emerald-50 px-4 py-3 text-emerald-950 dark:border-emerald-900/50 dark:bg-emerald-950/25 dark:text-emerald-100">
-            <CheckCircle2 className="mt-0.5 size-4 shrink-0" />
+          <section className="flex items-start gap-3 rounded-[18px] border border-dashed border-[var(--skill-border)] bg-transparent px-4 py-3">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             <div>
               <p className="text-sm font-medium">整理完成</p>
-              <p className="mt-0.5 text-xs opacity-80">成功 {successCount} 个，失败 {effectiveProgress.failures.length} 个。</p>
+              <p className="mt-0.5 text-xs text-[var(--skill-muted-foreground)]">成功 {successCount} 个，失败 {effectiveProgress.failures.length} 个。</p>
             </div>
           </section>
         ) : null}
@@ -779,7 +864,7 @@ export function OcrCachePanel() {
         ) : null}
 
         {effectiveProgress.failures.length > 0 ? (
-          <section className="rounded-[22px] border border-destructive/20 bg-[var(--skill-card)] p-4 shadow-[0_1px_2px_rgb(31_38_33_/_3%)]">
+          <section className="rounded-[22px] border border-dashed border-[var(--skill-border)] bg-transparent p-4">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-sm font-semibold">失败文件</h2>
@@ -787,10 +872,10 @@ export function OcrCachePanel() {
               </div>
               <Badge variant="destructive">{effectiveProgress.failures.length}</Badge>
             </div>
-            <ScrollArea className="mt-3 max-h-64">
-              <div className="space-y-2 pr-3">
+            <ScrollArea className="mt-3" viewportClassName="max-h-64">
+              <div className="divide-y divide-dashed divide-[var(--skill-border)] pr-3">
                 {effectiveProgress.failures.map((failure) => (
-                  <div key={`${failure.filePath}-${failure.message}`} className="rounded-xl bg-[var(--skill-muted)] px-3 py-2">
+                  <div key={`${failure.filePath}-${failure.message}`} className="py-2 first:pt-0 last:pb-0">
                     <div className="break-all text-xs font-medium">{failure.filePath}</div>
                     <div className="mt-1 break-words text-[11px] leading-5 text-[var(--skill-muted-foreground)]">{failure.message}</div>
                   </div>

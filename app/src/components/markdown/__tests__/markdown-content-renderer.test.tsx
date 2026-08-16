@@ -38,10 +38,19 @@ describe("MarkdownContentRenderer", () => {
     )
 
     // A full border on both the wrapper and every cell is what doubled the outline.
-    expect(html).toContain("overflow-hidden rounded-lg border")
+    expect(html).toContain("w-fit max-w-full overflow-hidden rounded-lg border")
     expect(html).toContain("border-b border-r")
     expect(html).toContain("last:border-r-0")
     expect(html).not.toMatch(/<t[hd] class="border /)
+  })
+
+  it("shrinks a narrow table frame to its columns instead of leaving blank space on the right", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer content={"| 字段 | 内容 |\n| --- | --- |\n| 法院 | 成都 |"} />,
+    )
+
+    expect(html).toContain("w-fit max-w-full")
+    expect(html).not.toContain("my-2 min-w-0 max-w-full overflow-hidden")
   })
 
   it("constrains wide tables and breaks oversized cell content inside the preview", () => {
@@ -51,7 +60,7 @@ describe("MarkdownContentRenderer", () => {
       />,
     )
 
-    expect(html).toContain("min-w-0 max-w-full overflow-hidden")
+    expect(html).toContain("min-w-0 w-fit max-w-full overflow-hidden")
     expect(html).toContain("max-w-full overflow-x-auto")
     expect(html).toContain("[overflow-wrap:anywhere]")
     // table-fixed + w-full 会让表格永不超过容器，横向滚动便永远不触发。

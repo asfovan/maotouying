@@ -4,6 +4,7 @@ import { FileText } from "lucide-react"
 import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { FileOutputCard } from "@/components/chat/file-output-card"
 
 describe("ChatProcessLine", () => {
   it("stays frameless so result cards read as the heavier thing", () => {
@@ -96,11 +97,11 @@ describe("ChatResultCard", () => {
 
     for (const html of [normal, failed]) {
       expect(html).toContain("rounded-lg border")
-      expect(html).toContain("shadow-sm")
+      expect(html).not.toContain("shadow-sm")
       expect(html).toContain("p-3")
     }
     expect(failed).toContain("border-destructive/30")
-    expect(normal).toContain("bg-muted")
+    expect(normal).toContain("bg-muted/45")
   })
 
   it("uses tokens rather than hardcoded light-mode colours", () => {
@@ -123,5 +124,37 @@ describe("ChatFileRef", () => {
     const html = renderToStaticMarkup(<ChatFileRef path="answer/起诉状.md" showFullPath />)
 
     expect(html).toContain("answer/起诉状.md")
+  })
+
+  it("can suppress the path tooltip when a separate open action is present", () => {
+    const html = renderToStaticMarkup(
+      <ChatFileRef path="answer/起诉状.md" showFullPath showTooltip={false} />,
+    )
+
+    expect(html).not.toContain('title="answer/起诉状.md"')
+  })
+})
+
+describe("FileOutputCard", () => {
+  it("uses an icon-only new-window action instead of a bottom-right open button", () => {
+    const html = renderToStaticMarkup(
+      <FileOutputCard
+        part={{
+          type: "file",
+          path: "answer/起诉状.md",
+          bytesWritten: 1024,
+          mode: "create_draft",
+          summary: "草稿已保存",
+        }}
+      />,
+    )
+
+    expect(html).toContain("已生成草稿")
+    expect(html).toContain('aria-label="新窗口打开"')
+    expect(html).toContain("inline-flex max-w-full items-center")
+    expect(html).not.toContain("min-w-0 flex-1")
+    expect(html).not.toContain('title="answer/起诉状.md"')
+    expect(html).not.toContain(">打开</button>")
+    expect(html).not.toContain("justify-end")
   })
 })

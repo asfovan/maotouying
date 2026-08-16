@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   writeOcrCacheText: vi.fn(),
   filterUncachedOcrFiles: vi.fn(),
   listOcrCacheEntries: vi.fn(),
+  scanOcrDirectoryStats: vi.fn(),
   bumpDataVersion: vi.fn(),
 }))
 
@@ -29,7 +30,7 @@ vi.mock("@/commands/ocr", () => ({
   writeOcrCacheText: mocks.writeOcrCacheText,
   filterUncachedOcrFiles: mocks.filterUncachedOcrFiles,
   listOcrCacheEntries: mocks.listOcrCacheEntries,
-  scanOcrDirectoryStats: vi.fn(),
+  scanOcrDirectoryStats: mocks.scanOcrDirectoryStats,
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -60,10 +61,12 @@ import {
   finishSharedOcrBackgroundRead,
   getActiveSharedOcrBackgroundReads,
   getGlobalOcrCacheClearSummaryForDirectory,
+  getOcrTargetStats,
   isOcrSupportedFile,
   readGlobalOcrCache,
   resetSharedOcrRuntimeForTests,
   runOcrCache,
+  runOcrCacheForTarget,
 } from "@/lib/ocr-cache"
 
 function deferred<T>() {
@@ -89,6 +92,13 @@ describe("ocr-cache shared coordination", () => {
       files.map((file) => file.absolutePath)
     ))
     mocks.listOcrCacheEntries.mockResolvedValue([])
+    mocks.scanOcrDirectoryStats.mockResolvedValue({
+      totalFiles: 0,
+      incrementalFiles: 0,
+      cachedFiles: 0,
+      staleCacheFiles: 0,
+      durationMs: 0,
+    })
     mocks.ftsIndexFile.mockResolvedValue(undefined)
     mocks.preprocessFile.mockResolvedValue("native text")
     mocks.listDirectory.mockResolvedValue([])
@@ -334,6 +344,140 @@ describe("ocr-cache shared coordination", () => {
       currentFile: "materials/scan.pdf",
       detail: "正在识别 PDF 第 61-70 页...",
     }))
+  })
+
+  it("calculates cache status for one selected file without scanning its parent directory", async () => {
+    mocks.filterUncachedOcrFiles.mockResolvedValueOnce([])
+
+    await expect(getOcrTargetStats(
+      { kind: "file", path: "/cases/demo/materials/scan.pdf" },
+      "/cases/demo",
+      { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+    )).resolves.toEqual(expect.objectContaining({
+      totalFiles: 1,
+      cachedFiles: 1,
+      incrementalFiles: 0,
+      staleCacheFiles: 0,
+    }))
+
+    expect(mocks.listDirectory).not.toHaveBeenCalled()
+    expect(mocks.filterUncachedOcrFiles).toHaveBeenCalledWith(
+      "/cases/demo",
+      [{ absolutePath: "/cases/demo/materials/scan.pdf", relativePath: "materials/scan.pdf", name: "scan.pdf", sizeBytes: 0 }],
+      expect.any(Object),
+    )
+  })
+
+  it("runs OCR only for the selected file target", async () => {
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "OCR text",
+      usedOcr: true,
+      complete: true,
+      warnings: [],
+    })
+    const progress = vi.fn()
+
+    await expect(runOcrCacheForTarget(
+      "/cases/demo",
+      { kind: "file", path: "/cases/demo/materials/scan.pdf" },
+      { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      { mode: "full", onProgress: progress },
+    )).resolves.toEqual({ succeededCount: 1, failures: [] })
+
+    expect(mocks.listDirectory).not.toHaveBeenCalled()
+    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/materials/scan.pdf",
+      expect.any(Object),
+      expect.any(Object),
+    )
+    expect(progress).toHaveBeenCalledWith(expect.objectContaining({
+      total: 1,
+      currentFile: "materials/scan.pdf",
+    }))
+  })
+
+  it("excludes drafts, exports and notes from a case-root OCR run", async () => {
+    mocks.listDirectory.mockResolvedValue([
+      { path: "/cases/demo/materials/allowed.pdf", name: "allowed.pdf", is_dir: false, size: 10 },
+      { path: "/cases/demo/custom/also-allowed.png", name: "also-allowed.png", is_dir: false, size: 10 },
+      { path: "/cases/demo/drafts/skip.pdf", name: "skip.pdf", is_dir: false, size: 10 },
+      { path: "/cases/demo/exports/skip.jpg", name: "skip.jpg", is_dir: false, size: 10 },
+      { path: "/cases/demo/notes/skip.docx", name: "skip.docx", is_dir: false, size: 10 },
+    ])
+    mocks.readDocumentAsMarkdown.mockResolvedValue({
+      markdown: "OCR text",
+      usedOcr: true,
+      complete: true,
+      warnings: [],
+    })
+
+    await expect(runOcrCache(
+      "/cases/demo",
+      "/cases/demo",
+      { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      { mode: "full", onProgress: vi.fn() },
+    )).resolves.toEqual({ succeededCount: 2, failures: [] })
+
+    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledTimes(2)
+    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/materials/allowed.pdf",
+      expect.any(Object),
+      expect.any(Object),
+    )
+    expect(mocks.readDocumentAsMarkdown).toHaveBeenCalledWith(
+      "/cases/demo/custom/also-allowed.png",
+      expect.any(Object),
+      expect.any(Object),
+    )
+    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalledWith(
+      expect.stringMatching(/\/(drafts|exports|notes)\//),
+      expect.anything(),
+      expect.anything(),
+    )
+  })
+
+  it("uses filtered case-root statistics instead of the unfiltered directory scanner", async () => {
+    mocks.listDirectory.mockResolvedValue([
+      { path: "/cases/demo/materials/allowed.pdf", name: "allowed.pdf", is_dir: false, size: 10 },
+      { path: "/cases/demo/custom/also-allowed.docx", name: "also-allowed.docx", is_dir: false, size: 10 },
+      { path: "/cases/demo/drafts/skip.pdf", name: "skip.pdf", is_dir: false, size: 10 },
+      { path: "/cases/demo/exports/skip.jpg", name: "skip.jpg", is_dir: false, size: 10 },
+      { path: "/cases/demo/notes/skip.png", name: "skip.png", is_dir: false, size: 10 },
+    ])
+    mocks.filterUncachedOcrFiles.mockResolvedValue(["/cases/demo/custom/also-allowed.docx"])
+
+    await expect(getOcrTargetStats(
+      { kind: "directory", path: "/cases/demo" },
+      "/cases/demo",
+      { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+    )).resolves.toEqual(expect.objectContaining({
+      totalFiles: 2,
+      cachedFiles: 1,
+      incrementalFiles: 1,
+      staleCacheFiles: 0,
+    }))
+
+    expect(mocks.scanOcrDirectoryStats).not.toHaveBeenCalled()
+    expect(mocks.filterUncachedOcrFiles).toHaveBeenCalledWith(
+      "/cases/demo",
+      expect.arrayContaining([
+        expect.objectContaining({ absolutePath: "/cases/demo/materials/allowed.pdf" }),
+        expect.objectContaining({ absolutePath: "/cases/demo/custom/also-allowed.docx" }),
+      ]),
+      expect.any(Object),
+    )
+  })
+
+  it("does not process an excluded single-file target", async () => {
+    await expect(runOcrCacheForTarget(
+      "/cases/demo",
+      { kind: "file", path: "/cases/demo/notes/skip.pdf" },
+      { engine: "glm", apiUrl: "https://example.com", apiKey: "key", model: "glm-ocr" },
+      { mode: "full", onProgress: vi.fn() },
+    )).resolves.toEqual({ succeededCount: 0, failures: [] })
+
+    expect(mocks.fileExists).not.toHaveBeenCalled()
+    expect(mocks.readDocumentAsMarkdown).not.toHaveBeenCalled()
   })
 
   it("records partial full-document OCR as a batch failure instead of success", async () => {
@@ -705,6 +849,70 @@ describe("ocr-cache shared coordination", () => {
       "/cases/demo/.zhenguo/pdf-processing/materials/deleted.pdf.json",
     )
     expect(mocks.deleteFile).not.toHaveBeenCalledWith(expect.stringContaining("/outside/"))
+  })
+
+  it("keeps reserved-tree caches when clearing the case-root OCR range", async () => {
+    mocks.listOcrCacheEntries.mockResolvedValue([
+      {
+        relativeSourcePath: "materials/allowed.pdf",
+        absoluteSourcePath: "/cases/demo/materials/allowed.pdf",
+        absoluteCachePath: "/cases/demo/.zhenguo/ocr/materials/allowed.pdf.txt",
+        absoluteMetadataPath: null,
+      },
+      {
+        relativeSourcePath: "drafts/skip.pdf",
+        absoluteSourcePath: "/cases/demo/drafts/skip.pdf",
+        absoluteCachePath: "/cases/demo/.zhenguo/ocr/drafts/skip.pdf.txt",
+        absoluteMetadataPath: null,
+      },
+      {
+        relativeSourcePath: "exports/skip.pdf",
+        absoluteSourcePath: "/cases/demo/exports/skip.pdf",
+        absoluteCachePath: "/cases/demo/.zhenguo/ocr/exports/skip.pdf.txt",
+        absoluteMetadataPath: null,
+      },
+      {
+        relativeSourcePath: "notes/skip.pdf",
+        absoluteSourcePath: "/cases/demo/notes/skip.pdf",
+        absoluteCachePath: "/cases/demo/.zhenguo/ocr/notes/skip.pdf.txt",
+        absoluteMetadataPath: null,
+      },
+    ])
+    mocks.listDirectory.mockResolvedValue([
+      {
+        path: "/cases/demo/.zhenguo/pdf-processing/custom/allowed.pdf.json",
+        name: "allowed.pdf.json",
+        is_dir: false,
+        size: 10,
+      },
+      {
+        path: "/cases/demo/.zhenguo/pdf-processing/notes/skip.pdf.json",
+        name: "skip.pdf.json",
+        is_dir: false,
+        size: 10,
+      },
+    ])
+
+    await expect(getGlobalOcrCacheClearSummaryForDirectory(
+      "/cases/demo",
+      "/cases/demo",
+    )).resolves.toEqual({ textCacheCount: 1, checkpointCount: 1, totalCount: 2 })
+    await expect(clearGlobalOcrCacheForDirectory(
+      "/cases/demo",
+      "/cases/demo",
+    )).resolves.toEqual({
+      deletedCount: 2,
+      textCacheDeletedCount: 1,
+      checkpointDeletedCount: 1,
+    })
+
+    expect(mocks.deleteFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/ocr/materials/allowed.pdf.txt",
+    )
+    expect(mocks.deleteFile).toHaveBeenCalledWith(
+      "/cases/demo/.zhenguo/pdf-processing/custom/allowed.pdf.json",
+    )
+    expect(mocks.deleteFile).not.toHaveBeenCalledWith(expect.stringMatching(/\/(drafts|exports|notes)\//))
   })
 
   it("still finds checkpoints when the root is a directory, not a file", async () => {

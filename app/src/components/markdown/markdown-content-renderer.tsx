@@ -148,13 +148,14 @@ const markdownComponents: Components = {
   // neighbouring cells but cannot merge across the wrapper.
   table: ({ children, node: _node, ...props }) => (
     <div
-      className="my-2 min-w-0 max-w-full overflow-hidden rounded-lg border"
+      className="my-2 min-w-0 w-fit max-w-full overflow-hidden rounded-lg border"
       style={{
         backgroundColor: "var(--markdown-table-body-background, transparent)",
         borderColor: "var(--markdown-table-border, var(--border))",
       }}
     >
-      {/* 不加 table-fixed / w-full：那会让表格永远不超过容器宽度，
+      {/* 外框用 w-fit 贴合窄表，避免两列表格右侧留下大片空白；max-w-full
+          继续约束宽表。不加 table-fixed / w-full：那会让表格永远不超过容器宽度，
           外层的 overflow-x-auto 便永远不会触发，宽表被压成极窄超高的列。
           让表格按内容撑开、由包装器横向滚动。 */}
       <div className="max-w-full overflow-x-auto">

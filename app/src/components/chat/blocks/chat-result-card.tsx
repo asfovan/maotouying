@@ -40,8 +40,8 @@ export function ChatResultCard({
   return (
     <div
       className={cn(
-        "rounded-lg border p-3 shadow-sm",
-        isError ? "border-destructive/30 bg-destructive/5" : "border-border bg-muted",
+        "rounded-lg border p-3",
+        isError ? "border-destructive/30 bg-destructive/5" : "border-border bg-muted/45",
         className,
       )}
     >

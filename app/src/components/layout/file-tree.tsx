@@ -1,6 +1,5 @@
 import { Button } from "@/components/ui/button"
-import { useEffect, useLayoutEffect, useRef, useState } from "react"
-import { createPortal } from "react-dom"
+import { useEffect, useMemo, useState } from "react"
 import { convertFileSrc } from "@tauri-apps/api/core"
 import { save as saveDialog } from "@tauri-apps/plugin-dialog"
 import { openPath, revealItemInDir } from "@tauri-apps/plugin-opener"
@@ -22,22 +21,33 @@ import {
   FileSearch,
   Folder,
   FolderOpen,
-  Link2,
   MessageSquarePlus,
   Printer,
-  RefreshCw,
   Save as SaveIcon,
+  ScanText,
   ShieldCheck,
   Sparkles,
   Timer,
   Trash2,
+  Workflow,
 } from "lucide-react"
 import { authorizeExternalPath, copyFile, deleteFile, readFile } from "@/commands/fs"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuGroup,
+  ContextMenuItem,
+  ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu"
 import { TruncatedTextTooltip } from "@/components/ui/truncated-text-tooltip"
 import { useOcrAvailability } from "@/hooks/use-llm-config-for-ocr"
-import { getCaseFolderInfo } from "@/lib/case-folders"
+import { getCaseFolderInfo, isOcrPreprocessingCasePathAllowed } from "@/lib/case-folders"
 import { shouldAutoExpandTreeNode } from "@/lib/material-import"
 import {
   readCaseDocumentText,
@@ -60,6 +70,7 @@ import { useEvidenceBookStore } from "@/stores/evidence-book-store"
 import { useTimelineGenerationStore } from "@/stores/timeline-generation-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
 import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
+import { useOcrCacheStore } from "@/stores/ocr-cache-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import {
   getDirtyDocuments,
@@ -69,22 +80,6 @@ import type { FileNode } from "@/types/case"
 import type { Skill } from "@/lib/skill-types"
 import type { FolderSkillExecutionPlan } from "@/lib/folder-skill-types"
 import { FolderSkillPlanSummary } from "@/components/skills/folder-skill-plan-summary"
-import { usePkulawDocumentAction } from "@/hooks/use-pkulaw-document-action"
-
-type ContextMenuState =
-  | {
-      x: number
-      y: number
-      target: "blank"
-    }
-  | {
-      x: number
-      y: number
-      target: "file" | "dir"
-      node: FileNode
-    }
-
-const SUBMENU_OFFSET = 4
 
 function comparablePath(path: string): string {
   const resolved = resolvePath(path).replace(/\/+$/, "")
@@ -95,6 +90,16 @@ function comparablePath(path: string): string {
 
 function isSamePath(first: string | null | undefined, second: string | null | undefined) {
   return Boolean(first && second && comparablePath(first) === comparablePath(second))
+}
+
+function indexFileTree(nodes: FileNode[], output = new Map<string, FileNode>()) {
+  for (const node of nodes) {
+    output.set(node.path, node)
+    if (node.children?.length) {
+      indexFileTree(node.children, output)
+    }
+  }
+  return output
 }
 
 async function revealNodeInFileManager(node: FileNode) {
@@ -130,13 +135,11 @@ function TreeNode({
   depth,
   activeFilePath,
   onSelectFile,
-  onOpenMenu,
 }: {
   node: FileNode
   depth: number
   activeFilePath: string | null
   onSelectFile: (node: FileNode) => void
-  onOpenMenu: (event: React.MouseEvent, target: "file" | "dir", node: FileNode) => void
 }) {
   const [expanded, setExpanded] = useState(() =>
     shouldAutoExpandTreeNode({
@@ -144,7 +147,6 @@ function TreeNode({
       node,
     }),
   )
-  const setSelectedFile = useAppStore((s) => s.setSelectedFile)
 
   const paddingLeft = 12 + depth * 16
 
@@ -160,7 +162,7 @@ function TreeNode({
         <Button unstyled
           variant="ghost"
           onClick={() => setExpanded((current) => !current)}
-          onContextMenu={(event) => onOpenMenu(event, "dir", node)}
+          data-file-tree-node-path={node.path}
           className="flex w-full min-w-0 items-center gap-1 rounded-md border border-transparent py-1 pr-2 text-sm text-muted-foreground transition-[background-color,border-color,color] hover:bg-border hover:text-foreground"
           style={{ paddingLeft }}
         >
@@ -185,7 +187,6 @@ function TreeNode({
             depth={depth + 1}
             activeFilePath={activeFilePath}
             onSelectFile={onSelectFile}
-            onOpenMenu={onOpenMenu}
           />
         ))}
       </div>
@@ -198,10 +199,7 @@ function TreeNode({
     <Button unstyled
       variant="ghost"
       onClick={() => onSelectFile(node)}
-      onContextMenu={(event) => {
-        setSelectedFile(node.path)
-        onOpenMenu(event, "file", node)
-      }}
+      data-file-tree-node-path={node.path}
       className={`flex w-full min-w-0 items-center gap-1 rounded-md border py-1 pr-2 text-sm transition-[background-color,border-color,color] ${
         isSelected
           ? "border-border bg-workspace font-medium text-foreground"
@@ -238,6 +236,10 @@ function isContractFile(path: string): boolean {
 function isDocumentDesensitizationFile(path: string): boolean {
   const ext = getFileExtension(path)
   return UNIFIED_DOCUMENT_READ_EXTENSIONS.has(ext) || ext === "md" || ext === "markdown" || ext === "txt"
+}
+
+function isOcrContextMenuTarget(casePath: string, targetPath: string): boolean {
+  return isOcrPreprocessingCasePathAllowed(relativePath(casePath, targetPath))
 }
 
 async function printFile(
@@ -357,10 +359,8 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   const { runSkill } = useRunSkill()
   const catalogSkills = useSkillCatalogStore((state) => state.skills)
   const ocrAvailability = useOcrAvailability()
-  const pkulawDocumentAction = usePkulawDocumentAction()
-  const [menu, setMenu] = useState<ContextMenuState | null>(null)
-  const [skillSubmenuTop, setSkillSubmenuTop] = useState<number | null>(null)
-  const [menuPosition, setMenuPosition] = useState<{ top: number; left: number } | null>(null)
+  const nodesByPath = useMemo(() => indexFileTree(fileTree), [fileTree])
+  const [menuNode, setMenuNode] = useState<FileNode | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<FileNode | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [largeFolderSkill, setLargeFolderSkill] = useState<{
@@ -369,56 +369,6 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
     plan: FolderSkillExecutionPlan
     target: SkillRunTarget
   } | null>(null)
-  const menuRef = useRef<HTMLDivElement | null>(null)
-
-  function closeSkillMenu() {
-    setSkillSubmenuTop(null)
-  }
-
-  function openSkillMenu(event: React.MouseEvent<HTMLButtonElement> | React.FocusEvent<HTMLButtonElement>) {
-    setSkillSubmenuTop(event.currentTarget.getBoundingClientRect().top)
-  }
-
-  function openBlankMenu(event: React.MouseEvent) {
-    event.preventDefault()
-    setMenu({ x: event.clientX, y: event.clientY, target: "blank" })
-    closeSkillMenu()
-  }
-
-  useEffect(() => {
-    if (!menu) {
-      return
-    }
-
-    const closeMenu = () => setMenu(null)
-    window.addEventListener("click", closeMenu)
-    window.addEventListener("blur", closeMenu)
-
-    return () => {
-      window.removeEventListener("click", closeMenu)
-      window.removeEventListener("blur", closeMenu)
-    }
-  }, [menu])
-
-  useLayoutEffect(() => {
-    if (!menu || !menuRef.current) {
-      setMenuPosition(null)
-      return
-    }
-
-    const rect = menuRef.current.getBoundingClientRect()
-
-    const margin = 8
-    let top = menu.y
-    let left = menu.x
-    if (top + rect.height + margin > window.innerHeight) {
-      top = Math.max(margin, window.innerHeight - rect.height - margin)
-    }
-    if (left + rect.width + margin > window.innerWidth) {
-      left = Math.max(margin, window.innerWidth - rect.width - margin)
-    }
-    setMenuPosition(top === menu.y && left === menu.x ? null : { top, left })
-  }, [menu, skillSubmenuTop])
 
   function isProtectedCaseDirectory(node: FileNode) {
     if (!currentCase || !node.is_dir) {
@@ -470,9 +420,6 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
   }
 
   function requestDelete(node: FileNode) {
-    setMenu(null)
-    closeSkillMenu()
-
     if (isProtectedCaseDirectory(node)) {
       showToast("系统内置目录不可删除。", "error")
       return
@@ -542,6 +489,92 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
       })
     }
   }
+
+  function openOcrTarget(node: FileNode) {
+    if (!currentCase) {
+      return
+    }
+    if (!isOcrContextMenuTarget(currentCase.path, node.path)) {
+      return
+    }
+    if (!openWorkspaceView("ocr-cache")) {
+      return
+    }
+
+    const ocrCacheStore = useOcrCacheStore.getState()
+    ocrCacheStore.initializeForCase(currentCase.path)
+    const accepted = useOcrCacheStore.getState().setTarget({
+      kind: node.is_dir ? "directory" : "file",
+      path: node.path,
+    })
+    if (!accepted) {
+      showToast("当前 OCR 任务正在运行，处理范围暂时不可切换。", "info")
+    }
+  }
+
+  function openTimelineWorkflow(node: FileNode) {
+    const decision = getWorkflowActionDecision("timeline", "execute")
+    if (decision.allowed) {
+      setPendingGenerationTarget(node.path)
+    } else {
+      setPendingGenerationTarget(null)
+      showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
+    }
+    setActiveView("timeline")
+  }
+
+  function openContractReview(node: FileNode) {
+    setContractReviewFile(node.path)
+    setActiveView("contract-review")
+    const decision = getWorkflowActionDecision("contract_review", "execute")
+    if (!decision.allowed) {
+      showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
+    }
+  }
+
+  function openDocumentDesensitization(node: FileNode) {
+    const decision = getWorkflowActionDecision(
+      "document_desensitization",
+      "execute",
+    )
+    if (!openWorkspaceView("document-desensitization")) {
+      return
+    }
+
+    const desensitizationStore = useDocumentDesensitizationStore.getState()
+    setDocumentDesensitizationFile(node.path)
+    desensitizationStore.resetForNewFile(node.path)
+    if (decision.allowed) {
+      desensitizationStore.prepareNewRun()
+      requestDocumentDesensitizationRun(node.path)
+    } else {
+      showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
+    }
+  }
+
+  const applicableSkills = menuNode
+    ? catalogSkills.filter((skill) => (
+        skill.contextType === "none"
+        || (!menuNode.is_dir && skill.contextType === "file")
+        || (menuNode.is_dir && skill.contextType === "folder")
+      ))
+    : []
+  const canExtractTimeline = Boolean(
+    menuNode
+    && !menuNode.is_dir
+    && TIMELINE_SUPPORTED_EXTENSIONS.has(getFileExtension(menuNode.path)),
+  )
+  const canDesensitize = Boolean(
+    menuNode
+    && !menuNode.is_dir
+    && isDocumentDesensitizationFile(menuNode.path),
+  )
+  const hasWorkflowActions = canExtractTimeline || canDesensitize
+  const canOpenOcr = Boolean(
+    menuNode
+    && currentCase
+    && isOcrContextMenuTarget(currentCase.path, menuNode.path),
+  )
 
   if (!currentCase) {
     return (
@@ -621,427 +654,204 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
         </AlertDialogContent>
       </AlertDialog>
 
-      <ScrollArea
-        hideScrollbar
-        data-app-context-menu="allowed"
-        className="h-full min-w-0 overflow-hidden rounded-xl bg-[#F2EEE6]"
-        onContextMenu={openBlankMenu}
-      >
-        <div
-          className="relative min-h-full p-2"
-        >
-          {fileTree.map((node) => (
-            <TreeNode
-              key={node.path}
-              node={node}
-              depth={0}
-              activeFilePath={activeFilePath}
-              onSelectFile={handleSelectFile}
-              onOpenMenu={(event, target, targetNode) => {
-                event.preventDefault()
-                event.stopPropagation()
-                setMenu({
-                  x: event.clientX,
-                  y: event.clientY,
-                  target,
-                  node: targetNode,
-                })
-                closeSkillMenu()
-              }}
-            />
-          ))}
-          {menu && createPortal(
-            <>
-              <div
-                ref={menuRef}
-                className="fixed z-[90] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
-                style={{
-                  top: menuPosition?.top ?? menu.y,
-                  left: menuPosition?.left ?? menu.x,
-                }}
-              >
-              <Button unstyled
-                variant="ghost"
-                type="button"
-                onMouseEnter={closeSkillMenu}
-                onFocus={closeSkillMenu}
-                onClick={() => {
-                  setMenu(null)
-                  onRefresh?.()
-                }}
-                className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-              >
-                <RefreshCw className="h-4 w-4" />
-                刷新
-              </Button>
-              {menu.target === "file" && menu.node && (
-                <>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={() => {
-                      setMenu(null)
-                      askAiAboutNode(menu.node, "file")
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <MessageSquarePlus className="h-4 w-4" />
-                    问 AI
-                  </Button>
-                  {/\.md$/i.test(menu.node.path) ? (
-                    <>
-                      <Button unstyled
-                        variant="ghost"
-                        type="button"
-                        onMouseEnter={closeSkillMenu}
-                        onFocus={closeSkillMenu}
-                        onClick={() => {
-                          const filePath = menu.node.path
-                          setMenu(null)
-                          void pkulawDocumentAction.run({
-                            action: "verify_provisions",
-                            filePath,
-                          })
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                      >
-                        <ShieldCheck className="h-4 w-4" />
-                        法条校验
-                      </Button>
-                      <Button unstyled
-                        variant="ghost"
-                        type="button"
-                        onMouseEnter={closeSkillMenu}
-                        onFocus={closeSkillMenu}
-                        onClick={() => {
-                          const filePath = menu.node.path
-                          setMenu(null)
-                          void pkulawDocumentAction.run({
-                            action: "get_linked_content",
-                            filePath,
-                          })
-                        }}
-                        className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                      >
-                        <Link2 className="h-4 w-4" />
-                        生成法条链接
-                      </Button>
-                    </>
-                  ) : null}
-                  {TIMELINE_SUPPORTED_EXTENSIONS.has(
-                    getFileExtension(menu.node.path),
-                  ) && (
-                    <Button unstyled
-                      variant="ghost"
-                      type="button"
-                      onMouseEnter={closeSkillMenu}
-                      onFocus={closeSkillMenu}
-                      onClick={() => {
-                        setMenu(null)
-                        const decision = getWorkflowActionDecision("timeline", "execute")
-                        if (decision.allowed) {
-                          setPendingGenerationTarget(menu.node.path)
-                        } else {
-                          setPendingGenerationTarget(null)
-                          showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
-                        }
-                        setActiveView("timeline")
-                      }}
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                    >
-                      <Timer className="h-4 w-4" />
-                      提取时间线
-                    </Button>
-                  )}
-                  {isContractFile(menu.node.path) && (
-                    <Button unstyled
-                      variant="ghost"
-                      type="button"
-                      onMouseEnter={closeSkillMenu}
-                      onFocus={closeSkillMenu}
-                      onClick={() => {
-                        setMenu(null)
-                        setContractReviewFile(menu.node.path)
-                        setActiveView("contract-review")
-                        const decision = getWorkflowActionDecision("contract_review", "execute")
-                        if (!decision.allowed) {
-                          showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
-                        }
-                      }}
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                    >
-                      <FileSearch className="h-4 w-4" />
-                      合同审查
-                    </Button>
-                  )}
-                  {isDocumentDesensitizationFile(menu.node.path) && (
-                    <Button unstyled
-                      variant="ghost"
-                      type="button"
-                      onMouseEnter={closeSkillMenu}
-                      onFocus={closeSkillMenu}
-                      onClick={() => {
-                        setMenu(null)
-                        const decision = getWorkflowActionDecision(
-                          "document_desensitization",
-                          "execute",
-                        )
-                        if (!openWorkspaceView("document-desensitization")) {
-                          return
-                        }
+      <ContextMenu
+        onOpenChange={(open, eventDetails) => {
+          if (!open) {
+            return
+          }
 
-                        const desensitizationStore = useDocumentDesensitizationStore.getState()
-                        setDocumentDesensitizationFile(menu.node.path)
-                        desensitizationStore.resetForNewFile(menu.node.path)
-                        if (decision.allowed) {
-                          desensitizationStore.prepareNewRun()
-                          requestDocumentDesensitizationRun(menu.node.path)
-                        } else {
-                          showToast(decision.message, decision.reason === "disabled" ? "warning" : "info")
-                        }
-                      }}
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                    >
-                      <ShieldCheck className="h-4 w-4" />
-                      文档脱敏
-                    </Button>
-                  )}
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onClick={openSkillMenu}
-                    onMouseEnter={openSkillMenu}
-                    onFocus={openSkillMenu}
-                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm ${
-                      skillSubmenuTop !== null ? "bg-accent" : "hover:bg-accent"
-                    }`}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    应用技能 ▸
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={async () => {
-                      setMenu(null)
-                      try {
-                        await copyNodePath(menu.node.path)
-                      } catch (error) {
-                        showErrorToast(error, { operation: "复制路径" })
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <Copy className="h-4 w-4" />
-                    复制路径
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={async () => {
-                      setMenu(null)
-                      try {
-                        await revealNodeInFileManager(menu.node)
-                      } catch (error) {
-                        showErrorToast(error, { operation: "打开" })
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <ExternalLink className="h-4 w-4" />
-                    打开所在位置
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={async () => {
-                      setMenu(null)
-                      try {
-                        const destination = await saveDialog({
-                          defaultPath: menu.node.path,
-                          title: "另存为",
-                        })
-                        if (!destination) {
-                          return
-                        }
-                        await authorizeExternalPath(destination, "write")
-                        await copyFile(menu.node.path, destination)
-                        showToast(`已另存为 ${destination}`, "success")
-                      } catch (error) {
-                        showErrorToast(error, { operation: "另存为" })
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <SaveIcon className="h-4 w-4" />
-                    另存为
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={async () => {
-                      setMenu(null)
-                      try {
-                        await printFile(menu.node, {
-                          casePath: currentCase?.path,
-                          ocrConfig: ocrAvailability.config,
-                        })
-                      } catch (error) {
-                        showErrorToast(error, { operation: "打印" })
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <Printer className="h-4 w-4" />
-                    打印
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={() => requestDelete(menu.node)}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm text-destructive hover:bg-destructive/10"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    删除
-                  </Button>
-                </>
-              )}
-              {menu.target === "dir" && menu.node && (
-                <>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={() => {
-                      setMenu(null)
-                      askAiAboutNode(menu.node, "directory")
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <MessageSquarePlus className="h-4 w-4" />
-                    问 AI
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onClick={openSkillMenu}
-                    onMouseEnter={openSkillMenu}
-                    onFocus={openSkillMenu}
-                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm ${
-                      skillSubmenuTop !== null ? "bg-accent" : "hover:bg-accent"
-                    }`}
-                  >
-                    <Sparkles className="h-4 w-4" />
-                    应用技能 ▸
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={async () => {
-                      setMenu(null)
-                      try {
-                        await copyNodePath(menu.node.path)
-                      } catch (error) {
-                        showErrorToast(error, { operation: "复制路径" })
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <Copy className="h-4 w-4" />
-                    复制路径
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={async () => {
-                      setMenu(null)
-                      try {
-                        await revealNodeInFileManager(menu.node)
-                      } catch (error) {
-                        showErrorToast(error, { operation: "打开" })
-                      }
-                    }}
-                    className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
-                  >
-                    <FolderOpen className="h-4 w-4" />
-                    打开所在位置
-                  </Button>
-                  <Button unstyled
-                    variant="ghost"
-                    type="button"
-                    onMouseEnter={closeSkillMenu}
-                    onFocus={closeSkillMenu}
-                    onClick={() => requestDelete(menu.node)}
-                    disabled={isProtectedCaseDirectory(menu.node)}
-                    className={`flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm ${
-                      isProtectedCaseDirectory(menu.node)
-                        ? "cursor-not-allowed text-muted-foreground opacity-50"
-                        : "text-destructive hover:bg-destructive/10"
-                    }`}
-                    tooltip={isProtectedCaseDirectory(menu.node) ? "系统内置目录不可删除" : "删除"}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    删除
-                  </Button>
-                </>
-              )}
-              </div>
-              {skillSubmenuTop !== null && menu.target !== "blank" && (
-                <div
-                  className="fixed z-[91] min-w-32 rounded-lg border bg-popover p-1 shadow-lg"
-                  style={{
-                    top: skillSubmenuTop,
-                    right:
-                      window.innerWidth -
-                      (menuPosition?.left ?? menu.x) +
-                      SUBMENU_OFFSET,
+          const eventTarget = eventDetails.event.target
+          const targetElement = eventTarget instanceof Element
+            ? eventTarget.closest<HTMLElement>("[data-file-tree-node-path]")
+            : null
+          const targetPath = targetElement?.dataset.fileTreeNodePath
+          const node = targetPath ? nodesByPath.get(targetPath) : null
+          if (!node) {
+            eventDetails.cancel()
+            return
+          }
+
+          setMenuNode(node)
+          if (!node.is_dir) {
+            setSelectedFile(node.path)
+          }
+        }}
+      >
+        <ContextMenuTrigger
+          data-app-context-menu="allowed"
+          className="block h-full min-w-0"
+        >
+          <ScrollArea
+            hideScrollbar
+            className="h-full min-w-0 overflow-hidden rounded-xl bg-[#F2EEE6]"
+          >
+            <div className="relative min-h-full p-2">
+              {fileTree.map((node) => (
+                <TreeNode
+                  key={node.path}
+                  node={node}
+                  depth={0}
+                  activeFilePath={activeFilePath}
+                  onSelectFile={handleSelectFile}
+                />
+              ))}
+            </div>
+          </ScrollArea>
+        </ContextMenuTrigger>
+
+        <ContextMenuContent className="w-48">
+          {menuNode ? (
+            <>
+              <ContextMenuGroup>
+                <ContextMenuItem
+                  onClick={() => askAiAboutNode(menuNode, menuNode.is_dir ? "directory" : "file")}
+                >
+                  <MessageSquarePlus />
+                  问 AI
+                </ContextMenuItem>
+                {canOpenOcr ? (
+                  <ContextMenuItem onClick={() => openOcrTarget(menuNode)}>
+                    <ScanText />
+                    OCR 识别
+                  </ContextMenuItem>
+                ) : null}
+                {!menuNode.is_dir && isContractFile(menuNode.path) ? (
+                  <ContextMenuItem onClick={() => openContractReview(menuNode)}>
+                    <FileSearch />
+                    合同审查
+                  </ContextMenuItem>
+                ) : null}
+                {hasWorkflowActions ? (
+                  <ContextMenuSub>
+                    <ContextMenuSubTrigger>
+                      <Workflow />
+                      工作流
+                    </ContextMenuSubTrigger>
+                    <ContextMenuSubContent className="w-44">
+                      <ContextMenuGroup>
+                        {canExtractTimeline ? (
+                          <ContextMenuItem onClick={() => openTimelineWorkflow(menuNode)}>
+                            <Timer />
+                            提取时间线
+                          </ContextMenuItem>
+                        ) : null}
+                        {canDesensitize ? (
+                          <ContextMenuItem onClick={() => openDocumentDesensitization(menuNode)}>
+                            <ShieldCheck />
+                            文档脱敏
+                          </ContextMenuItem>
+                        ) : null}
+                      </ContextMenuGroup>
+                    </ContextMenuSubContent>
+                  </ContextMenuSub>
+                ) : null}
+                <ContextMenuSub>
+                  <ContextMenuSubTrigger disabled={applicableSkills.length === 0}>
+                    <Sparkles />
+                    应用技能
+                  </ContextMenuSubTrigger>
+                  <ContextMenuSubContent className="w-48">
+                    <ContextMenuGroup>
+                      {applicableSkills.map((skill) => (
+                        <ContextMenuItem
+                          key={skill.id}
+                          onClick={() => void requestSkillRun(skill, menuNode)}
+                        >
+                          <skill.iconComponent />
+                          {skill.name}
+                        </ContextMenuItem>
+                      ))}
+                    </ContextMenuGroup>
+                  </ContextMenuSubContent>
+                </ContextMenuSub>
+              </ContextMenuGroup>
+
+              <ContextMenuSeparator />
+
+              <ContextMenuGroup>
+                <ContextMenuItem
+                  onClick={async () => {
+                    try {
+                      await copyNodePath(menuNode.path)
+                    } catch (error) {
+                      showErrorToast(error, { operation: "复制路径" })
+                    }
                   }}
                 >
-                  {catalogSkills.filter((skill) => (
-                    skill.contextType === "none"
-                    || (menu.target === "file" && skill.contextType === "file")
-                    || (menu.target === "dir" && skill.contextType === "folder")
-                  )).map((skill) => (
-                    <Button unstyled
-                      variant="ghost"
-                      key={skill.id}
-                      type="button"
-                      onClick={() => {
-                        const targetNode = menu.node
-                        setMenu(null)
-                        closeSkillMenu()
-                        void requestSkillRun(skill, targetNode)
+                  <Copy />
+                  复制路径
+                </ContextMenuItem>
+                <ContextMenuItem
+                  onClick={async () => {
+                    try {
+                      await revealNodeInFileManager(menuNode)
+                    } catch (error) {
+                      showErrorToast(error, { operation: "打开" })
+                    }
+                  }}
+                >
+                  {menuNode.is_dir ? <FolderOpen /> : <ExternalLink />}
+                  打开所在位置
+                </ContextMenuItem>
+                {!menuNode.is_dir ? (
+                  <>
+                    <ContextMenuItem
+                      onClick={async () => {
+                        try {
+                          const destination = await saveDialog({
+                            defaultPath: menuNode.path,
+                            title: "另存为",
+                          })
+                          if (!destination) {
+                            return
+                          }
+                          await authorizeExternalPath(destination, "write")
+                          await copyFile(menuNode.path, destination)
+                          showToast(`已另存为 ${destination}`, "success")
+                        } catch (error) {
+                          showErrorToast(error, { operation: "另存为" })
+                        }
                       }}
-                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm hover:bg-accent"
                     >
-                      <skill.iconComponent className="h-4 w-4" />
-                      {skill.name}
-                    </Button>
-                  ))}
-                </div>
-              )}
-            </>,
-            document.body,
-          )}
-        </div>
-      </ScrollArea>
+                      <SaveIcon />
+                      另存为
+                    </ContextMenuItem>
+                    <ContextMenuItem
+                      onClick={async () => {
+                        try {
+                          await printFile(menuNode, {
+                            casePath: currentCase.path,
+                            ocrConfig: ocrAvailability.config,
+                          })
+                        } catch (error) {
+                          showErrorToast(error, { operation: "打印" })
+                        }
+                      }}
+                    >
+                      <Printer />
+                      打印
+                    </ContextMenuItem>
+                  </>
+                ) : null}
+              </ContextMenuGroup>
+
+              <ContextMenuSeparator />
+
+              <ContextMenuGroup>
+                <ContextMenuItem
+                  variant="destructive"
+                  disabled={isProtectedCaseDirectory(menuNode)}
+                  title={isProtectedCaseDirectory(menuNode) ? "系统内置目录不可删除" : undefined}
+                  onClick={() => requestDelete(menuNode)}
+                >
+                  <Trash2 />
+                  删除
+                </ContextMenuItem>
+              </ContextMenuGroup>
+            </>
+          ) : null}
+        </ContextMenuContent>
+      </ContextMenu>
     </>
   )
 }

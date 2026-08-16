@@ -9,6 +9,8 @@ interface ChatFileRefProps {
   onOpen?: (path: string) => void
   /** Show the whole path instead of just the file name. */
   showFullPath?: boolean
+  /** Keep the path tooltip by default; disable it when a separate action owns opening. */
+  showTooltip?: boolean
   className?: string
 }
 
@@ -16,7 +18,13 @@ interface ChatFileRefProps {
  * One way to name a file in the chat stream, replacing the mono path strip,
  * the bordered chip and the bare text link that had grown up separately.
  */
-export function ChatFileRef({ path, onOpen, showFullPath = false, className }: ChatFileRefProps) {
+export function ChatFileRef({
+  path,
+  onOpen,
+  showFullPath = false,
+  showTooltip = true,
+  className,
+}: ChatFileRefProps) {
   const label = showFullPath ? path : getFileName(path)
   const shell = cn(
     "inline-flex max-w-full items-center gap-1.5 rounded-md border border-border bg-card px-2 py-1 text-xs",
@@ -31,7 +39,10 @@ export function ChatFileRef({ path, onOpen, showFullPath = false, className }: C
 
   if (!onOpen) {
     return (
-      <span className={cn(shell, "text-muted-foreground")} title={path}>
+      <span
+        className={cn(shell, "text-muted-foreground")}
+        title={showTooltip ? path : undefined}
+      >
         {body}
       </span>
     )
@@ -43,7 +54,7 @@ export function ChatFileRef({ path, onOpen, showFullPath = false, className }: C
       type="button"
       variant="ghost"
       onClick={() => onOpen(path)}
-      tooltip={`打开 ${path}`}
+      tooltip={showTooltip ? `打开 ${path}` : undefined}
       className={cn(
         shell,
         "text-foreground transition-colors hover:bg-surface-hover",

@@ -82,6 +82,8 @@ const CASE_FOLDER_INFOS = Object.values(CASE_FOLDER_MAP).sort(
   (a, b) => b.relativePath.length - a.relativePath.length,
 )
 
+const OCR_PREPROCESSING_EXCLUDED_CASE_FOLDERS = new Set(["drafts", "exports", "notes"])
+
 export function getCaseFolderInfo(relativeCasePath: string | null | undefined): CaseFolderInfo | null {
   if (!relativeCasePath) {
     return null
@@ -89,6 +91,16 @@ export function getCaseFolderInfo(relativeCasePath: string | null | undefined): 
 
   const normalized = normalizePath(relativeCasePath).replace(/^\/+|\/+$/g, "")
   return CASE_FOLDER_MAP[normalized] ?? null
+}
+
+export function isOcrPreprocessingCasePathAllowed(
+  relativeCasePath: string | null | undefined,
+): boolean {
+  if (relativeCasePath === null || relativeCasePath === undefined) {
+    return false
+  }
+  const folderInfo = matchCaseFolderInfo(relativeCasePath)
+  return !folderInfo || !OCR_PREPROCESSING_EXCLUDED_CASE_FOLDERS.has(folderInfo.relativePath)
 }
 
 export function getCaseFolderSelectionMessage(
