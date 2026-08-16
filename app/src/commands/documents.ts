@@ -16,6 +16,20 @@ export interface DocumentReadResult {
   ocrBackends?: string[]
   missingPages?: number[]
   checkpointHitPages?: number[]
+  diagnostics?: PdfReadDiagnostics
+}
+
+export interface PdfReadDiagnostics {
+  requestedPages: number
+  checkpointHitPages: number
+  nativePagesExtracted: number
+  ocrBatchTasks: number
+  ocrPagesPersisted: number
+  multiPageBoundaryCompleteBatches: number
+  multiPageBoundaryIncompleteBatches: number
+  singlePageRetryAttempts: number
+  singlePageRetrySuccesses: number
+  elapsedMs: number
 }
 
 export interface DocumentReadProgress {

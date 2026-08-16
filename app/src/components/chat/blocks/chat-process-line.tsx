@@ -61,7 +61,11 @@ export function ChatProcessLine({
   const row = (
     <>
       <Icon
-        className={cn("size-3.5 shrink-0", STATUS_TONE[status], status === "running" && "animate-spin")}
+        className={cn(
+          "size-3.5 shrink-0",
+          STATUS_TONE[status],
+          status === "running" && !icon && "animate-spin",
+        )}
         aria-hidden="true"
       />
       <span className="shrink-0 font-medium text-foreground/80">{title}</span>

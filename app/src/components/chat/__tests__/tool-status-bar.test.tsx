@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
 import { StreamingMessage } from "@/components/chat/chat-message"
 import { formatToolDuration, ToolStatusBar } from "@/components/chat/parts/tool-status-bar"
+import { TaskProgressInline } from "@/components/chat/parts/task-progress-inline"
 import { DocumentCoverageNotice } from "@/components/chat/parts/document-coverage-notice"
 
 describe("ToolStatusBar", () => {
@@ -50,6 +51,58 @@ describe("ToolStatusBar", () => {
 
     expect(html).toContain("联网搜索已完成")
     expect(html).not.toContain("aria-expanded")
+  })
+
+  it("keeps the pending wrench still instead of presenting it as active work", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-pending",
+          name: "run_batch_analysis",
+          status: "pending",
+        }}
+      />,
+    )
+
+    expect(html).toContain("正在批量分析案件材料")
+    expect(html).not.toContain("animate-spin")
+  })
+
+  it("renders batch OCR, timing, and result-budget diagnostics in the disclosure", () => {
+    const html = renderToStaticMarkup(
+      <ToolStatusBar
+        part={{
+          type: "tool",
+          toolCallId: "tool-diagnostics",
+          name: "run_batch_analysis",
+          status: "completed",
+          outcome: {
+            status: "completed",
+            recoveryAction: "none",
+            scope: "file",
+            diagnostics: {
+              checkpointHitPages: 809,
+              requestedPages: 809,
+              ocrBatchTasks: 0,
+              ocrPagesPersisted: 0,
+              boundaryCompleteBatches: 0,
+              boundaryIncompleteBatches: 0,
+              singlePageRetryAttempts: 0,
+              singlePageRetrySuccesses: 0,
+              llmRequestCount: 72,
+              llmRequestDurationMs: 95_000,
+              pdfPreparationReadDurationMs: 4_000,
+              resultTruncated: false,
+              resultStoredBytes: 16_276,
+            },
+          },
+        }}
+      />,
+    )
+
+    expect(html).toContain("OCR 缓存 809/809 页")
+    expect(html).toContain("aria-expanded")
   })
 
   it("does not reveal unknown function names", () => {
@@ -168,6 +221,43 @@ describe("ToolStatusBar", () => {
 
     expect(html).toContain("已取消，进度已保留")
     expect(html).not.toContain("文件读取失败")
+  })
+})
+
+describe("TaskProgressInline", () => {
+  it("keeps the running progress bar but leaves the live message to the shimmer status", () => {
+    const html = renderToStaticMarkup(
+      <TaskProgressInline
+        part={{
+          type: "task_progress",
+          taskId: "batch-running",
+          label: "正在并行分析案卷第 25-36 页（本阶段已用时 7 秒）",
+          progressRatio: 0.35,
+          status: "running",
+        }}
+      />,
+    )
+
+    expect(html).not.toContain("正在并行分析案卷")
+    expect(html).toContain("35%")
+    expect(html).toContain("width:35%")
+  })
+
+  it("restores the static label after a task becomes partial", () => {
+    const html = renderToStaticMarkup(
+      <TaskProgressInline
+        part={{
+          type: "task_progress",
+          taskId: "batch-partial",
+          label: "全文分析未完成：进度已保留",
+          progressRatio: 0.35,
+          status: "partial",
+        }}
+      />,
+    )
+
+    expect(html).toContain("全文分析未完成：进度已保留")
+    expect(html).toContain("35%")
   })
 })
 

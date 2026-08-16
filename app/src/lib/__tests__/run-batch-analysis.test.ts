@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest"
+import type { ToolOutcomeDiagnostics } from "@/lib/ai-tool-outcome"
 
 const mocks = vi.hoisted(() => ({
   getFileFingerprint: vi.fn(),
@@ -132,6 +133,7 @@ function parseResult(raw: string) {
     pendingFiles: number
     processedThisRun: number
     canResume: boolean
+    diagnostics?: ToolOutcomeDiagnostics
     folderSkill?: {
       coverage: {
         mode: "comprehensive" | "retrieval"
@@ -657,15 +659,21 @@ describe("run_batch_analysis", () => {
     expect(result.status).toBe("completed")
     expect(result.completedFiles).toBe(1)
     expect(result.skippedFiles).toBe(0)
-    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(3)
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(4)
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
       1,
+      largePdfPath,
+      undefined,
+      expect.objectContaining({ startPage: 1, endPage: 25, completeness: "required" }),
+    )
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
+      2,
       largePdfPath,
       undefined,
       expect.objectContaining({ startPage: 1, endPage: 12, completeness: "required" }),
     )
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
-      3,
+      4,
       largePdfPath,
       undefined,
       expect.objectContaining({ startPage: 25, endPage: 25, completeness: "required" }),
@@ -703,7 +711,7 @@ describe("run_batch_analysis", () => {
     ))
 
     expect(resumed).toMatchObject({ status: "completed", processedThisRun: 1 })
-    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(3)
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(4)
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledWith(
       pdfPath,
       undefined,
@@ -745,6 +753,20 @@ describe("run_batch_analysis", () => {
         usedOcr: true,
         complete: true,
         warnings: [],
+        diagnostics: {
+          requestedPages: options.endPage - options.startPage + 1,
+          checkpointHitPages: options.startPage === 1 && options.endPage === 25
+            ? 0
+            : options.endPage - options.startPage + 1,
+          nativePagesExtracted: 0,
+          ocrBatchTasks: options.startPage === 1 && options.endPage === 25 ? 1 : 0,
+          ocrPagesPersisted: options.startPage === 1 && options.endPage === 25 ? 25 : 0,
+          multiPageBoundaryCompleteBatches: options.startPage === 1 && options.endPage === 25 ? 1 : 0,
+          multiPageBoundaryIncompleteBatches: 0,
+          singlePageRetryAttempts: 0,
+          singlePageRetrySuccesses: 0,
+          elapsedMs: 1,
+        },
       }
     })
 
@@ -759,10 +781,19 @@ describe("run_batch_analysis", () => {
     ))
 
     expect(result.status).toBe("completed")
-    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(3)
+    expect(result.diagnostics).toMatchObject({
+      requestedPages: 25,
+      checkpointHitPages: 0,
+      ocrBatchTasks: 1,
+      ocrPagesPersisted: 25,
+      boundaryCompleteBatches: 1,
+      singlePageRetryAttempts: 0,
+      resultTruncated: false,
+    })
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(4)
     expect(mocks.readCaseDocumentText).not.toHaveBeenCalled()
     expect(progress.some((update) =>
-      update.message.includes("第 1-12/25 页")
+      update.message.includes("全文 checkpoint")
       && update.message.includes("等待百度 OCR")
     )).toBe(true)
   })
@@ -791,6 +822,18 @@ describe("run_batch_analysis", () => {
       missingPages: [5],
       checkpointHitPages: [1, 2, 3, 4],
       ocrBackends: ["glm:glm-ocr"],
+      diagnostics: {
+        requestedPages: 25,
+        checkpointHitPages: 4,
+        nativePagesExtracted: 0,
+        ocrBatchTasks: 1,
+        ocrPagesPersisted: 20,
+        multiPageBoundaryCompleteBatches: 0,
+        multiPageBoundaryIncompleteBatches: 1,
+        singlePageRetryAttempts: 1,
+        singlePageRetrySuccesses: 0,
+        elapsedMs: 1,
+      },
     })
 
     let outcome: unknown
@@ -806,18 +849,30 @@ describe("run_batch_analysis", () => {
     )) as {
       files: Array<{
         pdfPageAnalysis?: {
+          preparation?: Record<string, unknown>
           lastReadFailure?: Record<string, unknown>
         }
       }>
     }
+    expect(checkpoint.files[0]?.pdfPageAnalysis?.preparation).toMatchObject({
+      startPage: 1,
+      endPage: 25,
+      complete: false,
+      diagnostics: {
+        requestedPages: 25,
+        checkpointHitPages: 4,
+        multiPageBoundaryIncompleteBatches: 1,
+        singlePageRetryAttempts: 1,
+      },
+    })
     expect(checkpoint.files[0]?.pdfPageAnalysis?.lastReadFailure).toMatchObject({
       startPage: 1,
-      endPage: 12,
+      endPage: 25,
       missingPages: [5],
       warnings: ["OCR 批次未返回第 5 页的稳定页边界"],
       checkpointHitPages: [1, 2, 3, 4],
       ocrBackends: ["glm:glm-ocr"],
-      hint: expect.stringContaining("提取正文"),
+      hint: expect.stringContaining("复用已写入的页级 checkpoint"),
     })
     expect(outcome).toMatchObject({
       status: "partial",
@@ -827,14 +882,23 @@ describe("run_batch_analysis", () => {
       taskId: result.taskId,
       path: pdfPath,
       totalPages: 25,
-      completedPages: 11,
+      completedPages: 24,
       coveredPageRanges: [
         { startPage: 1, endPage: 4 },
-        { startPage: 6, endPage: 12 },
+        { startPage: 6, endPage: 25 },
       ],
       missingPages: [5],
       failedFiles: 1,
       canResume: true,
+      diagnostics: {
+        requestedPages: 25,
+        checkpointHitPages: 4,
+        ocrBatchTasks: 1,
+        ocrPagesPersisted: 20,
+        boundaryIncompleteBatches: 1,
+        singlePageRetryAttempts: 1,
+        singlePageRetrySuccesses: 0,
+      },
     })
   })
 
@@ -904,15 +968,21 @@ describe("run_batch_analysis", () => {
       completedFiles: 1,
       pendingFiles: 0,
     })
-    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(71)
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenCalledTimes(72)
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
       1,
+      largePdfPath,
+      undefined,
+      expect.objectContaining({ startPage: 1, endPage: 850, completeness: "required" }),
+    )
+    expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
+      2,
       largePdfPath,
       undefined,
       expect.objectContaining({ startPage: 1, endPage: 12, completeness: "required" }),
     )
     expect(mocks.readPdfPagesAsMarkdown).toHaveBeenNthCalledWith(
-      71,
+      72,
       largePdfPath,
       undefined,
       expect.objectContaining({ startPage: 841, endPage: 850, completeness: "required" }),
@@ -1259,7 +1329,7 @@ describe("run_batch_analysis", () => {
     )).rejects.toMatchObject({ code: "PATH_OUT_OF_CASE" })
   })
 
-  it("keeps every persisted structured result within the 16 KB item budget", async () => {
+  it("keeps every persisted structured result within budget and records every dropped item", async () => {
     setFiles(["materials/a.txt"])
     const oversizedResult = {
       summary: "总".repeat(1_200),
@@ -1289,13 +1359,35 @@ describe("run_batch_analysis", () => {
     const checkpoint = checkpoints.get(
       `${CASE_PATH}/.zhenguo/batch-tasks/${result.taskId}.json`,
     ) as {
-      files: Array<{ result?: unknown }>
-      finalResult?: unknown
+      files: Array<{
+        result?: {
+          resultBudget?: {
+            truncated?: boolean
+            originalBytes?: number
+            storedBytes?: number
+            droppedItems?: Record<string, number>
+          }
+        }
+      }>
+      finalResult?: {
+        resultBudget?: {
+          truncated?: boolean
+          originalBytes?: number
+          storedBytes?: number
+          droppedItems?: Record<string, number>
+        }
+      }
     }
     const byteLength = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length
 
-    expect(byteLength(checkpoint.files[0]!.result)).toBeLessThanOrEqual(16 * 1024)
-    expect(byteLength(checkpoint.finalResult)).toBeLessThanOrEqual(16 * 1024)
+    expect(byteLength(checkpoint.files[0]!.result)).toBeLessThanOrEqual(32 * 1024)
+    expect(byteLength(checkpoint.finalResult)).toBeLessThanOrEqual(32 * 1024)
+    expect(checkpoint.finalResult?.resultBudget).toMatchObject({ truncated: true })
+    expect(checkpoint.finalResult?.resultBudget?.originalBytes).toBeGreaterThan(
+      checkpoint.finalResult?.resultBudget?.storedBytes ?? 0,
+    )
+    expect(Object.values(checkpoint.finalResult?.resultBudget?.droppedItems ?? {})
+      .reduce((total, count) => total + count, 0)).toBeGreaterThan(0)
   })
 })
 

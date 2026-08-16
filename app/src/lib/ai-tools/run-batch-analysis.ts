@@ -11,6 +11,7 @@ import {
   getPdfPageCount,
   readPdfPagesAsMarkdown,
   type DocumentReadProgress,
+  type PdfReadDiagnostics,
 } from "@/commands/documents"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { createAppError, toAppError } from "@/lib/app-error"
@@ -47,7 +48,12 @@ import {
   type FolderSkillCoverageReport,
   type FolderSkillExecutionPlan,
 } from "@/lib/folder-skill-types"
-import { pageRangesExcluding, type ToolOutcome, type ToolPageRange } from "@/lib/ai-tool-outcome"
+import {
+  pageRangesExcluding,
+  type ToolOutcome,
+  type ToolOutcomeDiagnostics,
+  type ToolPageRange,
+} from "@/lib/ai-tool-outcome"
 
 const BATCH_SCHEMA_VERSION = 2
 const PDF_READ_CONTRACT_VERSION = "maotouying-pdf-boundary-2"
@@ -57,9 +63,13 @@ const BATCH_MAX_FILES_PER_RUN = 50
 const BATCH_MAX_RUN_CHARS = 600_000
 const BATCH_CHUNK_CHARS = 12_000
 const BATCH_CHUNK_OVERLAP = 800
-const BATCH_RESULT_STRING_LIMIT = 1_200
+const BATCH_RESULT_SUMMARY_LIMIT = 4_000
+const BATCH_RESULT_ITEM_STRING_LIMIT = 2_000
 const BATCH_RESULT_ARRAY_LIMIT = 80
-const BATCH_RESULT_MAX_BYTES = 16 * 1024
+// 结构化结果会继续作为工具结果交给模型。32 KB 既给 809 页案卷留出
+// 足够的归并空间，也低于工具结果对活跃上下文的 48 KB 单项硬上限。
+// 历史持久化若需要进一步压缩，会由统一 tool-result budget 明示处理。
+const BATCH_RESULT_MAX_BYTES = 32 * 1024
 const BATCH_INSTRUCTION_LIMIT = 2_000
 // 对齐 Rust fs.rs 的 MAX_PDF_BYTES；32-64 MiB PDF 继续走分页分析而非被前端拒绝。
 export const BATCH_FILE_SIZE_LIMIT = 64 * 1024 * 1024
@@ -87,6 +97,25 @@ interface BatchAnalysisResult {
   classifications: string[]
   comparisons: string[]
   limitations: string[]
+  resultBudget: BatchResultBudget
+}
+
+type BatchResultArrayField = "findings" | "classifications" | "comparisons" | "limitations"
+
+interface BatchResultBudgetCounters {
+  summary: number
+  findings: number
+  classifications: number
+  comparisons: number
+  limitations: number
+}
+
+interface BatchResultBudget {
+  truncated: boolean
+  originalBytes: number
+  storedBytes: number
+  droppedItems: Omit<BatchResultBudgetCounters, "summary">
+  truncatedCharacters: BatchResultBudgetCounters
 }
 
 interface BatchManifestFile {
@@ -105,12 +134,26 @@ interface PdfPageAnalysisWindow {
   startPage: number
   endPage: number
   result: BatchAnalysisResult
+  readDiagnostics?: PdfReadDiagnostics
+  readDurationMs?: number
+  analysisDurationMs?: number
+}
+
+interface PdfPageCheckpointPreparation {
+  startPage: number
+  endPage: number
+  complete: boolean
+  completedAt: string
+  readDurationMs: number
+  diagnostics?: PdfReadDiagnostics
 }
 
 interface PdfPageAnalysisProgress {
   pageCount: number
   nextPage: number
   windows: PdfPageAnalysisWindow[]
+  preparation?: PdfPageCheckpointPreparation
+  reduceDurationMs?: number
   lastReadFailure?: PdfPageReadFailure
 }
 
@@ -152,7 +195,17 @@ interface BatchCheckpoint {
   finalResult?: BatchAnalysisResult
   createdAt: string
   updatedAt: string
+  performance?: BatchPerformanceMetrics
   folderSkill?: FolderSkillCheckpoint
+}
+
+interface BatchPerformanceMetrics {
+  llmRequestCount: number
+  llmRequestDurationMs: number
+  pdfPreparationReadDurationMs: number
+  pdfWindowReadDurationMs: number
+  pdfWindowAnalysisDurationMs: number
+  pdfReduceDurationMs: number
 }
 
 interface FolderSkillCheckpoint {
@@ -192,6 +245,32 @@ type BatchStageProgressReporter = (progress: BatchStageProgress) => void
 interface ReduceResultsOptions {
   queue?: PQueue
   onProgress?: BatchStageProgressReporter
+  performance?: BatchPerformanceMetrics
+}
+
+function nonNegativeMetric(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? Math.floor(value)
+    : 0
+}
+
+function normalizePerformanceMetrics(value: unknown): BatchPerformanceMetrics {
+  const object = value && typeof value === "object"
+    ? value as Record<string, unknown>
+    : {}
+  return {
+    llmRequestCount: nonNegativeMetric(object.llmRequestCount),
+    llmRequestDurationMs: nonNegativeMetric(object.llmRequestDurationMs),
+    pdfPreparationReadDurationMs: nonNegativeMetric(object.pdfPreparationReadDurationMs),
+    pdfWindowReadDurationMs: nonNegativeMetric(object.pdfWindowReadDurationMs),
+    pdfWindowAnalysisDurationMs: nonNegativeMetric(object.pdfWindowAnalysisDurationMs),
+    pdfReduceDurationMs: nonNegativeMetric(object.pdfReduceDurationMs),
+  }
+}
+
+function ensurePerformanceMetrics(checkpoint: BatchCheckpoint): BatchPerformanceMetrics {
+  checkpoint.performance = normalizePerformanceMetrics(checkpoint.performance)
+  return checkpoint.performance
 }
 
 function clampProgressRatio(value: number): number {
@@ -324,59 +403,195 @@ function fingerprintsEqual(left?: FileFingerprint, right?: FileFingerprint): boo
   )
 }
 
-function normalizeString(value: unknown): string {
-  if (typeof value !== "string") {
-    return ""
-  }
-  const normalized = value.trim()
-  return normalized.length <= BATCH_RESULT_STRING_LIMIT
-    ? normalized
-    : `${normalized.slice(0, BATCH_RESULT_STRING_LIMIT)}...`
+const BATCH_RESULT_ARRAY_FIELDS: BatchResultArrayField[] = [
+  "findings",
+  "classifications",
+  "comparisons",
+  "limitations",
+]
+
+function resultByteLength(value: unknown): number {
+  return new TextEncoder().encode(JSON.stringify(value)).length
 }
 
-function normalizeStringArray(value: unknown): string[] {
-  if (!Array.isArray(value)) {
-    return []
+function asBudgetCount(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) && value > 0
+    ? Math.floor(value)
+    : 0
+}
+
+function parseResultBudget(value: unknown): BatchResultBudget | null {
+  if (!value || typeof value !== "object") {
+    return null
   }
-  return Array.from(new Set(value.map(normalizeString).filter(Boolean)))
-    .slice(0, BATCH_RESULT_ARRAY_LIMIT)
+  const object = value as Record<string, unknown>
+  const dropped = object.droppedItems && typeof object.droppedItems === "object"
+    ? object.droppedItems as Record<string, unknown>
+    : {}
+  const truncated = object.truncatedCharacters && typeof object.truncatedCharacters === "object"
+    ? object.truncatedCharacters as Record<string, unknown>
+    : {}
+  return {
+    truncated: object.truncated === true,
+    originalBytes: asBudgetCount(object.originalBytes),
+    storedBytes: asBudgetCount(object.storedBytes),
+    droppedItems: {
+      findings: asBudgetCount(dropped.findings),
+      classifications: asBudgetCount(dropped.classifications),
+      comparisons: asBudgetCount(dropped.comparisons),
+      limitations: asBudgetCount(dropped.limitations),
+    },
+    truncatedCharacters: {
+      summary: asBudgetCount(truncated.summary),
+      findings: asBudgetCount(truncated.findings),
+      classifications: asBudgetCount(truncated.classifications),
+      comparisons: asBudgetCount(truncated.comparisons),
+      limitations: asBudgetCount(truncated.limitations),
+    },
+  }
+}
+
+function normalizeString(value: unknown, limit: number): { text: string; truncatedCharacters: number } {
+  if (typeof value !== "string") {
+    return { text: "", truncatedCharacters: 0 }
+  }
+  const normalized = value.trim()
+  if (normalized.length <= limit) {
+    return { text: normalized, truncatedCharacters: 0 }
+  }
+  return {
+    text: `${normalized.slice(0, limit)}...`,
+    truncatedCharacters: normalized.length - limit,
+  }
+}
+
+function normalizeStringArray(value: unknown): {
+  items: string[]
+  droppedItems: number
+  truncatedCharacters: number
+} {
+  if (!Array.isArray(value)) {
+    return { items: [], droppedItems: 0, truncatedCharacters: 0 }
+  }
+  let truncatedCharacters = 0
+  const normalized = value
+    .map((item) => {
+      const result = normalizeString(item, BATCH_RESULT_ITEM_STRING_LIMIT)
+      truncatedCharacters += result.truncatedCharacters
+      return result.text
+    })
+    .filter(Boolean)
+  const unique = Array.from(new Set(normalized))
+  return {
+    items: unique.slice(0, BATCH_RESULT_ARRAY_LIMIT),
+    droppedItems: Math.max(0, unique.length - BATCH_RESULT_ARRAY_LIMIT),
+    truncatedCharacters,
+  }
+}
+
+function budgetHasTruncation(budget: BatchResultBudget): boolean {
+  return budget.truncated
+    || Object.values(budget.droppedItems).some((count) => count > 0)
+    || Object.values(budget.truncatedCharacters).some((count) => count > 0)
+}
+
+function trimAnalysisResultOnce(result: BatchAnalysisResult): boolean {
+  const field = BATCH_RESULT_ARRAY_FIELDS
+    .filter((candidate) => result[candidate].length > 0)
+    .sort((left, right) => result[right].length - result[left].length)[0]
+  if (field) {
+    result[field].pop()
+    result.resultBudget.droppedItems[field] += 1
+    result.resultBudget.truncated = true
+    return true
+  }
+
+  if (result.summary.length > 100) {
+    const previousLength = result.summary.length
+    const nextLength = Math.max(100, Math.min(previousLength - 4, Math.floor(previousLength / 2)))
+    result.summary = `${result.summary.slice(0, nextLength)}...`
+    result.resultBudget.truncatedCharacters.summary += Math.max(
+      0,
+      previousLength - result.summary.length,
+    )
+    result.resultBudget.truncated = true
+    return true
+  }
+
+  return false
+}
+
+function finalizeResultBudget(result: BatchAnalysisResult): BatchAnalysisResult {
+  // storedBytes 本身会改变 JSON 的位数；小范围迭代到稳定值。
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const measured = resultByteLength(result)
+    result.resultBudget.storedBytes = measured
+    const withStoredBytes = resultByteLength(result)
+    if (withStoredBytes <= BATCH_RESULT_MAX_BYTES) {
+      if (withStoredBytes === measured) {
+        return result
+      }
+      result.resultBudget.storedBytes = withStoredBytes
+      if (resultByteLength(result) <= BATCH_RESULT_MAX_BYTES) {
+        return result
+      }
+    }
+    if (!trimAnalysisResultOnce(result)) {
+      break
+    }
+  }
+
+  while (resultByteLength(result) > BATCH_RESULT_MAX_BYTES && trimAnalysisResultOnce(result)) {
+    result.resultBudget.storedBytes = resultByteLength(result)
+  }
+  result.resultBudget.storedBytes = resultByteLength(result)
+  return result
 }
 
 function normalizeAnalysisResult(value: unknown): BatchAnalysisResult {
   const object = value && typeof value === "object"
     ? value as Record<string, unknown>
     : {}
+  const previousBudget = parseResultBudget(object.resultBudget)
+  const summary = normalizeString(object.summary, BATCH_RESULT_SUMMARY_LIMIT)
+  const findings = normalizeStringArray(object.findings)
+  const classifications = normalizeStringArray(object.classifications)
+  const comparisons = normalizeStringArray(object.comparisons)
+  const limitations = normalizeStringArray(object.limitations)
+  const droppedItems = {
+    findings: (previousBudget?.droppedItems.findings ?? 0) + findings.droppedItems,
+    classifications: (previousBudget?.droppedItems.classifications ?? 0) + classifications.droppedItems,
+    comparisons: (previousBudget?.droppedItems.comparisons ?? 0) + comparisons.droppedItems,
+    limitations: (previousBudget?.droppedItems.limitations ?? 0) + limitations.droppedItems,
+  }
+  const truncatedCharacters = {
+    summary: (previousBudget?.truncatedCharacters.summary ?? 0) + summary.truncatedCharacters,
+    findings: (previousBudget?.truncatedCharacters.findings ?? 0) + findings.truncatedCharacters,
+    classifications: (previousBudget?.truncatedCharacters.classifications ?? 0)
+      + classifications.truncatedCharacters,
+    comparisons: (previousBudget?.truncatedCharacters.comparisons ?? 0)
+      + comparisons.truncatedCharacters,
+    limitations: (previousBudget?.truncatedCharacters.limitations ?? 0)
+      + limitations.truncatedCharacters,
+  }
+  const originalBytes = previousBudget?.originalBytes || resultByteLength(value)
+  const resultBudget: BatchResultBudget = {
+    truncated: previousBudget?.truncated === true,
+    originalBytes,
+    storedBytes: 0,
+    droppedItems,
+    truncatedCharacters,
+  }
+  resultBudget.truncated = budgetHasTruncation(resultBudget)
   const result: BatchAnalysisResult = {
-    summary: normalizeString(object.summary) || "未生成摘要。",
-    findings: normalizeStringArray(object.findings),
-    classifications: normalizeStringArray(object.classifications),
-    comparisons: normalizeStringArray(object.comparisons),
-    limitations: normalizeStringArray(object.limitations),
+    summary: summary.text || "未生成摘要。",
+    findings: findings.items,
+    classifications: classifications.items,
+    comparisons: comparisons.items,
+    limitations: limitations.items,
+    resultBudget,
   }
-  const arrayFields: Array<Exclude<keyof BatchAnalysisResult, "summary">> = [
-    "findings",
-    "classifications",
-    "comparisons",
-    "limitations",
-  ]
-  while (new TextEncoder().encode(JSON.stringify(result)).length > BATCH_RESULT_MAX_BYTES) {
-    const field = arrayFields
-      .filter((candidate) => result[candidate].length > 0)
-      .sort((left, right) => result[right].length - result[left].length)[0]
-    if (field) {
-      result[field].pop()
-      continue
-    }
-
-    if (result.summary.length > 100) {
-      result.summary = `${result.summary.slice(0, Math.max(100, Math.floor(result.summary.length / 2)))}...`
-      continue
-    }
-
-    result.summary = "结果已按批处理存储预算压缩。"
-    break
-  }
-  return result
+  return finalizeResultBudget(result)
 }
 
 function isBatchManifestFile(value: unknown): value is BatchManifestFile {
@@ -420,27 +635,38 @@ async function collectModelResult(
   config: LlmConfig,
   messages: ChatMessage[],
   signal?: AbortSignal,
+  performance?: BatchPerformanceMetrics,
 ): Promise<BatchAnalysisResult> {
   let response = ""
   let streamError: Error | null = null
   let finishReason: "stop" | "tool_calls" | "length" | null = null
-  await streamChat(
-    config,
-    messages,
-    {
-      onToken: (token) => {
-        response += token
+  const requestStartedAt = Date.now()
+  if (performance) {
+    performance.llmRequestCount += 1
+  }
+  try {
+    await streamChat(
+      config,
+      messages,
+      {
+        onToken: (token) => {
+          response += token
+        },
+        onDone: () => {},
+        onError: (error) => {
+          streamError = error
+        },
+        onFinishReason: (reason) => {
+          finishReason = reason
+        },
       },
-      onDone: () => {},
-      onError: (error) => {
-        streamError = error
-      },
-      onFinishReason: (reason) => {
-        finishReason = reason
-      },
-    },
-    { signal, reasoningMode: "disabled" },
-  )
+      { signal, reasoningMode: "disabled" },
+    )
+  } finally {
+    if (performance) {
+      performance.llmRequestDurationMs += Math.max(0, Date.now() - requestStartedAt)
+    }
+  }
   throwIfAborted(signal)
   if (streamError) {
     throw streamError
@@ -469,7 +695,9 @@ function mapMessages(
         "只依据当前文件块完成用户任务，不得假设未出现的事实。",
         "输出必须是 JSON 对象，schema：",
         '{"summary":"string","findings":["string"],"classifications":["string"],"comparisons":["string"],"limitations":["string"]}',
+        "summary 必须是可独立阅读的实质摘要；用户要求分节时，在 summary 中用换行保留这些分节，不要只写一句总括。",
         "findings 必须保留可核对的主体、日期、金额、条款号等；无法确认时写入 limitations。",
+        "只描述明确给出的文本块和页码范围；不得把范围终点表述成文档缺页，也不得臆造范围外尚有材料。",
       ].join("\n"),
     },
     {
@@ -498,6 +726,8 @@ function reduceMessages(
         "只归并输入的结构化结果，不新增事实；合并重复项，并保留冲突、失败和覆盖限制。",
         "输出必须是 JSON 对象，schema：",
         '{"summary":"string","findings":["string"],"classifications":["string"],"comparisons":["string"],"limitations":["string"]}',
+        "summary 必须形成可独立交付给用户的实质总结；用户要求分节时，按其维度在 summary 中保留分节。",
+        "输入中的 resultBudget 是应用诊断元数据：如任一项 truncated=true，必须在 limitations 明示上游结果曾受预算裁剪；不得把归并范围终点误写成文档缺页或未提供末页。",
       ].join("\n"),
     },
     {
@@ -568,6 +798,7 @@ async function reduceResults(
           group,
         ),
         signal,
+        options.performance,
       )
       const result = options.queue
         ? await runWithQueue(options.queue, task)
@@ -635,6 +866,7 @@ async function analyzeText(
   config: LlmConfig,
   reserveChars: (count: number) => boolean,
   llmQueue: PQueue,
+  performance: BatchPerformanceMetrics,
   onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
@@ -687,12 +919,14 @@ async function analyzeText(
         config,
         mapMessages(instruction, sourceLabel, chunk, context.totalChunks),
         context.signal,
+        performance,
       ),
     }),
     merge: (results) => results.length === 1
       ? results[0]!.result
       : reduceResults(instruction, [...results], config, signal, {
           queue: llmQueue,
+          performance,
           onProgress: (progress) => onProgress?.({
             message: `${sourceLabel}：${progress.message}`,
             progressRatio: scaleProgress(0.82, 0.98, progress.progressRatio),
@@ -717,6 +951,7 @@ async function analyzeLargePdf(
   onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
+  const performance = ensurePerformanceMetrics(checkpoint)
   if (
     !file.pdfPageAnalysis
     || file.pdfPageAnalysis.pageCount !== pageCount
@@ -735,16 +970,78 @@ async function analyzeLargePdf(
     progressRatio: 0.02 + 0.88 * ((progress.nextPage - 1) / Math.max(1, pageCount)),
   })
 
+  // 冷启动先用一次完整页段读取建立/补齐共享页级 checkpoint。这样 Rust 能按
+  // 32 页切批并使用 OCR 并发 2；随后 12 页业务窗口只读缓存并执行 LLM 分析，
+  // 不再把“OCR 一窗 → 等 LLM → 下一窗”串行化。取消时 Rust 仍会逐批持久化，
+  // 下次恢复只补剩余页。
+  if (progress.nextPage <= pageCount) {
+    const preparationStartPage = progress.nextPage
+    onProgress?.({
+      message: `正在优先补齐 ${file.relativePath} 第 ${preparationStartPage}-${pageCount} 页的共享 OCR checkpoint...`,
+      progressRatio: 0.02,
+    })
+    const preparationStartedAt = Date.now()
+    const prepared = await readPdfPagesAsMarkdown(file.absolutePath, ocrConfig, {
+      casePath: checkpoint.casePath,
+      startPage: preparationStartPage,
+      endPage: pageCount,
+      completeness: "required",
+      signal,
+      onProgress: (readProgress) => onProgress?.({
+        message: `${file.relativePath} 全文 checkpoint：${readProgress.message}`,
+        progressRatio: scaleProgress(0.02, 0.34, documentReadProgressRatio(readProgress)),
+      }),
+    })
+    const preparationDurationMs = Math.max(0, Date.now() - preparationStartedAt)
+    performance.pdfPreparationReadDurationMs += preparationDurationMs
+    throwIfAborted(signal)
+    // 即使 required 读取最终为 partial，也要保留本次请求的结构化计数；
+    // 否则最需要诊断的失败现场反而只能看到耗时，看不到 OCR/补救情况。
+    progress.preparation = {
+      startPage: preparationStartPage,
+      endPage: pageCount,
+      complete: prepared.complete,
+      completedAt: new Date().toISOString(),
+      readDurationMs: preparationDurationMs,
+      ...(prepared.diagnostics ? { diagnostics: prepared.diagnostics } : {}),
+    }
+    if (!prepared.complete) {
+      const missingPages = prepared.missingPages ?? []
+      const missingLabel = missingPages.length > 0
+        ? `第 ${missingPages.join("、")} 页`
+        : `第 ${preparationStartPage}-${pageCount} 页中的部分页面`
+      progress.lastReadFailure = {
+        startPage: preparationStartPage,
+        endPage: pageCount,
+        missingPages,
+        warnings: [...prepared.warnings],
+        checkpointHitPages: [...(prepared.checkpointHitPages ?? [])],
+        ocrBackends: [...(prepared.ocrBackends ?? [])],
+        hint: `${missingLabel}尚未完成；恢复任务时将继续复用已写入的页级 checkpoint。`,
+        failedAt: new Date().toISOString(),
+      }
+      await persistProgress()
+      throw createAppError(
+        "FILE_IO",
+        `PDF 全文 checkpoint 未补齐（${missingLabel}缺失）。`,
+        { hint: [progress.lastReadFailure.hint, ...prepared.warnings].filter(Boolean).join("；") },
+      )
+    }
+    delete progress.lastReadFailure
+    await persistProgress()
+  }
+
   while (progress.nextPage <= pageCount) {
     throwIfAborted(signal)
     const startPage = progress.nextPage
     const endPage = Math.min(pageCount, startPage + BATCH_PDF_PAGE_WINDOW - 1)
-    const windowStart = 0.02 + 0.88 * ((startPage - 1) / pageCount)
-    const windowEnd = 0.02 + 0.88 * (endPage / pageCount)
+    const windowStart = 0.35 + 0.55 * ((startPage - 1) / pageCount)
+    const windowEnd = 0.35 + 0.55 * (endPage / pageCount)
     onProgress?.({
       message: `正在读取 ${file.relativePath} 第 ${startPage}-${endPage}/${pageCount} 页...`,
       progressRatio: windowStart,
     })
+    const readStartedAt = Date.now()
     const document = await readPdfPagesAsMarkdown(file.absolutePath, ocrConfig, {
       casePath: checkpoint.casePath,
       startPage,
@@ -760,6 +1057,8 @@ async function analyzeLargePdf(
         ),
       }),
     })
+    const readDurationMs = Math.max(0, Date.now() - readStartedAt)
+    performance.pdfWindowReadDurationMs += readDurationMs
     throwIfAborted(signal)
     if (!document.complete) {
       const missingPages = document.missingPages ?? []
@@ -795,6 +1094,7 @@ async function analyzeLargePdf(
       )
     }
     delete progress.lastReadFailure
+    const analysisStartedAt = Date.now()
     const result = await analyzeText(
       document.markdown,
       checkpoint.instruction,
@@ -802,6 +1102,7 @@ async function analyzeLargePdf(
       config,
       reserveChars,
       llmQueue,
+      performance,
       (analysisProgress) => onProgress?.({
         message: analysisProgress.message,
         progressRatio: scaleProgress(
@@ -815,7 +1116,16 @@ async function analyzeLargePdf(
     if (result === null) {
       return null
     }
-    progress.windows.push({ startPage, endPage, result })
+    const analysisDurationMs = Math.max(0, Date.now() - analysisStartedAt)
+    performance.pdfWindowAnalysisDurationMs += analysisDurationMs
+    progress.windows.push({
+      startPage,
+      endPage,
+      result,
+      readDurationMs,
+      analysisDurationMs,
+      ...(document.diagnostics ? { readDiagnostics: document.diagnostics } : {}),
+    })
     progress.nextPage = endPage + 1
     await persistProgress()
     onProgress?.({
@@ -824,7 +1134,8 @@ async function analyzeLargePdf(
     })
   }
 
-  return reduceResults(
+  const reduceStartedAt = Date.now()
+  const reduced = await reduceResults(
     checkpoint.instruction,
     progress.windows.map((window) => ({
       path: `${file.relativePath}#pages=${window.startPage}-${window.endPage}`,
@@ -834,12 +1145,18 @@ async function analyzeLargePdf(
     signal,
     {
       queue: llmQueue,
+      performance,
       onProgress: (reduceProgress) => onProgress?.({
         message: `${file.relativePath} 分页分析完成，${reduceProgress.message}`,
         progressRatio: scaleProgress(0.91, 0.99, reduceProgress.progressRatio),
       }),
     },
   )
+  const reduceDurationMs = Math.max(0, Date.now() - reduceStartedAt)
+  progress.reduceDurationMs = reduceDurationMs
+  performance.pdfReduceDurationMs += reduceDurationMs
+  await persistProgress()
+  return reduced
 }
 
 async function analyzeLargeTextFile(
@@ -852,6 +1169,7 @@ async function analyzeLargeTextFile(
   onProgress?: BatchStageProgressReporter,
   signal?: AbortSignal,
 ): Promise<BatchAnalysisResult | null> {
+  const performance = ensurePerformanceMetrics(checkpoint)
   if (
     !file.textRangeAnalysis
     || file.textRangeAnalysis.totalBytes !== file.sizeBytes
@@ -893,6 +1211,7 @@ async function analyzeLargeTextFile(
       config,
       reserveChars,
       llmQueue,
+      performance,
       (analysisProgress) => onProgress?.({
         message: analysisProgress.message,
         progressRatio: scaleProgress(
@@ -929,6 +1248,7 @@ async function analyzeLargeTextFile(
     signal,
     {
       queue: llmQueue,
+      performance,
       onProgress: (reduceProgress) => onProgress?.({
         message: `${file.relativePath} 分段分析完成，${reduceProgress.message}`,
         progressRatio: scaleProgress(0.91, 0.99, reduceProgress.progressRatio),
@@ -1042,6 +1362,7 @@ async function analyzeFile(
     config,
     reserveChars,
     llmQueue,
+    ensurePerformanceMetrics(checkpoint),
     (analysisProgress) => onProgress?.({
       message: analysisProgress.message,
       progressRatio: scaleProgress(0.25, 0.95, analysisProgress.progressRatio),
@@ -1188,8 +1509,10 @@ async function createFolderSkillCheckpoint(
         return {
           ...base,
           status: "failed",
-          error: normalizeString(error instanceof Error ? error.message : String(error))
-            || "无法读取文件元数据。",
+          error: normalizeString(
+            error instanceof Error ? error.message : String(error),
+            BATCH_RESULT_ITEM_STRING_LIMIT,
+          ).text || "无法读取文件元数据。",
         }
       }
     },
@@ -1209,6 +1532,7 @@ async function createFolderSkillCheckpoint(
     files,
     createdAt: now,
     updatedAt: now,
+    performance: normalizePerformanceMetrics(null),
     folderSkill: {
       source: "folder-skill-plan",
       plan,
@@ -1352,6 +1676,7 @@ async function createCheckpoint(
     files,
     createdAt: now,
     updatedAt: now,
+    performance: normalizePerformanceMetrics(null),
   }
 }
 
@@ -1385,6 +1710,7 @@ async function loadCheckpoint(
   ) {
     throw createAppError("JSON_PARSE", "批处理 checkpoint 结构无效。")
   }
+  checkpoint.performance = normalizePerformanceMetrics(checkpoint.performance)
   if (checkpoint.folderSkill) {
     if (
       checkpoint.folderSkill.source !== "folder-skill-plan"
@@ -1467,8 +1793,10 @@ async function loadCheckpoint(
             return {
               ...base,
               status: "failed",
-              error: normalizeString(error instanceof Error ? error.message : String(error))
-                || "文件重新校验失败。",
+              error: normalizeString(
+                error instanceof Error ? error.message : String(error),
+                BATCH_RESULT_ITEM_STRING_LIMIT,
+              ).text || "文件重新校验失败。",
             }
           }
         },
@@ -1533,6 +1861,18 @@ async function loadCheckpoint(
       if (file.result) {
         file.result = normalizeAnalysisResult(file.result)
       }
+      if (file.pdfPageAnalysis?.windows) {
+        file.pdfPageAnalysis.windows = file.pdfPageAnalysis.windows.map((window) => ({
+          ...window,
+          result: normalizeAnalysisResult(window.result),
+        }))
+      }
+      if (file.textRangeAnalysis?.windows) {
+        file.textRangeAnalysis.windows = file.textRangeAnalysis.windows.map((window) => ({
+          ...window,
+          result: normalizeAnalysisResult(window.result),
+        }))
+      }
       if (
         sourceChanged
         || pdfReadContractInvalid
@@ -1557,7 +1897,8 @@ async function loadCheckpoint(
       }
       file.status = "failed"
       delete file.result
-      file.error = normalizeString(message) || "文件重新校验失败。"
+      file.error = normalizeString(message, BATCH_RESULT_ITEM_STRING_LIMIT).text
+        || "文件重新校验失败。"
     }
   })))
   checkpoint.pdfReadContractVersion = PDF_READ_CONTRACT_VERSION
@@ -1605,6 +1946,54 @@ function pagesToRanges(pages: readonly number[]): ToolPageRange[] {
   )
 }
 
+function buildBatchDiagnostics(
+  checkpoint: BatchCheckpoint,
+  pdfProgress?: PdfPageAnalysisProgress,
+): ToolOutcomeDiagnostics | undefined {
+  const performance = normalizePerformanceMetrics(checkpoint.performance)
+  const preparationDiagnostics = pdfProgress?.preparation?.diagnostics
+  const windowDiagnostics = pdfProgress?.windows
+    .map((window) => window.readDiagnostics)
+    .filter((diagnostics): diagnostics is PdfReadDiagnostics => Boolean(diagnostics)) ?? []
+  // preparation 覆盖整个待处理页段；再叠加业务窗口会重复计算缓存命中页。
+  // 旧 checkpoint 没有 preparation 时，才退回汇总逐窗诊断。
+  const reads = preparationDiagnostics ? [preparationDiagnostics] : windowDiagnostics
+  const sum = (field: keyof PdfReadDiagnostics) => reads.reduce((total, item) => {
+    const value = item[field]
+    return total + (typeof value === "number" && Number.isFinite(value) ? value : 0)
+  }, 0)
+  const resultBudget = checkpoint.finalResult?.resultBudget
+    ?? (checkpoint.scopeKind === "file" ? checkpoint.files[0]?.result?.resultBudget : undefined)
+  const diagnostics: ToolOutcomeDiagnostics = {
+    ...(reads.length > 0
+      ? {
+          checkpointHitPages: sum("checkpointHitPages"),
+          requestedPages: sum("requestedPages"),
+          ocrBatchTasks: sum("ocrBatchTasks"),
+          ocrPagesPersisted: sum("ocrPagesPersisted"),
+          boundaryCompleteBatches: sum("multiPageBoundaryCompleteBatches"),
+          boundaryIncompleteBatches: sum("multiPageBoundaryIncompleteBatches"),
+          singlePageRetryAttempts: sum("singlePageRetryAttempts"),
+          singlePageRetrySuccesses: sum("singlePageRetrySuccesses"),
+        }
+      : {}),
+    pdfPreparationReadDurationMs: performance.pdfPreparationReadDurationMs,
+    pdfWindowReadDurationMs: performance.pdfWindowReadDurationMs,
+    pdfWindowAnalysisDurationMs: performance.pdfWindowAnalysisDurationMs,
+    pdfReduceDurationMs: performance.pdfReduceDurationMs,
+    llmRequestCount: performance.llmRequestCount,
+    llmRequestDurationMs: performance.llmRequestDurationMs,
+    ...(resultBudget
+      ? {
+          resultTruncated: resultBudget.truncated,
+          resultOriginalBytes: resultBudget.originalBytes,
+          resultStoredBytes: resultBudget.storedBytes,
+        }
+      : {}),
+  }
+  return Object.keys(diagnostics).length > 0 ? diagnostics : undefined
+}
+
 function buildBatchToolOutcome(
   checkpoint: BatchCheckpoint,
   cancelled: boolean,
@@ -1647,6 +2036,7 @@ function buildBatchToolOutcome(
   const hint = lastReadFailure?.hint
     ?? file?.error
     ?? (status === "partial" ? "请使用原 taskId 恢复该任务。" : undefined)
+  const diagnostics = buildBatchDiagnostics(checkpoint, pdfProgress)
 
   return {
     status,
@@ -1674,6 +2064,7 @@ function buildBatchToolOutcome(
     pendingFiles: lists.pending.length,
     canResume: status !== "completed",
     ...(hint ? { hint } : {}),
+    ...(diagnostics ? { diagnostics } : {}),
   }
 }
 
@@ -1788,6 +2179,7 @@ async function executeBatchAnalysis(
     const checkpoint = args.resumeTaskId
       ? await loadCheckpoint(args.resumeTaskId, casePath, args.retryFailed, args, ctx, signal)
       : await createCheckpoint(args, casePath, ctx, signal)
+    ensurePerformanceMetrics(checkpoint)
     activeCheckpoint = checkpoint
     if (args.resumeTaskId && args.allowSkipped) {
       checkpoint.allowSkipped = true
@@ -1966,7 +2358,10 @@ async function executeBatchAnalysis(
               throw accessError
             }
             file.status = "failed"
-            file.error = normalizeString(error instanceof Error ? error.message : String(error))
+            file.error = normalizeString(
+              error instanceof Error ? error.message : String(error),
+              BATCH_RESULT_ITEM_STRING_LIMIT,
+            ).text
               || "文件分析失败。"
           } finally {
             fileProgressRatios.delete(file.absolutePath)
@@ -2044,6 +2439,7 @@ async function executeBatchAnalysis(
           signal,
           {
             queue: llmQueue,
+            performance: ensurePerformanceMetrics(checkpoint),
             onProgress: (progress) => publishProgress?.({
               message: `正在生成综合结果：${progress.message}`,
               progressRatio: scaleProgress(0.92, 0.98, progress.progressRatio),
@@ -2099,6 +2495,11 @@ async function executeBatchAnalysis(
         checkpointPath: relativePath(casePath, checkpointPath(casePath, checkpoint.taskId)),
         canResume: checkpoint.status !== "completed",
         result: checkpoint.finalResult,
+        performance: checkpoint.performance,
+        diagnostics: buildBatchDiagnostics(
+          checkpoint,
+          checkpoint.scopeKind === "file" ? checkpoint.files[0]?.pdfPageAnalysis : undefined,
+        ),
         covered: finalLists.completed.slice(0, 50).map((file) => file.relativePath),
         failed: finalLists.failed.slice(0, 50).map((file) => ({
           path: file.relativePath,

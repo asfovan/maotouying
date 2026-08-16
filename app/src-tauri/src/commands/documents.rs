@@ -126,6 +126,23 @@ pub struct DocumentReadResult {
     pub missing_pages: Vec<u32>,
     #[serde(default)]
     pub checkpoint_hit_pages: Vec<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diagnostics: Option<PdfReadDiagnostics>,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfReadDiagnostics {
+    pub requested_pages: u32,
+    pub checkpoint_hit_pages: u32,
+    pub native_pages_extracted: u32,
+    pub ocr_batch_tasks: u32,
+    pub ocr_pages_persisted: u32,
+    pub multi_page_boundary_complete_batches: u32,
+    pub multi_page_boundary_incomplete_batches: u32,
+    pub single_page_retry_attempts: u32,
+    pub single_page_retry_successes: u32,
+    pub elapsed_ms: u64,
 }
 
 #[derive(Debug, Serialize, Clone)]
@@ -861,6 +878,7 @@ async fn read_docx_as_markdown(
         ocr_backends: Vec::new(),
         missing_pages: Vec::new(),
         checkpoint_hit_pages: Vec::new(),
+        diagnostics: None,
     })
 }
 
@@ -881,6 +899,7 @@ fn build_pdf_read_result(
     remaining_pages: &[u32],
     checkpoint_hit_pages: Vec<u32>,
     warnings: Vec<String>,
+    diagnostics: Option<PdfReadDiagnostics>,
 ) -> DocumentReadResult {
     let page_text = pages
         .iter()
@@ -912,6 +931,7 @@ fn build_pdf_read_result(
         ocr_backends,
         missing_pages: remaining_pages.to_vec(),
         checkpoint_hit_pages,
+        diagnostics,
     }
 }
 
@@ -958,6 +978,7 @@ async fn read_pdf_as_markdown(
     page_range: Option<(u32, u32)>,
     best_effort: bool,
 ) -> Result<DocumentReadResult, String> {
+    let read_started_at = Instant::now();
     check_document_cancelled(cancel_state, request_id)?;
     let checkpoint_lock = checkpoint_locks.lock_for_path(Path::new(&path))?;
     let _checkpoint_guard = tokio::select! {
@@ -1016,6 +1037,11 @@ async fn read_pdf_as_markdown(
             checkpoint_page_satisfies(&checkpoint.pages, *page_number, prefer_ocr)
         })
         .collect::<Vec<_>>();
+    let mut diagnostics = PdfReadDiagnostics {
+        requested_pages: requested_page_count,
+        checkpoint_hit_pages: checkpoint_hit_pages.len() as u32,
+        ..PdfReadDiagnostics::default()
+    };
     let progress_state = PdfProgressState::new(
         completed_pdf_page_count(&checkpoint.pages, first_page, last_page, prefer_ocr),
         requested_page_count,
@@ -1057,6 +1083,8 @@ async fn read_pdf_as_markdown(
                     ));
                 }
                 if page.usable {
+                    diagnostics.native_pages_extracted =
+                        diagnostics.native_pages_extracted.saturating_add(1);
                     checkpoint.pages.insert(
                         page.page_number,
                         PdfPageCheckpoint {
@@ -1156,6 +1184,9 @@ async fn read_pdf_as_markdown(
                     for (page_number, reason) in build_result.skipped_pages {
                         warnings.push(format!("PDF 第 {} 页：{}", page_number, reason));
                     }
+                    diagnostics.ocr_batch_tasks = diagnostics
+                        .ocr_batch_tasks
+                        .saturating_add(build_result.batches.len() as u32);
                     for batch in build_result.batches {
                         let page_label = if batch.pages.len() == 1 {
                             format!("第 {} 页", batch.pages[0])
@@ -1236,6 +1267,20 @@ async fn read_pdf_as_markdown(
                     if let Some(warning) = &output.warning {
                         warnings.push(warning.clone());
                     }
+                    diagnostics.single_page_retry_attempts = diagnostics
+                        .single_page_retry_attempts
+                        .saturating_add(output.single_page_retries.len() as u32);
+                    diagnostics.single_page_retry_successes =
+                        diagnostics.single_page_retry_successes.saturating_add(
+                            output
+                                .single_page_retries
+                                .iter()
+                                .filter(|page_number| output.pages.contains_key(page_number))
+                                .count() as u32,
+                        );
+                    diagnostics.ocr_pages_persisted = diagnostics
+                        .ocr_pages_persisted
+                        .saturating_add(output.pages.len() as u32);
                     for (page_number, text) in &output.pages {
                         let backend = output.backend_for_page(*page_number).to_string();
                         checkpoint.pages.insert(
@@ -1276,6 +1321,17 @@ async fn read_pdf_as_markdown(
                         })
                         .collect::<Vec<_>>();
                     let mut boundary_warnings = Vec::new();
+                    if task.pages.len() > 1 {
+                        if missing.is_empty() {
+                            diagnostics.multi_page_boundary_complete_batches = diagnostics
+                                .multi_page_boundary_complete_batches
+                                .saturating_add(1);
+                        } else {
+                            diagnostics.multi_page_boundary_incomplete_batches = diagnostics
+                                .multi_page_boundary_incomplete_batches
+                                .saturating_add(1);
+                        }
+                    }
                     if !missing.is_empty() {
                         boundary_warnings.push(format!(
                             "OCR 诊断：request={}，source={}，strategy=scan-dominant-begin-end-boundary，期望页={}，检测标记={}，解析页={}，missing={}，响应={}字符，backend={}，输入={:.1}MiB，拆分层级={}，checkpoint已完成={}页。",
@@ -1404,6 +1460,8 @@ async fn read_pdf_as_markdown(
                             None,
                         );
                         let retry_window = Arc::clone(&pending.prepared_window);
+                        diagnostics.single_page_retry_attempts =
+                            diagnostics.single_page_retry_attempts.saturating_add(1);
                         let retry_bytes = tauri::async_runtime::spawn_blocking(move || {
                             retry_window.build_pdf_bytes(&[page_number])
                         })
@@ -1466,6 +1524,10 @@ async fn read_pdf_as_markdown(
                             .cloned()
                             .unwrap_or_default();
                         if !text.is_empty() {
+                            diagnostics.single_page_retry_successes =
+                                diagnostics.single_page_retry_successes.saturating_add(1);
+                            diagnostics.ocr_pages_persisted =
+                                diagnostics.ocr_pages_persisted.saturating_add(1);
                             let backend = retry_output.backend_for_page(page_number).to_string();
                             checkpoint.pages.insert(
                                 page_number,
@@ -1536,6 +1598,7 @@ async fn read_pdf_as_markdown(
         &progress_state,
         None,
     );
+    diagnostics.elapsed_ms = read_started_at.elapsed().as_millis().min(u64::MAX as u128) as u64;
     Ok(build_pdf_read_result(
         first_page,
         last_page,
@@ -1543,6 +1606,7 @@ async fn read_pdf_as_markdown(
         &ocr_pending,
         checkpoint_hit_pages,
         warnings,
+        Some(diagnostics),
     ))
 }
 
@@ -1763,6 +1827,7 @@ async fn perform_ocr_file(
                     ocr_backends: vec![format!("glm:{}", glm.model)],
                     missing_pages: Vec::new(),
                     checkpoint_hit_pages: Vec::new(),
+                    diagnostics: None,
                 });
             }
             Err(error) if error.kind == OcrFailureKind::Aborted => return Err(error.message),
@@ -1803,6 +1868,7 @@ async fn perform_ocr_file(
                     ocr_backends: vec![output.backend],
                     missing_pages: Vec::new(),
                     checkpoint_hit_pages: Vec::new(),
+                    diagnostics: None,
                 });
             }
             Err(error) => return Err(error.message),
@@ -1839,6 +1905,7 @@ async fn perform_ocr_file(
         ocr_backends: vec![output.backend],
         missing_pages: Vec::new(),
         checkpoint_hit_pages: Vec::new(),
+        diagnostics: None,
     })
 }
 
@@ -2811,6 +2878,29 @@ mod tests {
     use std::collections::BTreeSet;
     use tempfile::tempdir;
 
+    #[test]
+    fn pdf_read_diagnostics_serialize_with_stable_camel_case_fields() {
+        let diagnostics = PdfReadDiagnostics {
+            requested_pages: 809,
+            checkpoint_hit_pages: 809,
+            native_pages_extracted: 0,
+            ocr_batch_tasks: 0,
+            ocr_pages_persisted: 0,
+            multi_page_boundary_complete_batches: 0,
+            multi_page_boundary_incomplete_batches: 0,
+            single_page_retry_attempts: 0,
+            single_page_retry_successes: 0,
+            elapsed_ms: 1234,
+        };
+
+        let value = serde_json::to_value(diagnostics).expect("diagnostics should serialize");
+        assert_eq!(value["requestedPages"], 809);
+        assert_eq!(value["checkpointHitPages"], 809);
+        assert_eq!(value["ocrBatchTasks"], 0);
+        assert_eq!(value["singlePageRetryAttempts"], 0);
+        assert_eq!(value["elapsedMs"], 1234);
+    }
+
     fn write_blank_pdf(path: &Path) {
         let mut document = Document::with_version("1.5");
         let pages_id = document.new_object_id();
@@ -3333,7 +3423,8 @@ mod tests {
         ]);
         let warning = "PDF 第 2 页：生成的 OCR 输入超过大小上限，已跳过".to_string();
 
-        let result = build_pdf_read_result(1, 3, &pages, &[2], vec![1], vec![warning.clone()]);
+        let result =
+            build_pdf_read_result(1, 3, &pages, &[2], vec![1], vec![warning.clone()], None);
 
         assert!(result.markdown.contains("第一页正文"));
         assert!(result.markdown.contains("第三页正文"));

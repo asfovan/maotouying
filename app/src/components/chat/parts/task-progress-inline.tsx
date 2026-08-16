@@ -12,11 +12,14 @@ export function TaskProgressInline({ part }: TaskProgressInlineProps) {
 
   const ratio = Math.min(Math.max(part.progressRatio, 0), 1)
   const ratioLabel = part.status === "cancelled" ? "已取消" : `${Math.round(ratio * 100)}%`
+  const showStaticLabel = part.status !== "running"
 
   return (
     <div className="py-1 text-xs">
-      <div className="flex items-center justify-between gap-3">
-        <span className="min-w-0 truncate font-medium text-foreground/80">{part.label}</span>
+      <div className={cn("flex items-center gap-3", showStaticLabel ? "justify-between" : "justify-end")}>
+        {showStaticLabel ? (
+          <span className="min-w-0 truncate font-medium text-foreground/80">{part.label}</span>
+        ) : null}
         <span className="shrink-0 tabular-nums text-muted-foreground">{ratioLabel}</span>
       </div>
       <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-border">

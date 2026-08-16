@@ -36,6 +36,27 @@ export interface ToolOutcome {
   pendingFiles?: number
   canResume?: boolean
   hint?: string
+  diagnostics?: ToolOutcomeDiagnostics
+}
+
+export interface ToolOutcomeDiagnostics {
+  checkpointHitPages?: number
+  requestedPages?: number
+  ocrBatchTasks?: number
+  ocrPagesPersisted?: number
+  boundaryCompleteBatches?: number
+  boundaryIncompleteBatches?: number
+  singlePageRetryAttempts?: number
+  singlePageRetrySuccesses?: number
+  pdfPreparationReadDurationMs?: number
+  pdfWindowReadDurationMs?: number
+  pdfWindowAnalysisDurationMs?: number
+  pdfReduceDurationMs?: number
+  llmRequestCount?: number
+  llmRequestDurationMs?: number
+  resultTruncated?: boolean
+  resultOriginalBytes?: number
+  resultStoredBytes?: number
 }
 
 export interface ToolExecutionResponse {
@@ -106,6 +127,38 @@ function normalizePageRanges(value: unknown): ToolPageRange[] | undefined {
   return ranges.length > 0 ? ranges : undefined
 }
 
+function normalizeToolOutcomeDiagnostics(value: unknown): ToolOutcomeDiagnostics | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
+  const record = value as Record<string, unknown>
+  const numericFields: Array<Exclude<keyof ToolOutcomeDiagnostics, "resultTruncated">> = [
+    "checkpointHitPages",
+    "requestedPages",
+    "ocrBatchTasks",
+    "ocrPagesPersisted",
+    "boundaryCompleteBatches",
+    "boundaryIncompleteBatches",
+    "singlePageRetryAttempts",
+    "singlePageRetrySuccesses",
+    "pdfPreparationReadDurationMs",
+    "pdfWindowReadDurationMs",
+    "pdfWindowAnalysisDurationMs",
+    "pdfReduceDurationMs",
+    "llmRequestCount",
+    "llmRequestDurationMs",
+    "resultOriginalBytes",
+    "resultStoredBytes",
+  ]
+  const diagnostics: ToolOutcomeDiagnostics = {}
+  for (const field of numericFields) {
+    const normalized = asNonNegativeInteger(record[field])
+    if (normalized !== undefined) diagnostics[field] = normalized
+  }
+  if (typeof record.resultTruncated === "boolean") {
+    diagnostics.resultTruncated = record.resultTruncated
+  }
+  return Object.keys(diagnostics).length > 0 ? diagnostics : undefined
+}
+
 export function normalizeToolOutcome(value: unknown): ToolOutcome | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined
   const record = value as Record<string, unknown>
@@ -133,6 +186,7 @@ export function normalizeToolOutcome(value: unknown): ToolOutcome | undefined {
   const scope = record.scope === "file" || record.scope === "directory" || record.scope === "case"
     ? record.scope
     : undefined
+  const diagnostics = normalizeToolOutcomeDiagnostics(record.diagnostics)
 
   return {
     status,
@@ -188,6 +242,7 @@ export function normalizeToolOutcome(value: unknown): ToolOutcome | undefined {
     ...(typeof record.hint === "string" && record.hint.trim()
       ? { hint: record.hint.trim().slice(0, 2_000) }
       : {}),
+    ...(diagnostics ? { diagnostics } : {}),
   } as ToolOutcome
 }
 
@@ -330,6 +385,7 @@ export function inferToolOutcome(
       : failedFiles > 0
         ? "preprocess_then_resume"
         : "resume"
+    const diagnostics = normalizeToolOutcomeDiagnostics(parsed.diagnostics)
     return {
       status,
       recoveryAction,
@@ -348,6 +404,7 @@ export function inferToolOutcome(
       pendingFiles,
       canResume: parsed.canResume === true,
       ...(failedText ? { hint: failedText.slice(0, 1_000) } : {}),
+      ...(diagnostics ? { diagnostics } : {}),
     } as ToolOutcome
   }
 

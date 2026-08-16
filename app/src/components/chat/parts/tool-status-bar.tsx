@@ -119,7 +119,80 @@ function getOutcomeMeta(part: ToolPart): string[] {
     if (totalFiles > 0) meta.push(`完成 ${outcome.completedFiles}/${totalFiles} 个文件`)
   }
   if (outcome.canResume) meta.push("可恢复")
+  const diagnostics = outcome.diagnostics
+  if (
+    part.name === "run_batch_analysis"
+    && diagnostics
+    && typeof diagnostics.checkpointHitPages === "number"
+    && typeof diagnostics.requestedPages === "number"
+  ) {
+    meta.push(`OCR 缓存 ${diagnostics.checkpointHitPages}/${diagnostics.requestedPages} 页`)
+  }
+  if (part.name === "run_batch_analysis" && diagnostics?.resultTruncated) {
+    meta.push("结果受预算裁剪")
+  }
   return meta
+}
+
+function getBatchDiagnostics(part: ToolPart): string[] {
+  if (part.name !== "run_batch_analysis" || !part.outcome?.diagnostics) return []
+  const diagnostics = part.outcome.diagnostics
+  const lines: string[] = []
+  if (
+    typeof diagnostics.checkpointHitPages === "number"
+    && typeof diagnostics.requestedPages === "number"
+  ) {
+    lines.push(`页级 checkpoint：命中 ${diagnostics.checkpointHitPages}/${diagnostics.requestedPages} 页`)
+  }
+  if (typeof diagnostics.ocrBatchTasks === "number") {
+    lines.push(
+      `OCR：批次任务 ${diagnostics.ocrBatchTasks}，新写入 ${diagnostics.ocrPagesPersisted ?? 0} 页，`
+      + `边界完整 ${diagnostics.boundaryCompleteBatches ?? 0} 批，不完整 ${diagnostics.boundaryIncompleteBatches ?? 0} 批`,
+    )
+  }
+  if (typeof diagnostics.singlePageRetryAttempts === "number") {
+    lines.push(
+      `单页补救：尝试 ${diagnostics.singlePageRetryAttempts} 页，成功 ${diagnostics.singlePageRetrySuccesses ?? 0} 页`,
+    )
+  }
+  if (typeof diagnostics.llmRequestCount === "number") {
+    lines.push(
+      `模型分析：${diagnostics.llmRequestCount} 次调用，累计等待 ${formatDuration(diagnostics.llmRequestDurationMs ?? 0)}`,
+    )
+  }
+  const phaseDurations = [
+    ["全文 checkpoint", diagnostics.pdfPreparationReadDurationMs],
+    ["页窗读取", diagnostics.pdfWindowReadDurationMs],
+    ["页窗分析", diagnostics.pdfWindowAnalysisDurationMs],
+    ["分层归并", diagnostics.pdfReduceDurationMs],
+  ] as const
+  const phaseText = phaseDurations
+    .flatMap(([label, duration]) => (
+      typeof duration === "number" ? [`${label} ${formatDuration(duration)}`] : []
+    ))
+  if (phaseText.length > 0) lines.push(`阶段耗时：${phaseText.join("；")}`)
+  if (typeof diagnostics.resultTruncated === "boolean") {
+    lines.push(
+      diagnostics.resultTruncated
+        ? `结果预算：已裁剪（原始 ${formatByteSize(diagnostics.resultOriginalBytes ?? 0)}，保存 ${formatByteSize(diagnostics.resultStoredBytes ?? 0)}）`
+        : `结果预算：未裁剪（${formatByteSize(diagnostics.resultStoredBytes ?? 0)}）`,
+    )
+  }
+  return lines
+}
+
+function getToolDetails(part: ToolPart, summary?: string) {
+  const diagnostics = getBatchDiagnostics(part)
+  if ((!summary || summary.length <= 32) && diagnostics.length === 0 && !part.outcome?.hint) {
+    return null
+  }
+  return (
+    <div className="space-y-1">
+      {part.outcome?.hint ? <p className="break-words">{part.outcome.hint}</p> : null}
+      {summary && summary.length > 32 ? <p className="break-words">{summary}</p> : null}
+      {diagnostics.map((line) => <p key={line} className="break-words">{line}</p>)}
+    </div>
+  )
 }
 
 export function formatToolDuration(durationMs?: number): string | null {
@@ -141,7 +214,7 @@ export function ToolStatusBar({ part }: ToolStatusBarProps) {
           formatToolDuration(part.durationMs),
         ]}
       >
-        {part.outcome.hint ? <p className="break-words">{part.outcome.hint}</p> : null}
+        {getToolDetails(part, summary)}
       </ChatProcessLine>
     )
   }
@@ -171,12 +244,14 @@ export function ToolStatusBar({ part }: ToolStatusBarProps) {
       <ChatProcessLine
         status="completed"
         title={`${getCompletedToolName(part)}已完成`}
-        meta={[summary, formatToolBytes(part.resultBytes), formatToolDuration(part.durationMs)]}
+        meta={[
+          summary,
+          ...getOutcomeMeta(part),
+          formatToolBytes(part.resultBytes),
+          formatToolDuration(part.durationMs),
+        ]}
       >
-        {/* Only worth expanding when the header had to truncate the arguments. */}
-        {summary && summary.length > 32 ? (
-          <p className="break-words">{summary}</p>
-        ) : null}
+        {getToolDetails(part, summary)}
       </ChatProcessLine>
     )
   }
