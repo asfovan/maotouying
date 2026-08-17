@@ -801,6 +801,16 @@ fn rebuild_scan_dominant_page(
     Ok(())
 }
 
+fn sanitize_pdf_trailer_for_full_rewrite(document: &mut LopdfDocument) {
+    // `lopdf::Document::load` keeps the latest trailer from an incrementally
+    // updated PDF. Its Prev/XRefStm offsets point into the original byte stream
+    // and become invalid when `save_to` writes a new self-contained document.
+    // Keep every semantic trailer entry (Root, Info, ID, Encrypt, ...), but drop
+    // only the cross-reference links that cannot survive a full rewrite.
+    document.trailer.remove(b"Prev");
+    document.trailer.remove(b"XRefStm");
+}
+
 fn prepare_pdf_ocr_window_with<F>(
     pages: &[u32],
     load_document: F,
@@ -910,6 +920,7 @@ where
         ));
     }
 
+    sanitize_pdf_trailer_for_full_rewrite(&mut document);
     let mut bytes = Vec::new();
     document
         .save_to(&mut bytes)
@@ -975,6 +986,7 @@ impl PreparedPdfOcrWindow {
                 document.get_pages().len()
             ));
         }
+        sanitize_pdf_trailer_for_full_rewrite(&mut document);
         let mut bytes = Vec::new();
         document
             .save_to(&mut bytes)
@@ -1219,6 +1231,21 @@ mod tests {
 
     fn write_ccitt_group4_fixture(path: &Path) -> Vec<Vec<u8>> {
         write_scan_fixture(path, 3, 24, 0, &HashSet::new())
+    }
+
+    fn append_incremental_revision(path: &Path) {
+        let previous_bytes = fs::read(path).expect("fixture bytes should be readable");
+        let previous_document = LopdfDocument::load_mem(&previous_bytes)
+            .expect("fixture base document should be readable");
+        let mut incremental =
+            lopdf::IncrementalDocument::create_from(previous_bytes, previous_document);
+        let info_id = incremental.new_document.add_object(dictionary! {
+            "Producer" => Object::string_literal("incremental fixture"),
+        });
+        incremental.new_document.trailer.set("Info", info_id);
+        incremental
+            .save(path)
+            .expect("incremental fixture revision should be written");
     }
 
     fn write_scan_fixture(
@@ -1660,6 +1687,35 @@ mod tests {
             .expect("single page retry should build from prepared window");
         assert!(!retry.is_empty());
         assert_eq!(load_count.get(), 1);
+    }
+
+    #[test]
+    fn incremental_pdf_trailer_is_sanitized_for_ocr_windows_and_retries() {
+        let directory = tempdir().expect("temporary directory");
+        let source_path = directory.path().join("incremental-scan.pdf");
+        write_ccitt_group4_fixture(&source_path);
+        append_incremental_revision(&source_path);
+
+        let source = LopdfDocument::load(&source_path)
+            .expect("incrementally updated source should remain readable");
+        assert!(source.trailer.has(b"Prev"));
+
+        let window = prepare_pdf_ocr_window(&source_path, &[1, 2, 3])
+            .expect("incremental source should prepare an OCR window");
+        let full_window = LopdfDocument::load_mem(&window.bytes)
+            .expect("rewritten OCR window should have a valid self-contained trailer");
+        assert_eq!(full_window.get_pages().len(), 3);
+        assert!(!full_window.trailer.has(b"Prev"));
+        assert!(!full_window.trailer.has(b"XRefStm"));
+
+        let retry_bytes = window
+            .build_pdf_bytes(&[2])
+            .expect("single-page retry should build from the sanitized window");
+        let retry = LopdfDocument::load_mem(&retry_bytes)
+            .expect("single-page retry should remain a valid PDF");
+        assert_eq!(retry.get_pages().len(), 1);
+        assert!(!retry.trailer.has(b"Prev"));
+        assert!(!retry.trailer.has(b"XRefStm"));
     }
 
     #[test]
