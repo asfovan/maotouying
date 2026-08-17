@@ -46,7 +46,7 @@ rmcp = { version = "=2.2.0", default-features = false, features = ["client", "tr
 base64 = "0.22"
 tokio = { version = "1", features = ["time", "macros", "rt", "sync", "test-util"] }
 tokio-util = "0.7"
-rusqlite = { version = "0.31", features = ["bundled", "vtab"] }
+rusqlite = { version = "0.40", features = ["bundled", "vtab"] }
 lopdf = { version = "0.34", features = ["embed_image"] }
 typst = "0.14.2"
 typst-kit = "0.14.2"
