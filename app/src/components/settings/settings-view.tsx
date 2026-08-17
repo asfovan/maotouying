@@ -6,7 +6,7 @@ import {
 } from "@/components/ui/collapsible"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useAppStore } from "@/stores/app-store"
+import { DEFAULT_MAX_INPUT_CONTEXT_TOKENS, useAppStore } from "@/stores/app-store"
 import { useAuthStore } from "@/stores/auth-store"
 import type { LlmConfig, LlmSettingsSection } from "@/stores/app-store"
 import { loadLlmConfig, saveLlmConfig } from "@/lib/project-store"
@@ -406,7 +406,7 @@ export function SettingsView() {
   const [apiKeys, setApiKeys] = useState<ProviderApiKeys>(() => normalizeProviderApiKeys(llmConfig.apiKeys))
   const [baiduOcr, setBaiduOcr] = useState<BaiduOcrSettings>(() => ({ ...llmConfig.baiduOcr }))
   const [maxInputContextTokens, setMaxInputContextTokens] = useState(
-    llmConfig.maxInputContextTokens ?? 204800,
+    llmConfig.maxInputContextTokens ?? DEFAULT_MAX_INPUT_CONTEXT_TOKENS,
   )
   const [selectedModelPane, setSelectedModelPane] = useState<ModelPaneId>(() => (
     getProviderGroupId(llmConfig.selectedProvider)
@@ -415,7 +415,7 @@ export function SettingsView() {
   const lastSavedEditableSnapshot = useRef<string>(getEditableLlmConfigSnapshot(
     normalizeProviderApiKeys(llmConfig.apiKeys),
     llmConfig.baiduOcr,
-    llmConfig.maxInputContextTokens ?? 204800,
+    llmConfig.maxInputContextTokens ?? DEFAULT_MAX_INPUT_CONTEXT_TOKENS,
   ))
   const currentDraftEditableSnapshot = useRef(lastSavedEditableSnapshot.current)
   currentDraftEditableSnapshot.current = getEditableLlmConfigSnapshot(
@@ -433,11 +433,11 @@ export function SettingsView() {
     }
     setApiKeys(normalizeProviderApiKeys(llmConfig.apiKeys))
     setBaiduOcr({ ...llmConfig.baiduOcr })
-    setMaxInputContextTokens(llmConfig.maxInputContextTokens ?? 204800)
+    setMaxInputContextTokens(llmConfig.maxInputContextTokens ?? DEFAULT_MAX_INPUT_CONTEXT_TOKENS)
     lastSavedEditableSnapshot.current = getEditableLlmConfigSnapshot(
       normalizeProviderApiKeys(llmConfig.apiKeys),
       llmConfig.baiduOcr,
-      llmConfig.maxInputContextTokens ?? 204800,
+      llmConfig.maxInputContextTokens ?? DEFAULT_MAX_INPUT_CONTEXT_TOKENS,
     )
     lastSavedSnapshot.current = getPersistedConfigSnapshot(llmConfig)
   }, [llmConfig])
@@ -475,7 +475,7 @@ export function SettingsView() {
       lastSavedEditableSnapshot.current = getEditableLlmConfigSnapshot(
         normalizedConfig.apiKeys,
         normalizedConfig.baiduOcr,
-        normalizedConfig.maxInputContextTokens ?? 204800,
+        normalizedConfig.maxInputContextTokens ?? DEFAULT_MAX_INPUT_CONTEXT_TOKENS,
       )
 
       setLlmConfig(normalizedConfig)
@@ -1157,7 +1157,7 @@ function AdvancedSection({
           value={String(maxInputContextTokens)}
           onBlur={onCommit}
           onChange={(event) => onMaxInputContextTokensChange(
-            Math.max(32768, Number(event.target.value) || 204800),
+            Math.max(32768, Number(event.target.value) || DEFAULT_MAX_INPUT_CONTEXT_TOKENS),
           )}
           className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
         />

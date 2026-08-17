@@ -128,9 +128,14 @@ interface AppState {
   bumpDataVersion: () => void
 }
 
+// 用户侧的输入上下文预算上限。实际预算取 min(本值, 当前模型上限) × 安全系数，
+// 所以这里放宽到 1M 后，OpenAI 仍会被模型自身的 400K 卡住，只有 1M 上下文的
+// Anthropic 模型才真正吃得满。
+export const DEFAULT_MAX_INPUT_CONTEXT_TOKENS = 1_000_000
+
 const DEFAULT_LLM_CONFIG: LlmConfig = {
   apiKeys: createEmptyProviderApiKeys(),
-  maxInputContextTokens: 204800,
+  maxInputContextTokens: DEFAULT_MAX_INPUT_CONTEXT_TOKENS,
   selectedProvider: "openai",
   selectedModel: "gpt-5.6-terra",
   effortLevel: "xhigh",
