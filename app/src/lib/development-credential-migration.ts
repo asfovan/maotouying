@@ -6,7 +6,7 @@ import {
   importDevelopmentKeychainCredentials,
   setDevelopmentCredentialImportMarker,
 } from "@/lib/secure-credential-store"
-import { PROVIDERS } from "@/lib/zhenguo-models"
+import { ALL_PROVIDER_IDS } from "@/lib/zhenguo-models"
 
 const DEVELOPMENT_IMPORT_MARKER_PREFIX = "migration.keychain.v4"
 const HANDLED_IMPORT_MARKERS = new Set(["completed", "partial", "empty", "skipped"])
@@ -24,8 +24,8 @@ export function developmentCredentialImportKeys(userId: number | null): string[]
     return keys
   }
 
-  for (const provider of PROVIDERS) {
-    keys.push(`user.${userId}.llm.api_key.${provider.id}`)
+  for (const providerId of ALL_PROVIDER_IDS) {
+    keys.push(`user.${userId}.llm.api_key.${providerId}`)
   }
   keys.push(
     `user.${userId}.ocr.baidu.api_key`,

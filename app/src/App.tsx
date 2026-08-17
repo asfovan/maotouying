@@ -11,6 +11,7 @@ import {
   loadWorkspaceSession,
   queueWorkspaceSessionSave,
   saveLastCase,
+  saveLlmConfig,
 } from "@/lib/project-store"
 import { loadChatHistory } from "@/lib/persist"
 import { setupAutoSave } from "@/lib/auto-save"
@@ -48,6 +49,12 @@ import type { FileNode } from "@/types/case"
 import { useSkillCatalogStore } from "@/stores/skill-catalog-store"
 import { useAuthStore } from "@/stores/auth-store"
 import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
+import {
+  hydrateModelCatalogFromCache,
+  reconcileLlmConfigWithModelCatalog,
+  useModelCatalog,
+  warmModelCatalog,
+} from "@/hooks/use-model-catalog"
 
 const INIT_TIMEOUT_MS = 3000
 const STARTUP_UPDATE_CHECK_DELAY_MS = 5_000
@@ -97,6 +104,7 @@ async function loadLlmConfigWithRetry(userId: number) {
 }
 
 function AuthenticatedApp() {
+  const modelCatalog = useModelCatalog()
   const authUserId = useAuthStore((state) => state.user?.id ?? null)
   const authStatus = useAuthStore((state) => state.status)
   const authGeneration = useAuthStore((state) => state.generation)
@@ -184,12 +192,15 @@ function AuthenticatedApp() {
       setLoading(true)
       setLlmConfigReady(false)
       let configReady = false
-      useAppStore.getState().setLlmConfig({
-        ...DEFAULT_LLM_CONFIG,
-        apiKeys: { ...DEFAULT_LLM_CONFIG.apiKeys },
-        baiduOcr: { ...DEFAULT_LLM_CONFIG.baiduOcr },
-      })
       try {
+        await hydrateModelCatalogFromCache()
+        if (cancelled) return
+        void warmModelCatalog()
+        useAppStore.getState().setLlmConfig({
+          ...DEFAULT_LLM_CONFIG,
+          apiKeys: { ...DEFAULT_LLM_CONFIG.apiKeys },
+          baiduOcr: { ...DEFAULT_LLM_CONFIG.baiduOcr },
+        })
         const [llmConfigResult, savedPanelLayout, lastCase] = await Promise.all([
           loadLlmConfigWithRetry(authUserId).then(
             (config) => ({ ok: true as const, config }),
@@ -251,6 +262,25 @@ function AuthenticatedApp() {
       cancelled = true
     }
   }, [authUserId])
+
+  useEffect(() => {
+    if (!llmConfigReady || authStatus !== "authenticated" || authUserId === null) return
+
+    const current = useAppStore.getState().llmConfig
+    const next = reconcileLlmConfigWithModelCatalog(current)
+    if (next === current) return
+
+    useAppStore.getState().setLlmConfig(next)
+    void saveLlmConfig(authUserId, next).catch((error) => {
+      showErrorToast(error, { operation: "保存模型目录调整" })
+    })
+  }, [
+    authStatus,
+    authUserId,
+    llmConfigReady,
+    modelCatalog.source,
+    modelCatalog.updatedAt,
+  ])
 
   useEffect(() => {
     if (llmConfigReady && authStatus === "authenticated" && authUserId !== null) {

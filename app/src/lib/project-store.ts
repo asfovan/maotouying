@@ -9,13 +9,13 @@ import {
   type ThinkingLevel,
 } from "@/stores/app-store"
 import {
+  ALL_PROVIDER_IDS,
   createEmptyProviderApiKeys,
   getModel,
   isProviderId,
   normalizeModelEffortLevel,
   normalizeProviderApiKeys,
   normalizeModel,
-  PROVIDERS,
   reasoningControlSupportsToggle,
   type ProviderId,
 } from "@/lib/zhenguo-models"
@@ -234,12 +234,12 @@ async function persistLlmConfig(userId: number, config: LlmConfig): Promise<void
   const apiKeys = normalizeProviderApiKeys(config.apiKeys)
   const baiduOcr = normalizeBaiduOcrSettings(config.baiduOcr)
   if (await isCredentialStoreAvailable()) {
-    for (const provider of PROVIDERS) {
-      const key = apiKeys[provider.id].trim()
+    for (const providerId of ALL_PROVIDER_IDS) {
+      const key = apiKeys[providerId].trim()
       if (key) {
-        await setCredential(providerCredentialKey(userId, provider.id), key)
+        await setCredential(providerCredentialKey(userId, providerId), key)
       } else {
-        await deleteCredential(providerCredentialKey(userId, provider.id))
+        await deleteCredential(providerCredentialKey(userId, providerId))
       }
     }
     const baiduApiKey = baiduOcr.apiKey.trim()
@@ -490,17 +490,17 @@ export async function loadLlmConfig(userId: number): Promise<LlmConfig | null> {
       : undefined,
   )
   let migratedLegacyKey = false
-  for (const provider of PROVIDERS) {
-    const credentialKey = providerCredentialKey(userId, provider.id)
+  for (const providerId of ALL_PROVIDER_IDS) {
+    const credentialKey = providerCredentialKey(userId, providerId)
     const secureValue = await getCredential(credentialKey)
     if (secureValue) {
-      apiKeys[provider.id] = secureValue
+      apiKeys[providerId] = secureValue
       continue
     }
-    const legacyValue = legacyKeys[provider.id].trim()
+    const legacyValue = legacyKeys[providerId].trim()
     if (legacyValue) {
       await setCredential(credentialKey, legacyValue)
-      apiKeys[provider.id] = legacyValue
+      apiKeys[providerId] = legacyValue
       migratedLegacyKey = true
     }
   }

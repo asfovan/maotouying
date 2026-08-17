@@ -22,7 +22,12 @@ import {
   getBaiduOcrBackendId,
   getBaiduOcrCompatibilityBackendId,
 } from "@/lib/ocr-providers"
-import { OCR_API_URL, OCR_MODEL, PROVIDERS } from "@/lib/zhenguo-models"
+import {
+  ALL_PROVIDER_IDS,
+  getProvider,
+  OCR_API_URL,
+  OCR_MODEL,
+} from "@/lib/zhenguo-models"
 
 function sorted(values: Iterable<string>) {
   return [...values].sort()
@@ -52,7 +57,9 @@ describe("cross-language contract snapshots", () => {
     expect(sorted([...CASE_SYSTEM_DIRS, ".zhenguo"])).toEqual(
       sorted(contractSnapshots.caseSystemDirectories),
     )
-    const providerPrefixes = new Set(PROVIDERS.map((provider) => `${new URL(provider.baseUrl).origin}/`))
+    const providerPrefixes = new Set(ALL_PROVIDER_IDS.map((providerId) => (
+      `${new URL(getProvider(providerId).baseUrl).origin}/`
+    )))
     expect(sorted(providerPrefixes)).toEqual(sorted(contractSnapshots.llmAllowedPrefixes))
     expect({ apiUrl: OCR_API_URL, model: OCR_MODEL }).toEqual({
       apiUrl: contractSnapshots.glmOcr.apiUrl,

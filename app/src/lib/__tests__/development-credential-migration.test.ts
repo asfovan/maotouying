@@ -25,14 +25,7 @@ vi.mock("@/lib/secure-credential-store", () => ({
 }))
 
 vi.mock("@/lib/zhenguo-models", () => ({
-  PROVIDERS: [
-    { id: "openai" },
-    { id: "anthropic" },
-    { id: "glm" },
-    { id: "kimi" },
-    { id: "minimax" },
-    { id: "deepseek" },
-  ],
+  ALL_PROVIDER_IDS: ["openai", "anthropic", "glm", "kimi", "minimax", "deepseek"],
 }))
 
 describe("development credential migration", () => {

@@ -5,6 +5,7 @@ import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
 import { showToast } from "@/stores/toast-store"
 import { warmWorkflowConfigs } from "@/hooks/use-workflow-configs"
+import { warmModelCatalog } from "@/hooks/use-model-catalog"
 import { useAppStore } from "@/stores/app-store"
 import {
   loadCaseMemoryRuntime,
@@ -154,6 +155,7 @@ export function AuthGate({ children }: AuthGateProps) {
   useEffect(() => {
     if (authenticated) {
       void warmWorkflowConfigs()
+      void warmModelCatalog()
     }
   }, [authenticated])
 

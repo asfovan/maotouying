@@ -1,10 +1,14 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import {
+  applyRemoteModelCatalog,
   createEmptyProviderApiKeys,
   getConfiguredProviders,
   getProvider,
   getProviderAccessState,
+  getProviders,
   normalizeModel,
+  normalizeProviderApiKeys,
+  resetModelCatalogToBuiltin,
   type ProviderApiKeys,
 } from "@/lib/zhenguo-models"
 import type { AccountBalanceState } from "@/lib/account-balance"
@@ -34,6 +38,10 @@ function balanceState(
 }
 
 describe("zhenguo model provider gating", () => {
+  afterEach(() => {
+    resetModelCatalogToBuiltin()
+  })
+
   it("keeps configured OpenAI and Anthropic visible for unknown and zero balances", () => {
     const keys = makeKeys({
       openai: "sk-openai",
@@ -153,5 +161,71 @@ describe("zhenguo model provider gating", () => {
     expect(normalizeModel("openai", "gpt-5.5")).toBe("gpt-5.6-luna")
     expect(normalizeModel("openai", "gpt-5.4")).toBe("gpt-5.6-luna")
     expect(normalizeModel("anthropic", "claude-sonnet-4-6")).toBe("claude-opus-4-8")
+  })
+
+  it("applies remote account-managed models without changing transport capabilities", () => {
+    applyRemoteModelCatalog({
+      version: 1,
+      providers: [{
+        id: "openai",
+        label: "榛果 OpenAI",
+        default_model: "gpt-next",
+        models: [{
+          id: "gpt-next",
+          label: "GPT Next",
+          max_input_tokens: 200_000,
+          max_output_tokens: 16_000,
+        }],
+      }],
+    })
+
+    expect(getProviders().map((provider) => provider.id)).toEqual([
+      "openai",
+      "glm",
+      "kimi",
+      "minimax",
+      "deepseek",
+    ])
+    expect(getProvider("openai")).toMatchObject({
+      label: "榛果 OpenAI",
+      transport: "openai-responses",
+      baseUrl: "https://api.zhenguo.ai",
+      defaultModel: "gpt-next",
+    })
+    expect(getProvider("openai").models[0]).toMatchObject({
+      id: "gpt-next",
+      reasoningControl: "effort",
+      webSearch: "native",
+      maxInputTokens: 200_000,
+      maxOutputTokens: 16_000,
+    })
+  })
+
+  it("keeps hidden provider key slots and protocol-safe provider fallbacks", () => {
+    applyRemoteModelCatalog({
+      version: 1,
+      providers: [{
+        id: "anthropic",
+        label: "Anthropic",
+        default_model: "claude-next",
+        models: [{
+          id: "claude-next",
+          label: "Claude Next",
+          max_input_tokens: 0,
+          max_output_tokens: 0,
+        }],
+      }],
+    })
+
+    expect(normalizeProviderApiKeys({ anthropic: "managed" })).toEqual({
+      openai: "",
+      anthropic: "managed",
+      glm: "",
+      kimi: "",
+      minimax: "",
+      deepseek: "",
+    })
+    expect(getProvider("openai").transport).toBe("openai-responses")
+    expect(getProvider("openai").id).toBe("openai")
   })
 })

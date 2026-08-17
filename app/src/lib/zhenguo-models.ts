@@ -1,4 +1,5 @@
 import type { AccountBalanceState } from "@/lib/account-balance"
+import type { DesktopModelCatalog } from "@/lib/api/model-catalog"
 
 import contractSnapshots from "../../contract-snapshots.json"
 
@@ -15,6 +16,15 @@ export type ReasoningEffort = "low" | "high" | "xhigh" | "max"
 export type WebSearchMode = "native" | "application" | "unsupported"
 export type ProviderCredentialSource = "account-managed" | "user-provided"
 export type ProviderApiKeys = Record<ProviderId, string>
+
+export const ALL_PROVIDER_IDS: readonly ProviderId[] = [
+  "openai",
+  "anthropic",
+  "glm",
+  "kimi",
+  "minimax",
+  "deepseek",
+]
 
 export const PROVIDER_CJK_TOKEN_RATIOS: Record<ProviderId, number> = {
   openai: 1,
@@ -63,7 +73,7 @@ export interface ModelDef {
   maxOutputTokens: number
 }
 
-export const PROVIDERS: readonly ProviderDef[] = [
+const BUILTIN_PROVIDERS: readonly ProviderDef[] = [
   {
     id: "openai",
     label: "OpenAI",
@@ -232,12 +242,77 @@ export const PROVIDERS: readonly ProviderDef[] = [
   },
 ]
 
+const BUILTIN_BY_ID = new Map<ProviderId, ProviderDef>(
+  BUILTIN_PROVIDERS.map((provider) => [provider.id, provider]),
+)
+let activeProviders: readonly ProviderDef[] = BUILTIN_PROVIDERS
+
+export function getProviders(): readonly ProviderDef[] {
+  return activeProviders
+}
+
+export function applyRemoteModelCatalog(remote: DesktopModelCatalog | null): void {
+  if (remote === null) {
+    activeProviders = BUILTIN_PROVIDERS
+    return
+  }
+
+  const accountManagedProviders: ProviderDef[] = []
+  const seen = new Set<ProviderId>()
+  for (const remoteProvider of remote.providers) {
+    if (remoteProvider.id !== "openai" && remoteProvider.id !== "anthropic") continue
+    if (seen.has(remoteProvider.id)) continue
+
+    const providerId = remoteProvider.id
+    const builtin = BUILTIN_BY_ID.get(providerId)
+    const capabilities = builtin?.models[0]
+    if (!builtin || !capabilities || remoteProvider.models.length === 0) continue
+
+    const models = remoteProvider.models.map((model) => ({
+      id: model.id,
+      label: model.label,
+      reasoningControl: capabilities.reasoningControl,
+      effortLevels: capabilities.effortLevels,
+      defaultEffortLevel: capabilities.defaultEffortLevel,
+      webSearch: capabilities.webSearch,
+      maxInputTokens: model.max_input_tokens > 0
+        ? model.max_input_tokens
+        : capabilities.maxInputTokens,
+      maxOutputTokens: model.max_output_tokens > 0
+        ? model.max_output_tokens
+        : capabilities.maxOutputTokens,
+    })) satisfies ModelDef[]
+    const defaultModel = models.some((model) => model.id === remoteProvider.default_model)
+      ? remoteProvider.default_model
+      : models[0]!.id
+
+    accountManagedProviders.push({
+      ...builtin,
+      label: remoteProvider.label,
+      models,
+      defaultModel,
+    })
+    seen.add(providerId)
+  }
+
+  activeProviders = [
+    ...accountManagedProviders,
+    ...BUILTIN_PROVIDERS.filter((provider) => provider.credentialSource === "user-provided"),
+  ]
+}
+
+export function resetModelCatalogToBuiltin(): void {
+  activeProviders = BUILTIN_PROVIDERS
+}
+
 export function isProviderId(value: unknown): value is ProviderId {
-  return typeof value === "string" && PROVIDERS.some((provider) => provider.id === value)
+  return typeof value === "string" && (ALL_PROVIDER_IDS as readonly string[]).includes(value)
 }
 
 export function getProvider(id: ProviderId): ProviderDef {
-  return PROVIDERS.find((provider) => provider.id === id) ?? PROVIDERS[0]
+  return activeProviders.find((provider) => provider.id === id)
+    ?? BUILTIN_BY_ID.get(id)
+    ?? BUILTIN_PROVIDERS[0]!
 }
 
 export function normalizeModel(providerId: ProviderId, model: string): string {
@@ -248,7 +323,10 @@ export function normalizeModel(providerId: ProviderId, model: string): string {
 export function getModel(providerId: ProviderId, model: string): ModelDef {
   const provider = getProvider(providerId)
   const normalizedModel = normalizeModel(providerId, model)
-  return provider.models.find((option) => option.id === normalizedModel) ?? provider.models[0]
+  return provider.models.find((option) => option.id === normalizedModel)
+    ?? provider.models[0]
+    ?? BUILTIN_BY_ID.get(providerId)?.models[0]
+    ?? BUILTIN_PROVIDERS[0]!.models[0]!
 }
 
 export function reasoningControlSupportsEffort(control: ReasoningControl): boolean {
@@ -287,11 +365,15 @@ export function getModelLabel(providerId: ProviderId, model: string): string {
 }
 
 export function createEmptyProviderApiKeys(): ProviderApiKeys {
-  return Object.fromEntries(PROVIDERS.map((provider) => [provider.id, ""])) as ProviderApiKeys
+  return Object.fromEntries(ALL_PROVIDER_IDS.map((providerId) => [providerId, ""])) as ProviderApiKeys
 }
 
 export function getConfiguredProviders(apiKeys: ProviderApiKeys): ProviderDef[] {
-  return PROVIDERS.filter((provider) => (apiKeys[provider.id] ?? "").trim().length > 0)
+  return activeProviders.filter((provider) => (apiKeys[provider.id] ?? "").trim().length > 0)
+}
+
+export function getBuiltinProviderWebSearchMode(id: ProviderId): WebSearchMode {
+  return BUILTIN_BY_ID.get(id)?.models[0]?.webSearch ?? "unsupported"
 }
 
 export function getProviderAccessState(
@@ -341,10 +423,10 @@ export function normalizeProviderApiKeys(raw: unknown): ProviderApiKeys {
   }
 
   const candidate = raw as Partial<Record<ProviderId, unknown>>
-  for (const provider of PROVIDERS) {
-    const value = candidate[provider.id]
+  for (const providerId of ALL_PROVIDER_IDS) {
+    const value = candidate[providerId]
     if (typeof value === "string") {
-      result[provider.id] = value
+      result[providerId] = value
     }
   }
 

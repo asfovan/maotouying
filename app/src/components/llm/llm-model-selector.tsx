@@ -41,9 +41,9 @@ import {
   getModelLabel,
   getProvider,
   getProviderAccessState,
+  getProviders,
   normalizeModelEffortLevel,
   normalizeModel,
-  PROVIDERS,
   reasoningControlSupportsEffort,
   reasoningControlSupportsToggle,
   type ProviderAccessState,
@@ -81,13 +81,14 @@ export function LlmModelSelector({
     () => ({ authenticated, managedKeySyncStatus }),
     [authenticated, managedKeySyncStatus],
   )
+  const providers = getProviders()
   const selectableProviders = useMemo(
-    () => PROVIDERS.filter((item) => (
+    () => providers.filter((item) => (
       item.credentialSource === "account-managed"
       || Boolean(config.apiKeys[item.id]?.trim())
       || item.id === config.selectedProvider
     )),
-    [config.apiKeys, config.selectedProvider],
+    [config.apiKeys, config.selectedProvider, providers],
   )
   const hasSelectableProviders = selectableProviders.length > 0
   const provider = getProvider(config.selectedProvider)

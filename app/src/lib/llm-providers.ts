@@ -2,7 +2,7 @@ import type { LlmConfig, ThinkingLevel } from "@/stores/app-store"
 import { getLlmModelCapabilities } from "@/lib/llm-model-capabilities"
 import { getModelThinkingLevel } from "@/lib/llm-thinking-config"
 import {
-  getModel,
+  getBuiltinProviderWebSearchMode,
   getProvider,
   normalizeModel,
   normalizeModelEffortLevel,
@@ -168,15 +168,13 @@ function buildNativeWebSearchTool(config: LlmConfig): Record<string, unknown> | 
 }
 
 export function providerSupportsNativeWebSearch(providerId: ProviderId): boolean {
-  const provider = getProvider(providerId)
-  return getModel(providerId, provider.defaultModel).webSearch === "native"
+  return getBuiltinProviderWebSearchMode(providerId) === "native"
 }
 
 // GLM 走独立 Tool API,通过应用层 web_search function tool 暴露给模型。
 // 这里集中判断"是否走应用层适配",settings/工具栏 UI 取这个判断决定开关是否可用。
 function providerUsesApplicationWebSearch(providerId: ProviderId): boolean {
-  const provider = getProvider(providerId)
-  return getModel(providerId, provider.defaultModel).webSearch === "application"
+  return getBuiltinProviderWebSearchMode(providerId) === "application"
 }
 
 // 总判断:当前 provider 是否能用联网搜索(原生 server tool 或应用层适配二者之一)。

@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import { afterEach, describe, expect, it } from "vitest"
 import {
   getProviderConfig,
   parseToolCallsFromResponse,
@@ -6,6 +6,10 @@ import {
   type ToolDefinition,
 } from "@/lib/llm-providers"
 import { DEFAULT_LLM_CONFIG } from "@/stores/app-store"
+import {
+  applyRemoteModelCatalog,
+  resetModelCatalogToBuiltin,
+} from "@/lib/zhenguo-models"
 
 const makeConfig = () => ({
   ...DEFAULT_LLM_CONFIG,
@@ -33,6 +37,10 @@ const testTool: ToolDefinition = {
 }
 
 describe("OpenAI-compatible chat provider", () => {
+  afterEach(() => {
+    resetModelCatalogToBuiltin()
+  })
+
   it("exposes web search only for providers with an implemented integration", () => {
     expect(providerSupportsWebSearch("openai")).toBe(true)
     expect(providerSupportsWebSearch("glm")).toBe(true)
@@ -40,6 +48,25 @@ describe("OpenAI-compatible chat provider", () => {
     expect(providerSupportsWebSearch("kimi")).toBe(false)
     expect(providerSupportsWebSearch("minimax")).toBe(false)
     expect(providerSupportsWebSearch("deepseek")).toBe(false)
+  })
+
+  it("keeps provider web-search capability when the remote default model changes", () => {
+    applyRemoteModelCatalog({
+      version: 1,
+      providers: [{
+        id: "openai",
+        label: "OpenAI",
+        default_model: "gpt-next",
+        models: [{
+          id: "gpt-next",
+          label: "GPT Next",
+          max_input_tokens: 0,
+          max_output_tokens: 0,
+        }],
+      }],
+    })
+
+    expect(providerSupportsWebSearch("openai")).toBe(true)
   })
 
   it("uses the provider chat URL and bearer auth headers", () => {
