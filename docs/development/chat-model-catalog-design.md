@@ -62,14 +62,17 @@ Anthropic 路径唯一的模型改写是 `claude.NormalizeModelID`（`pkg/claude
 
 这条后果直接决定了第 3 章的存储方案。
 
-### 2.5 既存计费问题（本期不修，见第 14 章）
+### 2.5 新模型的计费前置条件
 
-`getFallbackPricing`（`billing_service.go:258-320`）的 Claude 分支是子串匹配：
+计费解析链是 **动态价格表 → 静态兜底**：`BillingService.GetModelPricing`（`billing_service.go:324`）先查 `PricingService`，命中即返回；只有查不到才走 `getFallbackPricing`（`:258`）的子串匹配。
 
-- `claude-opus-4-8` 含 `opus`，但不匹配 4.7 / 4.6 / 4.5，落到 `claude-3-opus` 价；
-- `claude-fable-5` 不含 opus / sonnet / haiku，落到 catch-all `claude-sonnet-4` 价。
+动态价格表来自 `pricing.remote_url`，当前指向
+`https://raw.githubusercontent.com/Wei-Shaw/model-price-repo/main/model_prices_and_context_window.json`。
+截至 2026-08-17 已核对，`gpt-5.6-luna` / `gpt-5.6-terra` / `gpt-5.6-sol` / `claude-opus-4-8` / `claude-fable-5` / `claude-opus-5` / `claude-sonnet-5` 在该表中**全部存在**，因此都按真实价格计费，不触发兜底。
 
-即两个模型今天都已错价。**本设计不会让这个问题变好，也不会让它变坏**，但把新模型加进目录时必须同步确认计费档位。
+所以往目录里加模型时，真正的前置条件是一条：**先确认该模型 ID 在动态价格表里存在**。不存在时才会落到兜底子串匹配，那条路径对 Claude 是「未知型号统一回退 Sonnet」（`:291`），对 OpenAI 是「不在已知 GPT-5/Codex 族就不计价」（`:297`），两者都不是正确价格。
+
+同类风险还有静态兜底的 `fallback_pricing_model`：内置目录里 `gpt-5.6-terra` 和 `gpt-5.6-luna` 都指向 `gpt-5.6-sol`，而三者真实价差很大（luna $0.2/$1.2、terra $2/$12、sol $5/$30，单位美元每 1M token）。动态价格表可用时不会走到，一旦拉取失败，luna 会按 sol 超收约 25 倍。属于既存配置，本期不动，但值得单独排期校正。
 
 ## 3. 核心设计决策
 
@@ -587,11 +590,19 @@ export function getProvider(id: ProviderId): ProviderDef {
 
 ## 14. 后续建议（不在本期）
 
-### 14.1 Anthropic 定价接入目录
+### 14.1 Anthropic 静态兜底价接入目录
 
-`getFallbackPricing`（`billing_service.go:258`）只查 `ResolveCatalogFallbackPricing("openai", model)`。加一行 `"anthropic"` 的查询，就能让 §4.4 新增的 anthropic 目录条目携带准确价格，顺带修掉 §2.5 的 `claude-opus-4-8` / `claude-fable-5` 错价。
+`getFallbackPricing`（`billing_service.go:258`）只查 `ResolveCatalogFallbackPricing("openai", model)`，anthropic 目录条目的 `fallback_pricing` 永远不会被读到。
 
-这会改变现网计费结果，必须单独评估、单独上线，不要塞进本次变更。
+当前动态价格表覆盖了在用的全部 Claude 模型（见 §2.5），所以这条路径平时走不到，不紧急。但一旦动态价格表拉取失败，Claude 会统一回退 Sonnet 价。加一行 `"anthropic"` 查询 + 在后台给 anthropic 模型填 `fallback_pricing`，就能把这个降级路径也做准。
+
+这会改变降级场景下的计费结果，单独评估、单独上线。
+
+### 14.3 链路预览面板的平台语义
+
+`ModelCatalogView.vue` 的链路预览原本写死 `preview('openai', ...)`，目录里加入 anthropic 后，查 Claude 模型会得到「落到 openai 平台默认模型」的误导结果。已补平台选择器并加了说明：目录路由与静态兜底只作用于 OpenAI，Anthropic 是透传，预览仅用于核对目录内配置。
+
+如果将来有别的诊断入口也假设「catalog 只有 openai」，需要一并检查。
 
 ### 14.2 `activeModelCatalog` 跨实例失效
 
