@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest"
 
 import { ApiError } from "@/lib/api-client"
+import { WORKFLOW_CHAT_COMMANDS } from "@/lib/chat-slash-commands"
 import {
   buildSystemMessages,
   CHAT_SESSION_CANCELLED_MESSAGE,
   formatChatRequestFailure,
   formatToolPreparingStatusLabel,
   formatToolStatusLabel,
-  isDirectDocumentDesensitizationRequest,
   isCurrentChatRequest,
   MANUAL_STOP_NOTICE,
   MANUAL_STOP_TOOL_ERROR,
@@ -32,10 +32,16 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).toContain("需由律师复核后使用")
     expect(systemMessage?.content).toContain("明显偏离当前案件或法律工作场景")
     expect(systemMessage?.content).toContain("write_text_file")
-    expect(systemMessage?.content).toContain("run_contract_review")
-    expect(systemMessage?.content).toContain("不要误用 run_contract_review")
-    expect(systemMessage?.content).toContain("run_timeline_extraction")
-    expect(systemMessage?.content).toContain("不要误用 run_timeline_extraction")
+    expect(systemMessage?.content).not.toContain("run_contract_review")
+    expect(systemMessage?.content).not.toContain("run_timeline_extraction")
+    expect(systemMessage?.content).not.toContain("run_document_desensitization")
+    expect(systemMessage?.content).toContain("/contract")
+    expect(systemMessage?.content).toContain("/timeline")
+    expect(systemMessage?.content).toContain("/desensitize")
+    expect(systemMessage?.content).toContain("必须先按普通 Prompt 正常处理")
+    expect(systemMessage?.content).toContain("不得以缺少命令为由拒绝、推迟或反问后再做")
+    expect(systemMessage?.content).toContain("最多一句，且同一轮只提示一次")
+    expect(systemMessage?.content).toContain("不得声称已经运行专用工作流")
     expect(systemMessage?.content).toContain("PERMISSION_DENIED")
     expect(systemMessage?.content).toContain("默认从 materials/ 开始按需")
     expect(systemMessage?.content).toContain("不要在每轮自动读取全部材料")
@@ -47,16 +53,20 @@ describe("use-chat-send helpers", () => {
     expect(systemMessage?.content).not.toContain("超过 100 页必须")
   })
 
-  it("handles disabled timeline persistence as an ordinary prompt", async () => {
+  it("builds a dedicated prompt for an explicit timeline command", async () => {
+    const workflowCommand = WORKFLOW_CHAT_COMMANDS.find(
+      (item) => item.command === "/timeline",
+    )!
     const [systemMessage] = await buildSystemMessages({
       currentCase: null,
-      timelineWriteAllowed: false,
+      workflowCommand,
     })
 
-    expect(systemMessage?.content).toContain("按普通 Prompt 处理")
-    expect(systemMessage?.content).toContain("直接在聊天中返回完整结果")
-    expect(systemMessage?.content).toContain("可以读取 timeline/ 文件和已有时间线 JSON")
-    expect(systemMessage?.content).not.toContain("不要误用 run_timeline_extraction")
+    expect(systemMessage?.content).toContain("显式输入 /timeline")
+    expect(systemMessage?.content).toContain("run_timeline_extraction")
+    expect(systemMessage?.content).toContain("没有引用文件时使用 scope=case")
+    expect(systemMessage?.content).not.toContain("run_contract_review")
+    expect(systemMessage?.content).not.toContain("run_document_desensitization")
   })
 
   it("does not add networking guidance for unsupported models even when preference is on", async () => {
@@ -222,33 +232,6 @@ describe("use-chat-send helpers", () => {
     expect(formatToolPreparingStatusLabel("run_timeline_extraction", args)).toBe(
       "正在准备提取 笔录.docx 的时间线",
     )
-  })
-
-  it("routes explicit file desensitization requests to the dedicated workflow", () => {
-    const mentions = [{
-      title: "合同.pdf",
-      path: "/cases/demo/materials/合同.pdf",
-      kind: "file" as const,
-    }]
-
-    expect(isDirectDocumentDesensitizationRequest("请把这份合同脱敏", mentions)).toBe(true)
-    expect(isDirectDocumentDesensitizationRequest("脱敏一下", mentions)).toBe(true)
-    expect(isDirectDocumentDesensitizationRequest("请将 materials/合同.pdf 匿名化")).toBe(true)
-  })
-
-  it("keeps desensitization questions and configuration management as ordinary chat", () => {
-    const mentions = [{
-      title: "合同.pdf",
-      path: "/cases/demo/materials/合同.pdf",
-      kind: "file" as const,
-    }]
-
-    expect(isDirectDocumentDesensitizationRequest("什么是文档脱敏？", mentions)).toBe(false)
-    expect(isDirectDocumentDesensitizationRequest("请解释如何进行文档脱敏", mentions)).toBe(false)
-    expect(isDirectDocumentDesensitizationRequest("这个文件是否需要脱敏？", mentions)).toBe(false)
-    expect(isDirectDocumentDesensitizationRequest("这个文件脱敏了吗？", mentions)).toBe(false)
-    expect(isDirectDocumentDesensitizationRequest("帮我调整脱敏规则", mentions)).toBe(false)
-    expect(isDirectDocumentDesensitizationRequest("请帮我总结这份合同", mentions)).toBe(false)
   })
 
   it("uses explicit stop texts for manual cancellation", () => {

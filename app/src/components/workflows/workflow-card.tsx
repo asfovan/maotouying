@@ -2,6 +2,7 @@ import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 import type { WorkflowConfig } from "@/lib/api/workflows"
 import type { WorkflowMeta } from "@/lib/workflow-meta"
+import { getWorkflowChatCommandByKey } from "@/lib/chat-slash-commands"
 
 export type WorkflowCardState =
   | "available"
@@ -32,6 +33,10 @@ const STATE_STYLES: Record<RestrictedWorkflowCardState, string> = {
 
 export function WorkflowCard({ meta, config, state, onEnter }: WorkflowCardProps) {
   const Icon = meta.icon
+  // 目录关闭聊天触发后,卡片也不再宣传斜杠命令。
+  const chatCommand = config.triggerable_in_chat && config.enabled !== false
+    ? getWorkflowChatCommandByKey(config.key)
+    : undefined
 
   return (
     <article
@@ -65,7 +70,7 @@ export function WorkflowCard({ meta, config, state, onEnter }: WorkflowCardProps
         <p className="min-w-0 truncate text-xs text-[var(--skill-muted-foreground)]">
           {config.official ? "官方" : "扩展"}
           <span className="px-1.5 text-[var(--skill-border-strong)]" aria-hidden="true">·</span>
-          {config.triggerable_in_chat ? "可在聊天中触发" : "独立工作流"}
+          {chatCommand ? `聊天命令 ${chatCommand.command}` : "独立工作流"}
         </p>
 
         <Button

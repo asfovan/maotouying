@@ -17,15 +17,27 @@ import { validateChatLlmConfig } from "@/lib/llm-config"
 import { showToast } from "@/stores/toast-store"
 import { cn } from "@/lib/utils"
 import type { LlmAccessDecision } from "@/lib/llm-access"
-import { PkulawCommandMenu } from "@/components/chat/pkulaw-command-menu"
+import { ChatCommandMenu } from "@/components/chat/chat-command-menu"
 import {
-  filterPkulawChatCommands,
-  type PkulawChatCommandDefinition,
-} from "@/lib/pkulaw-chat-commands"
+  filterChatSlashCommands,
+  WORKFLOW_CHAT_COMMAND_KEYS,
+  type ChatSlashCommand,
+  type ChatSlashCommandDefinition,
+} from "@/lib/chat-slash-commands"
+import { listOfferedChatSlashCommands } from "@/lib/chat-command-availability"
+import { useWorkflowConfigs } from "@/hooks/use-workflow-configs"
+import { useWorkflowActionDecisions } from "@/lib/workflow-authorization"
 
 export type ChatInputPresentation = "docked" | "welcome"
 
-export function getPkulawSlashCommandQuery(value: string): string | null {
+const WORKFLOW_DENIAL_LABELS = {
+  "login-required": "需登录",
+  "disabled": "已停用",
+  "verification-required": "待验证",
+  "pending-verification": "验证中",
+} as const
+
+export function getChatSlashCommandQuery(value: string): string | null {
   const match = /^\/([^\s]*)$/.exec(value)
   return match?.[1] ?? null
 }
@@ -88,10 +100,28 @@ export function ChatInput({
   const lockedLabel = locked && accessDecision.reason === "membership-required"
     ? "开通猫头鹰会员后即可使用 AI 能力"
     : locked ? accessDecision.message : null
-  const slashCommandQuery = getPkulawSlashCommandQuery(value)
+  const workflowConfigs = useWorkflowConfigs().data
+  const workflowDecisions = useWorkflowActionDecisions(WORKFLOW_CHAT_COMMAND_KEYS, "execute")
+  const offeredCommands = useMemo(
+    () => listOfferedChatSlashCommands(workflowConfigs),
+    [workflowConfigs],
+  )
+  const commandStatuses = useMemo(() => {
+    const statuses: Partial<Record<ChatSlashCommand, string>> = {}
+    for (const command of offeredCommands) {
+      if (command.kind !== "workflow") continue
+      const decision = workflowDecisions[command.workflowKey]
+      if (!decision || decision.allowed) continue
+      statuses[command.command] = WORKFLOW_DENIAL_LABELS[decision.reason]
+    }
+    return statuses
+  }, [offeredCommands, workflowDecisions])
+  const slashCommandQuery = getChatSlashCommandQuery(value)
   const slashCommandMatches = useMemo(
-    () => slashCommandQuery === null ? [] : filterPkulawChatCommands(slashCommandQuery),
-    [slashCommandQuery],
+    () => slashCommandQuery === null
+      ? []
+      : filterChatSlashCommands(slashCommandQuery, offeredCommands),
+    [offeredCommands, slashCommandQuery],
   )
   const commandMenuOpen = !locked
     && !isStreaming
@@ -139,7 +169,7 @@ export function ChatInput({
     textarea.style.height = `${Math.min(textarea.scrollHeight, 120)}px`
   }, [dismissedCommandValue, setValue])
 
-  const selectSlashCommand = useCallback((command: PkulawChatCommandDefinition) => {
+  const selectSlashCommand = useCallback((command: ChatSlashCommandDefinition) => {
     const nextValue = `${command.command} `
     setValue(nextValue)
     setDismissedCommandValue(nextValue)
@@ -277,8 +307,9 @@ export function ChatInput({
           ) : (
             <>
               {commandMenuOpen ? (
-                <PkulawCommandMenu
+                <ChatCommandMenu
                   commands={slashCommandMatches}
+                  statuses={commandStatuses}
                   highlightedIndex={highlightedCommandIndex}
                   onSelect={selectSlashCommand}
                 />

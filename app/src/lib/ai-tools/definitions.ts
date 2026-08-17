@@ -172,7 +172,7 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     permissions: ["write_new_draft"],
     function: {
       name: "run_document_desensitization",
-      description: "对案件目录内的文档运行完整脱敏流水线：读取/整理正文、规则替换、LLM 实体抽取、本地一致替换，并生成新草稿或补丁。",
+      description: "对案件目录内的文档运行完整脱敏流水线：读取/整理正文、规则替换、LLM 实体抽取、本地一致替换，并生成新草稿或补丁。仅在用户显式输入 /desensitize 命令的回合下发，此时必须调用，不得改用普通读取或补丁工具代替。",
       parameters: {
         type: "object",
         properties: {
@@ -274,7 +274,7 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     permissions: ["read_case"],
     function: {
       name: "run_contract_review",
-      description: "对案件目录内的合同运行完整合同审查流水线，提取关键条款并输出结构化风险清单。适合用户明确要求合同审查、风险分析、找问题或全面检查合同。",
+      description: "对案件目录内的合同运行完整合同审查流水线，提取关键条款并输出结构化风险清单。仅在用户显式输入 /contract 命令的回合下发，此时必须调用，不得改用 read_file 后自行撰写分析。",
       parameters: {
         type: "object",
         properties: {
@@ -356,7 +356,7 @@ export const TOOL_DEFINITION_SPECS: ToolDefinition[] = [
     permissions: ["read_case"],
     function: {
       name: "run_timeline_extraction",
-      description: "从当前案件材料中提取时间事件并增量合并到案件时间线。适合用户明确要求梳理时间线、生成时间线、提取时间事件或按时间整理材料。",
+      description: "从当前案件材料中提取时间事件并增量合并到案件时间线。仅在用户显式输入 /timeline 命令的回合下发，此时必须调用，不得改用普通读取后自行罗列事件。",
       parameters: {
         type: "object",
         properties: {

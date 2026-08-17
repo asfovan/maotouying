@@ -508,15 +508,41 @@ describe("ai-tools", () => {
     expect(directoryNames).not.toContain("read_by_ref")
   })
 
-  it("hides only the persistent timeline tool when timeline writes are unavailable", () => {
-    const names = getAiToolDefinitions("general_chat", {
-      timelineWriteAllowed: false,
+  it("hides chat workflows by default and exposes only the explicit command tool", () => {
+    const names = getAiToolDefinitions("general_chat").map((tool) => tool.function.name)
+    const contractNames = getAiToolDefinitions("general_chat", {
+      workflowCommandTool: "run_contract_review",
     }).map((tool) => tool.function.name)
 
     expect(names).toContain("read_file")
     expect(names).toContain("list_directory")
     expect(names).toContain("search_in_directory")
     expect(names).not.toContain("run_timeline_extraction")
+    expect(names).not.toContain("run_contract_review")
+    expect(names).not.toContain("run_document_desensitization")
+    expect(contractNames).toContain("run_contract_review")
+    expect(contractNames).not.toContain("run_timeline_extraction")
+    expect(contractNames).not.toContain("run_document_desensitization")
+  })
+
+  it("exposes only the timeline tool for an explicit timeline command", () => {
+    const names = getAiToolDefinitions("general_chat", {
+      workflowCommandTool: "run_timeline_extraction",
+    }).map((tool) => tool.function.name)
+
+    expect(names).toContain("run_timeline_extraction")
+    expect(names).not.toContain("run_contract_review")
+    expect(names).not.toContain("run_document_desensitization")
+  })
+
+  it("keeps workflow tools available to the document task toolset", () => {
+    const names = getAiToolDefinitions("document_task").map((tool) => tool.function.name)
+
+    expect(names).toEqual(expect.arrayContaining([
+      "run_contract_review",
+      "run_timeline_extraction",
+      "run_document_desensitization",
+    ]))
   })
 
   it("exposes application web search only to a supported selected model", () => {

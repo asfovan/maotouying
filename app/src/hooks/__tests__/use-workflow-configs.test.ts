@@ -22,6 +22,9 @@ describe("workflow catalog merge", () => {
       is_free: true,
       sort_order: 5,
     })
+    expect(BUILTIN_WORKFLOW_CONFIGS.find(
+      (item) => item.key === "document_desensitization",
+    )?.triggerable_in_chat).toBe(true)
     expect(new Set(merged.map((item) => item.key))).toEqual(
       new Set(BUILTIN_WORKFLOW_CONFIGS.map((item) => item.key)),
     )

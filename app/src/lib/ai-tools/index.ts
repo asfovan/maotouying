@@ -24,6 +24,7 @@ import {
   type ToolsetTag,
 } from "@/lib/ai-tools/registry"
 import type { AiToolReference, ToolExecutionOptions } from "@/lib/ai-tools/context"
+import type { WorkflowChatToolName } from "@/lib/chat-slash-commands"
 import { parseToolArguments } from "@/lib/ai-tools/shared/common"
 import { assertWithinCase } from "@/lib/ai-tools/shared/case-paths"
 import { parseToolArgumentsFromMarkup } from "@/lib/content-tool-call-parser"
@@ -59,13 +60,19 @@ for (const tool of GENERAL_CHAT_TOOLS) {
 // 其他 provider(OpenAI 用原生 server tool;Anthropic / KIMI / MiniMax / DeepSeek 不支持)
 // 应当在 LLM 请求里完全不出现这个工具。
 const WEB_TOOL_NAMES = new Set<string>([webSearchTool.name])
+const CHAT_WORKFLOW_TOOL_NAMES = new Set<WorkflowChatToolName>([
+  "run_document_desensitization",
+  "run_contract_review",
+  "run_timeline_extraction",
+])
 
 export interface GetAiToolDefinitionsOptions {
   providerId?: ProviderId
   selectedModel?: string
   webSearchEnabled?: boolean
   mentionedFiles?: readonly AiToolReference[]
-  timelineWriteAllowed?: boolean
+  /** 本轮由斜杠命令显式触发的工作流工具;未设置时普通聊天不下发任何工作流工具。 */
+  workflowCommandTool?: WorkflowChatToolName
 }
 
 function modelUsesApplicationWebSearch(
@@ -84,8 +91,11 @@ export function getAiToolDefinitions(
   options: GetAiToolDefinitionsOptions = {},
 ): ToolDefinition[] {
   let all = getToolDefinitionsForToolset(toolset)
-  if (options.timelineWriteAllowed === false) {
-    all = all.filter((tool) => tool.function.name !== "run_timeline_extraction")
+  if (toolset === "general_chat") {
+    all = all.filter((tool) => (
+      !CHAT_WORKFLOW_TOOL_NAMES.has(tool.function.name as WorkflowChatToolName)
+      || tool.function.name === options.workflowCommandTool
+    ))
   }
   const references = options.mentionedFiles ?? []
   if (references.length > 0) {
@@ -106,8 +116,6 @@ export function getAiToolDefinitions(
   }
   return all.filter((tool) => !WEB_TOOL_NAMES.has(tool.function.name))
 }
-
-export const TOOL_DEFINITIONS = getAiToolDefinitions("general_chat")
 
 function parseToolCallArguments(name: string, argumentsText: string): Record<string, unknown> {
   try {

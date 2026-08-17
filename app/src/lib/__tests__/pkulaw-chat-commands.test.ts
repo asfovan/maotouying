@@ -21,9 +21,22 @@ vi.mock("@/lib/pkulaw-mcp-client", () => ({
 import {
   buildPkulawRecentContext,
   executePkulawChatCommand,
-  filterPkulawChatCommands,
-  parsePkulawChatCommand,
+  type ParsedPkulawChatCommand,
 } from "@/lib/pkulaw-chat-commands"
+import {
+  filterChatSlashCommands,
+  parseChatSlashCommand,
+} from "@/lib/chat-slash-commands"
+
+function parsePkulawChatCommand(text: string): ParsedPkulawChatCommand | null {
+  const parsed = parseChatSlashCommand(text)
+  if (!parsed || parsed.definition.kind !== "pkulaw") return null
+  return { definition: parsed.definition, body: parsed.body }
+}
+
+function filterPkulawChatCommands(query: string) {
+  return filterChatSlashCommands(query).filter((item) => item.kind === "pkulaw")
+}
 
 function mcpResult(toolName: PkulawMcpToolName, data: unknown) {
   return {

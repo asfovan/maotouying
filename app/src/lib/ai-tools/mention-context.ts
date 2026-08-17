@@ -41,16 +41,22 @@ export async function buildMentionContext(
   mentions: MessageReference[],
   casePath: string,
   onProgress?: (message: string) => void,
+  mode: "general_chat" | "workflow_command" = "general_chat",
 ): Promise<string> {
   if (mentions.length === 0) {
     return ""
   }
 
-  const lines = [
-    "用户在本轮持续引用以下路径：",
-    "这些引用是本轮唯一允许新增读取的案件文件范围；不得回退扫描 materials/、案件根目录或其他未引用路径。",
-    "如果问题涉及引用文件的具体内容，必须先通过工具读取，不得仅根据文件名猜测。普通单点或指定页段问题使用 read_file；用户表达通读全部内容的意图时使用 run_batch_analysis(scope=file)。PDF 的 read_file 会优先命中已有缓存；未命中时按需执行原生解析或分页 OCR，超长 PDF 不会默认一次读取全卷。",
-  ]
+  const lines = mode === "workflow_command"
+    ? [
+        "用户在本轮工作流命令中引用以下目标文件：",
+        "这些文件是本轮工作流唯一允许处理的目标；工具参数必须使用下列规范化绝对路径，不得根据文件名猜测或扩大范围。",
+      ]
+    : [
+        "用户在本轮持续引用以下路径：",
+        "这些引用是本轮唯一允许新增读取的案件文件范围；不得回退扫描 materials/、案件根目录或其他未引用路径。",
+        "如果问题涉及引用文件的具体内容，必须先通过工具读取，不得仅根据文件名猜测。普通单点或指定页段问题使用 read_file；用户表达通读全部内容的意图时使用 run_batch_analysis(scope=file)。PDF 的 read_file 会优先命中已有缓存；未命中时按需执行原生解析或分页 OCR，超长 PDF 不会默认一次读取全卷。",
+      ]
 
   for (const mention of mentions) {
     const path = await assertWithinCase(mention.path, casePath)

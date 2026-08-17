@@ -162,6 +162,22 @@ export function useWorkflowActionDecision(
   })
 }
 
+// 一次订阅授权状态,批量判定多个工作流(聊天斜杠命令菜单等固定列表场景)。
+export function useWorkflowActionDecisions<Key extends string>(
+  workflowKeys: readonly Key[],
+  capability: WorkflowCapability,
+): Record<Key, WorkflowActionDecision> {
+  const authStatus = useAuthStore((state) => state.status)
+  const userId = useAuthStore((state) => state.user?.id ?? null)
+  const entitlementStatus = useWorkflowEntitlementStore((state) => state.status)
+  const lease = useWorkflowEntitlementStore((state) => state.lease)
+
+  const snapshot = { authStatus, userId, entitlementStatus, lease }
+  return Object.fromEntries(
+    workflowKeys.map((key) => [key, decideWorkflowAction(key, capability, snapshot)]),
+  ) as Record<Key, WorkflowActionDecision>
+}
+
 export function assertWorkflowAction(
   workflowKey: string,
   capability: WorkflowCapability,

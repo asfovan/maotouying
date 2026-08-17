@@ -60,7 +60,7 @@ export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
     key: "document_desensitization",
     vip_only: false,
     is_free: true,
-    triggerable_in_chat: false,
+    triggerable_in_chat: true,
     official: true,
     sort_order: 40,
     enabled: true,
@@ -170,6 +170,11 @@ async function refreshRemoteSnapshot(): Promise<WorkflowCatalogSnapshot> {
     inflight = null
   })
   return inflight
+}
+
+// 非 React 调用方(聊天命令解析等)读取当前目录快照;不触发刷新。
+export function getWorkflowConfigsSnapshot(): WorkflowConfig[] {
+  return runtimeState.data
 }
 
 export function warmWorkflowConfigs(force = false): Promise<void> {

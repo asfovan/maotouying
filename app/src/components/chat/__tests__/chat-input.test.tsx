@@ -1,8 +1,8 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it, vi } from "vitest"
-import { ChatInput, getPkulawSlashCommandQuery } from "@/components/chat/chat-input"
-import { PkulawCommandMenu } from "@/components/chat/pkulaw-command-menu"
-import { PKULAW_CHAT_COMMANDS } from "@/lib/pkulaw-chat-commands"
+import { ChatInput, getChatSlashCommandQuery } from "@/components/chat/chat-input"
+import { ChatCommandMenu } from "@/components/chat/chat-command-menu"
+import { CHAT_SLASH_COMMANDS } from "@/lib/chat-slash-commands"
 
 vi.mock("@/stores/auth-store", () => ({
   useAuthStore: Object.assign((selector: (state: {
@@ -31,16 +31,16 @@ vi.mock("@/stores/auth-store", () => ({
 
 describe("ChatInput", () => {
   it("only opens slash suggestions before the first whitespace", () => {
-    expect(getPkulawSlashCommandQuery("/")).toBe("")
-    expect(getPkulawSlashCommandQuery("/fab")).toBe("fab")
-    expect(getPkulawSlashCommandQuery("/fabao ")).toBeNull()
-    expect(getPkulawSlashCommandQuery("请 /fabao")).toBeNull()
+    expect(getChatSlashCommandQuery("/")).toBe("")
+    expect(getChatSlashCommandQuery("/fab")).toBe("fab")
+    expect(getChatSlashCommandQuery("/fabao ")).toBeNull()
+    expect(getChatSlashCommandQuery("请 /fabao")).toBeNull()
   })
 
-  it("renders all MCP command suggestions for a bare slash", () => {
+  it("renders all chat command suggestions for a bare slash", () => {
     const html = renderToStaticMarkup(
-      <PkulawCommandMenu
-        commands={PKULAW_CHAT_COMMANDS}
+      <ChatCommandMenu
+        commands={CHAT_SLASH_COMMANDS}
         highlightedIndex={-1}
         onSelect={() => undefined}
       />,
@@ -49,7 +49,12 @@ describe("ChatInput", () => {
     expect(html).toContain("北大法宝")
     expect(html).toContain("/fabao")
     expect(html).toContain("自然语言调用法规、法条、案例检索与溯源")
-    expect(html).not.toContain("/anhao")
+    expect(html).toContain("合同审查")
+    expect(html).toContain("/contract")
+    expect(html).toContain("时间线")
+    expect(html).toContain("/timeline")
+    expect(html).toContain("文档脱敏")
+    expect(html).toContain("/desensitize")
     expect(html).toContain("bg-white")
     expect(html).toContain("size-[13px]")
     expect(html).toContain("hover:bg-[#F3F4F3]")
@@ -61,6 +66,21 @@ describe("ChatInput", () => {
     expect(html).toContain("rounded-full")
     expect(html).not.toContain("text-sm")
     expect(html).toContain("text-xs")
+    expect(html).not.toContain("opacity-60")
+  })
+
+  it("marks a command whose workflow is currently unavailable", () => {
+    const html = renderToStaticMarkup(
+      <ChatCommandMenu
+        commands={CHAT_SLASH_COMMANDS}
+        statuses={{ "/contract": "需登录" }}
+        highlightedIndex={-1}
+        onSelect={() => undefined}
+      />,
+    )
+
+    expect(html).toContain("需登录")
+    expect(html).toContain("opacity-60")
   })
 
   it("keeps the empty locked textarea placeholder visible while streaming", () => {

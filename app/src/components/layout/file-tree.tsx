@@ -29,7 +29,6 @@ import {
   Sparkles,
   Timer,
   Trash2,
-  Workflow,
 } from "lucide-react"
 import { authorizeExternalPath, copyFile, deleteFile, readFile } from "@/commands/fs"
 import { FileTypeIcon } from "@/components/ui/file-type-icon"
@@ -559,6 +558,11 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
         || (menuNode.is_dir && skill.contextType === "folder")
       ))
     : []
+  const canReviewContract = Boolean(
+    menuNode
+    && !menuNode.is_dir
+    && isContractFile(menuNode.path),
+  )
   const canExtractTimeline = Boolean(
     menuNode
     && !menuNode.is_dir
@@ -569,7 +573,7 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
     && !menuNode.is_dir
     && isDocumentDesensitizationFile(menuNode.path),
   )
-  const hasWorkflowActions = canExtractTimeline || canDesensitize
+  const hasWorkflowActions = canReviewContract || canExtractTimeline || canDesensitize
   const canOpenOcr = Boolean(
     menuNode
     && currentCase
@@ -715,36 +719,6 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                     OCR 识别
                   </ContextMenuItem>
                 ) : null}
-                {!menuNode.is_dir && isContractFile(menuNode.path) ? (
-                  <ContextMenuItem onClick={() => openContractReview(menuNode)}>
-                    <FileSearch />
-                    合同审查
-                  </ContextMenuItem>
-                ) : null}
-                {hasWorkflowActions ? (
-                  <ContextMenuSub>
-                    <ContextMenuSubTrigger>
-                      <Workflow />
-                      工作流
-                    </ContextMenuSubTrigger>
-                    <ContextMenuSubContent className="w-44">
-                      <ContextMenuGroup>
-                        {canExtractTimeline ? (
-                          <ContextMenuItem onClick={() => openTimelineWorkflow(menuNode)}>
-                            <Timer />
-                            提取时间线
-                          </ContextMenuItem>
-                        ) : null}
-                        {canDesensitize ? (
-                          <ContextMenuItem onClick={() => openDocumentDesensitization(menuNode)}>
-                            <ShieldCheck />
-                            文档脱敏
-                          </ContextMenuItem>
-                        ) : null}
-                      </ContextMenuGroup>
-                    </ContextMenuSubContent>
-                  </ContextMenuSub>
-                ) : null}
                 <ContextMenuSub>
                   <ContextMenuSubTrigger disabled={applicableSkills.length === 0}>
                     <Sparkles />
@@ -765,6 +739,33 @@ export function FileTree({ onRefresh }: { onRefresh?: () => void | Promise<void>
                   </ContextMenuSubContent>
                 </ContextMenuSub>
               </ContextMenuGroup>
+
+              {hasWorkflowActions ? (
+                <>
+                  <ContextMenuSeparator />
+
+                  <ContextMenuGroup>
+                    {canReviewContract ? (
+                      <ContextMenuItem onClick={() => openContractReview(menuNode)}>
+                        <FileSearch />
+                        合同审查
+                      </ContextMenuItem>
+                    ) : null}
+                    {canExtractTimeline ? (
+                      <ContextMenuItem onClick={() => openTimelineWorkflow(menuNode)}>
+                        <Timer />
+                        提取时间线
+                      </ContextMenuItem>
+                    ) : null}
+                    {canDesensitize ? (
+                      <ContextMenuItem onClick={() => openDocumentDesensitization(menuNode)}>
+                        <ShieldCheck />
+                        文档脱敏
+                      </ContextMenuItem>
+                    ) : null}
+                  </ContextMenuGroup>
+                </>
+              ) : null}
 
               <ContextMenuSeparator />
 

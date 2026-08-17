@@ -33,23 +33,13 @@ import {
 import type { LlmConfig } from "@/stores/app-store"
 import type { DisplayMessage, MessageReference } from "@/stores/chat-store"
 import { getEditorDocumentSnapshot } from "@/stores/editor-session-store"
+import type {
+  PkulawChatCommandDefinition,
+  PkulawSlashCommand,
+} from "@/lib/chat-slash-commands"
 
-export type PkulawSlashCommand = "/fabao"
+export type { PkulawChatCommandDefinition, PkulawSlashCommand }
 export type PkulawRoutableToolName = Exclude<PkulawMcpToolName, "get_linked_content">
-
-export interface PkulawChatCommandDefinition {
-  command: PkulawSlashCommand
-  title: string
-  description: string
-}
-
-export const PKULAW_CHAT_COMMANDS: readonly PkulawChatCommandDefinition[] = [
-  {
-    command: "/fabao",
-    title: "北大法宝",
-    description: "自然语言调用法规、法条、案例检索与溯源",
-  },
-] as const
 
 const ROUTABLE_TOOL_NAMES = new Set<PkulawRoutableToolName>([
   "get_law_list",
@@ -150,39 +140,9 @@ type PlannedPkulawGroup =
   | { kind: "calls"; calls: PlannedPkulawCall[] }
   | { kind: "failure"; failure: { task: PkulawRouteTask; error: string } }
 
-export function filterPkulawChatCommands(query: string) {
-  const normalized = query.trim().replace(/^\//, "").toLocaleLowerCase("zh-CN")
-  if (!normalized) return [...PKULAW_CHAT_COMMANDS]
-  return PKULAW_CHAT_COMMANDS.filter((item) => (
-    `${item.title} ${item.command} ${item.description}`
-      .toLocaleLowerCase("zh-CN")
-      .includes(normalized)
-  ))
-}
-
 export interface ParsedPkulawChatCommand {
   definition: PkulawChatCommandDefinition
   body: string
-}
-
-function commandSource(text: string) {
-  const lines = text.split(/\r?\n/)
-  let start = 0
-  while (start < lines.length && !lines[start]?.trim()) start += 1
-  const mentionLinePattern = /^(?:`@[^`]+`)(?:\s+`@[^`]+`)*$/
-  if (mentionLinePattern.test(lines[start]?.trim() ?? "")) start += 1
-  while (start < lines.length && !lines[start]?.trim()) start += 1
-  return lines.slice(start).join("\n").trimStart()
-}
-
-export function parsePkulawChatCommand(text: string): ParsedPkulawChatCommand | null {
-  const source = commandSource(text)
-  const match = /^(\/\S+)(?:[ \t]+([^\n]*))?(?:\n([\s\S]*))?$/.exec(source)
-  if (!match) return null
-  const definition = PKULAW_CHAT_COMMANDS.find((item) => item.command === match[1])
-  if (!definition) return null
-  const body = [match[2], match[3]].filter(Boolean).join("\n").trim()
-  return { definition, body }
 }
 
 function serializePkulawHistoryPart(part: Extract<MessagePart, { type: "pkulaw_result" }>) {
