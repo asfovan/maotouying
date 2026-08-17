@@ -328,12 +328,12 @@ describe("app-store settings dialog", () => {
   })
 
   it("opens account content inside the unified settings dialog", () => {
-    useAppStore.getState().setAccountTab("membership")
+    useAppStore.getState().setAccountTab("wallet")
     useAppStore.getState().setActiveView("account")
 
     expect(useAppStore.getState().settingsDialogOpen).toBe(true)
     expect(useAppStore.getState().settingsSection).toBe("account")
-    expect(useAppStore.getState().accountTab).toBe("membership")
+    expect(useAppStore.getState().accountTab).toBe("wallet")
   })
 
   it("keeps the regular settings entry compatible", () => {

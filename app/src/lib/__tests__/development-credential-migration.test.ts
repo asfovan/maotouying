@@ -66,7 +66,6 @@ describe("development credential migration", () => {
     expect(mocks.importDevelopmentKeychainCredentials).toHaveBeenCalledWith(
       [
         "auth.tokens",
-        "auth.workflow_entitlement",
         "user.7.llm.api_key.openai",
         "user.7.llm.api_key.anthropic",
         "user.7.llm.api_key.glm",

@@ -1,8 +1,6 @@
-import { CircleOff, Loader2, LogIn, RefreshCw, WifiOff } from "lucide-react"
-import { Button } from "@/components/ui/button"
+import { CircleOff, Loader2, LogIn, WifiOff } from "lucide-react"
 import { cn } from "@/lib/utils"
 import type { WorkflowActionDecision } from "@/lib/workflow-authorization"
-import { useAuthStore } from "@/stores/auth-store"
 
 interface WorkflowAccessNoticeProps {
   decision: WorkflowActionDecision
@@ -24,28 +22,24 @@ export function WorkflowAccessNotice({
           icon: LogIn,
           iconClassName: "text-muted-foreground",
         }
-      case "verification-required":
-        return {
-          icon: WifiOff,
-          iconClassName: "text-orange-700 dark:text-orange-300",
-          actionLabel: "联网验证",
-          onAction: () => void useAuthStore.getState().refreshUser(),
-        }
       case "disabled":
         return {
           icon: CircleOff,
           iconClassName: "text-muted-foreground",
         }
-      case "pending-verification":
+      case "catalog-loading":
         return {
           icon: Loader2,
           iconClassName: "animate-spin text-muted-foreground",
         }
+      case "catalog-unavailable":
+        return {
+          icon: WifiOff,
+          iconClassName: "text-orange-700 dark:text-orange-300",
+        }
     }
   })()
   const Icon = meta.icon
-  const actionLabel = "actionLabel" in meta ? meta.actionLabel : undefined
-  const onAction = "onAction" in meta ? meta.onAction : undefined
 
   return (
     <div
@@ -60,20 +54,6 @@ export function WorkflowAccessNotice({
         <span className="font-medium">{decision.message}</span>
         <span className="ml-1 text-current/75">{decision.hint}</span>
       </div>
-      {actionLabel && onAction ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="h-7 shrink-0 rounded-full px-3 text-[11px]"
-          onClick={onAction}
-        >
-          {decision.reason === "verification-required" ? (
-            <RefreshCw className="size-3.5" aria-hidden="true" />
-          ) : null}
-          {actionLabel}
-        </Button>
-      ) : null}
     </div>
   )
 }

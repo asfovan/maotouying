@@ -7,7 +7,7 @@ import type { WorkflowConfig } from "@/lib/api/workflows"
 export type WorkflowCatalogSource = "builtin" | "cache" | "remote"
 
 type WorkflowCatalogSnapshot = {
-  version: 1
+  version: 2
   configs: WorkflowConfig[]
   updatedAt: number
 }
@@ -19,20 +19,20 @@ type WorkflowConfigsState = {
   error: string | null
   source: WorkflowCatalogSource
   updatedAt: number | null
+  authorizationReady: boolean
   refresh: () => Promise<void>
 }
 
 type WorkflowCatalogRuntimeState = Omit<WorkflowConfigsState, "refresh">
 
 const STORE_NAME = "workflow-catalog.json"
-const CACHE_KEY = "catalog.v1"
-const CACHE_VERSION = 1
+const CACHE_KEY = "catalog.v2"
+const LEGACY_CACHE_KEY = "catalog.v1"
+const CACHE_VERSION = 2
 
 export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
   {
     key: "contract_review",
-    vip_only: false,
-    is_free: true,
     triggerable_in_chat: true,
     official: true,
     sort_order: 10,
@@ -40,8 +40,6 @@ export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
   },
   {
     key: "evidence_book",
-    vip_only: false,
-    is_free: true,
     triggerable_in_chat: false,
     official: true,
     sort_order: 20,
@@ -49,8 +47,6 @@ export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
   },
   {
     key: "timeline",
-    vip_only: false,
-    is_free: true,
     triggerable_in_chat: true,
     official: true,
     sort_order: 30,
@@ -58,8 +54,6 @@ export const BUILTIN_WORKFLOW_CONFIGS: WorkflowConfig[] = [
   },
   {
     key: "document_desensitization",
-    vip_only: false,
-    is_free: true,
     triggerable_in_chat: true,
     official: true,
     sort_order: 40,
@@ -79,6 +73,7 @@ let runtimeState: WorkflowCatalogRuntimeState = {
   error: null,
   source: "builtin",
   updatedAt: null,
+  authorizationReady: false,
 }
 const runtimeListeners = new Set<(state: WorkflowCatalogRuntimeState) => void>()
 
@@ -104,13 +99,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isWorkflowConfig(value: unknown): value is WorkflowConfig {
   return isRecord(value)
     && typeof value.key === "string"
-    && typeof value.vip_only === "boolean"
-    && typeof value.is_free === "boolean"
     && typeof value.triggerable_in_chat === "boolean"
     && typeof value.official === "boolean"
     && typeof value.sort_order === "number"
     && Number.isFinite(value.sort_order)
-    && (value.enabled === undefined || typeof value.enabled === "boolean")
+    && typeof value.enabled === "boolean"
 }
 
 function isCatalogSnapshot(value: unknown): value is WorkflowCatalogSnapshot {
@@ -122,15 +115,23 @@ function isCatalogSnapshot(value: unknown): value is WorkflowCatalogSnapshot {
     && Number.isFinite(value.updatedAt)
 }
 
-export function mergeWorkflowConfigs(configs: WorkflowConfig[]): WorkflowConfig[] {
+export function mergeWorkflowConfigs(
+  configs: WorkflowConfig[],
+  missingRemoteConfigsAreDisabled = false,
+): WorkflowConfig[] {
   const knownKeys = new Set(BUILTIN_WORKFLOW_CONFIGS.map((item) => item.key))
-  const byKey = new Map(BUILTIN_WORKFLOW_CONFIGS.map((item) => [item.key, { ...item }]))
+  const byKey = new Map(BUILTIN_WORKFLOW_CONFIGS.map((item) => [
+    item.key,
+    {
+      ...item,
+      enabled: missingRemoteConfigsAreDisabled ? false : item.enabled,
+    },
+  ]))
   for (const config of configs) {
     if (!knownKeys.has(config.key) || !isWorkflowConfig(config)) continue
     byKey.set(config.key, {
       ...byKey.get(config.key),
       ...config,
-      enabled: config.enabled ?? true,
     } as WorkflowConfig)
   }
   return [...byKey.values()].sort((left, right) => (
@@ -141,6 +142,7 @@ export function mergeWorkflowConfigs(configs: WorkflowConfig[]): WorkflowConfig[
 async function readCachedSnapshot(): Promise<WorkflowCatalogSnapshot | null> {
   if (memorySnapshot) return memorySnapshot
   const store = await getStore()
+  await store.delete(LEGACY_CACHE_KEY)
   const value = await store.get<unknown>(CACHE_KEY)
   if (!isCatalogSnapshot(value)) {
     if (value !== undefined && value !== null) {
@@ -150,7 +152,7 @@ async function readCachedSnapshot(): Promise<WorkflowCatalogSnapshot | null> {
   }
   memorySnapshot = {
     ...value,
-    configs: mergeWorkflowConfigs(value.configs),
+    configs: mergeWorkflowConfigs(value.configs, true),
   }
   return memorySnapshot
 }
@@ -160,7 +162,7 @@ async function refreshRemoteSnapshot(): Promise<WorkflowCatalogSnapshot> {
   inflight = workflowsApi.getWorkflowConfigs().then(async (configs) => {
     const snapshot: WorkflowCatalogSnapshot = {
       version: CACHE_VERSION,
-      configs: mergeWorkflowConfigs(configs),
+      configs: mergeWorkflowConfigs(configs, true),
       updatedAt: Date.now(),
     }
     memorySnapshot = snapshot
@@ -177,9 +179,21 @@ export function getWorkflowConfigsSnapshot(): WorkflowConfig[] {
   return runtimeState.data
 }
 
+/**
+ * 目录同时承担运营下线开关，取到之后不能一直吃本地快照：
+ * 超过这个间隔就重新拉一次，让下线在会话中途也能生效，不必等应用重启。
+ */
+export const WORKFLOW_CATALOG_REVALIDATE_MS = 30 * 60 * 1000
+
 export function warmWorkflowConfigs(force = false): Promise<void> {
   if (warmInflight) return warmInflight
-  if (!force && cacheHydrated && runtimeState.source === "remote") {
+  if (
+    !force
+    && cacheHydrated
+    && runtimeState.source === "remote"
+    && runtimeState.updatedAt !== null
+    && Date.now() - runtimeState.updatedAt < WORKFLOW_CATALOG_REVALIDATE_MS
+  ) {
     return Promise.resolve()
   }
 
@@ -193,6 +207,7 @@ export function warmWorkflowConfigs(force = false): Promise<void> {
             data: cached.configs,
             source: "cache",
             updatedAt: cached.updatedAt,
+            authorizationReady: true,
           })
         }
       } catch (cacheError) {
@@ -209,6 +224,7 @@ export function warmWorkflowConfigs(force = false): Promise<void> {
         data: snapshot.configs,
         source: "remote",
         updatedAt: snapshot.updatedAt,
+        authorizationReady: true,
       })
     } catch (requestError) {
       updateRuntimeState({ error: getErrorMessage(requestError) })
@@ -234,18 +250,38 @@ export function useWorkflowConfigs(): WorkflowConfigsState {
   }, [])
 
   useEffect(() => {
+    // 恢复联网立刻重试；回到前台和定时器则交给 TTL 判断要不要真的发请求。
     function handleOnline() {
-      if (runtimeState.error) {
-        void warmWorkflowConfigs(true)
-      }
+      void warmWorkflowConfigs(true)
+    }
+    function handleRevalidate() {
+      if (document.visibilityState === "hidden") return
+      void warmWorkflowConfigs()
     }
 
+    const timer = globalThis.setInterval(handleRevalidate, WORKFLOW_CATALOG_REVALIDATE_MS)
     window.addEventListener("online", handleOnline)
-    return () => window.removeEventListener("online", handleOnline)
+    document.addEventListener("visibilitychange", handleRevalidate)
+    return () => {
+      globalThis.clearInterval(timer)
+      window.removeEventListener("online", handleOnline)
+      document.removeEventListener("visibilitychange", handleRevalidate)
+    }
   }, [])
 
   return {
     ...state,
     refresh: () => warmWorkflowConfigs(true),
+  }
+}
+
+export function getWorkflowCatalogAuthorizationSnapshot(): Pick<
+  WorkflowCatalogRuntimeState,
+  "data" | "authorizationReady" | "error"
+> {
+  return {
+    data: runtimeState.data,
+    authorizationReady: runtimeState.authorizationReady,
+    error: runtimeState.error,
   }
 }

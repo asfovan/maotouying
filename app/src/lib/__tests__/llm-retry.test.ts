@@ -45,15 +45,15 @@ describe("llm retry", () => {
     expect(handlers.onError).not.toHaveBeenCalled()
   })
 
-  it("does not retry membership errors", async () => {
-    vi.mocked(streamChat).mockRejectedValue(new Error("MEMBERSHIP_REQUIRED: vip required"))
+  it("does not retry login errors", async () => {
+    vi.mocked(streamChat).mockRejectedValue(new Error("LOGIN_REQUIRED: login required"))
     const handlers = callbacks()
 
     await expect(streamChatWithRetry(
       config,
       [{ role: "user", content: "test" }],
       handlers,
-    )).rejects.toThrow("MEMBERSHIP_REQUIRED")
+    )).rejects.toThrow("LOGIN_REQUIRED")
     expect(streamChat).toHaveBeenCalledOnce()
   })
 
@@ -99,7 +99,8 @@ describe("llm retry", () => {
     ["HTTP 429", true],
     ["provider overloaded", true],
     ["rate limit exceeded", true],
-    ["MEMBERSHIP_REQUIRED: vip required", false],
+    ["LOGIN_REQUIRED: login required", false],
+    ["WORKFLOW_UNAVAILABLE: 已停用", false],
     ["INSUFFICIENT_BALANCE: recharge", false],
     ["HTTP 401 unauthorized", false],
     ["HTTP 403 forbidden", false],

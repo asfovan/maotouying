@@ -1,16 +1,16 @@
 import { createAppError } from "@/lib/app-error"
 import {
+  getWorkflowCatalogAuthorizationSnapshot,
+  useWorkflowConfigs,
+} from "@/hooks/use-workflow-configs"
+import type { WorkflowConfig } from "@/lib/api/workflows"
+import {
   getActiveWorkflowRunPermit,
   issueWorkflowRunPermit,
   revokeWorkflowRunPermit,
   type WorkflowRunPermit,
 } from "@/lib/workflow-run-permit-registry"
 import { useAuthStore } from "@/stores/auth-store"
-import {
-  useWorkflowEntitlementStore,
-  type WorkflowEntitlementStatus,
-} from "@/stores/workflow-entitlement-store"
-import type { WorkflowEntitlementVerification } from "@/lib/workflow-entitlement"
 
 export type { WorkflowRunPermit } from "@/lib/workflow-run-permit-registry"
 
@@ -19,13 +19,13 @@ export type WorkflowCapability = "view" | "prepare" | "execute" | "mutate" | "ex
 export type WorkflowActionDenialReason =
   | "login-required"
   | "disabled"
-  | "verification-required"
-  | "pending-verification"
+  | "catalog-loading"
+  | "catalog-unavailable"
 
 export type WorkflowActionDecision =
   | {
       allowed: true
-      reason: "local-data" | "lease"
+      reason: "local-data" | "catalog"
     }
   | {
       allowed: false
@@ -37,8 +37,9 @@ export type WorkflowActionDecision =
 interface WorkflowAuthorizationSnapshot {
   authStatus: ReturnType<typeof useAuthStore.getState>["status"]
   userId: number | null
-  entitlementStatus: WorkflowEntitlementStatus
-  lease: WorkflowEntitlementVerification | null
+  configs: WorkflowConfig[]
+  catalogReady: boolean
+  catalogError: string | null
 }
 
 const WORKFLOW_TITLES: Record<string, string> = {
@@ -46,17 +47,6 @@ const WORKFLOW_TITLES: Record<string, string> = {
   evidence_book: "证据册",
   timeline: "时间线",
   document_desensitization: "文档脱敏",
-}
-
-function currentSnapshot(): WorkflowAuthorizationSnapshot {
-  const auth = useAuthStore.getState()
-  const entitlement = useWorkflowEntitlementStore.getState()
-  return {
-    authStatus: auth.status,
-    userId: auth.user?.id ?? null,
-    entitlementStatus: entitlement.status,
-    lease: entitlement.lease,
-  }
 }
 
 function workflowTitle(workflowKey: string): string {
@@ -74,7 +64,7 @@ function denied(
         allowed: false,
         reason,
         message: `${title}需要登录后使用。`,
-        hint: "登录后可查看既有本地数据，并按账号授权开始新任务。",
+        hint: "请重新登录后重试。",
       }
     case "disabled":
       return {
@@ -83,19 +73,19 @@ function denied(
         message: `${title}当前已停用，不能开始新的处理或结构化修改。`,
         hint: "已有数据仍可查看、预览、保存和导出。",
       }
-    case "verification-required":
+    case "catalog-loading":
       return {
         allowed: false,
         reason,
-        message: `${title}授权需要联网验证。`,
-        hint: "已有数据仍可查看和导出；完成验证后可开始新任务。",
+        message: `正在加载${title}可用状态，请稍后重试。`,
+        hint: "已有数据仍可查看和导出。",
       }
-    case "pending-verification":
+    case "catalog-unavailable":
       return {
         allowed: false,
         reason,
-        message: `正在验证${title}授权，请稍后重试。`,
-        hint: "验证期间已有数据仍可查看和导出。",
+        message: `无法获取${title}的可用状态，暂时不能开始新任务。`,
+        hint: "请检查网络后重试；已有数据仍可查看、预览、保存和导出。",
       }
   }
 }
@@ -113,29 +103,33 @@ function decideWorkflowAction(
     return { allowed: true, reason: "local-data" }
   }
 
-  const { lease } = snapshot
-  if (!lease) {
+  if (!snapshot.catalogReady) {
+    // 首次拉取还没回来是"加载中"，已经失败过则是拿不到目录（多半离线），
+    // 两者给用户的下一步完全不同，不能共用一句"请稍后重试"。
     return denied(
-      snapshot.entitlementStatus === "uninitialized"
-        ? "pending-verification"
-        : "verification-required",
+      snapshot.catalogError ? "catalog-unavailable" : "catalog-loading",
       workflowKey,
     )
   }
 
-  if (lease.userId !== snapshot.userId) {
-    return denied("verification-required", workflowKey)
-  }
-
-  if (!lease.enabledWorkflows.includes(workflowKey)) {
+  const config = snapshot.configs.find((item) => item.key === workflowKey)
+  if (!config || !config.enabled) {
     return denied("disabled", workflowKey)
   }
 
-  if (lease.status === "expired" || lease.expiresAtMs <= Date.now()) {
-    return denied("verification-required", workflowKey)
-  }
+  return { allowed: true, reason: "catalog" }
+}
 
-  return { allowed: true, reason: "lease" }
+function currentSnapshot(): WorkflowAuthorizationSnapshot {
+  const auth = useAuthStore.getState()
+  const catalog = getWorkflowCatalogAuthorizationSnapshot()
+  return {
+    authStatus: auth.status,
+    userId: auth.user?.id ?? null,
+    configs: catalog.data,
+    catalogReady: catalog.authorizationReady,
+    catalogError: catalog.error,
+  }
 }
 
 export function getWorkflowActionDecision(
@@ -151,28 +145,30 @@ export function useWorkflowActionDecision(
 ): WorkflowActionDecision {
   const authStatus = useAuthStore((state) => state.status)
   const userId = useAuthStore((state) => state.user?.id ?? null)
-  const entitlementStatus = useWorkflowEntitlementStore((state) => state.status)
-  const lease = useWorkflowEntitlementStore((state) => state.lease)
-
+  const catalog = useWorkflowConfigs()
   return decideWorkflowAction(workflowKey, capability, {
     authStatus,
     userId,
-    entitlementStatus,
-    lease,
+    configs: catalog.data,
+    catalogReady: catalog.authorizationReady,
+    catalogError: catalog.error,
   })
 }
 
-// 一次订阅授权状态,批量判定多个工作流(聊天斜杠命令菜单等固定列表场景)。
 export function useWorkflowActionDecisions<Key extends string>(
   workflowKeys: readonly Key[],
   capability: WorkflowCapability,
 ): Record<Key, WorkflowActionDecision> {
   const authStatus = useAuthStore((state) => state.status)
   const userId = useAuthStore((state) => state.user?.id ?? null)
-  const entitlementStatus = useWorkflowEntitlementStore((state) => state.status)
-  const lease = useWorkflowEntitlementStore((state) => state.lease)
-
-  const snapshot = { authStatus, userId, entitlementStatus, lease }
+  const catalog = useWorkflowConfigs()
+  const snapshot = {
+    authStatus,
+    userId,
+    configs: catalog.data,
+    catalogReady: catalog.authorizationReady,
+    catalogError: catalog.error,
+  }
   return Object.fromEntries(
     workflowKeys.map((key) => [key, decideWorkflowAction(key, capability, snapshot)]),
   ) as Record<Key, WorkflowActionDecision>
@@ -183,26 +179,22 @@ export function assertWorkflowAction(
   capability: WorkflowCapability,
 ): void {
   const decision = getWorkflowActionDecision(workflowKey, capability)
-  if (decision.allowed) {
-    return
-  }
-
-  throw createAppError("PERMISSION_DENIED", decision.message, {
-    title: "工作流不可用",
-    hint: decision.hint,
-  })
+  if (decision.allowed) return
+  throw createAppError(
+    decision.reason === "login-required" ? "LOGIN_REQUIRED" : "WORKFLOW_UNAVAILABLE",
+    decision.message,
+    { hint: decision.hint },
+  )
 }
 
 export function beginWorkflowRun(workflowKey: string): WorkflowRunPermit {
   assertWorkflowAction(workflowKey, "execute")
   const auth = useAuthStore.getState()
   if (auth.status !== "authenticated" || !auth.user) {
-    throw createAppError("PERMISSION_DENIED", "当前账号状态无法签发工作流运行许可。", {
-      title: "工作流不可用",
-      hint: "请重新登录并完成工作流授权验证。",
+    throw createAppError("LOGIN_REQUIRED", "当前账号状态无法签发工作流运行许可。", {
+      hint: "请重新登录后发起任务。",
     })
   }
-
   return issueWorkflowRunPermit(workflowKey, auth.user.id)
 }
 
@@ -219,7 +211,7 @@ export function assertWorkflowRunPermit(
     || !auth.user
     || active.userId !== auth.user.id
   ) {
-    throw createAppError("PERMISSION_DENIED", "当前工作流运行许可已失效。", {
+    throw createAppError("WORKFLOW_UNAVAILABLE", "当前工作流运行许可已失效。", {
       title: "任务已停止",
       hint: "退出登录、切换账号、主动取消或应用重启后，需要重新发起任务。",
     })
@@ -251,7 +243,6 @@ export function bindWorkflowRunPermitToAbortSignal(
     revoke()
     return () => {}
   }
-
   signal.addEventListener("abort", revoke, { once: true })
   return () => signal.removeEventListener("abort", revoke)
 }

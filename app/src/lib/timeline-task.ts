@@ -281,7 +281,7 @@ export async function runTimelineExtractionTask(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     const code = controller.signal.aborted ? "ABORTED" : classifyTaskError(error, {
-      permissionDeniedCode: "TIMELINE_WRITE_DISABLED",
+      accessDeniedCode: "TIMELINE_WRITE_DISABLED",
       fileNotFoundCode: "PATH_NOT_FOUND",
       unsupportedScopeCode: "UNSUPPORTED_SCOPE_PATH_COMBINATION",
     })

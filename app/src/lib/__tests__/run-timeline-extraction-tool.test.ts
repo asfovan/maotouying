@@ -2,41 +2,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 const mocks = vi.hoisted(() => ({
   runTimelineExtractionTask: vi.fn(),
+  workflowDecision: vi.fn(),
 }))
 
 vi.mock("@/lib/timeline-task", () => ({
   runTimelineExtractionTask: mocks.runTimelineExtractionTask,
 }))
 
+vi.mock("@/lib/workflow-authorization", () => ({
+  getWorkflowActionDecision: mocks.workflowDecision,
+}))
+
 import { runTimelineExtractionTool } from "@/lib/ai-tools/run-timeline-extraction"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { useAuthStore } from "@/stores/auth-store"
-import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 import type { TimelineExtractionTaskResult } from "@/lib/timeline-task"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
 import type { TimelineEvent } from "@/types/timeline"
-
-function setTimelineLease(isVip: boolean) {
-  useWorkflowEntitlementStore.setState({
-    status: "valid",
-    lease: {
-      status: "valid",
-      kid: "test",
-      userId: isVip ? 1 : 2,
-      product: "lawyer",
-      isVip,
-      vipExpiresAt: null,
-      enabledWorkflows: ["timeline"],
-      allowedWorkflows: isVip ? ["timeline"] : [],
-      freeWorkflows: [],
-      issuedAtMs: Date.now(),
-      notBeforeMs: Date.now(),
-      expiresAtMs: Date.now() + 60_000,
-    },
-    error: null,
-    refreshError: null,
-  })
-}
 
 function createEvent(index: number): TimelineEvent {
   return {
@@ -72,18 +54,17 @@ describe("run_timeline_extraction tool", () => {
       status: "authenticated",
       user: {
         id: 1,
-        email: "vip@example.com",
-        username: "vip",
+        email: "user@example.com",
+        username: "user",
       },
     })
-    setTimelineLease(true)
+    mocks.workflowDecision.mockReturnValue({ allowed: true, reason: "catalog" })
     mocks.runTimelineExtractionTask.mockResolvedValue(createResult())
   })
 
   afterEach(() => {
     vi.restoreAllMocks()
     useAuthStore.setState({ status: "unauthenticated", user: null })
-    useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
   it("returns a compact summary and stores the full result", async () => {
@@ -177,7 +158,7 @@ describe("run_timeline_extraction tool", () => {
     })
   })
 
-  it("throws membership failures so the conversation stops immediately", async () => {
+  it("throws workflow-unavailable failures so the conversation stops immediately", async () => {
     mocks.runTimelineExtractionTask.mockResolvedValue({
       ...createResult(),
       status: "failed",
@@ -186,8 +167,8 @@ describe("run_timeline_extraction tool", () => {
       sampleEvents: [],
       sourceFiles: [],
       error: {
-        code: "MEMBERSHIP_REQUIRED",
-        message: "MEMBERSHIP_REQUIRED: 当前账号尚未开通猫头鹰会员。",
+        code: "TIMELINE_WRITE_DISABLED",
+        message: "时间线提取当前已停用。",
       },
     })
 
@@ -195,21 +176,19 @@ describe("run_timeline_extraction tool", () => {
       { scope: "file", path: "materials/笔录.md" },
       { casePath: "/cases/demo" },
     )).rejects.toMatchObject({
-      code: "MEMBERSHIP_REQUIRED",
-      title: "需要猫头鹰会员",
+      code: "WORKFLOW_UNAVAILABLE",
     })
   })
 
-  it("allows an enabled workflow for non-members and defers LLM access to the kernel", async () => {
+  it("allows an enabled workflow for any logged-in account", async () => {
     useAuthStore.setState({
       status: "authenticated",
       user: {
         id: 2,
-        email: "nonvip@example.com",
-        username: "nonvip",
+        email: "second@example.com",
+        username: "second",
       },
     })
-    setTimelineLease(false)
 
     const result = await runTimelineExtractionTool.execute(
       { scope: "file", path: "materials/笔录.md" },

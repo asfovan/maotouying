@@ -3,11 +3,10 @@ import { normalizeWorkflowConfigsPayload, type WorkflowConfig } from "@/lib/api/
 
 const contractReviewConfig: WorkflowConfig = {
   key: "contract_review",
-  vip_only: true,
-  is_free: false,
   triggerable_in_chat: true,
   official: true,
   sort_order: 10,
+  enabled: true,
 }
 
 describe("workflows api helpers", () => {

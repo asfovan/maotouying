@@ -2,12 +2,10 @@ import { apiGet } from "@/lib/api-client"
 
 export type WorkflowConfig = {
   key: string
-  vip_only: boolean
-  is_free: boolean
   triggerable_in_chat: boolean
   official: boolean
   sort_order: number
-  enabled?: boolean
+  enabled: boolean
 }
 
 export type WorkflowConfigsEnvelope = {

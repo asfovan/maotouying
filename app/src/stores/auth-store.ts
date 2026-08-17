@@ -10,11 +10,6 @@ import { invalidateWorkflowRunPermits } from "@/lib/workflow-run-permit-registry
 import { useAppStore } from "@/stores/app-store"
 import { confirmDiscardDirtyDocuments } from "@/stores/editor-session-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
-import {
-  useVerifiedIsVip,
-  useVerifiedVipExpiresAt,
-  useWorkflowEntitlementStore,
-} from "@/stores/workflow-entitlement-store"
 import type { AuthTokens, AuthUser } from "@/lib/account-store"
 import type {
   ForgotPasswordRequest,
@@ -88,7 +83,6 @@ interface AuthState {
     tokens: AuthTokens,
     user: AuthUser | null,
     guard?: { generation: number; refreshToken: string },
-    workflowEntitlement?: string,
   ) => Promise<boolean>
   clearSession: (options?: {
     reason?: AuthGateReason
@@ -160,6 +154,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       managedKeySyncError: null,
     })
 
+    await accountStore.purgeRetiredAccountCredentials()
     const [tokens, cachedUser] = await Promise.all([
       accountStore.getAuthTokens(),
       accountStore.getAuthUser(),
@@ -181,12 +176,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         hydrated: true,
         status: "unauthenticated",
       })
-      useWorkflowEntitlementStore.setState({
-        status: "missing",
-        lease: null,
-        error: null,
-        refreshError: null,
-      })
       return
     }
 
@@ -202,18 +191,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         gateReason: "missing-user",
         error: "本机缓存的登录凭据缺少账号信息，请联网恢复或重新登录。",
       })
-      useWorkflowEntitlementStore.setState({
-        status: "missing",
-        lease: null,
-        error: null,
-        refreshError: null,
-      })
-      return
-    }
-
-    await useWorkflowEntitlementStore.getState().hydrate(cachedUser.id)
-
-    if (get().generation !== generation) {
       return
     }
 
@@ -243,7 +220,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       return
     }
 
-    // Local credentials and the verified lease are enough to render immediately.
+    // Local credentials are enough to render immediately.
     // The main window performs one non-blocking remote calibration afterwards.
     void get().refreshUser({ silent: true })
   },
@@ -266,7 +243,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const committed = await enqueueAuthPersistence(async () => {
         if (get().generation !== generation) return false
         await persistUser(user)
-        await applyRemoteWorkflowEntitlement(snapshot.workflowEntitlement, user.id)
         return get().generation === generation
       })
       if (!committed) return
@@ -359,7 +335,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         const committed = await enqueueAuthPersistence(async () => {
           if (!isCurrent()) return false
           await persistUser(nextUser)
-          await applyRemoteWorkflowEntitlement(snapshot.workflowEntitlement, nextUser.id)
           return isCurrent()
         })
         if (!committed || !isCurrent()) {
@@ -381,7 +356,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           return null
         }
         if (isCurrent()) {
-          useWorkflowEntitlementStore.getState().markRefreshError(getErrorMessage(error))
           if (get().balanceVerifiedAt === startingBalanceVerifiedAt) {
             set(createFailedBalancePatch(get(), error))
           }
@@ -549,7 +523,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!(await persistLoginSessionIfCurrent(
         tokens,
         user,
-        response.workflow_entitlement,
         generation,
       ))) {
         return
@@ -609,7 +582,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!(await persistLoginSessionIfCurrent(
         tokens,
         user,
-        response.workflow_entitlement,
         generation,
       ))) {
         return
@@ -707,7 +679,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     await get().clearSession({ reason, preserveWorkbench: true })
   },
 
-  setSession: async (tokens, user, guard, workflowEntitlement) => {
+  setSession: async (tokens, user, guard) => {
     const isCurrent = () => (
       !guard || (
         get().generation === guard.generation &&
@@ -734,9 +706,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         return false
       }
       await persistSession(tokens, nextUser)
-      if (nextUser) {
-        await applyRemoteWorkflowEntitlement(workflowEntitlement, nextUser.id)
-      }
       if (!isCurrent()) {
         return false
       }
@@ -798,12 +767,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
           discardWorkbenchForAccountSwitch()
         }
       }
-      useWorkflowEntitlementStore.setState({
-        status: "missing",
-        lease: null,
-        error: null,
-        refreshError: null,
-      })
       if (
         get().generation === generation
         && currentUser
@@ -820,8 +783,6 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 }))
 
 export const useIsLawyer = () => useAuthStore((state) => state.user?.is_lawyer === true)
-export const useIsVip = useVerifiedIsVip
-export const useVipExpiresAt = useVerifiedVipExpiresAt
 export const useProfile = () => useAuthStore((state) => state.profile)
 export const useBalance = () => useAuthStore((state) => getBalanceFromState(state))
 export function useBalanceState(): AccountBalanceState {
@@ -953,7 +914,6 @@ async function persistSession(tokens: AuthTokens, user: AuthUser | null): Promis
 async function persistLoginSessionIfCurrent(
   tokens: AuthTokens,
   user: AuthUser,
-  workflowEntitlement: string | undefined,
   generation: number,
 ): Promise<boolean> {
   return enqueueAuthPersistence(async () => {
@@ -961,46 +921,12 @@ async function persistLoginSessionIfCurrent(
       return false
     }
     await persistSession(tokens, user)
-    await applyRemoteWorkflowEntitlement(workflowEntitlement, user.id, {
-      clearWhenMissing: true,
-      clearWhenInvalid: true,
-    })
     return useAuthStore.getState().generation === generation
   })
 }
 
 async function persistUser(user: AuthUser): Promise<void> {
   await accountStore.setAuthUser(user)
-}
-
-async function applyRemoteWorkflowEntitlement(
-  token: string | undefined,
-  userId: number,
-  policy: { clearWhenMissing?: boolean; clearWhenInvalid?: boolean } = {},
-): Promise<boolean> {
-  const store = useWorkflowEntitlementStore.getState()
-  if (!token) {
-    if (policy.clearWhenMissing) {
-      await store.clear()
-    } else {
-      store.markRefreshError("服务器未返回工作流授权租约")
-    }
-    return false
-  }
-
-  try {
-    await store.accept(token, userId)
-    return true
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error)
-    if (policy.clearWhenInvalid) {
-      await store.clear()
-      useWorkflowEntitlementStore.setState({ status: "invalid", error: message })
-    } else {
-      store.markRefreshError(message)
-    }
-    return false
-  }
 }
 
 let authPersistenceQueue = Promise.resolve()

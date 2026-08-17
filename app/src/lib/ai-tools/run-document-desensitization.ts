@@ -7,7 +7,7 @@ import {
   type DesensitizationTaskInput,
 } from "@/lib/document-desensitization-task"
 import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
+import { createAppError } from "@/lib/app-error"
 import { useAuthStore } from "@/stores/auth-store"
 import { useDocumentDesensitizationStore } from "@/stores/document-desensitization-store"
 import type {
@@ -102,10 +102,10 @@ async function executeRunDocumentDesensitization(
         error: {
           code: accessDecision.reason === "disabled"
             ? "WORKFLOW_DISABLED"
-            : "WORKFLOW_ENTITLEMENT_REQUIRED",
+            : "WORKFLOW_NOT_AUTHORIZED",
           message: accessDecision.message,
-          retryable: accessDecision.reason === "verification-required"
-            || accessDecision.reason === "pending-verification",
+          retryable: accessDecision.reason === "catalog-loading"
+            || accessDecision.reason === "catalog-unavailable",
           hint: accessDecision.hint,
         },
       },
@@ -173,10 +173,8 @@ async function executeRunDocumentDesensitization(
   if (result.status === "failed") {
     const code = result.error?.code ?? "DOCUMENT_DESENSITIZATION_FAILED"
     const message = result.error?.message ?? "document desensitization failed"
-    if (code === "MEMBERSHIP_REQUIRED") {
-      throw normalizeLlmAccessError(new Error(
-        message.includes("MEMBERSHIP_REQUIRED") ? message : `MEMBERSHIP_REQUIRED: ${message}`,
-      ))!
+    if (code === "WORKFLOW_NOT_AUTHORIZED") {
+      throw createAppError("WORKFLOW_UNAVAILABLE", message)
     }
     return JSON.stringify(
       {

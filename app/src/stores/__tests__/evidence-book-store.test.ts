@@ -605,7 +605,7 @@ describe("evidence-book-store", () => {
     })
   })
 
-  it("stops matching without checkpointing placeholders when membership is required", async () => {
+  it("stops matching without checkpointing placeholders when login authorization is lost", async () => {
     const bookNeedingMatch: EvidenceBook = {
       groups: [
         {
@@ -638,21 +638,21 @@ describe("evidence-book-store", () => {
     ocrCacheMocks.filterUncachedFiles.mockResolvedValue([])
     ocrCacheMocks.readGlobalOcrCache.mockResolvedValue("付款 OCR 文本")
     matchingMocks.matchProofItem.mockRejectedValue(
-      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+      createAppError("LOGIN_REQUIRED", "登录状态已失效。", { title: "需要登录" }),
     )
 
     await expect(
       useEvidenceBookStore.getState().startMatching("/cases/demo", { groupId: "group-1", force: true }),
     ).rejects.toMatchObject({
-      code: "MEMBERSHIP_REQUIRED",
-      title: "需要猫头鹰会员",
+      code: "LOGIN_REQUIRED",
+      title: "需要登录",
     })
 
     expect(bookStoreMocks.checkpointEvidenceMatchBatch).not.toHaveBeenCalled()
     expect(bookStoreMocks.applyPageMap).not.toHaveBeenCalled()
     expect(useEvidenceBookStore.getState()).toMatchObject({
       phase: "error",
-      error: "当前账号尚未开通猫头鹰会员。（开通猫头鹰会员后即可使用 AI 能力。）",
+      error: "登录状态已失效。",
       book: bookNeedingMatch,
     })
   })

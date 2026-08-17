@@ -359,9 +359,6 @@ function getLlmFallbackReason(error: unknown): string {
   if (/HTTP\s+5\d\d|service unavailable|temporar/i.test(detail)) {
     return "模型服务暂时不可用，自动重试后仍未恢复"
   }
-  if (appError.code === "MEMBERSHIP_REQUIRED") {
-    return appError.detail
-  }
   return detail.slice(0, 240) || "模型服务未返回可用结果"
 }
 

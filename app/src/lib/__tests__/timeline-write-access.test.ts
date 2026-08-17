@@ -1,35 +1,33 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest"
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import type { WorkflowConfig } from "@/lib/api/workflows"
 import { assertTimelineWriteAccess } from "@/lib/timeline-write-access"
 import { isTimelineEventsRelativePath } from "@/lib/timeline-config"
 import { useAuthStore } from "@/stores/auth-store"
-import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
 
-function setLease(options: {
-  isVip: boolean
-  allowed?: boolean
-  enabled?: boolean
-  expired?: boolean
-}) {
-  const now = Date.now()
-  useWorkflowEntitlementStore.setState({
-    status: options.expired ? "expired" : "valid",
-    lease: {
-      status: options.expired ? "expired" : "valid",
-      kid: "test",
-      userId: 1,
-      product: "lawyer",
-      isVip: options.isVip,
-      vipExpiresAt: null,
-      enabledWorkflows: options.enabled === false ? [] : ["timeline"],
-      allowedWorkflows: options.allowed === false ? [] : ["timeline"],
-      freeWorkflows: ["timeline"],
-      issuedAtMs: now,
-      notBeforeMs: now,
-      expiresAtMs: options.expired ? now - 1 : now + 60_000,
-    },
-    error: null,
-    refreshError: null,
-  })
+const catalogState = vi.hoisted(() => ({
+  configs: [] as WorkflowConfig[],
+  ready: true,
+}))
+
+vi.mock("@/hooks/use-workflow-configs", () => ({
+  getWorkflowCatalogAuthorizationSnapshot: () => ({
+    data: catalogState.configs,
+    authorizationReady: catalogState.ready,
+  }),
+  useWorkflowConfigs: () => ({
+    data: catalogState.configs,
+    authorizationReady: catalogState.ready,
+  }),
+}))
+
+function timelineConfig(enabled = true): WorkflowConfig {
+  return {
+    key: "timeline",
+    triggerable_in_chat: true,
+    official: true,
+    sort_order: 30,
+    enabled,
+  }
 }
 
 describe("timeline write access", () => {
@@ -42,36 +40,29 @@ describe("timeline write access", () => {
         username: "user",
       },
     })
+    catalogState.ready = true
+    catalogState.configs = [timelineConfig()]
   })
 
   afterEach(() => {
     useAuthStore.setState({ status: "unauthenticated", user: null })
-    useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
-  it("allows a valid lease with the timeline workflow enabled", () => {
-    setLease({ isVip: true })
+  it("allows writes for a logged-in user when the timeline workflow is enabled", () => {
     expect(() => assertTimelineWriteAccess()).not.toThrow()
   })
 
-  it("does not use membership state as timeline write authority", () => {
-    setLease({ isVip: false })
-    expect(() => assertTimelineWriteAccess()).not.toThrow()
+  it("rejects writes when the workflow is disabled or its catalog is still loading", () => {
+    catalogState.configs = [timelineConfig(false)]
+    expect(() => assertTimelineWriteAccess()).toThrow("WORKFLOW_UNAVAILABLE")
+
+    catalogState.ready = false
+    expect(() => assertTimelineWriteAccess()).toThrow("WORKFLOW_UNAVAILABLE")
   })
 
-  it("ignores the legacy allowed workflow list", () => {
-    setLease({ isVip: true, allowed: false })
-    expect(() => assertTimelineWriteAccess()).not.toThrow()
-  })
-
-  it("rejects timeline writes when the signed lease disables the workflow", () => {
-    setLease({ isVip: true, enabled: false })
-    expect(() => assertTimelineWriteAccess()).toThrow("PERMISSION_DENIED")
-  })
-
-  it("does not turn an expired free-workflow lease into write access", () => {
-    setLease({ isVip: true, expired: true })
-    expect(() => assertTimelineWriteAccess()).toThrow("PERMISSION_DENIED")
+  it("rejects writes after logout", () => {
+    useAuthStore.setState({ status: "unauthenticated", user: null })
+    expect(() => assertTimelineWriteAccess()).toThrow("LOGIN_REQUIRED")
   })
 
   it("recognizes the protected event file independent of path separators and casing", () => {

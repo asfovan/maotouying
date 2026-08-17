@@ -1,6 +1,5 @@
 import { lazy, Suspense } from "react"
 import { KeysTab } from "@/components/account/tabs/keys-tab"
-import { MembershipTab } from "@/components/account/tabs/membership-tab"
 import { ProfileTab } from "@/components/account/tabs/profile-tab"
 import { RedeemTab } from "@/components/account/tabs/redeem-tab"
 import { WalletTab } from "@/components/account/tabs/wallet-tab"
@@ -14,7 +13,6 @@ const TAB_HEADERS: Record<AccountTab, { title: string; subtitle?: string }> = {
   profile: { title: "个人资料" },
   keys: { title: "API Key", subtitle: "猫头鹰网关 Key 管理" },
   wallet: { title: "钱包" },
-  membership: { title: "猫头鹰会员" },
   redeem: { title: "兑换码" },
   usage: { title: "用量" },
 }
@@ -40,7 +38,6 @@ export function AccountView() {
           {tab === "profile" ? <ProfileTab /> : null}
           {tab === "keys" ? <KeysTab /> : null}
           {tab === "wallet" ? <WalletTab /> : null}
-          {tab === "membership" ? <MembershipTab /> : null}
           {tab === "redeem" ? <RedeemTab /> : null}
           {tab === "usage" ? (
             <Suspense fallback={<LoadingState text="加载用量..." />}>

@@ -118,24 +118,22 @@ describe("ChatInput", () => {
     expect(html).toContain("描述案件问题，或从文件树引用材料")
   })
 
-  it("renders a clickable membership lock instead of an editable textarea", () => {
+  it("renders a login lock instead of an editable textarea", () => {
     const html = renderToStaticMarkup(
       <ChatInput
         isStreaming={false}
         onSend={() => undefined}
         onStop={() => undefined}
-        onAccessAction={() => undefined}
         accessDecision={{
           allowed: false,
-          reason: "membership-required",
-          message: "当前账号尚未开通猫头鹰会员。",
-          hint: "开通猫头鹰会员后即可使用 AI 能力。",
-          action: "membership",
+          reason: "login-required",
+          message: "AI 能力需要登录后使用。",
+          hint: "请重新登录后重试。",
         }}
       />,
     )
 
-    expect(html).toContain("开通猫头鹰会员后即可使用 AI 能力")
+    expect(html).toContain("AI 能力需要登录后使用")
     expect(html).not.toContain("<textarea")
     expect(html).toContain("lucide-lock")
   })

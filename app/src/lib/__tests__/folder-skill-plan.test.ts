@@ -198,7 +198,7 @@ describe("folder skill planning", () => {
     expect(decision.reason).toContain("避免遗漏")
   })
 
-  it("does not fall back when membership access is rejected", async () => {
+  it("does not fall back when login access is rejected", async () => {
     const workload = (await scanFolderSkillWorkload({
       casePath: CASE_PATH,
       targetDirectory: TARGET_PATH,
@@ -211,9 +211,9 @@ describe("folder skill planning", () => {
       workload,
     }, {
       planner: async () => {
-        throw createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。")
+        throw createAppError("LOGIN_REQUIRED", "登录状态已失效。", { title: "需要登录" })
       },
-    })).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
+    })).rejects.toMatchObject({ code: "LOGIN_REQUIRED" })
   })
 
   it("requires confirmation for each workload budget and statistics risk", async () => {

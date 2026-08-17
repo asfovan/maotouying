@@ -9,7 +9,7 @@ import {
 const STORE_NAME = "account.json"
 const AUTH_TOKENS_KEY = "authTokens"
 const AUTH_TOKENS_CREDENTIAL_KEY = "auth.tokens"
-const WORKFLOW_ENTITLEMENT_CREDENTIAL_KEY = "auth.workflow_entitlement"
+const RETIRED_CREDENTIAL_KEYS = ["auth.workflow_entitlement"] as const
 const AUTH_USER_KEY = "authUser"
 const API_KEYS_ACTIVE_KEY = "apiKeys.activeKeyId"
 const API_KEYS_CACHE_KEY = "apiKeys.cache"
@@ -182,6 +182,10 @@ export async function clearAuthTokens(): Promise<void> {
   await store.delete(AUTH_TOKENS_KEY)
 }
 
+export async function purgeRetiredAccountCredentials(): Promise<void> {
+  await Promise.all(RETIRED_CREDENTIAL_KEYS.map((key) => deleteCredential(key)))
+}
+
 export async function getAuthUser(): Promise<AuthUser | null> {
   const store = await getStore()
   const value = await store.get(AUTH_USER_KEY)
@@ -255,7 +259,7 @@ export async function setKeyCache(entries: KeyCacheEntry[]): Promise<void> {
 
 export async function clearAccount(): Promise<void> {
   await deleteCredential(AUTH_TOKENS_CREDENTIAL_KEY)
-  await deleteCredential(WORKFLOW_ENTITLEMENT_CREDENTIAL_KEY)
+  await purgeRetiredAccountCredentials()
   const store = await getStore()
   await store.clear()
 }

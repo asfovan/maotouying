@@ -33,8 +33,8 @@ export type ChatInputPresentation = "docked" | "welcome"
 const WORKFLOW_DENIAL_LABELS = {
   "login-required": "需登录",
   "disabled": "已停用",
-  "verification-required": "待验证",
-  "pending-verification": "验证中",
+  "catalog-loading": "加载中",
+  "catalog-unavailable": "需联网",
 } as const
 
 export function getChatSlashCommandQuery(value: string): string | null {
@@ -49,7 +49,6 @@ interface ChatInputProps {
   placeholder?: string
   presentation?: ChatInputPresentation
   accessDecision?: LlmAccessDecision
-  onAccessAction?: () => void
 }
 
 export function ChatInput({
@@ -58,8 +57,7 @@ export function ChatInput({
   isStreaming,
   placeholder,
   presentation = "docked",
-  accessDecision = { allowed: true, reason: "verified-membership" },
-  onAccessAction,
+  accessDecision = { allowed: true, reason: "authenticated" },
 }: ChatInputProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const composingRef = useRef(false)
@@ -97,9 +95,7 @@ export function ChatInput({
   const resolvedPlaceholder = placeholder ?? "请输入案件问题"
   const welcome = presentation === "welcome"
   const locked = !accessDecision.allowed
-  const lockedLabel = locked && accessDecision.reason === "membership-required"
-    ? "开通猫头鹰会员后即可使用 AI 能力"
-    : locked ? accessDecision.message : null
+  const lockedLabel = locked ? accessDecision.message : null
   const workflowConfigs = useWorkflowConfigs().data
   const workflowDecisions = useWorkflowActionDecisions(WORKFLOW_CHAT_COMMAND_KEYS, "execute")
   const offeredCommands = useMemo(
@@ -290,20 +286,16 @@ export function ChatInput({
         )}
         <div className={cn("relative", welcome && "flex-1")}>
           {locked ? (
-            <Button
-              unstyled
-              type="button"
-              onClick={onAccessAction}
-              disabled={!onAccessAction}
+            <div
               className={cn(
                 "flex w-full items-start gap-2 rounded-lg text-left text-sm leading-6 text-muted-foreground transition-colors enabled:hover:text-foreground disabled:cursor-default disabled:opacity-100",
                 welcome ? "min-h-[60px]" : "min-h-6",
               )}
-              aria-label={lockedLabel ?? undefined}
+              role="status"
             >
               <Lock className="mt-1 size-4 shrink-0 text-amber-600" aria-hidden="true" />
               <span>{lockedLabel}</span>
-            </Button>
+            </div>
           ) : (
             <>
               {commandMenuOpen ? (
@@ -350,9 +342,8 @@ export function ChatInput({
               <Button
                 size="icon"
                 type="button"
-                onClick={onAccessAction}
-                disabled={!onAccessAction}
-                className="size-8 shrink-0 rounded-full bg-[#EEEEEA] text-muted-foreground hover:bg-[#E2E0DA] hover:text-foreground disabled:opacity-100"
+                disabled
+                className="size-8 shrink-0 rounded-full bg-[#EEEEEA] text-muted-foreground disabled:opacity-100"
                 tooltip={lockedLabel ?? undefined}
               >
                 <Lock className="h-3.5 w-3.5" />

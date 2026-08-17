@@ -85,24 +85,6 @@ export type CreateOrderResponse = {
   resume_token?: string
 }
 
-export type PaymentPlan = {
-  id: number
-  group_id?: number
-  group_platform?: string
-  name: string
-  description?: string | null
-  price: number
-  original_price?: number | null
-  validity_days: number
-  validity_unit?: string
-  features?: string | string[] | null
-  product_name?: string | null
-  membership_product_key?: string | null
-  for_sale?: boolean
-  sort_order?: number | null
-  display_order?: number | null
-}
-
 export type PaymentOrder = {
   id: number
   user_id: number
@@ -153,7 +135,6 @@ export type PaginatedResponse<T> = {
 
 type QueryValue = string | number | boolean
 
-const MEMBERSHIP_PRODUCT_KEY = "lawyer"
 const CHECKOUT_INFO_TTL_MS = 5 * 60 * 1000
 export const STRIPE_PAYMENT_RETURN_URL = `${UNIFIED_ENDPOINT}/payment/result`
 
@@ -470,22 +451,6 @@ export function createOrder(req: CreateOrderRequest): Promise<CreateOrderRespons
   return apiPost<CreateOrderResponse>("/payment/orders", req)
 }
 
-export async function getPaymentPlans(): Promise<PaymentPlan[]> {
-  const payload = await apiGet<unknown>("/payment/plans")
-  const list = normalizePlansResponse(payload)
-
-  return list
-    .filter(isMaotouyingMembershipPlan)
-    .sort((a, b) => {
-      const aOrder = a.display_order ?? a.sort_order
-      const bOrder = b.display_order ?? b.sort_order
-      if (aOrder != null && bOrder != null && aOrder !== bOrder) {
-        return aOrder - bOrder
-      }
-      return (a.validity_days ?? 0) - (b.validity_days ?? 0)
-    })
-}
-
 export function getOrder(id: number): Promise<PaymentOrder> {
   return apiGet<PaymentOrder>(`/payment/orders/${id}`)
 }
@@ -541,80 +506,6 @@ function normalizeOrdersResponse(
   }
 }
 
-function normalizePlansResponse(payload: unknown): PaymentPlan[] {
-  const rawItems = Array.isArray(payload)
-    ? payload
-    : isRecord(payload) && Array.isArray(payload.data)
-      ? payload.data
-      : isRecord(payload) && Array.isArray(payload.items)
-        ? payload.items
-        : []
-
-  return rawItems
-    .map(normalizePaymentPlan)
-    .filter((plan): plan is PaymentPlan => plan !== null)
-}
-
-function normalizePaymentPlan(payload: unknown): PaymentPlan | null {
-  if (!isRecord(payload)) {
-    return null
-  }
-
-  const id = toFiniteNumber(payload.id, 0)
-  const price = toNumber(payload.price, Number.NaN)
-  const validityDays = toFiniteNumber(payload.validity_days ?? payload.validityDays, 0)
-  if (id <= 0 || !Number.isFinite(price) || validityDays <= 0) {
-    return null
-  }
-
-  const originalPrice = toOptionalNumber(payload.original_price ?? payload.originalPrice)
-  return {
-    id,
-    group_id: toOptionalNumber(payload.group_id ?? payload.groupId),
-    group_platform: toOptionalString(payload.group_platform ?? payload.groupPlatform),
-    name: toString(payload.name, ""),
-    description: toNullableString(payload.description),
-    price,
-    original_price: originalPrice,
-    validity_days: validityDays,
-    validity_unit: toOptionalString(payload.validity_unit ?? payload.validityUnit),
-    features: normalizePlanFeatures(payload.features),
-    product_name: toNullableString(payload.product_name ?? payload.productName),
-    membership_product_key: toNullableString(
-      payload.membership_product_key ?? payload.membershipProductKey,
-    ),
-    for_sale: typeof payload.for_sale === "boolean"
-      ? payload.for_sale
-      : typeof payload.forSale === "boolean"
-        ? payload.forSale
-        : undefined,
-    sort_order: toOptionalNumber(payload.sort_order ?? payload.sortOrder),
-    display_order: toOptionalNumber(payload.display_order ?? payload.displayOrder),
-  }
-}
-
-function isMaotouyingMembershipPlan(plan: PaymentPlan): boolean {
-  if (plan.membership_product_key) {
-    return plan.membership_product_key === MEMBERSHIP_PRODUCT_KEY
-  }
-  const productName = (plan.product_name ?? "").toUpperCase()
-  if (productName.startsWith("VIP-LAWYER")) {
-    return true
-  }
-  const name = plan.name.toUpperCase()
-  return name.includes("VIP") && name.includes("LAWYER")
-}
-
-function normalizePlanFeatures(value: unknown): string | string[] | null | undefined {
-  if (typeof value === "string") {
-    return value
-  }
-  if (Array.isArray(value)) {
-    return value.filter((item): item is string => typeof item === "string")
-  }
-  return null
-}
-
 function toFiniteNumber(value: unknown, fallback: number): number {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback
 }
@@ -659,15 +550,6 @@ function toOptionalString(value: unknown): string | undefined {
   return typeof value === "string" && value ? value : undefined
 }
 
-function toNullableString(value: unknown): string | null {
-  return typeof value === "string" && value ? value : null
-}
-
-function toOptionalNumber(value: unknown): number | undefined {
-  const parsed = toNumber(value, Number.NaN)
-  return Number.isFinite(parsed) ? parsed : undefined
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -702,7 +584,6 @@ export const paymentApi = {
   getCheckoutInfo,
   getPaymentConfig,
   getStripePaymentConfiguration,
-  getPaymentPlans,
   createOrder,
   getOrder,
   listOrders,

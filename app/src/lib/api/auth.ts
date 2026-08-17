@@ -11,8 +11,6 @@ export type PublicSettings = {
   turnstile_site_key?: string
   password_reset_enabled?: boolean
   site_name?: string
-  vip_enabled?: boolean
-  membership_enabled?: boolean
   contact_info?: string
   [key: string]: unknown
 }
@@ -23,24 +21,20 @@ export type LoginResponse = {
   expires_in: number
   token_type: string
   user: AuthUser
-  workflow_entitlement?: string
 }
 
 export type AuthSnapshot = {
   user: AuthUser
-  workflowEntitlement?: string
 }
 
 export type RefreshResponse = Pick<
   LoginResponse,
   "access_token" | "refresh_token" | "expires_in"
-> & Partial<Pick<LoginResponse, "user" | "workflow_entitlement">>
+> & Partial<Pick<LoginResponse, "user">>
 
 type TokenResponse = Pick<LoginResponse, "access_token" | "refresh_token" | "expires_in">
 
-type CurrentUserResponse = AuthUser & {
-  workflow_entitlement?: string
-}
+type CurrentUserResponse = AuthUser
 
 export type TwoFactorChallenge = {
   requires_2fa: true
@@ -123,12 +117,8 @@ export function logout(refreshToken?: string): Promise<void> {
 }
 
 export async function me(): Promise<AuthSnapshot> {
-  const response = await apiGet<CurrentUserResponse>("/auth/me", undefined, { timeoutMs: 8_000 })
-  const { workflow_entitlement: workflowEntitlement, ...user } = response
-  return {
-    user: user as AuthUser,
-    workflowEntitlement,
-  }
+  const user = await apiGet<CurrentUserResponse>("/auth/me", undefined, { timeoutMs: 8_000 })
+  return { user }
 }
 
 export function tokensFromLoginResponse(response: TokenResponse): AuthTokens {

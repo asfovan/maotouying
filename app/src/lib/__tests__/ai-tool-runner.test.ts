@@ -729,10 +729,10 @@ describe("ai-tool-runner", () => {
     })
   })
 
-  it("stops the conversation immediately when a tool hits the membership gate", async () => {
+  it("stops the conversation immediately when a tool loses login authorization", async () => {
     mocks.streamChat.mockImplementationOnce(
       async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
-        callbacks.onToolCalls?.([readCall("membership-call")])
+        callbacks.onToolCalls?.([readCall("login-call")])
         callbacks.onDone()
       },
     )
@@ -743,13 +743,44 @@ describe("ai-tool-runner", () => {
       messages: [{ role: "user", content: "读取文件" }],
       tools: [],
       executeToolCall: async () => {
-        throw createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。")
+        throw createAppError("LOGIN_REQUIRED", "登录状态已失效。", { title: "需要登录" })
       },
       onToolError,
-    })).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
+    })).rejects.toMatchObject({ code: "LOGIN_REQUIRED" })
 
     expect(mocks.streamChat).toHaveBeenCalledOnce()
     expect(onToolError).not.toHaveBeenCalled()
+  })
+
+  it("keeps the conversation alive when a tool hits a file permission error", async () => {
+    mocks.streamChat.mockImplementationOnce(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onToolCalls?.([readCall("fs-denied-call")])
+        callbacks.onDone()
+      },
+    )
+    mocks.streamChat.mockImplementationOnce(
+      async (_config: unknown, _messages: unknown, callbacks: StreamCallbacks) => {
+        callbacks.onToken("换一个文件试试")
+        callbacks.onDone()
+      },
+    )
+    const onToolError = vi.fn()
+
+    // 操作系统文件权限和授权失败共用不了同一条通路：前者必须作为可恢复的工具
+    // 错误回传给模型，否则读不到一个文件就会打断整轮对话。
+    await expect(runConversation({
+      config,
+      messages: [{ role: "user", content: "读取文件" }],
+      tools: [],
+      executeToolCall: async () => {
+        throw createAppError("PERMISSION_DENIED", "没有读取该文件的权限。")
+      },
+      onToolError,
+    })).resolves.not.toThrow()
+
+    expect(onToolError).toHaveBeenCalledOnce()
+    expect(mocks.streamChat).toHaveBeenCalledTimes(2)
   })
 
   it("limits concurrent calls with the same tool name to four", async () => {

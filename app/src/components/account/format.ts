@@ -36,20 +36,6 @@ export function formatDateTime(value?: string | number | null): string {
   }).format(date)
 }
 
-export function formatVipExpiresAt(value?: string | null): string {
-  if (!value) {
-    return "-"
-  }
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) {
-    return "-"
-  }
-  const year = date.getFullYear()
-  const month = String(date.getMonth() + 1).padStart(2, "0")
-  const day = String(date.getDate()).padStart(2, "0")
-  return `${year}-${month}-${day}`
-}
-
 export function formatPaymentType(value: string): string {
   if (value === "stripe") return "Stripe"
   if (value === "alipay") return "支付宝"
@@ -59,7 +45,7 @@ export function formatPaymentType(value: string): string {
 
 export function formatOrderType(value: string): string {
   if (value === "balance") return "余额充值"
-  if (value === "subscription") return "猫头鹰会员订阅"
+  if (value === "subscription") return "订阅订单"
   return value || "-"
 }
 

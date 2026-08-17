@@ -8,7 +8,7 @@
 
 ## 1. 硬约束(违反即验收不通过)
 
-1. 所有模型调用仍必须统一进入 `@/lib/llm-client` 的 `streamChat`;重试层不得绕开它,也**不得为整段重试流程缓存会员许可**——每次重试重新走 `streamChat` 入口即天然重新执行 `assertLlmAccess()`(`llm-client.ts:576`),实现时不得把断言挪出或者短路
+1. 所有模型调用仍必须统一进入 `@/lib/llm-client` 的 `streamChat`;重试层不得绕开它,也**不得为整段重试流程缓存登录许可**——每次重试重新走 `streamChat` 入口即天然重新执行 `assertLlmAccess()`(`llm-client.ts:576`),实现时不得把断言挪出或者短路
 2. **不引入 pi 及其任何子包为依赖**,只借设计;也不新增其他第三方依赖(`p-retry` 已在依赖里,可用可不用)
 3. Rust 侧改动的编译检查走 Windows 桥:`npm run bridge:windows:cargo:check`(在 `app/` 下执行);WSL 内不要跑 cargo build
 4. 是否提交、建分支、推送,一律等用户指令;建议自然停顿点为每个阶段(P0/P1/P2/P3)完成时
@@ -61,11 +61,11 @@
 - **目标行为**:`streamChatWithRetry(config, messages, callbacks, options)`——仅当**本次尝试尚未产出任何 token**(无 content、无 tool_call delta、无 thinking)且错误可重试时,指数退避后重来,最多 3 次尝试(1 次原始 + 2 次重试)
 - **实现要点**:
   - 包装层内给 callbacks 做代理,记录「是否已交付任何增量」;已交付则任何错误直接抛出(续写是既有路径的职责,不在本项范围)
-  - 可重试分类**按本项目 Rust 实际文案与错误形态**写,不照抄 pi 英文表:`UPSTREAM_FAILURE:` 前缀、`^HTTP 5\d\d`、`429`、`overloaded`、`rate limit`;**不可重试**:`MEMBERSHIP_REQUIRED`、`INSUFFICIENT_BALANCE`、`^HTTP 40[13]`、`LlmContextBudgetExceededError`、abort。分类函数导出,供测试直接断言
+  - 可重试分类**按本项目 Rust 实际文案与错误形态**写,不照抄 pi 英文表:`UPSTREAM_FAILURE:` 前缀、`^HTTP 5\d\d`、`429`、`overloaded`、`rate limit`;**不可重试**:`PERMISSION_DENIED`、`INSUFFICIENT_BALANCE`、`^HTTP 40[13]`、`LlmContextBudgetExceededError`、abort。分类函数导出,供测试直接断言
   - 退避 `500ms × 2^(n-1)`,sleep 用可被 `AbortSignal` 中断的实现(`signal.aborted` 时立即返回,不再重试)
-  - 每次重试就是重新调用 `streamChat`,入口自带 `assertLlmAccess()`;若断言抛出会员错误,按不可重试处理直接冒泡(见硬约束 1)
-- **禁止**:在包装层缓存任何会员/租约状态;给已产出内容的流做重试
-- **测试**:新建 `app/src/lib/__tests__/llm-retry.test.ts`:① 首次抛 `UPSTREAM_FAILURE: …` 第二次成功 → 总共 2 次调用,最终成功 ② 抛 `MEMBERSHIP_REQUIRED: …` → 1 次调用即抛,不重试 ③ 首次已 onToken 后抛错 → 不重试直接抛 ④ 退避期间 abort → 立即结束,不再发起下一次 ⑤ 分类函数的正反向断言表
+  - 每次重试就是重新调用 `streamChat`,入口自带 `assertLlmAccess()`;若断言抛出登录错误,按不可重试处理直接冒泡(见硬约束 1)
+- **禁止**:在包装层缓存任何登录状态;给已产出内容的流做重试
+- **测试**:新建 `app/src/lib/__tests__/llm-retry.test.ts`:① 首次抛 `UPSTREAM_FAILURE: …` 第二次成功 → 总共 2 次调用,最终成功 ② 抛 `PERMISSION_DENIED: …` → 1 次调用即抛,不重试 ③ 首次已 onToken 后抛错 → 不重试直接抛 ④ 退避期间 abort → 立即结束,不再发起下一次 ⑤ 分类函数的正反向断言表
 - **验收标准**:测试通过;`ai-tool-runner.ts` / `chat-context-compaction.ts` 中 `grep streamChat(` 的直呼调用已全部换成包装(或经统一出口)
 
 ## 3. P1(4 项,FIX-6 依赖 FIX-1 完成)
@@ -165,7 +165,7 @@
 | FIX-1 | 已完成 | JS/Rust UTF-8 起止边界对齐；新增连续续读与续字节 offset 测试 |
 | FIX-2 | 已完成 | `onToolExecuting` 移入 `try`；回调失败后许可可归还并执行等待调用 |
 | FIX-3 | 已完成 | chat-completions 支持单 chunk 多事件与全部并行 tool calls；客户端统一遍历 |
-| FIX-4 | 已完成 | 新增零增量最多 3 次可中断重试；每次重入 `streamChat` 重新执行会员断言 |
+| FIX-4 | 已完成 | 新增零增量最多 3 次可中断重试；每次重入 `streamChat` 重新执行登录断言 |
 | FIX-5 | 已完成 | JS/Rust 默认读取窗口及工具 schema 同步为 32768，硬上限不变 |
 | FIX-6 | 已完成 | 新增动态预算与统一批量分配器；活动轮/历史重建显式使用相同有效 token 预算并通过逐字节一致测试 |
 | FIX-7 | 已完成 | 30 轮安全兜底；累计请求估算达 50% 插一次提示、达 80% 转最终回答 |
@@ -186,11 +186,11 @@
    - FIX-1:跑 UTF-8 连续切片 repro(JS 脚本 + Rust 测试),拼接逐字节相等
    - FIX-2:读 diff,`acquire()` 与 `try` 之间无语句;跑对应测试
    - FIX-3:`grep "tool_calls?.\[0\]"` 零命中;组合 chunk 测试过
-   - FIX-4:`grep` 确认 runner/压缩内无裸 `streamChat(`;分类表测试过;无任何会员状态缓存
+   - FIX-4:`grep` 确认 runner/压缩内无裸 `streamChat(`;分类表测试过;无任何登录状态缓存
    - FIX-6:两路径一致性测试;魔数 grep
    - FIX-8:`llm.rs` 时序读码;文案正则测试;前缀不外漏
 3. **抽读关键 diff**:每项至少抽 1 处实现要点核对(如 FIX-4 的退避可中断、FIX-11 的每轮最多压缩一次)
-4. **回归红线**:`AGENTS.md` 的会员门禁与 `streamChat` 唯一入口不得被任何改动削弱;`document-extract-pipeline` 的 idle/total timeout 语义不变;`TOOL_RESULT_PERSIST_MAX_BYTES` 持久化口径不变
+4. **回归红线**:`AGENTS.md` 的登录门禁与 `streamChat` 唯一入口不得被任何改动削弱;`document-extract-pipeline` 的 idle/total timeout 语义不变;`TOOL_RESULT_PERSIST_MAX_BYTES` 持久化口径不变
 
 验收不通过的项会在进度表标注原因退回;通过后由用户决定提交与合并。
 
@@ -203,7 +203,7 @@
   - FIX-1:`alignUtf8ByteRange` 起点前移 + 终点回退,`nextOffset` 对齐;Rust `fs.rs:2357-2376` 同构实现;JS/Rust 连续续读测试均断言拼接逐字节相等(`byte-slice.test.ts`、`read_text_file_range_preserves_utf8_across_continuations`)。注:`decoder.decode(bytes.slice(…))` 字样仍在,但入参已是对齐后的 `start/end`,语义合规
   - FIX-2:`onToolExecuting` 已在 `try` 内;双层信号量(按名 + 全局)finally 配对正确
   - FIX-3:`tool_calls?.[0]` 零命中;`parseStream` 签名放宽为 `StreamEvent | StreamEvent[] | null`,anthropic/responses 未改行为
-  - FIX-4:`llm-retry.ts` 零增量判定、可中断退避、每次重入 `streamChat`(入口 `assertLlmAccess` 保留于 `llm-client.ts:632`);runner/压缩内无裸 `streamChat(` 调用;无会员状态缓存
+  - FIX-4:`llm-retry.ts` 零增量判定、可中断退避、每次重入 `streamChat`(入口 `assertLlmAccess` 保留于 `llm-client.ts:632`);runner/压缩内无裸 `streamChat(` 调用;无登录状态缓存
   - FIX-5:JS/Rust/工具 schema 三处同步 32768,硬上限未动
   - FIX-6:96KB/32KB 魔数消失,`resolveToolResultBudget` 为唯一分配口径;`TOOL_RESULT_PERSIST_MAX_BYTES` 保持 24KB
   - FIX-7:采用推荐方案(30 轮兜底 + 累计估算 50% 软提示 / 80% 转最终回答)
@@ -214,5 +214,5 @@
   - FIX-12:失败计数 ≥2 才拉黑、doom loop 每轮减半衰减、续写 2 次、最终回答请求不带 tools;`thinkingEnabled` 按配置传;中段 system 以 `<system_instruction>` user 包装;JSON 分支回调 `onFinishReason`;已交付正文时错误走 `onNonFatalError` 不作废
   - FIX-13:完成态 `<details>` 折叠行(中文名 + 参数摘要 + 字节数)、未知工具不露函数名、并行状态 4 行 + 汇总;截图目视核对通过
   - FIX-14:responses `function_call` → `tool_calls` 终态、全局并发 6、压缩保留 system 展示消息、错误体 256KB 上限、`emit_to("main")` + 网络字节 base64(注释已说明与图片 base64 禁令无关)
-- 回归红线全部守住:会员门禁与 `streamChat` 唯一入口未削弱;`document-extract-pipeline.ts` 零改动;持久化 24KB 口径不变
+- 回归红线全部守住:登录门禁与 `streamChat` 唯一入口未削弱;`document-extract-pipeline.ts` 零改动;持久化 24KB 口径不变
 - 后续:改动均在工作区未提交,是否提交/合并等用户指令

@@ -58,7 +58,7 @@ interface LlmConfig {
 type ActiveView = WorkspaceView | "account" | "settings"
 type SettingsSection = "account" | "llm" | "pkulaw" | "permissions" | "about"
 type LlmSettingsSection = "chat-model" | "api-keys" | "ocr" | "advanced"
-type AccountTab = "profile" | "keys" | "wallet" | "membership" | "redeem" | "usage"
+type AccountTab = "profile" | "keys" | "wallet" | "redeem" | "usage"
 
 interface AppState {
   currentCase: Case | null

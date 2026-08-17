@@ -210,12 +210,12 @@ describe("timeline generation execution", () => {
     )
   })
 
-  it("stops the whole run when the LLM membership gate rejects a chunk", async () => {
-    const file = timelineFile("member-only.md")
+  it("stops the whole run when login authorization is lost", async () => {
+    const file = timelineFile("login-required.md")
     mocks.listTimelineWorkspaceFiles.mockResolvedValue([file])
     mocks.readFile.mockResolvedValue("2024年1月1日签订合同")
     mocks.streamChat.mockRejectedValue(
-      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+      createAppError("LOGIN_REQUIRED", "登录状态已失效。", { title: "需要登录" }),
     )
 
     await expect(generateTimeline({
@@ -225,8 +225,8 @@ describe("timeline generation execution", () => {
       permit: TEST_PERMIT,
       onProgress: () => {},
     })).rejects.toMatchObject({
-      code: "MEMBERSHIP_REQUIRED",
-      title: "需要猫头鹰会员",
+      code: "LOGIN_REQUIRED",
+      title: "需要登录",
     })
 
     expect(mocks.replaceGeneratedTimelineEventsForSource).not.toHaveBeenCalled()

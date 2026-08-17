@@ -4,6 +4,7 @@ const mocks = vi.hoisted(() => ({
   canonicalizePath: vi.fn(),
   listDirectory: vi.fn(),
   runContractReviewTask: vi.fn(),
+  workflowDecision: vi.fn(),
 }))
 
 vi.mock("@/commands/fs", () => ({
@@ -15,32 +16,13 @@ vi.mock("@/lib/contract-review-task", () => ({
   runContractReviewTask: mocks.runContractReviewTask,
 }))
 
+vi.mock("@/lib/workflow-authorization", () => ({
+  getWorkflowActionDecision: mocks.workflowDecision,
+}))
+
 import { runContractReviewTool } from "@/lib/ai-tools/run-contract-review"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import { useAuthStore } from "@/stores/auth-store"
-import { useWorkflowEntitlementStore } from "@/stores/workflow-entitlement-store"
-
-function setContractReviewLease(isVip: boolean) {
-  useWorkflowEntitlementStore.setState({
-    status: "valid",
-    lease: {
-      status: "valid",
-      kid: "test",
-      userId: isVip ? 1 : 2,
-      product: "lawyer",
-      isVip,
-      vipExpiresAt: null,
-      enabledWorkflows: ["contract_review"],
-      allowedWorkflows: isVip ? ["contract_review"] : [],
-      freeWorkflows: [],
-      issuedAtMs: Date.now(),
-      notBeforeMs: Date.now(),
-      expiresAtMs: Date.now() + 60_000,
-    },
-    error: null,
-    refreshError: null,
-  })
-}
 
 describe("run_contract_review tool", () => {
   beforeEach(() => {
@@ -50,11 +32,11 @@ describe("run_contract_review tool", () => {
       status: "authenticated",
       user: {
         id: 1,
-        email: "vip@example.com",
-        username: "vip",
+        email: "user@example.com",
+        username: "user",
       },
     })
-    setContractReviewLease(true)
+    mocks.workflowDecision.mockReturnValue({ allowed: true, reason: "catalog" })
     mocks.canonicalizePath.mockImplementation(async (path: string) => path)
     mocks.runContractReviewTask.mockResolvedValue({
       taskId: "contract-review-1",
@@ -79,7 +61,6 @@ describe("run_contract_review tool", () => {
   afterEach(() => {
     vi.restoreAllMocks()
     useAuthStore.setState({ status: "unauthenticated", user: null })
-    useWorkflowEntitlementStore.setState({ status: "missing", lease: null })
   })
 
   it("returns a compact summary and stores the full result", async () => {
@@ -132,9 +113,9 @@ describe("run_contract_review tool", () => {
     expect(mocks.runContractReviewTask).not.toHaveBeenCalled()
   })
 
-  it("throws membership failures so the conversation stops immediately", async () => {
+  it("throws workflow-unavailable failures so the conversation stops immediately", async () => {
     mocks.runContractReviewTask.mockResolvedValue({
-      taskId: "contract-review-membership",
+      taskId: "contract-review-login",
       status: "failed",
       riskList: [],
       keyTerms: [],
@@ -144,8 +125,8 @@ describe("run_contract_review tool", () => {
       sourceFilePath: "/cases/demo/materials/合同.md",
       fileLabel: "materials/合同.md",
       error: {
-        code: "MEMBERSHIP_REQUIRED",
-        message: "MEMBERSHIP_REQUIRED: 当前账号尚未开通猫头鹰会员。",
+        code: "WORKFLOW_NOT_AUTHORIZED",
+        message: "合同审查当前已停用。",
       },
     })
 
@@ -153,21 +134,19 @@ describe("run_contract_review tool", () => {
       { path: "materials/合同.md" },
       { casePath: "/cases/demo" },
     )).rejects.toMatchObject({
-      code: "MEMBERSHIP_REQUIRED",
-      title: "需要猫头鹰会员",
+      code: "WORKFLOW_UNAVAILABLE",
     })
   })
 
-  it("allows an enabled workflow for non-members and defers LLM access to the kernel", async () => {
+  it("allows an enabled workflow for any logged-in account", async () => {
     useAuthStore.setState({
       status: "authenticated",
       user: {
         id: 2,
-        email: "nonvip@example.com",
-        username: "nonvip",
+        email: "second@example.com",
+        username: "second",
       },
     })
-    setContractReviewLease(false)
 
     const result = await runContractReviewTool.execute(
       { path: "materials/合同.md" },

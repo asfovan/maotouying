@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   setAuthUser: vi.fn(),
   clearAuthTokens: vi.fn(),
   clearAccount: vi.fn(),
+  purgeRetiredAccountCredentials: vi.fn(),
   me: vi.fn(),
   login: vi.fn(),
   register: vi.fn(),
@@ -15,37 +16,8 @@ const mocks = vi.hoisted(() => ({
   syncManagedGatewayKeyFromAccount: vi.fn(),
   clearManagedLlmCredentials: vi.fn(),
   setLlmConfig: vi.fn(),
-  hydrateEntitlement: vi.fn(),
-  acceptEntitlement: vi.fn(),
-  clearEntitlement: vi.fn(),
-  markRefreshError: vi.fn(),
   invalidateWorkflowRunPermits: vi.fn(),
   discardWorkbenchForAccountSwitch: vi.fn(),
-}))
-
-const entitlementState = {
-  status: "missing",
-  lease: null,
-  error: null,
-  refreshError: null,
-  hydrate: mocks.hydrateEntitlement,
-  accept: mocks.acceptEntitlement,
-  clear: mocks.clearEntitlement,
-  markRefreshError: mocks.markRefreshError,
-  refreshClock: vi.fn(),
-}
-
-vi.mock("@/stores/workflow-entitlement-store", () => ({
-  useWorkflowEntitlementStore: Object.assign(
-    (selector: (state: typeof entitlementState) => unknown) => selector(entitlementState),
-    {
-      getState: () => entitlementState,
-      setState: (patch: Partial<typeof entitlementState>) => Object.assign(entitlementState, patch),
-      subscribe: vi.fn(() => vi.fn()),
-    },
-  ),
-  useVerifiedIsVip: () => false,
-  useVerifiedVipExpiresAt: () => null,
 }))
 
 vi.mock("@/lib/account-store", () => ({
@@ -55,6 +27,7 @@ vi.mock("@/lib/account-store", () => ({
   setAuthUser: mocks.setAuthUser,
   clearAuthTokens: mocks.clearAuthTokens,
   clearAccount: mocks.clearAccount,
+  purgeRetiredAccountCredentials: mocks.purgeRetiredAccountCredentials,
 }))
 
 vi.mock("@/lib/api/auth", () => ({
@@ -134,18 +107,12 @@ describe("auth store persistence races", () => {
     vi.useRealTimers()
     vi.clearAllMocks()
     vi.resetModules()
-    entitlementState.refreshError = null
     mocks.clearAccount.mockResolvedValue(undefined)
     mocks.clearAuthTokens.mockResolvedValue(undefined)
     mocks.setAuthUser.mockResolvedValue(undefined)
     mocks.clearManagedLlmCredentials.mockResolvedValue(undefined)
     mocks.syncManagedGatewayKeyFromAccount.mockResolvedValue(true)
-    mocks.hydrateEntitlement.mockResolvedValue(null)
-    mocks.acceptEntitlement.mockResolvedValue(null)
-    mocks.clearEntitlement.mockImplementation(async () => {
-      entitlementState.status = "missing"
-      entitlementState.lease = null
-    })
+    mocks.purgeRetiredAccountCredentials.mockResolvedValue(undefined)
     mocks.getProfile.mockReset()
   })
 
@@ -308,54 +275,6 @@ describe("auth store persistence races", () => {
       managedKeySyncStatus: "missing",
       managedKeySyncError: null,
     })
-  })
-
-  it("does not delete a still-valid local lease when a remote lease fails verification", async () => {
-    const user = {
-      id: 1,
-      email: "user@example.com",
-      username: "user",
-    }
-    mocks.me.mockResolvedValue({ user, workflowEntitlement: "bad-lease" })
-    mocks.acceptEntitlement.mockRejectedValueOnce(new Error("signature invalid"))
-
-    const { useAuthStore } = await import("@/stores/auth-store")
-    useAuthStore.setState({
-      generation: 3,
-      status: "authenticated",
-      user,
-      accessToken: "access",
-      refreshToken: "refresh",
-      expiresAt: Date.now() + 60_000,
-    })
-
-    await expect(useAuthStore.getState().refreshUser({ silent: true })).resolves.toEqual(user)
-    expect(mocks.acceptEntitlement).toHaveBeenCalledWith("bad-lease", 1)
-    expect(mocks.clearEntitlement).not.toHaveBeenCalled()
-    expect(mocks.markRefreshError).toHaveBeenCalledWith("signature invalid")
-  })
-
-  it("keeps the local lease and records an error when calibration omits a lease", async () => {
-    const user = {
-      id: 1,
-      email: "user@example.com",
-      username: "user",
-    }
-    mocks.me.mockResolvedValue({ user })
-
-    const { useAuthStore } = await import("@/stores/auth-store")
-    useAuthStore.setState({
-      generation: 3,
-      status: "authenticated",
-      user,
-      accessToken: "access",
-      refreshToken: "refresh",
-      expiresAt: Date.now() + 60_000,
-    })
-
-    await expect(useAuthStore.getState().refreshUser({ silent: true })).resolves.toEqual(user)
-    expect(mocks.clearEntitlement).not.toHaveBeenCalled()
-    expect(mocks.markRefreshError).toHaveBeenCalledWith("服务器未返回工作流授权租约")
   })
 
   it("does not let a stale 401 response log out a newer session", async () => {

@@ -19,7 +19,8 @@ export type AppErrorCode =
   | "UPSTREAM_FAILURE"
   | "FILE_NOT_FOUND"
   | "PERMISSION_DENIED"
-  | "MEMBERSHIP_REQUIRED"
+  | "LOGIN_REQUIRED"
+  | "WORKFLOW_UNAVAILABLE"
   | "FILE_EXISTS"
   | "FILE_CONFLICT"
   | "JSON_PARSE"
@@ -54,7 +55,8 @@ const DEFAULT_TITLES: Record<AppErrorCode, string> = {
   UPSTREAM_FAILURE: "外部服务暂时不可用",
   FILE_NOT_FOUND: "文件不存在",
   PERMISSION_DENIED: "没有文件权限",
-  MEMBERSHIP_REQUIRED: "需要猫头鹰会员",
+  LOGIN_REQUIRED: "需要登录",
+  WORKFLOW_UNAVAILABLE: "工作流不可用",
   FILE_EXISTS: "目标已存在",
   FILE_CONFLICT: "文件已在外部修改",
   JSON_PARSE: "案件数据已损坏",
@@ -74,7 +76,8 @@ const KNOWN_CODES: Set<AppErrorCode> = new Set([
   "UPSTREAM_FAILURE",
   "FILE_NOT_FOUND",
   "PERMISSION_DENIED",
-  "MEMBERSHIP_REQUIRED",
+  "LOGIN_REQUIRED",
+  "WORKFLOW_UNAVAILABLE",
   "FILE_EXISTS",
   "FILE_CONFLICT",
   "JSON_PARSE",
@@ -130,19 +133,6 @@ export const RUST_ERROR_CODES = [
   "UNSUPPORTED_FORMAT",
   "UNSUPPORTED_PLATFORM",
   "UPSTREAM_FAILURE",
-  "WORKFLOW_ENTITLEMENT_ALGORITHM",
-  "WORKFLOW_ENTITLEMENT_AUDIENCE",
-  "WORKFLOW_ENTITLEMENT_CLOCK",
-  "WORKFLOW_ENTITLEMENT_DURATION",
-  "WORKFLOW_ENTITLEMENT_EXPIRED",
-  "WORKFLOW_ENTITLEMENT_INVALID",
-  "WORKFLOW_ENTITLEMENT_ISSUER",
-  "WORKFLOW_ENTITLEMENT_KEYS",
-  "WORKFLOW_ENTITLEMENT_NOT_YET_VALID",
-  "WORKFLOW_ENTITLEMENT_PRODUCT",
-  "WORKFLOW_ENTITLEMENT_SIGNATURE",
-  "WORKFLOW_ENTITLEMENT_UNKNOWN_KID",
-  "WORKFLOW_ENTITLEMENT_USER_MISMATCH",
 ] as const
 
 export type RustErrorCode = typeof RUST_ERROR_CODES[number]
@@ -190,19 +180,6 @@ const RUST_ERROR_CODE_MAP: Record<RustErrorCode, AppErrorCode> = {
   UNSUPPORTED_FORMAT: "UNSUPPORTED_FORMAT",
   UNSUPPORTED_PLATFORM: "UNSUPPORTED_FORMAT",
   UPSTREAM_FAILURE: "UPSTREAM_FAILURE",
-  WORKFLOW_ENTITLEMENT_ALGORITHM: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_AUDIENCE: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_CLOCK: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_DURATION: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_EXPIRED: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_INVALID: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_ISSUER: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_KEYS: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_NOT_YET_VALID: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_PRODUCT: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_SIGNATURE: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_UNKNOWN_KID: "MEMBERSHIP_REQUIRED",
-  WORKFLOW_ENTITLEMENT_USER_MISMATCH: "PERMISSION_DENIED",
 }
 
 const ABORT_SIGNATURES = ["aborted", "aborterror", "user aborted", "操作已取消", "操作已取消。"]
@@ -304,6 +281,21 @@ export function toAppError(error: unknown): AppError {
 
 export function formatAppErrorDetail(error: AppError): string {
   return error.hint ? `${error.detail}（${error.hint}）` : error.detail
+}
+
+/**
+ * 账号未登录，或工作流当前不可用（目录未就绪、运营已下线、运行许可失效）。
+ *
+ * 这两个码只由 `@/lib/llm-access` 与 `@/lib/workflow-authorization` 抛出，语义是
+ * 「重试没有意义，必须中断当前任务并交回用户处置」。
+ *
+ * 必须和 PERMISSION_DENIED 区分开：后者还承载操作系统文件权限、北大法宝 403、
+ * 支付窗口会话不匹配等**可恢复**错误，它们应该作为工具错误回传给模型换个做法，
+ * 混在一起会让读不到一个文件就打断整轮对话、终止整次长文任务。
+ */
+export function isAccessDeniedError(error: unknown): boolean {
+  const code = toAppError(error).code
+  return code === "LOGIN_REQUIRED" || code === "WORKFLOW_UNAVAILABLE"
 }
 
 export function isFileNotFoundError(error: unknown): boolean {

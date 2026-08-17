@@ -1,7 +1,6 @@
 import { create } from "zustand"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import { createAppError, toAppError } from "@/lib/app-error"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
 import type {
   TimelineGenerationMode,
   TimelineGenerationProgress,
@@ -33,14 +32,9 @@ interface TimelineGenerationStore {
 
 function createTimelineGenerationError(error: TimelineExtractionTaskResult["error"]) {
   const message = error?.message ?? "时间线生成失败。"
-  if (error?.code === "MEMBERSHIP_REQUIRED") {
-    const prefixedMessage = message.includes("MEMBERSHIP_REQUIRED")
-      ? message
-      : `MEMBERSHIP_REQUIRED: ${message}`
-    return normalizeLlmAccessError(new Error(prefixedMessage))
-      ?? createAppError("MEMBERSHIP_REQUIRED", message)
+  if (error?.code === "TIMELINE_WRITE_DISABLED") {
+    return createAppError("WORKFLOW_UNAVAILABLE", message)
   }
-
   return createAppError("UPSTREAM_FAILURE", message)
 }
 

@@ -8,7 +8,7 @@ export type WorkflowCardState =
   | "available"
   | "disabled"
   | "pending"
-  | "expired"
+  | "offline"
 
 interface WorkflowCardProps {
   meta: WorkflowMeta
@@ -21,14 +21,14 @@ type RestrictedWorkflowCardState = Exclude<WorkflowCardState, "available">
 
 const STATE_LABELS: Record<RestrictedWorkflowCardState, string> = {
   disabled: "已停用",
-  pending: "待验证",
-  expired: "需联网验证",
+  pending: "加载中",
+  offline: "需联网",
 }
 
 const STATE_STYLES: Record<RestrictedWorkflowCardState, string> = {
   disabled: "bg-muted text-muted-foreground",
   pending: "bg-muted text-muted-foreground",
-  expired: "bg-orange-100 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
+  offline: "bg-orange-100 text-orange-700 dark:bg-orange-500/10 dark:text-orange-300",
 }
 
 export function WorkflowCard({ meta, config, state, onEnter }: WorkflowCardProps) {

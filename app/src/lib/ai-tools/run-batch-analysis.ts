@@ -14,7 +14,7 @@ import {
   type PdfReadDiagnostics,
 } from "@/commands/documents"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
-import { createAppError, toAppError } from "@/lib/app-error"
+import { createAppError, isAccessDeniedError, toAppError } from "@/lib/app-error"
 import type { ToolProgressUpdate } from "@/lib/ai-tools/context"
 import type { AiToolDef } from "@/lib/ai-tools/registry"
 import { getToolSpec } from "@/lib/ai-tools/definitions"
@@ -34,7 +34,6 @@ import {
   runLongDocumentTask,
   type LongDocumentProgress,
 } from "@/lib/long-document"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getFileExtension, normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
 import { useAppStore, type LlmConfig } from "@/stores/app-store"
@@ -2769,11 +2768,10 @@ async function executeBatchAnalysis(
               file.status = "pending"
               throw error
             }
-            const accessError = normalizeLlmAccessError(error)
-            if (accessError) {
+            if (isAccessDeniedError(error)) {
               file.status = "pending"
               delete file.error
-              throw accessError
+              throw error
             }
             file.status = "failed"
             file.error = normalizeString(
@@ -2955,16 +2953,21 @@ async function executeBatchAnalysis(
       2,
     )
   } catch (error) {
-    if (activeCheckpoint && normalizeLlmAccessError(error)) {
+    const errorMessage = error instanceof Error ? error.message : String(error)
+    const appError = toAppError(error)
+    if (
+      activeCheckpoint
+      && activeCheckpoint.status === "running"
+      && isAccessDeniedError(error)
+    ) {
       activeCheckpoint.status = "partial"
       try {
         await persistCheckpoint(activeCheckpoint)
       } catch (checkpointError) {
-        console.warn("Failed to persist the membership-interrupted batch checkpoint:", checkpointError)
+        // 落盘失败不能顶掉原始错误，否则调用方看不到真正的中断原因。
+        console.warn("Failed to persist the access-interrupted batch checkpoint:", checkpointError)
       }
     }
-    const errorMessage = error instanceof Error ? error.message : String(error)
-    const appError = toAppError(error)
     if (activeCheckpoint) {
       const baseOutcome = buildBatchToolOutcome(
         activeCheckpoint,

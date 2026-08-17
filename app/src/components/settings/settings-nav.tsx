@@ -2,7 +2,6 @@ import { Button } from "@/components/ui/button"
 import {
   BarChart3,
   Bot,
-  Crown,
   Info,
   KeyRound,
   Landmark,
@@ -23,7 +22,6 @@ const ACCOUNT_ITEMS: readonly {
   { id: "profile", label: "个人资料", icon: UserRound },
   { id: "keys", label: "API Key", icon: KeyRound },
   { id: "wallet", label: "钱包", icon: Wallet },
-  { id: "membership", label: "猫头鹰会员", icon: Crown },
   { id: "redeem", label: "兑换码", icon: Ticket },
   { id: "usage", label: "用量", icon: BarChart3 },
 ]

@@ -9,8 +9,6 @@ import { PKULAW_CHAT_COMMANDS, WORKFLOW_CHAT_COMMANDS } from "@/lib/chat-slash-c
 function config(key: string, overrides: Partial<WorkflowConfig> = {}): WorkflowConfig {
   return {
     key,
-    vip_only: false,
-    is_free: true,
     triggerable_in_chat: true,
     official: true,
     sort_order: 10,

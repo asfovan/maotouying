@@ -988,7 +988,7 @@ export async function runDocumentDesensitizationTask(
     const message = error instanceof Error ? error.message : String(error)
     const aborted = controller.signal.aborted
     const code = aborted ? "ABORTED" : classifyTaskError(error, {
-      permissionDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
+      accessDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
     })
     backgroundStore.updateTask(taskId, aborted
       ? {

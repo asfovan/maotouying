@@ -107,7 +107,7 @@ describe("timeline-generation-store", () => {
     expect(mocks.showToast).toHaveBeenCalledTimes(1)
   })
 
-  it("preserves membership errors instead of reporting a generic upstream failure", async () => {
+  it("preserves workflow-unavailable errors instead of reporting a generic upstream failure", async () => {
     mocks.runTimelineExtractionTask.mockResolvedValue({
       taskId: "timeline-extraction-test",
       status: "failed",
@@ -119,8 +119,8 @@ describe("timeline-generation-store", () => {
       failedFiles: [],
       durationMs: 10,
       error: {
-        code: "MEMBERSHIP_REQUIRED",
-        message: "MEMBERSHIP_REQUIRED: 当前账号尚未开通猫头鹰会员。",
+        code: "TIMELINE_WRITE_DISABLED",
+        message: "时间线提取当前已停用。",
       },
     } satisfies TimelineExtractionTaskResult)
 
@@ -132,16 +132,15 @@ describe("timeline-generation-store", () => {
 
     expect(mocks.showErrorToast).toHaveBeenCalledWith(
       expect.objectContaining({
-        code: "MEMBERSHIP_REQUIRED",
-        title: "需要猫头鹰会员",
-        detail: "当前账号尚未开通猫头鹰会员。",
+        code: "WORKFLOW_UNAVAILABLE",
+        detail: "时间线提取当前已停用。",
       }),
       { operation: "生成时间线" },
     )
     expect(useTimelineGenerationStore.getState().progress).toMatchObject({
       status: "error",
-      errorTitle: "需要猫头鹰会员",
-      error: expect.stringContaining("开通猫头鹰会员后即可使用 AI 能力"),
+      errorTitle: "工作流不可用",
+      error: "时间线提取当前已停用。",
     })
     expect(mocks.showToast).not.toHaveBeenCalled()
   })

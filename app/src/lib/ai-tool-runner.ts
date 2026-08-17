@@ -7,7 +7,6 @@ import {
   type ToolDefinition,
 } from "@/lib/llm-client"
 import { streamChatWithRetry } from "@/lib/llm-retry"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { Semaphore } from "@/lib/concurrency"
 import {
   budgetToolResultsForLlm,
@@ -29,7 +28,7 @@ import type {
   ToolContinuationDecision,
   ToolContinuationPolicy,
 } from "@/lib/ai-tool-continuation-policy"
-import { toAppError } from "@/lib/app-error"
+import { isAccessDeniedError, toAppError } from "@/lib/app-error"
 
 const DOOM_LOOP_THRESHOLD = 3
 const TOOL_CONCURRENCY_PER_NAME = 4
@@ -532,17 +531,18 @@ export async function runConversation({
               executed: true,
             }
           } catch (error) {
-            const accessError = normalizeLlmAccessError(error)
             const attachedOutcome = getToolOutcomeFromError(error)
-            if (accessError) {
+            const appError = toAppError(error)
+            // 只有未登录 / 工作流不可用才中断整轮对话。文件权限、北大法宝 403 等
+            // 归在 PERMISSION_DENIED，要作为可恢复的工具错误回传给模型换个做法。
+            if (isAccessDeniedError(error)) {
               if (attachedOutcome) {
                 const message = error instanceof Error ? error.message : String(error)
                 onToolError?.(call, message, round, attachedOutcome)
               }
-              throw accessError
+              throw error
             }
             const message = error instanceof Error ? error.message : String(error)
-            const appError = toAppError(error)
             const outcome: ToolOutcome = attachedOutcome ?? {
               status: appError.code === "ABORTED" ? "cancelled" : "failed",
               recoveryAction: "none",

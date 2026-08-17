@@ -134,7 +134,7 @@ hdiutil detach /tmp/dmg-check
 本次修改涉及以下任一项时，自动发版代理必须在上传前完成候选 release 的签名、公证、直接启动和零 `SecurityAgent`/凭据错误检查；生产发布成功后，用户必须立即执行 § 6.3：
 
 - macOS 凭据 service 或 key 命名；
-- 登录、API、OCR、工作流授权凭据的读写或删除逻辑；
+- 登录、API、OCR 或旧工作流租约凭据的读写或删除逻辑；
 - 启动时 Store/钥匙串迁移；
 - Bundle ID、Developer ID 签名身份或 entitlements；
 - `keyring`/`security-framework` 依赖及 macOS 凭据存储实现。

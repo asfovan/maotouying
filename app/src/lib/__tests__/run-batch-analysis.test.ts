@@ -650,12 +650,12 @@ describe("run_batch_analysis", () => {
     })
   })
 
-  it("keeps files pending and aborts the batch when membership is required", async () => {
+  it("keeps files pending and aborts the batch when login authorization is lost", async () => {
     const paths = ["materials/a.txt"]
     setFiles(paths)
     const plan = createFolderPlan(paths)
     mocks.streamChat.mockRejectedValue(
-      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+      createAppError("LOGIN_REQUIRED", "登录状态已失效。"),
     )
 
     await expect(runBatchAnalysisTool.execute(
@@ -665,7 +665,7 @@ describe("run_batch_analysis", () => {
         folder_plan_id: plan.planId,
       },
       { casePath: CASE_PATH, folderSkillPlan: plan },
-    )).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
+    )).rejects.toMatchObject({ code: "LOGIN_REQUIRED" })
 
     const checkpoint = [...checkpoints.values()][0] as {
       status: string

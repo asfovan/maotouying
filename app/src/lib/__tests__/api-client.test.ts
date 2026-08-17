@@ -177,7 +177,7 @@ describe("api-client refresh handling", () => {
     expect(mocks.authState.clearSession).not.toHaveBeenCalled()
   })
 
-  it("commits the latest user and workflow entitlement from refresh", async () => {
+  it("commits the latest user from refresh", async () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input))
       if (url.pathname.endsWith("/auth/refresh")) {
@@ -192,7 +192,6 @@ describe("api-client refresh handling", () => {
               email: "latest@example.com",
               username: "latest",
             },
-            workflow_entitlement: "signed-lease",
           },
         })
       }
@@ -209,7 +208,6 @@ describe("api-client refresh handling", () => {
       expect.objectContaining({ accessToken: "fresh-access", refreshToken: "fresh-refresh" }),
       expect.objectContaining({ email: "latest@example.com", username: "latest" }),
       { generation: 1, refreshToken: "refresh-token" },
-      "signed-lease",
     )
   })
 

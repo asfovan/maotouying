@@ -5,7 +5,6 @@ const STREAM_INTERRUPTED_PATTERN =
 const LLM_UNAUTHORIZED_PATTERN = /^HTTP\s+(401|403)\b/i
 const LLM_UPSTREAM_PATTERN = /^HTTP\s+5\d\d\b/i
 const INSUFFICIENT_BALANCE_PATTERN = /INSUFFICIENT_BALANCE/i
-const MEMBERSHIP_REQUIRED_PATTERN = /^MEMBERSHIP_REQUIRED\s*[:：]\s*/i
 const MAX_UPSTREAM_DETAIL_LENGTH = 600
 
 type UnknownRecord = Record<string, unknown>
@@ -121,9 +120,6 @@ function upstreamHttpErrorSummary(raw: string): string {
 
 export function friendlyChatErrorMessage(raw: string): string {
   const normalizedRaw = raw.replace(/^UPSTREAM_FAILURE\s*[:：]\s*/i, "")
-  if (MEMBERSHIP_REQUIRED_PATTERN.test(normalizedRaw)) {
-    return normalizedRaw.replace(MEMBERSHIP_REQUIRED_PATTERN, "")
-  }
   if (INSUFFICIENT_BALANCE_PATTERN.test(normalizedRaw)) {
     return "榛果API 可用余额不足，请先充值"
   }

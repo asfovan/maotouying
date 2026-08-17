@@ -19,7 +19,7 @@ export type DevelopmentCredentialMigrationResult =
 let preparationPromise: Promise<DevelopmentCredentialMigrationResult> | null = null
 
 export function developmentCredentialImportKeys(userId: number | null): string[] {
-  const keys = ["auth.tokens", "auth.workflow_entitlement"]
+  const keys = ["auth.tokens"]
   if (!userId) {
     return keys
   }

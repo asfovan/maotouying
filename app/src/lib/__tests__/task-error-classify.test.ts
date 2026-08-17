@@ -6,10 +6,10 @@ import {
 } from "@/lib/task-error-classify"
 
 const contractReviewOptions: TaskErrorClassifyOptions = {
-  permissionDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
+  accessDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
 }
 const timelineOptions: TaskErrorClassifyOptions = {
-  permissionDeniedCode: "TIMELINE_WRITE_DISABLED",
+  accessDeniedCode: "TIMELINE_WRITE_DISABLED",
   fileNotFoundCode: "PATH_NOT_FOUND",
   unsupportedScopeCode: "UNSUPPORTED_SCOPE_PATH_COMBINATION",
 }
@@ -30,8 +30,12 @@ describe("task-error-classify", () => {
   })
 
   it.each([
-    ["MEMBERSHIP_REQUIRED: vip", {}, "MEMBERSHIP_REQUIRED"],
-    ["PERMISSION_DENIED: denied", contractReviewOptions, "WORKFLOW_NOT_AUTHORIZED"],
+    ["LOGIN_REQUIRED: 需要登录", contractReviewOptions, "WORKFLOW_NOT_AUTHORIZED"],
+    ["WORKFLOW_UNAVAILABLE: 已停用", timelineOptions, "TIMELINE_WRITE_DISABLED"],
+    ["LOGIN_REQUIRED: 需要登录", {}, "LOGIN_REQUIRED"],
+    // 文件权限属于可恢复失败，不能借用授权码，否则一个读不到的文件会终止整次任务。
+    ["PERMISSION_DENIED: denied", contractReviewOptions, "PERMISSION_DENIED"],
+    ["PERMISSION_DENIED: denied", timelineOptions, "PERMISSION_DENIED"],
     ["PATH_OUT_OF_CASE: outside", {}, "PATH_OUT_OF_CASE"],
     ["FILE_NOT_FOUND: missing", timelineOptions, "PATH_NOT_FOUND"],
     ["UNSUPPORTED_FORMAT: doc", {}, "UNSUPPORTED_FORMAT"],

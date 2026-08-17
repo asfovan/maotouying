@@ -10,9 +10,9 @@ import {
 import { getWorkflowActionDecision } from "@/lib/workflow-authorization"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
 import type { TimelineGenerationProgress } from "@/lib/timeline-generator"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
 import type { TimelineEvent } from "@/types/timeline"
 import { classifyTaskError, isRetryableTaskError } from "@/lib/task-error-classify"
+import { createAppError, isAccessDeniedError } from "@/lib/app-error"
 
 const TIMELINE_SCOPES = new Set<TimelineExtractionScope>(["file", "case"])
 
@@ -72,8 +72,6 @@ function getRetryable(code: string) {
 
 function getHint(code: string) {
   switch (code) {
-    case "MEMBERSHIP_REQUIRED":
-      return "请开通猫头鹰会员后重试。"
     case "PATH_NOT_FOUND":
       return "请确认文件路径存在，或先将所需文件加入时间线文件。"
     case "PATH_OUT_OF_CASE":
@@ -177,8 +175,8 @@ async function executeRunTimelineExtraction(
         error: {
           code: "TIMELINE_WRITE_DISABLED",
           message: accessDecision.message,
-          retryable: accessDecision.reason === "verification-required"
-            || accessDecision.reason === "pending-verification",
+          retryable: accessDecision.reason === "catalog-loading"
+            || accessDecision.reason === "catalog-unavailable",
           hint: "请直接读取相关材料并在聊天中正常回答，不要再次调用时间线持久化工具。",
         },
       }, null, 2)
@@ -200,10 +198,8 @@ async function executeRunTimelineExtraction(
     if (result.status === "failed") {
       const code = result.error?.code ?? "LLM_FAILURE"
       const message = result.error?.message ?? "timeline extraction failed"
-      if (code === "MEMBERSHIP_REQUIRED") {
-        throw normalizeLlmAccessError(new Error(
-          message.includes("MEMBERSHIP_REQUIRED") ? message : `MEMBERSHIP_REQUIRED: ${message}`,
-        ))!
+      if (code === "TIMELINE_WRITE_DISABLED") {
+        throw createAppError("WORKFLOW_UNAVAILABLE", message)
       }
       return buildErrorResult(code, message)
     }
@@ -225,13 +221,10 @@ async function executeRunTimelineExtraction(
 
     return buildSuccessToolResult(result, resultId)
   } catch (error) {
-    const accessError = normalizeLlmAccessError(error)
-    if (accessError) {
-      throw accessError
-    }
+    if (isAccessDeniedError(error)) throw error
     const message = error instanceof Error ? error.message : String(error)
     return buildErrorResult(classifyTaskError(error, {
-      permissionDeniedCode: "TIMELINE_WRITE_DISABLED",
+      accessDeniedCode: "TIMELINE_WRITE_DISABLED",
       fileNotFoundCode: "PATH_NOT_FOUND",
       unsupportedScopeCode: "UNSUPPORTED_SCOPE_PATH_COMBINATION",
     }), message)

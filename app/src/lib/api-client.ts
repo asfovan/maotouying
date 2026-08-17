@@ -50,7 +50,6 @@ type TokenPayload = {
   refresh_token: string
   expires_in: number
   user?: AuthUser
-  workflow_entitlement?: string
 }
 
 function isAuthUserPayload(value: unknown): value is AuthUser {
@@ -468,7 +467,7 @@ async function doRefresh(): Promise<AuthTokens> {
   const committed = await useAuthStore.getState().setSession(tokens, refreshedUser, {
     generation,
     refreshToken,
-  }, refreshPayload.workflow_entitlement)
+  })
   if (!committed) {
     throw new ApiError({
       status: 401,

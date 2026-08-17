@@ -201,7 +201,7 @@
 | SEC-1 | 完成 | `is_authorized_root` 覆盖案件根、外部 read/write 根和用户技能根；Windows Rust 测试验证删除外部授权根被拒绝、删除其子目录允许。 |
 | SEC-2 | 完成 | 除仅返回规范路径的 `canonicalize_path` 明确豁免外，列出的文件读取、指纹、预处理、文档读取、页数和目录搜索 IPC 均统一走 `resolve_authorized_path(..., Read)`；Rust 内部已授权调用改用非 IPC 的 `preprocess_file_unchecked`。统一 guard 越界/外部授权读写测试及全量 Rust 测试通过，决策表见下。 |
 | SEC-3 | 完成 | Rust fallback request ID 改为 UUID v4，连续生成唯一性测试通过；`documents.rs` 的 request ID 生成处已无 `timestamp_millis`。 |
-| TEST-1 | 完成 | 新增统一分类矩阵，覆盖带 `INPUT_TOO_HEAVY:` 前缀的 OCR 冲突、会员/权限/路径/格式/普通 LLM 错误及不可自动重试规则；合同审查、时间线和脱敏任务均复用统一分类。 |
+| TEST-1 | 完成 | 新增统一分类矩阵，覆盖带 `INPUT_TOO_HEAVY:` 前缀的 OCR 冲突、登录/权限/路径/格式/普通 LLM 错误及不可自动重试规则；合同审查、时间线和脱敏任务均复用统一分类。 |
 | TEST-2 | 完成 | `getFileExtension` 覆盖无扩展名、点文件、多点文件、Windows verbatim、目录名含点和大写扩展。 |
 | TEST-3 | 完成 | 错误码优先提示测试已补；stats native 缓存计数、FTS native 缓存优先索引、search 指纹失配回退源文件三条 Rust 消费者测试全部通过。 |
 | UI-1 | 代码完成，待现场验收 | Milkdown 表格块/包装器增加 `max-width`、横向滚动、固定布局和单元格断词；Markdown 预览同步增加受限包装器、`table-fixed`、超长单元格/URL/行内代码断词，组件测试通过。尚未打开指定整理稿做现场溢出与滚动验收，故不勾完成。 |

@@ -2,7 +2,7 @@ import { create } from "zustand"
 import { registerAuthenticationRuntimeStopHandler } from "@/lib/auth-runtime"
 import { saveAssistantContent } from "@/commands/fs"
 import { getPdfPageCount } from "@/commands/documents"
-import { createAppError, isAbortError, toAppError } from "@/lib/app-error"
+import { createAppError, isAbortError, isAccessDeniedError, toAppError } from "@/lib/app-error"
 import {
   addTableEntry as addTableEntryToStore,
   applyPageMap,
@@ -40,7 +40,6 @@ import {
 } from "@/lib/evidence-pagination"
 import { getOcrAvailability, getOcrCacheExpectation } from "@/hooks/use-llm-config-for-ocr"
 import { validateChatLlmConfig } from "@/lib/llm-config"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
 import {
   beginSharedOcrBatch,
   assertCompleteSharedOcrText,
@@ -1080,10 +1079,7 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
 
           for (const result of batchResults) {
             if (result.status !== "rejected") continue
-            const accessError = normalizeLlmAccessError(result.reason)
-            if (accessError) {
-              throw accessError
-            }
+            if (isAccessDeniedError(result.reason)) throw result.reason
           }
 
           // 收集结果：写入 nextEntries，记录最终状态
@@ -1181,9 +1177,8 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         return
       }
 
-      const accessError = normalizeLlmAccessError(error)
       const book = await readEvidenceBook(casePath).catch(() => currentBook)
-      const appError = toAppError(accessError ?? error)
+      const appError = toAppError(error)
 
       set({
         casePath,
@@ -1193,8 +1188,8 @@ export const useEvidenceBookStore = create<EvidenceBookState & EvidenceBookActio
         matchReport: buildMatchReportOrNull(book),
         error: appError.hint ? `${appError.detail}（${appError.hint}）` : appError.detail,
       })
-      if (accessError) {
-        throw accessError
+      if (isAccessDeniedError(error)) {
+        throw error
       }
     } finally {
       releasePermitAbortBinding()

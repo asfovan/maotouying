@@ -3,7 +3,7 @@ import {
   readFile,
 } from "@/commands/fs"
 import PQueue from "p-queue"
-import { createAppError, isAbortError } from "@/lib/app-error"
+import { createAppError, isAbortError, isAccessDeniedError } from "@/lib/app-error"
 import { getOcrAvailabilityFromConfig } from "@/hooks/use-llm-config-for-ocr"
 import { readCaseDocumentText } from "@/lib/document-text"
 import {
@@ -17,7 +17,6 @@ import {
   runLongDocumentTask,
   type LongDocumentChunk,
 } from "@/lib/long-document"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { isOcrConflictErrorMessage } from "@/lib/ocr-cache"
 import {
   readTimelineEvents,
@@ -622,9 +621,8 @@ export async function generateTimeline(params: {
             throw error
           }
 
-          const accessError = normalizeLlmAccessError(error)
-          if (accessError) {
-            throw accessError
+          if (isAccessDeniedError(error)) {
+            throw error
           }
 
           if (file) {

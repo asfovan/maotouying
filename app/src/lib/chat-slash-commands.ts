@@ -180,7 +180,7 @@ export interface ChatSlashCommandPlanInput {
   skillRun?: boolean
   /** 工作流目录是否把该命令开放给聊天触发。 */
   isCommandOffered: (definition: ChatSlashCommandDefinition) => boolean
-  /** 会员/租约维度的执行授权,仅对工作流命令调用。 */
+  /** 登录与目录维度的执行授权,仅对工作流命令调用。 */
   decideWorkflowAccess: (
     command: WorkflowChatCommandDefinition,
   ) => WorkflowCommandAccessDecision
@@ -208,7 +208,7 @@ export function chatCommandUnavailableMessage(
 }
 
 /**
- * 把一条待发送的聊天消息解析成执行计划。纯函数:目录状态和会员授权都由调用方注入,
+ * 把一条待发送的聊天消息解析成执行计划。纯函数:目录状态和执行授权都由调用方注入,
  * 便于在没有 store 的环境里测试完整判定链路。
  */
 export function planChatSlashCommand(

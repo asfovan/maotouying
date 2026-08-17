@@ -7,6 +7,7 @@
 > - 对照参考:[earendil-works/pi](https://github.com/earendil-works/pi) HEAD `581d75a`(2026-08-13),npm `@earendil-works/pi-ai@0.84.1` / `@earendil-works/pi-agent-core@0.84.1`,MIT
 > - 参考仓库已浅克隆至 `source/pi`(该目录被 `.gitignore` 忽略,不入库)
 > - 修订:2026-08-13 二次复核。补充 BUG-1 的 Rust 侧同源问题、修正 P0-1 中关于 `STREAM_INTERRUPTED_PATTERN` 的过时描述,新增第 7 章(传输与解析层 19 项发现,全部经读码核实),动手顺序与复核清单同步更新
+> - 2026-08-17 起猫头鹰已退役 VIP / 会员租约；本文涉及会员门禁、租约校验的历史结论已失效，当前边界以 `AGENTS.md` 的登录断言和工作流目录授权为准
 
 ## 0. 结论摘要
 

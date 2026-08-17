@@ -769,7 +769,7 @@ export async function runContractReviewTask(
       fileLabel,
       error: {
         code: aborted ? "ABORTED" : classifyTaskError(error, {
-          permissionDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
+          accessDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
         }),
         message,
       },

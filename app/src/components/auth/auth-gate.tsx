@@ -4,7 +4,6 @@ import { AuthScreen } from "@/components/auth/auth-screen"
 import { getErrorMessage } from "@/lib/api-client"
 import { useAuthStore } from "@/stores/auth-store"
 import { showToast } from "@/stores/toast-store"
-import { setupWorkflowEntitlementLifecycle } from "@/lib/workflow-entitlement-lifecycle"
 import { warmWorkflowConfigs } from "@/hooks/use-workflow-configs"
 import { useAppStore } from "@/stores/app-store"
 import {
@@ -157,22 +156,6 @@ export function AuthGate({ children }: AuthGateProps) {
       void warmWorkflowConfigs()
     }
   }, [authenticated])
-
-  useEffect(() => {
-    let disposed = false
-    let cleanup: (() => void) | undefined
-    void setupWorkflowEntitlementLifecycle().then((nextCleanup) => {
-      if (disposed) {
-        nextCleanup()
-        return
-      }
-      cleanup = nextCleanup
-    })
-    return () => {
-      disposed = true
-      cleanup?.()
-    }
-  }, [])
 
   useEffect(() => {
     const refreshProfileIfAuthenticated = () => {

@@ -12,10 +12,6 @@ export type UserProfile = {
   updated_at: string
   avatar_url?: string
   is_lawyer?: boolean
-  subscription?: {
-    is_vip: boolean
-    vip_expires_at: string | null
-  }
 }
 
 export type UpdateProfileRequest = {

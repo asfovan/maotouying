@@ -252,7 +252,7 @@
 | CONV-P0-2 | 完成 | `drafts/整理稿/` 作为独立文档进入 FTS，旧同目录 sidecar 仅跳过，不再反解原文件。`generated_drafts_are_indexable_*` 通过。 |
 | CONV-P0-3 | 完成 | Rust 错误码全集、前端映射、未知码去前缀与 hint、PKULAW 取消语义已统一；常量式和字面量式新码都会触发共享快照测试变红。 |
 | CONV-P0-4 | 完成 | 聊天 OCR 改为 330 秒；批分析阈值对齐 64 MiB，48 MiB 与超大分页 PDF 用例均不跳过；超时和大小关系已加入跨语言快照。 |
-| CONV-P0-5 | 完成 | 三个入口统一使用 `task-error-classify.ts`，OCR 冲突使用正版判定，权限、会员、路径与格式分支取并集；相关 task/tool 测试通过。 |
+| CONV-P0-5 | 完成 | 三个入口统一使用 `task-error-classify.ts`，OCR 冲突使用正版判定，登录、权限、路径与格式分支取并集；相关 task/tool 测试通过。 |
 | CONV-P0-6 | 完成 | `isAbortError` 仅在 `app-error.ts` 实现，调用点全部复用；锚定 `ABORTED:`/`PKULAW_CANCELLED:`，正文偶含 ABORTED 不再被吞。 |
 | CONV-P0-7 | 完成 | FTS 待 OCR 图片收窄为 jpg/jpeg/png；真实二进制 `.webp` 会被忽略而非标记 `needs_ocr`，专项 Rust 测试通过。 |
 | CONV-OCR-1 | 完成 | 新增 Rust `ocr_cache.rs` 权威模块，stats/search/FTS/fs 复用 Fast/Strict、kind 版本、schema 2/3 和 backend 规则；同 size/mtime 内容变化测试覆盖两档差异。 |

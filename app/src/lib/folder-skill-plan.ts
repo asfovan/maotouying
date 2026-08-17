@@ -1,8 +1,7 @@
 import PQueue from "p-queue"
 import { listDirectoryEntries } from "@/commands/fs"
 import { getPdfPageCount } from "@/commands/documents"
-import { CANCELLED_MESSAGE, createAppError } from "@/lib/app-error"
-import { isLlmAccessError } from "@/lib/llm-access"
+import { CANCELLED_MESSAGE, createAppError, isAccessDeniedError } from "@/lib/app-error"
 import { streamChat, type ChatMessage } from "@/lib/llm-client"
 import { validateChatLlmConfig } from "@/lib/llm-config"
 import { getFileExtension, normalizePath, relativePath, resolvePath } from "@/lib/path-utils"
@@ -210,7 +209,7 @@ export async function decideFolderSkillStrategy(
       return decision
     }
   } catch (error) {
-    if (isLlmAccessError(error)) throw error
+    if (isAccessDeniedError(error)) throw error
     // 规划失败按安全默认值回退，不阻断技能运行。
   }
 

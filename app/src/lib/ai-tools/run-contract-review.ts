@@ -9,8 +9,8 @@ import {
   type ContractRisk,
 } from "@/lib/contract-review-task"
 import { useAnalysisResultStore } from "@/stores/analysis-result-store"
-import { normalizeLlmAccessError } from "@/lib/llm-access"
 import { classifyTaskError, isRetryableTaskError } from "@/lib/task-error-classify"
+import { createAppError, isAccessDeniedError } from "@/lib/app-error"
 
 type ReviewProfile = NonNullable<ContractReviewTaskInput["reviewProfile"]>
 
@@ -82,8 +82,6 @@ function getRetryable(code: string) {
 
 function getHint(code: string) {
   switch (code) {
-    case "MEMBERSHIP_REQUIRED":
-      return "请开通猫头鹰会员后重试。"
     case "FILE_NOT_FOUND":
       return "请确认合同文件路径存在，或先用 list_directory 查找文件。"
     case "PATH_OUT_OF_CASE":
@@ -150,10 +148,8 @@ async function executeRunContractReview(
     if (result.status === "failed") {
       const code = result.error?.code ?? "LLM_FAILURE"
       const message = result.error?.message ?? "contract review failed"
-      if (code === "MEMBERSHIP_REQUIRED") {
-        throw normalizeLlmAccessError(new Error(
-          message.includes("MEMBERSHIP_REQUIRED") ? message : `MEMBERSHIP_REQUIRED: ${message}`,
-        ))!
+      if (code === "WORKFLOW_NOT_AUTHORIZED") {
+        throw createAppError("WORKFLOW_UNAVAILABLE", message)
       }
       return buildErrorResult(code, message)
     }
@@ -175,13 +171,10 @@ async function executeRunContractReview(
 
     return buildSuccessToolResult(result, resultId)
   } catch (error) {
-    const accessError = normalizeLlmAccessError(error)
-    if (accessError) {
-      throw accessError
-    }
+    if (isAccessDeniedError(error)) throw error
     const message = error instanceof Error ? error.message : String(error)
     return buildErrorResult(classifyTaskError(error, {
-      permissionDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
+      accessDeniedCode: "WORKFLOW_NOT_AUTHORIZED",
     }), message)
   }
 }

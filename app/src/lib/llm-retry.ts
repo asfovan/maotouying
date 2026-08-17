@@ -22,7 +22,7 @@ export function isRetryableLlmError(error: unknown): boolean {
   if (isAbortError(error)) return false
 
   const message = errorMessage(error)
-  if (/MEMBERSHIP_REQUIRED|INSUFFICIENT_BALANCE/i.test(message)) return false
+  if (/LOGIN_REQUIRED|WORKFLOW_UNAVAILABLE|INSUFFICIENT_BALANCE/i.test(message)) return false
   if (/^HTTP\s+40[13]\b/i.test(message)) return false
 
   return /UPSTREAM_FAILURE:/i.test(message)
@@ -97,7 +97,7 @@ export async function streamChatWithRetry(
 
     let thrownError: unknown
     try {
-      // Each attempt deliberately re-enters streamChat so membership access is re-asserted.
+      // Each attempt deliberately re-enters streamChat so login state is re-asserted.
       await streamChat(config, messages, proxyCallbacks, options)
     } catch (error) {
       thrownError = error

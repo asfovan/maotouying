@@ -135,9 +135,9 @@ describe("chat-context-compaction", () => {
     expect(result.messages.map((item) => item.content).join("\n")).not.toContain("问题1：")
   })
 
-  it("does not silently fall back when membership access is rejected", async () => {
+  it("does not silently fall back when login access is rejected", async () => {
     mocks.streamChat.mockRejectedValue(
-      createAppError("MEMBERSHIP_REQUIRED", "当前账号尚未开通猫头鹰会员。"),
+      createAppError("LOGIN_REQUIRED", "登录状态已失效。", { title: "需要登录" }),
     )
 
     await expect(prepareChatContext({
@@ -145,7 +145,7 @@ describe("chat-context-compaction", () => {
       systemMessages: [{ role: "system", content: "系统提示" }],
       displayMessages: longConversation(),
       tools: [],
-    })).rejects.toMatchObject({ code: "MEMBERSHIP_REQUIRED" })
+    })).rejects.toMatchObject({ code: "LOGIN_REQUIRED" })
   })
 
   it("ignores a checkpoint whose boundary message is no longer present", async () => {
