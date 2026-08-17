@@ -129,17 +129,22 @@ describe("zhenguo model provider gating", () => {
 
   it("uses the current provider model lists", () => {
     expect(getProvider("openai").models.map((model) => model.id)).toEqual([
-      "gpt-5.6-luna",
       "gpt-5.6-terra",
       "gpt-5.6-sol",
     ])
-    expect(getProvider("openai").defaultModel).toBe("gpt-5.6-luna")
+    expect(getProvider("openai").defaultModel).toBe("gpt-5.6-terra")
+    // 上游实际上下文是 400K，不是 1M；高估会让长上下文请求被上游直接打回。
+    expect(getProvider("openai").models.map((model) => model.maxInputTokens)).toEqual([
+      400_000,
+      400_000,
+    ])
 
     expect(getProvider("anthropic").models.map((model) => model.id)).toEqual([
-      "claude-opus-4-8",
       "claude-fable-5",
+      "claude-opus-5",
+      "claude-sonnet-5",
     ])
-    expect(getProvider("anthropic").defaultModel).toBe("claude-opus-4-8")
+    expect(getProvider("anthropic").defaultModel).toBe("claude-opus-5")
 
     expect(getProvider("glm").models.map((model) => model.id)).toEqual([
       "glm-5.1",
@@ -158,9 +163,10 @@ describe("zhenguo model provider gating", () => {
   })
 
   it("falls back removed saved models to the new provider defaults", () => {
-    expect(normalizeModel("openai", "gpt-5.5")).toBe("gpt-5.6-luna")
-    expect(normalizeModel("openai", "gpt-5.4")).toBe("gpt-5.6-luna")
-    expect(normalizeModel("anthropic", "claude-sonnet-4-6")).toBe("claude-opus-4-8")
+    expect(normalizeModel("openai", "gpt-5.5")).toBe("gpt-5.6-terra")
+    expect(normalizeModel("openai", "gpt-5.6-luna")).toBe("gpt-5.6-terra")
+    expect(normalizeModel("anthropic", "claude-sonnet-4-6")).toBe("claude-opus-5")
+    expect(normalizeModel("anthropic", "claude-opus-4-8")).toBe("claude-opus-5")
   })
 
   it("applies remote account-managed models without changing transport capabilities", () => {

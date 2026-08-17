@@ -102,7 +102,7 @@ describe("desktop model catalog cache", () => {
     const models = await import("@/lib/zhenguo-models")
 
     expect(mocks.storeValues.has("catalog.v1")).toBe(false)
-    expect(models.getProvider("openai").defaultModel).toBe("gpt-5.6-luna")
+    expect(models.getProvider("openai").defaultModel).toBe("gpt-5.6-terra")
     expect(modelCatalog.getModelCatalogSnapshot().source).toBe("builtin")
   })
 

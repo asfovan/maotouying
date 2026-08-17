@@ -82,19 +82,11 @@ const BUILTIN_PROVIDERS: readonly ProviderDef[] = [
     baseUrl: UNIFIED_ENDPOINT,
     models: [
       {
-        id: "gpt-5.6-luna",
-        label: "gpt-5.6-luna",
-        reasoningControl: "effort",
-        webSearch: "native",
-        maxInputTokens: 1_000_000,
-        maxOutputTokens: 32_000,
-      },
-      {
         id: "gpt-5.6-terra",
         label: "gpt-5.6-terra",
         reasoningControl: "effort",
         webSearch: "native",
-        maxInputTokens: 1_000_000,
+        maxInputTokens: 400_000,
         maxOutputTokens: 32_000,
       },
       {
@@ -102,11 +94,11 @@ const BUILTIN_PROVIDERS: readonly ProviderDef[] = [
         label: "gpt-5.6-sol",
         reasoningControl: "effort",
         webSearch: "native",
-        maxInputTokens: 1_000_000,
+        maxInputTokens: 400_000,
         maxOutputTokens: 32_000,
       },
     ],
-    defaultModel: "gpt-5.6-luna",
+    defaultModel: "gpt-5.6-terra",
   },
   {
     id: "anthropic",
@@ -116,14 +108,6 @@ const BUILTIN_PROVIDERS: readonly ProviderDef[] = [
     baseUrl: UNIFIED_ENDPOINT,
     models: [
       {
-        id: "claude-opus-4-8",
-        label: "Opus 4.8",
-        reasoningControl: "effort",
-        webSearch: "unsupported",
-        maxInputTokens: 1_000_000,
-        maxOutputTokens: 32_000,
-      },
-      {
         id: "claude-fable-5",
         label: "Fable 5",
         reasoningControl: "effort",
@@ -131,8 +115,24 @@ const BUILTIN_PROVIDERS: readonly ProviderDef[] = [
         maxInputTokens: 1_000_000,
         maxOutputTokens: 32_000,
       },
+      {
+        id: "claude-opus-5",
+        label: "Opus 5",
+        reasoningControl: "effort",
+        webSearch: "unsupported",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 32_000,
+      },
+      {
+        id: "claude-sonnet-5",
+        label: "Sonnet 5",
+        reasoningControl: "effort",
+        webSearch: "unsupported",
+        maxInputTokens: 1_000_000,
+        maxOutputTokens: 32_000,
+      },
     ],
-    defaultModel: "claude-opus-4-8",
+    defaultModel: "claude-opus-5",
   },
   {
     id: "glm",

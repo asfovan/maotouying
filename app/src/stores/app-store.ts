@@ -132,7 +132,7 @@ const DEFAULT_LLM_CONFIG: LlmConfig = {
   apiKeys: createEmptyProviderApiKeys(),
   maxInputContextTokens: 204800,
   selectedProvider: "openai",
-  selectedModel: "gpt-5.6-luna",
+  selectedModel: "gpt-5.6-terra",
   effortLevel: "xhigh",
   thinkingLevel: "off",
   thinkingLevelsByModel: {},
