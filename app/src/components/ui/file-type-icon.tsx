@@ -1,9 +1,11 @@
-import { File, FileSpreadsheet, FileText, Image, Presentation } from "lucide-react"
+import { File, FileSpreadsheet, FileText, Folder, Image, Presentation } from "lucide-react"
 import { cn } from "@/lib/utils"
 import { getFileExtension } from "@/lib/path-utils"
 
 interface FileTypeIconProps {
   filePath: string
+  /** 目录没有扩展名可依据，需要调用方显式告知。 */
+  isDirectory?: boolean
   className?: string
 }
 
@@ -32,8 +34,13 @@ export function getFileTypeIconKind(filePath: string): FileTypeIconKind {
   return "generic"
 }
 
-export function FileTypeIcon({ filePath, className }: FileTypeIconProps) {
+export function FileTypeIcon({ filePath, isDirectory = false, className }: FileTypeIconProps) {
   const iconClassName = cn("h-3.5 w-3.5 shrink-0", className)
+
+  if (isDirectory) {
+    return <Folder className={cn(iconClassName, "text-amber-600 dark:text-amber-400")} />
+  }
+
   const kind = getFileTypeIconKind(filePath)
 
   if (kind === "pdf") {

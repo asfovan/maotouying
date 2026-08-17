@@ -5,7 +5,11 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso"
 import { Button } from "@/components/ui/button"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { CaseFileLinkContext, type CaseFileLinker } from "@/components/markdown/case-file-link-context"
 import { useChatStore, type DisplayMessage } from "@/stores/chat-store"
+import { useAppStore } from "@/stores/app-store"
+import { buildCaseFileIndex, parseInlineCodeFileReference } from "@/lib/case-file-reference"
+import { showToast } from "@/stores/toast-store"
 import { useChatSend } from "@/lib/use-chat-send"
 import { cn } from "@/lib/utils"
 import { formatWorkingElapsed, limitStreamingStatusLines } from "@/lib/chat-working-status"
@@ -36,6 +40,24 @@ export function isChatViewportAwayFromBottom(
 
 export function ChatPanel() {
   const llmAccess = useLlmAccessDecision()
+  const casePath = useAppStore((state) => state.currentCase?.path ?? null)
+  const fileTree = useAppStore((state) => state.fileTree)
+  const openFileTab = useAppStore((state) => state.openFileTab)
+
+  // 整个聊天流共用一份解析器：一次 store 订阅、一次索引构建，覆盖虚拟列表、
+  // 流式消息和所有卡片。
+  const caseFileLinker = useMemo<CaseFileLinker>(() => ({
+    resolveInlineCode: (raw) => parseInlineCodeFileReference(raw, {
+      casePath,
+      index: buildCaseFileIndex(fileTree),
+    }),
+    open: (absolutePath) => {
+      // 索引可能因为应用外的文件改动而过期，这里兜一层提示。
+      if (!openFileTab(absolutePath)) {
+        showToast("文件已不在案件目录中，无法打开", "error")
+      }
+    },
+  }), [casePath, fileTree, openFileTab])
   const activeConversationId = useChatStore((state) => state.activeConversationId)
   const allMessages = useChatStore((state) => state.messages)
   const isStreaming = useChatStore((state) => state.isStreaming)
@@ -265,6 +287,7 @@ export function ChatPanel() {
   ])
 
   return (
+    <CaseFileLinkContext.Provider value={caseFileLinker}>
     <div className="relative flex h-full min-w-0 flex-1 flex-col overflow-hidden bg-workspace [container-type:inline-size]">
       <ScrollArea
         fadeEdges
@@ -362,6 +385,7 @@ export function ChatPanel() {
         </div>
       ) : null}
     </div>
+    </CaseFileLinkContext.Provider>
   )
 }
 

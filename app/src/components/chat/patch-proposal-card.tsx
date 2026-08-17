@@ -12,6 +12,7 @@ import type { ToolCallRecord } from "@/stores/chat-store"
 import type { ReviewNote } from "@/lib/text-artifacts"
 import type { MessagePart } from "@/lib/message-parts"
 import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
+import { useCanOpenCaseFile, useOpenCaseFile } from "@/hooks/use-open-case-file"
 
 interface PatchProposalResult {
   patchId?: string
@@ -75,6 +76,11 @@ export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
     result?.patchId ? state.patches.find((item) => item.id === result.patchId) : undefined,
   )
   const markRejected = usePendingPatchStore((state) => state.markRejected)
+  const openCaseFile = useOpenCaseFile()
+  const canOpenCaseFile = useCanOpenCaseFile()
+  // 脱敏补丁的 path 是字面量「文档脱敏补丁」，兜底还有「未返回路径」，都不是真实路径。
+  const patchDisplayPath = result?.relativePath ?? result?.path ?? "未返回路径"
+  const patchOpenablePath = canOpenCaseFile(patchDisplayPath) ? patchDisplayPath : null
   const [applying, setApplying] = useState(false)
   const error = toolCall?.error || result?.error
   const status = patch?.status ?? (result?.patchId && result.status === "pending" ? "expired" : result?.status)
@@ -170,7 +176,11 @@ export function PatchProposalCard({ toolCall, part }: PatchProposalCardProps) {
       }
     >
       <div className="space-y-3">
-      <ChatFileRef path={result?.relativePath ?? result?.path ?? "未返回路径"} showFullPath />
+      <ChatFileRef
+        path={patchDisplayPath}
+        showFullPath
+        onOpen={patchOpenablePath ? () => openCaseFile(patchOpenablePath) : undefined}
+      />
 
       {status === "expired" ? (
         <p className="rounded-md bg-amber-500/10 px-2 py-1.5 text-xs text-amber-800 dark:text-amber-300">

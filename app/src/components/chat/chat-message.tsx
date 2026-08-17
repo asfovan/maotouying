@@ -21,6 +21,8 @@ import { MarkdownContent } from "@/components/markdown/markdown-content"
 import { FileOutputCard } from "@/components/chat/file-output-card"
 import { PatchProposalCard } from "@/components/chat/patch-proposal-card"
 import { MemoryUpdateCard } from "@/components/chat/memory-update-card"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { useOpenCaseFile } from "@/hooks/use-open-case-file"
 import {
   hasRenderableParts,
   MessagePartsRenderer,
@@ -101,6 +103,7 @@ export const ChatMessage = memo(function ChatMessage({
   onContinue,
   onSaved,
 }: ChatMessageProps) {
+  const openCaseFile = useOpenCaseFile()
   const isUser = message.role === "user"
   const isAssistant = message.role === "assistant"
   const isToolProgressMessage = isAssistant && Boolean(message.toolCalls?.length)
@@ -199,15 +202,18 @@ export const ChatMessage = memo(function ChatMessage({
         ) : null}
         {isUser && message.mentionedFiles?.length ? (
           <div className={`flex flex-wrap gap-2 ${isUser ? "justify-end" : "justify-start"}`}>
-            {message.mentionedFiles.map((mention) => (
-              <span
-                key={mention.path}
-                className="inline-flex items-center gap-1 rounded-md bg-[#E7E4DB] px-2 py-1 font-mono text-xs text-muted-foreground"
-              >
-                <span>{mention.kind === "directory" ? "📁" : "📄"}</span>
-                <span>{mention.kind === "directory" ? `@${mention.title}/` : `@${mention.title}`}</span>
-              </span>
-            ))}
+            {message.mentionedFiles.map((mention) => {
+              const isDirectory = mention.kind === "directory"
+              return (
+                <ChatFileRef
+                  key={mention.path}
+                  path={mention.path}
+                  isDirectory={isDirectory}
+                  label={isDirectory ? `@${mention.title}/` : `@${mention.title}`}
+                  onOpen={isDirectory ? undefined : () => openCaseFile(mention.path)}
+                />
+              )
+            })}
           </div>
         ) : null}
 

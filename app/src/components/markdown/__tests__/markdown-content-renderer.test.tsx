@@ -1,5 +1,6 @@
 import { renderToStaticMarkup } from "react-dom/server"
 import { describe, expect, it } from "vitest"
+import { CaseFileLinkContext } from "@/components/markdown/case-file-link-context"
 import { MarkdownContentRenderer } from "@/components/markdown/markdown-content-renderer"
 import { serializePkulawVerification } from "@/lib/pkulaw-verification"
 
@@ -119,6 +120,38 @@ describe("MarkdownContentRenderer", () => {
     expect(html).toContain("var(--markdown-blockquote-background")
     expect(html).toContain("var(--markdown-table-header-background")
     expect(html).toContain("var(--markdown-table-border")
+  })
+
+  // 公告、客服提示、大文档预览都复用这个渲染器；没有 provider 时绝不能把
+  // 行内代码变成可点击的文件芯片。
+  it("keeps inline code plain when no case-file linker is provided", () => {
+    const html = renderToStaticMarkup(
+      <MarkdownContentRenderer content="输出文件：`drafts/起诉状.md`" />,
+    )
+
+    expect(html).toContain("var(--markdown-inline-code-background")
+    expect(html).not.toContain("<button")
+    expect(html).not.toContain("border-dashed")
+  })
+
+  it("turns an inline-code case path into a dashed file chip when a linker is provided", () => {
+    const linker = {
+      resolveInlineCode: (raw: string) => raw === "drafts/起诉状.md"
+        ? { path: "drafts/起诉状.md", absolutePath: "/cases/a/drafts/起诉状.md" }
+        : null,
+      open: () => {},
+    }
+    const html = renderToStaticMarkup(
+      <CaseFileLinkContext.Provider value={linker}>
+        <MarkdownContentRenderer content="输出文件：`drafts/起诉状.md`，命令 `npm run build`" />
+      </CaseFileLinkContext.Provider>,
+    )
+
+    expect(html).toContain("border-dashed")
+    expect(html).toContain("起诉状.md")
+    // 非路径的行内代码必须原样保留
+    expect(html).toContain("npm run build")
+    expect(html).toContain("var(--markdown-inline-code-background")
   })
 
   it("renders persisted PKULAW verification blocks as linked status cards", () => {

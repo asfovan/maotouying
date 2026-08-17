@@ -1,5 +1,6 @@
-import { AlertTriangle, FileText, ShieldCheck, X } from "lucide-react"
+import { AlertTriangle, ShieldCheck, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
 import { usePermissionStore } from "@/stores/permission-store"
 
 export function PermissionInlinePrompt() {
@@ -43,10 +44,9 @@ export function PermissionInlinePrompt() {
                 <p className="text-xs text-muted-foreground">{ask.context.description}</p>
               ) : null}
               {ask.context.path ? (
-                <p className="break-all rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">
-                  <FileText className="mr-1 inline h-3 w-3" />
-                  {ask.context.path}
-                </p>
+                // 刻意不可点击：权限尚未授予，而且这里的路径常常正是「在案件之外」
+                // 才需要询问的那个。
+                <ChatFileRef path={ask.context.path} showFullPath />
               ) : null}
               <p className="text-xs text-muted-foreground">
                 {ask.highRisk

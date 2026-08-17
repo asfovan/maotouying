@@ -4,6 +4,7 @@ import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
 import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import type { MessagePart } from "@/lib/message-parts"
 import type { ToolCallRecord } from "@/stores/chat-store"
+import { useOpenCaseFile } from "@/hooks/use-open-case-file"
 
 interface MemoryUpdateResult {
   scope?: string
@@ -25,8 +26,10 @@ export function MemoryUpdateCard({
   toolCall?: ToolCallRecord
   part?: Extract<MessagePart, { type: "memory_update" }>
 }) {
+  const openCaseFile = useOpenCaseFile()
   const result = toolCall ? parseResult(toolCall.result) : part
   if (!result?.path || !result.revision) return null
+  // 全局记忆在 appDataDir 下，openFileTab 只认案件内路径，所以不给它挂打开。
   const global = result.scope === "global"
   const updatedAt = result.updatedAt ? new Date(result.updatedAt).toLocaleString("zh-CN") : null
 
@@ -48,7 +51,11 @@ export function MemoryUpdateCard({
       }
     >
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-        <ChatFileRef path={result.path} showFullPath />
+        <ChatFileRef
+          path={result.path}
+          showFullPath
+          onOpen={global ? undefined : () => openCaseFile(result.path!)}
+        />
         <span className="tabular-nums">revision {result.revision.slice(0, 12)}</span>
       </div>
     </ChatResultCard>

@@ -16,6 +16,7 @@ import { readTimelineEvents } from "@/lib/timeline-events-persistence"
 import { joinPath } from "@/lib/path-utils"
 import { formatDuration } from "@/lib/format-duration"
 import { useAppStore } from "@/stores/app-store"
+import { useOpenCaseFile } from "@/hooks/use-open-case-file"
 import type { TimelineExtractionAnalysisData } from "@/stores/analysis-result-store"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { useTimelineEventsStore } from "@/stores/timeline-events-store"
@@ -100,7 +101,7 @@ async function resolveUniqueExportPath(casePath: string) {
 export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
   const currentCase = useAppStore((state) => state.currentCase)
   const setActiveView = useAppStore((state) => state.setActiveView)
-  const openFileTab = useAppStore((state) => state.openFileTab)
+  const openCaseFile = useOpenCaseFile()
   const setFileTree = useAppStore((state) => state.setFileTree)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
   const setPreviewFile = useTimelineEventsStore((state) => state.setPreviewFile)
@@ -117,8 +118,9 @@ export function TimelineEventsCard({ data }: TimelineEventsCardProps) {
     setActiveView("timeline")
   }
 
-  const openSourceFile = (relativeFilePath: string) => {
-    openFileTab(joinPath(casePath, relativeFilePath))
+  // 相对、绝对都交给统一入口处理，和其他卡片保持一致。
+  const openSourceFile = (filePath: string) => {
+    openCaseFile(filePath)
   }
 
   const handleExport = async () => {

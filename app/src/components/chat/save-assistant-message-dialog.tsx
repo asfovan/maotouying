@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { MarkdownContent } from "@/components/markdown/markdown-content"
+import { CaseFileLinkContext } from "@/components/markdown/case-file-link-context"
 import { generateDefaultFilename, sanitizeFilename } from "@/lib/file-name"
 import { getSaveTargetLabel, type SaveTarget } from "@/lib/save-target"
 import { showToast } from "@/stores/toast-store"
@@ -160,7 +161,10 @@ export function SaveAssistantMessageDialog({
             </div>
             <div className="max-h-64 overflow-y-auto rounded-[16px] border border-[#E2DED5] bg-white p-4 shadow-[0_2px_10px_rgb(37_38_34/4%)]">
               {content.trim() ? (
-                <MarkdownContent content={content.trim().slice(0, 2_000)} />
+                // 这是「即将写入磁盘的内容」预览，不是聊天流；把路径做成可点芯片会误导。
+                <CaseFileLinkContext.Provider value={null}>
+                  <MarkdownContent content={content.trim().slice(0, 2_000)} />
+                </CaseFileLinkContext.Provider>
               ) : (
                 <p className="py-8 text-center text-sm text-muted-foreground">无可保存内容</p>
               )}

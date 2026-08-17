@@ -2,6 +2,8 @@ import { useMemo } from "react"
 import ReactMarkdown, { type Components } from "react-markdown"
 import remarkCjkFriendly from "remark-cjk-friendly/parseOnly"
 import remarkGfm from "remark-gfm"
+import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
+import { useCaseFileLinker } from "@/components/markdown/case-file-link-context"
 import { PkulawVerificationCard } from "@/components/markdown/pkulaw-verification-card"
 import { openExternalUrl } from "@/lib/open-external-url"
 import { splitPkulawVerificationMarkdown } from "@/lib/pkulaw-verification"
@@ -12,6 +14,42 @@ interface MarkdownContentRendererProps {
   content: string
   preserveSoftBreaks?: boolean
   className?: string
+}
+
+/**
+ * 行内代码：在聊天正文里，指向案件内真实文档的路径渲染成可点击芯片，其余照旧。
+ *
+ * 单独抽成组件是因为 markdownComponents 的每个条目都由 React 当组件渲染，
+ * 所以这里可以合法用 hook；而把 markdownComponents 改成依赖 store 的 useMemo
+ * 工厂会让每次 setFileTree 都换掉全部组件标识，导致流式输出时整棵子树重挂载。
+ */
+function MarkdownInlineCode({
+  children,
+  ...props
+}: React.ComponentProps<"code">) {
+  const linker = useCaseFileLinker()
+  const raw = typeof children === "string" ? children : null
+  const link = raw && linker ? linker.resolveInlineCode(raw) : null
+
+  if (link && linker) {
+    return (
+      <ChatFileRef
+        path={link.path}
+        onOpen={() => linker.open(link.absolutePath)}
+        className="align-middle"
+      />
+    )
+  }
+
+  return (
+    <code
+      className="break-all rounded px-1.5 py-0.5 font-mono text-[0.9em]"
+      style={{ backgroundColor: "var(--markdown-inline-code-background, var(--muted))" }}
+      {...props}
+    >
+      {children}
+    </code>
+  )
 }
 
 const markdownComponents: Components = {
@@ -126,15 +164,7 @@ const markdownComponents: Components = {
   code: ({ children, className, node: _node, ...props }) => {
     const isInline = !className
     if (isInline) {
-      return (
-        <code
-          className="break-all rounded px-1.5 py-0.5 font-mono text-[0.9em]"
-          style={{ backgroundColor: "var(--markdown-inline-code-background, var(--muted))" }}
-          {...props}
-        >
-          {children}
-        </code>
-      )
+      return <MarkdownInlineCode {...props}>{children}</MarkdownInlineCode>
     }
 
     return (

@@ -126,17 +126,36 @@ describe("ChatFileRef", () => {
     expect(html).toContain("answer/起诉状.md")
   })
 
-  it("can suppress the path tooltip when a separate open action is present", () => {
-    const html = renderToStaticMarkup(
-      <ChatFileRef path="answer/起诉状.md" showFullPath showTooltip={false} />,
+  it("never renders a tooltip, clickable or not", () => {
+    const plain = renderToStaticMarkup(<ChatFileRef path="answer/起诉状.md" showFullPath />)
+    const clickable = renderToStaticMarkup(
+      <ChatFileRef path="answer/起诉状.md" showFullPath onOpen={() => {}} />,
     )
 
-    expect(html).not.toContain('title="answer/起诉状.md"')
+    expect(plain).not.toContain("title=")
+    expect(clickable).not.toContain("title=")
+    expect(clickable).not.toContain("打开 answer/起诉状.md")
+  })
+
+  it("marks a document with a dashed border and hovers only when clickable", () => {
+    const plain = renderToStaticMarkup(<ChatFileRef path="answer/起诉状.md" />)
+    const clickable = renderToStaticMarkup(
+      <ChatFileRef path="answer/起诉状.md" onOpen={() => {}} />,
+    )
+
+    expect(plain).toContain("border-dashed")
+    expect(clickable).toContain("border-dashed")
+    // 字号字重锁死，不被 strong / font-medium 容器 / 折叠区的 11px 带跑
+    expect(plain).toContain("!text-xs")
+    expect(plain).toContain("!font-normal")
+    // 不可点击时不给 hover 背景：看起来能点却点不动是更糟的失败方式。
+    expect(plain).not.toContain("hover:bg-surface-hover")
+    expect(clickable).toContain("hover:bg-surface-hover")
   })
 })
 
 describe("FileOutputCard", () => {
-  it("uses an icon-only new-window action instead of a bottom-right open button", () => {
+  it("makes the chip itself the open affordance", () => {
     const html = renderToStaticMarkup(
       <FileOutputCard
         part={{
@@ -150,7 +169,8 @@ describe("FileOutputCard", () => {
     )
 
     expect(html).toContain("已生成草稿")
-    expect(html).toContain('aria-label="新窗口打开"')
+    // 芯片本身就是打开入口，不再另挂一个「新窗口打开」图标按钮。
+    expect(html).not.toContain("新窗口打开")
     expect(html).toContain("inline-flex max-w-full items-center")
     expect(html).not.toContain("min-w-0 flex-1")
     expect(html).not.toContain('title="answer/起诉状.md"')

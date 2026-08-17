@@ -1,11 +1,10 @@
-import { ExternalLink, FileText } from "lucide-react"
+import { FileText } from "lucide-react"
 import { Badge } from "@/components/ui/badge"
-import { Button } from "@/components/ui/button"
 import { ChatFileRef } from "@/components/chat/blocks/chat-file-ref"
 import { ChatResultCard } from "@/components/chat/blocks/chat-result-card"
 import { ChatProcessLine } from "@/components/chat/blocks/chat-process-line"
 import type { ToolCallRecord } from "@/stores/chat-store"
-import { useAppStore } from "@/stores/app-store"
+import { useCanOpenCaseFile, useOpenCaseFile } from "@/hooks/use-open-case-file"
 import type { MessagePart } from "@/lib/message-parts"
 import { formatAppErrorDetail, toAppError } from "@/lib/app-error"
 import { formatBytes } from "@/lib/ai-tools/shared/common"
@@ -48,7 +47,8 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
         summary: part.summary,
       }
     : parseResult(toolCall?.result)
-  const openFileTab = useAppStore((state) => state.openFileTab)
+  const openCaseFile = useOpenCaseFile()
+  const canOpenCaseFile = useCanOpenCaseFile()
   const error = toolCall?.error || result?.error
 
   if (toolCall && !toolCall.endedAt) {
@@ -64,8 +64,10 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
     )
   }
 
-  const targetPath = result?.outputPath
+  // part 来源给的是绝对 outputPath，工具调用 JSON 里相对/绝对都可能有，所以两个都试。
   const displayPath = result?.relativePath ?? result?.outputPath ?? "未返回路径"
+  const openablePath = [result?.outputPath, result?.relativePath]
+    .find((candidate) => canOpenCaseFile(candidate)) ?? null
 
   return (
     <ChatResultCard
@@ -78,21 +80,9 @@ export function FileOutputCard({ toolCall, part }: FileOutputCardProps) {
         <ChatFileRef
           path={displayPath}
           showFullPath
-          showTooltip={false}
+          onOpen={openablePath ? () => openCaseFile(openablePath) : undefined}
           className="min-w-0"
         />
-        {targetPath ? (
-          <Button
-            unstyled
-            type="button"
-            variant="ghost"
-            onClick={() => openFileTab(targetPath)}
-            tooltip="新窗口打开"
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-surface-hover hover:text-foreground"
-          >
-            <ExternalLink className="size-3.5" />
-          </Button>
-        ) : null}
       </div>
     </ChatResultCard>
   )

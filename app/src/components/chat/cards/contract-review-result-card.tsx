@@ -20,6 +20,7 @@ import { formatDuration } from "@/lib/format-duration"
 import { useChatSend } from "@/lib/use-chat-send"
 import type { ContractReviewAnalysisData } from "@/stores/analysis-result-store"
 import { useAppStore } from "@/stores/app-store"
+import { useOpenCaseFile } from "@/hooks/use-open-case-file"
 import { showErrorToast, showToast } from "@/stores/toast-store"
 import { formatDateTime } from "@/components/account/format"
 
@@ -118,7 +119,7 @@ async function resolveUniqueExportPath(casePath: string, sourceFilePath: string,
 
 export function ContractReviewResultCard({ data }: ContractReviewResultCardProps) {
   const currentCase = useAppStore((state) => state.currentCase)
-  const openFileTab = useAppStore((state) => state.openFileTab)
+  const openCaseFile = useOpenCaseFile()
   const setFileTree = useAppStore((state) => state.setFileTree)
   const bumpDataVersion = useAppStore((state) => state.bumpDataVersion)
   const { sendMessage } = useChatSend()
@@ -128,7 +129,7 @@ export function ContractReviewResultCard({ data }: ContractReviewResultCardProps
   const visibleKeyTerms = data.result.keyTerms.slice(0, 3)
 
   const openSourceFile = () => {
-    openFileTab(data.sourceFilePath)
+    openCaseFile(data.sourceFilePath)
   }
 
   const handleCopy = async () => {
