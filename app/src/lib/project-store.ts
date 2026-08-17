@@ -328,9 +328,21 @@ function normalizeLlmConfig(raw: unknown): LlmConfig | null {
   }
 }
 
+// 1.3.1 之前的默认输入上下文上限。
+//
+// 调整该值的入口(设置 → 文本模型 → 高级设置)按产品要求隐藏，用户无法自行修改,
+// 所以存盘里的这个数值不代表用户的选择,只是一个过期的默认值。1.3.1 把默认值提到
+// 1M 时必须一并迁移,否则老用户会永远停在旧上限且没有任何办法调整。
+//
+// 只迁移恰好等于旧默认值的配置;入口隐藏之前手动设过其他数值的保持原样。
+const LEGACY_DEFAULT_MAX_INPUT_CONTEXT_TOKENS = 204_800
+
 function normalizeMaxInputContextTokens(candidate: Record<string, unknown>): number {
   const current = candidate.maxInputContextTokens
   if (typeof current === "number" && Number.isFinite(current)) {
+    if (Math.floor(current) === LEGACY_DEFAULT_MAX_INPUT_CONTEXT_TOKENS) {
+      return DEFAULT_LLM_CONFIG.maxInputContextTokens
+    }
     return Math.max(32_768, Math.floor(current))
   }
 

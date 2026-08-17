@@ -28,8 +28,9 @@ describe("SettingsView", () => {
     expect(html).toContain("模型")
     expect(html).toContain("文本模型")
     expect(html).toContain("文档 OCR")
-    expect(html).toContain("高级设置")
-    expect(html).toContain("mt-0.5 hidden w-full")
+    // 输入上下文上限已并入「默认模型」面板，原先被隐藏的「高级设置」入口整体移除。
+    expect(html).not.toContain("高级设置")
+    expect(html).not.toContain("mt-0.5 hidden w-full")
     expect(html.match(/role="tab"/g)).toHaveLength(2)
     expect(html).not.toContain('value="advanced"')
     expect(html).toContain("模型供应商")

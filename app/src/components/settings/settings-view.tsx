@@ -38,7 +38,6 @@ import {
   KeyRound,
   Moon,
   RefreshCw,
-  Settings2,
   Sparkles,
 } from "lucide-react"
 import deepseekLogo from "@/assets/provider-logos/deepseek.svg?no-inline"
@@ -297,7 +296,7 @@ const GLM_OCR_ROW: ProviderKeyRowData = {
 
 type SettingsTab = "models" | "ocr"
 type ProviderGroupId = "zhenguo" | "glm" | "kimi" | "minimax" | "deepseek"
-type ModelPaneId = ProviderGroupId | "default-model" | "advanced-settings"
+type ModelPaneId = ProviderGroupId | "default-model"
 
 interface ProviderGroupDef {
   id: ProviderGroupId
@@ -559,7 +558,7 @@ export function SettingsView() {
   }
 
   const activeTab = getSettingsTab(activeSection)
-  const selectedProviderGroup = selectedModelPane === "default-model" || selectedModelPane === "advanced-settings"
+  const selectedProviderGroup = selectedModelPane === "default-model"
     ? null
     : getProviderGroup(selectedModelPane)
 
@@ -663,24 +662,6 @@ export function SettingsView() {
                 </span>
                 默认模型
               </Button>
-
-              <Button
-                unstyled
-                type="button"
-                onClick={() => {
-                  setSelectedModelPane("advanced-settings")
-                  setActiveSection("advanced")
-                }}
-                className={cn(
-                  "mt-0.5 hidden w-full items-center gap-2.5 rounded-[14px] px-2.5 py-1.5 text-left text-xs font-medium transition-colors hover:bg-[#EEEEEA] focus-visible:bg-[#EEEEEA]",
-                  selectedModelPane === "advanced-settings" ? "bg-[#EEEEEA]" : "bg-transparent",
-                )}
-              >
-                <span className="flex size-8 shrink-0 items-center justify-center" aria-hidden="true">
-                  <Settings2 className="size-4 text-[#766B5C]" />
-                </span>
-                高级设置
-              </Button>
             </div>
           </aside>
 
@@ -700,13 +681,10 @@ export function SettingsView() {
                   managedKeySyncError={managedKeySyncError}
                   onRetryManagedKeySync={() => void retryManagedKeySync()}
                 />
-              ) : selectedModelPane === "default-model" ? (
+              ) : (
                 <DefaultModelSection
                   draftLlmConfig={draftLlmConfig}
                   persistLlmConfig={persistLlmConfig}
-                />
-              ) : (
-                <AdvancedSection
                   maxInputContextTokens={maxInputContextTokens}
                   onMaxInputContextTokensChange={setMaxInputContextTokens}
                   onCommit={commitDraft}
@@ -934,11 +912,17 @@ function getManagedKeySyncDescription(
 interface DefaultModelSectionProps {
   draftLlmConfig: LlmConfig
   persistLlmConfig: (nextConfig: LlmConfig) => void
+  maxInputContextTokens: number
+  onMaxInputContextTokensChange: (value: number) => void
+  onCommit: () => void
 }
 
 function DefaultModelSection({
   draftLlmConfig,
   persistLlmConfig,
+  maxInputContextTokens,
+  onMaxInputContextTokensChange,
+  onCommit,
 }: DefaultModelSectionProps) {
   return (
     <section className="max-w-2xl space-y-7 bg-[#FAF9F5] px-1 py-2" data-default-model-section>
@@ -952,6 +936,27 @@ function DefaultModelSection({
         onChange={persistLlmConfig}
         variant="settings"
       />
+
+      <div className="max-w-sm space-y-2">
+        <Label htmlFor="maxInputContextTokens" className="text-xs font-normal text-muted-foreground">
+          输入上下文上限（估算 token）
+        </Label>
+        <Input
+          id="maxInputContextTokens"
+          type="number"
+          min={32768}
+          step={4096}
+          value={String(maxInputContextTokens)}
+          onBlur={onCommit}
+          onChange={(event) => onMaxInputContextTokensChange(
+            Math.max(32768, Number(event.target.value) || DEFAULT_MAX_INPUT_CONTEXT_TOKENS),
+          )}
+          className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
+        />
+        <p className="text-[11px] text-muted-foreground">
+          应用会结合模型上限并预留安全余量；超长对话会自动压缩旧轮次，不会删除本地原文。
+        </p>
+      </div>
     </section>
   )
 }
@@ -1123,47 +1128,6 @@ export function OcrSection({
             </fieldset>
           </div>
         </CredentialKeyRow>
-      </div>
-    </section>
-  )
-}
-
-interface AdvancedSectionProps {
-  maxInputContextTokens: number
-  onMaxInputContextTokensChange: (value: number) => void
-  onCommit: () => void
-}
-
-function AdvancedSection({
-  maxInputContextTokens,
-  onMaxInputContextTokensChange,
-  onCommit,
-}: AdvancedSectionProps) {
-  return (
-    <section className="bg-[#FAF9F5] px-1 py-1">
-      <SectionHeader
-        title="高级设置"
-        description="配置模型调用时的上下文预算。"
-      />
-      <div className="max-w-sm space-y-2">
-        <Label htmlFor="maxInputContextTokens" className="text-xs font-normal text-muted-foreground">
-          输入上下文上限（估算 token）
-        </Label>
-        <Input
-          id="maxInputContextTokens"
-          type="number"
-          min={32768}
-          step={4096}
-          value={String(maxInputContextTokens)}
-          onBlur={onCommit}
-          onChange={(event) => onMaxInputContextTokensChange(
-            Math.max(32768, Number(event.target.value) || DEFAULT_MAX_INPUT_CONTEXT_TOKENS),
-          )}
-          className="h-10 rounded-xl border-[#E1DED7] bg-[#FAF9F5] px-3 shadow-none"
-        />
-        <p className="text-[11px] text-muted-foreground">
-          应用会结合模型上限并预留安全余量；超长对话会自动压缩旧轮次，不会删除本地原文。
-        </p>
       </div>
     </section>
   )
