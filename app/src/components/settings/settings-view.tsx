@@ -714,20 +714,6 @@ export function SettingsView() {
   )
 }
 
-interface SectionHeaderProps {
-  title: string
-  description: string
-}
-
-function SectionHeader({ title, description }: SectionHeaderProps) {
-  return (
-    <div className="mb-5">
-      <h3 className="text-base font-semibold tracking-tight">{title}</h3>
-      <p className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p>
-    </div>
-  )
-}
-
 function ProviderMark({ providerGroup, className }: { providerGroup: ProviderGroupDef; className?: string }) {
   const Icon = providerGroup.icon
   return (
