@@ -72,7 +72,21 @@ Anthropic 路径唯一的模型改写是 `claude.NormalizeModelID`（`pkg/claude
 
 所以往目录里加模型时，真正的前置条件是一条：**先确认该模型 ID 在动态价格表里存在**。不存在时才会落到兜底子串匹配，那条路径对 Claude 是「未知型号统一回退 Sonnet」（`:291`），对 OpenAI 是「不在已知 GPT-5/Codex 族就不计价」（`:297`），两者都不是正确价格。
 
-同类风险还有静态兜底的 `fallback_pricing_model`：内置目录里 `gpt-5.6-terra` 和 `gpt-5.6-luna` 都指向 `gpt-5.6-sol`，而三者真实价差很大（luna $0.2/$1.2、terra $2/$12、sol $5/$30，单位美元每 1M token）。动态价格表可用时不会走到，一旦拉取失败，luna 会按 sol 超收约 25 倍。属于既存配置，本期不动，但值得单独排期校正。
+同类风险还有静态兜底的 `fallback_pricing_model`：内置目录里 `gpt-5.6-terra` 和 `gpt-5.6-luna` 都指向 `gpt-5.6-sol`，而三者真实价差很大（luna $0.2/$1.2、terra $2/$12、sol $5/$30，单位美元每 1M token）。动态价格表可用时不会走到，一旦拉取失败，luna 会按 sol 超收约 25 倍。生产目录已于 2026-08-17 改为每个模型各自填 PAYG 价，不再互相引用；内置默认目录仍是旧写法，后续排期校正。
+
+### 2.6 长上下文倍率不受渠道定价覆盖
+
+`ModelFallbackPricing` 里有三个容易被忽略的字段：`long_context_input_threshold`、`long_context_input_multiplier`、`long_context_output_multiplier`。
+
+语义是：单次请求的「输入 token + 缓存读取 token」超过阈值时，**整次请求**的输入价乘输入倍率、输出价乘输出倍率（`shouldApplySessionLongContextPricing`，`billing_service.go:640-649`）。注意不是超出部分加价，是全部重算。它对应 GPT-5.4 / 5.5 那一代「上下文超过 272K 进更贵档位」的真实定价，代码里的常量就叫 `openAIGPT54LongContextInputThreshold`。
+
+**关键陷阱：PAYG 渠道价只覆盖单价，不覆盖倍率。** `ModelPricingResolver.applyTokenOverrides`（`model_pricing_resolver.go`）只改输入、输出、缓存写入、缓存读取、图片输出五个单价，`LongContext*` 三个字段原样保留自 basePricing，也就是动态价格表。
+
+后果：如果上游价格表将来给某个模型补上了长上下文字段，你在渠道里配的 PAYG 价会被自动乘上那个倍数，**而渠道页面上完全看不到这个乘数**。一次超长请求可能突然按 2 倍计费，排查时很难定位来源。
+
+截至 2026-08-17 已核对，动态价格表中 `gpt-5.6-*` 与 `claude-*` 全部没有这三个字段，所以当前不生效。另外注意自动补默认值的 `applyModelSpecificPricingPolicy`（`billing_service.go:617`）只在 `normalizeCodexModel(model)` 等于 `gpt-5.4` 或 `gpt-5.5` 时才塞入 272000 / 2× / 1.5×，`gpt-5.6-*` 不命中，因此目录里把这三个字段填 0 是安全的，等同关闭。
+
+调整 PAYG 价时如果发现实际扣费与单价对不上，先查这三个字段，再查渠道区间定价。
 
 ## 3. 核心设计决策
 
